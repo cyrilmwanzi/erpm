@@ -230,7 +230,6 @@ function VerifyOtpPage() {
           // Email verified; if no session token was returned, verify whether session exists
           const session = await sdk.auth.getSession().catch(() => null);
           if (!session?.user?.id) {
-            clearPendingAuthFlow();
             await navigate({
               to: "/sign-in",
               search: {

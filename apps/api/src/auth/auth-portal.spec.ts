@@ -10,6 +10,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { auth } from "./auth.config.js";
+import { OAuthProviderController } from "./oauth-provider.controller.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { emailDelivery } from "../email/email.service.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
@@ -19,11 +20,13 @@ function createOrganizationsServiceWithMocks(records: {
   organizationSettings?: Array<Record<string, unknown>>;
   organizations?: Array<Record<string, unknown>>;
 }) {
+  const invitationList = records.invitations ?? [];
   const invitations = new Map(
-    (records.invitations ?? []).map((inv) => [String(inv.id), inv]),
+    invitationList.map((inv) => [String(inv.id), inv]),
   );
+  const orgSettingsList = records.organizationSettings ?? [];
   const orgSettings = new Map(
-    (records.organizationSettings ?? []).map((s) => [String(s.organizationId), s]),
+    orgSettingsList.map((s) => [String(s.organizationId), s]),
   );
   const organizations = new Map(
     (records.organizations ?? []).map((o) => [String(o.id), o]),
@@ -34,6 +37,32 @@ function createOrganizationsServiceWithMocks(records: {
       invitation: {
         findUnique: async ({ where }: { where: { id: string } }) =>
           invitations.get(where.id) ?? null,
+        findMany: async ({
+          where,
+        }: {
+          where: {
+            email?: { equals?: string };
+            status?: string;
+            expiresAt?: { gt?: Date };
+          };
+        }) =>
+          invitationList.filter((inv) => {
+            if (
+              where.email?.equals &&
+              String(inv.email ?? "").toLowerCase() !==
+                where.email.equals.toLowerCase()
+            ) {
+              return false;
+            }
+            if (where.status && inv.status !== where.status) {
+              return false;
+            }
+            if (where.expiresAt?.gt) {
+              const exp = new Date(String(inv.expiresAt)).getTime();
+              if (exp <= where.expiresAt.gt.getTime()) return false;
+            }
+            return true;
+          }),
       },
       organizationSettings: {
         findUnique: async ({
@@ -41,6 +70,17 @@ function createOrganizationsServiceWithMocks(records: {
         }: {
           where: { organizationId: string };
         }) => orgSettings.get(where.organizationId) ?? null,
+        findMany: async ({
+          where,
+        }: {
+          where: { organizationId?: { in?: string[] } };
+        }) => {
+          const ids = where.organizationId?.in;
+          if (!ids) return orgSettingsList;
+          return orgSettingsList.filter((s) =>
+            ids.includes(String(s.organizationId)),
+          );
+        },
       },
       organization: {
         findUnique: async ({ where }: { where: { id: string } }) =>
@@ -69,6 +109,7 @@ function createOrganizationsServiceWithMocks(records: {
 function createOAuthServiceWithMocks(records: {
   clients: Array<Record<string, unknown>>;
   organizations: Array<Record<string, unknown>>;
+  members?: Array<{ id: string; organizationId: string; userId: string; role: string }>;
 }) {
   const clients = new Map(
     records.clients.map((c) => [String(c.clientId), c]),
@@ -76,6 +117,7 @@ function createOAuthServiceWithMocks(records: {
   const organizations = new Map(
     records.organizations.map((o) => [String(o.id), o]),
   );
+  const members = records.members ?? [];
 
   const mockPrismaService = {
     raw: {
@@ -86,6 +128,18 @@ function createOAuthServiceWithMocks(records: {
       organization: {
         findUnique: async ({ where }: { where: { id: string } }) =>
           organizations.get(where.id) ?? null,
+      },
+      member: {
+        findFirst: async ({
+          where,
+        }: {
+          where: { organizationId: string; userId: string };
+        }) =>
+          members.find(
+            (m) =>
+              m.organizationId === where.organizationId &&
+              m.userId === where.userId,
+          ) ?? null,
       },
       authSigningKey: {
         findMany: async () => [],
@@ -241,6 +295,13 @@ describe("Auth Portal API & SSR End-to-End", () => {
       () => service.acceptInvitation("inv_pending_1", false, {}),
       (err: unknown) => err instanceof ForbiddenException,
     );
+
+    const myInvites = await service.listUserPendingInvitations(
+      "MAYA.LIN@apexretail.com",
+    );
+    assert.equal(myInvites.items.length, 1);
+    assert.equal(myInvites.items[0]?.id, "inv_pending_1");
+    assert.equal(myInvites.items[0]?.organization.name, "Apex Retail Group");
   });
 
   it("previews OAuth2 PKCE consent metadata and validates redirect URI, scopes, and challenge", async () => {
@@ -314,6 +375,88 @@ describe("Auth Portal API & SSR End-to-End", () => {
           codeChallengeMethod: "S256",
         }),
       (err: unknown) => err instanceof BadRequestException,
+    );
+
+    const crossOrgService = createOAuthServiceWithMocks({
+      organizations: [
+        { id: "org_1", name: "Apex Retail Group", slug: "apex-retail" },
+      ],
+      members: [
+        { id: "mem_1", organizationId: "org_1", userId: "user_1", role: "admin" },
+      ],
+      clients: [
+        {
+          id: "client_row_mcp",
+          organizationId: "org_1",
+          clientId: "mcp-agent-client",
+          name: "Claude Desktop MCP",
+          description: "MCP client",
+          clientType: "PUBLIC_PKCE",
+          appCategory: "ERP_INTEGRATION",
+          isFirstParty: false,
+          requireConsent: true,
+          status: "ACTIVE",
+          allowedGrantTypes: ["authorization_code", "refresh_token"],
+          redirectUris: ["http://127.0.0.1:8787/callback"],
+          allowedScopes: ["openid", "item:read"],
+        },
+      ],
+    });
+
+    const crossOrgPreview = await crossOrgService.previewAuthorizationRequest(
+      { userId: "user_1", organizationId: null },
+      {
+        clientId: "mcp-agent-client",
+        redirectUri: "http://127.0.0.1:8787/callback",
+        scope: "openid item:read",
+        codeChallenge: "b".repeat(43),
+        codeChallengeMethod: "S256",
+      },
+    );
+    assert.equal(crossOrgPreview.requiresOrganizationSwitch, true);
+    assert.equal(crossOrgPreview.organization.id, "org_1");
+
+    await assert.rejects(
+      () =>
+        crossOrgService.previewAuthorizationRequest(
+          { userId: "outsider_user", organizationId: null },
+          {
+            clientId: "mcp-agent-client",
+            redirectUri: "http://127.0.0.1:8787/callback",
+            scope: "openid item:read",
+            codeChallenge: "b".repeat(43),
+            codeChallengeMethod: "S256",
+          },
+        ),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    const controller = new OAuthProviderController(
+      crossOrgService as never,
+      {} as never,
+    );
+    let redirectLocation = "";
+    let redirectStatus = 0;
+    await controller.authorizeGet(
+      {
+        headers: { accept: "text/html,application/xhtml+xml" },
+        url: "/api/v1/oauth/authorize?client_id=mcp-agent-client&redirect_uri=http%3A%2F%2F127.0.0.1%3A8787%2Fcallback&code_challenge=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      } as never,
+      {
+        client_id: "mcp-agent-client",
+        redirect_uri: "http://127.0.0.1:8787/callback",
+      },
+      {
+        redirect: (url: string, status: number) => {
+          redirectLocation = url;
+          redirectStatus = status;
+        },
+      } as never,
+    );
+    assert.equal(redirectStatus, 302);
+    assert.ok(
+      redirectLocation.includes("/oauth/consent?client_id=mcp-agent-client"),
+      `Expected /oauth/consent redirect, got: ${redirectLocation}`,
     );
   });
 
@@ -459,6 +602,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
         "/accept-invite",
         "/accept-invite/inv_e2e_1",
         "/workspaces",
+        "/mcp",
         "/oauth/consent",
         "/oauth/device",
       ];

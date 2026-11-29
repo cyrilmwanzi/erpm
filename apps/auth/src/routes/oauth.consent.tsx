@@ -9,6 +9,7 @@ import {
   formatAuthError,
   getBrowserSdk,
   type FormattedAuthError,
+  type MeProfile,
 } from "../lib/api.js";
 
 interface ConsentPreview {
@@ -26,13 +27,26 @@ interface ConsentPreview {
     name: string;
     slug: string;
   };
+  activeOrganizationId?: string | null;
+  requiresOrganizationSwitch?: boolean;
   redirectUri: string;
   state: string | null;
   scopes: string[];
 }
 
 export const Route = createFileRoute("/oauth/consent")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    client_id: string;
+    redirect_uri: string;
+    scope?: string;
+    state?: string;
+    code_challenge: string;
+    code_challenge_method: "S256";
+    resource?: string;
+    nonce?: string;
+  } => ({
     client_id:
       typeof search.client_id === "string"
         ? search.client_id
@@ -53,11 +67,7 @@ export const Route = createFileRoute("/oauth/consent")({
         : typeof search.codeChallenge === "string"
           ? search.codeChallenge
           : "",
-    code_challenge_method:
-      search.code_challenge_method === "S256" ||
-      search.codeChallengeMethod === "S256"
-        ? ("S256" as const)
-        : ("S256" as const),
+    code_challenge_method: "S256",
     resource: typeof search.resource === "string" ? search.resource : undefined,
     nonce: typeof search.nonce === "string" ? search.nonce : undefined,
   }),
@@ -72,6 +82,7 @@ function OAuthConsentPage() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<MeProfile | null>(null);
   const [preview, setPreview] = useState<ConsentPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
@@ -93,17 +104,21 @@ function OAuthConsentPage() {
       setError(null);
       try {
         const sdk = getBrowserSdk();
-        const result = (await sdk.auth.oauth.authorizePreview({
-          client_id: search.client_id,
-          redirect_uri: search.redirect_uri,
-          scope: search.scope,
-          state: search.state,
-          resource: search.resource,
-          code_challenge: search.code_challenge,
-          code_challenge_method: search.code_challenge_method,
-        })) as ConsentPreview;
+        const [meRes, previewRes] = await Promise.all([
+          sdk.auth.me(),
+          sdk.auth.oauth.authorizePreview({
+            client_id: search.client_id,
+            redirect_uri: search.redirect_uri,
+            scope: search.scope,
+            state: search.state,
+            resource: search.resource,
+            code_challenge: search.code_challenge,
+            code_challenge_method: search.code_challenge_method,
+          }),
+        ]);
         if (!cancelled) {
-          setPreview(result);
+          setProfile(meRes as MeProfile);
+          setPreview(previewRes as ConsentPreview);
         }
       } catch (err) {
         if (cancelled) return;
@@ -148,18 +163,35 @@ function OAuthConsentPage() {
     setError(null);
     try {
       const sdk = getBrowserSdk();
-      const result = (await sdk.auth.oauth.authorizePost({
-        responseType: "code",
-        clientId: search.client_id,
-        redirectUri: search.redirect_uri,
-        scope: search.scope,
-        state: search.state,
-        resource: search.resource,
-        codeChallenge: search.code_challenge,
-        codeChallengeMethod: search.code_challenge_method,
-        nonce: search.nonce,
-        responseMode: "json",
-      })) as { redirectTo?: string };
+      if (
+        preview.requiresOrganizationSwitch ||
+        profile?.activeOrganizationId !== preview.organization.id
+      ) {
+        await sdk.auth.setActiveOrganization({
+          organizationId: preview.organization.id,
+        });
+      }
+      sdk.setOrganizationId(preview.organization.id);
+
+      const result = (await sdk.auth.oauth.authorizePost(
+        {
+          responseType: "code",
+          clientId: search.client_id,
+          redirectUri: search.redirect_uri,
+          scope: search.scope,
+          state: search.state,
+          resource: search.resource,
+          codeChallenge: search.code_challenge,
+          codeChallengeMethod: search.code_challenge_method,
+          nonce: search.nonce,
+          responseMode: "json",
+        },
+        {
+          headers: {
+            "X-Organization-Id": preview.organization.id,
+          },
+        },
+      )) as { redirectTo?: string };
 
       if (result?.redirectTo) {
         window.location.assign(result.redirectTo);
@@ -184,20 +216,32 @@ function OAuthConsentPage() {
     }
   }
 
+  const activeOrgName =
+    profile?.organizations.find((o) => o.id === profile.activeOrganizationId)
+      ?.name ?? null;
+
   return (
     <AuthSplitLayout
       panelSubtitle="OAuth2 PKCE Authorization"
       panelTitle={`Authorize ${preview?.client.name ?? "connected app"}.`}
-      panelDescription="Review the requested permissions and active workspace context before issuing an authorization code."
+      panelDescription="Review the requested permissions and target organization context before issuing an authorization code."
       panelFooterLeft="OAUTH 2.1 · PKCE S256"
       panelBody={
         <div className="p-gutter-lg rounded-md bg-light-primary-container flex flex-col gap-gutter-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="font-body text-body-sm text-light-on-primary-container">
-              Workspace
+              Target Organization
             </span>
             <span className="font-label text-label-md text-light-on-primary truncate">
               {preview?.organization.name ?? "Active Workspace"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-body text-body-sm text-light-on-primary-container">
+              Signed In User
+            </span>
+            <span className="font-mono text-mono-sm text-light-on-primary truncate max-w-[190px]">
+              {profile?.user.email ?? "—"}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
@@ -219,18 +263,26 @@ function OAuthConsentPage() {
         </div>
       }
       topBar={
-        <Link
-          to="/workspaces"
-          search={{
-            redirectTo:
-              typeof window !== "undefined"
-                ? `${window.location.pathname}${window.location.search}`
-                : undefined,
-          }}
-          className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100"
-        >
-          Switch Workspace
-        </Link>
+        <div className="flex items-center gap-gutter-sm">
+          <Link
+            to="/mcp"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
+          >
+            MCP Agents
+          </Link>
+          <Link
+            to="/workspaces"
+            search={{
+              redirectTo:
+                typeof window !== "undefined"
+                  ? `${window.location.pathname}${window.location.search}`
+                  : undefined,
+            }}
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
+          >
+            Switch Workspace
+          </Link>
+        </div>
       }
       bottomBar={
         <>
@@ -264,6 +316,14 @@ function OAuthConsentPage() {
 
       {preview ? (
         <>
+          {preview.requiresOrganizationSwitch ? (
+            <AuthStatusBanner
+              tone="info"
+              icon="swap_horiz"
+              message={`This application belongs to ${preview.organization.name}${activeOrgName ? ` (currently viewing ${activeOrgName})` : ""}. Approving switches your session context to ${preview.organization.name}.`}
+            />
+          ) : null}
+
           {preview.client.description ? (
             <AuthStatusBanner
               tone="info"
@@ -287,7 +347,8 @@ function OAuthConsentPage() {
               ))}
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant pt-1 break-all">
-              Redirecting back to: <span className="font-mono">{preview.redirectUri}</span>
+              Redirecting back to:{" "}
+              <span className="font-mono">{preview.redirectUri}</span>
             </p>
           </div>
 

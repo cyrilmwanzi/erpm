@@ -11,29 +11,8 @@ import {
   sanitizeRedirectUrl,
   slugifyOrganizationName,
   type FormattedAuthError,
+  type MeProfile,
 } from "../lib/api.js";
-
-interface WorkspaceMembership {
-  memberId: string;
-  role: string;
-  id: string;
-  name: string;
-  slug: string;
-  logo?: string | null;
-}
-
-interface MeProfile {
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    emailVerified: boolean;
-    platformRole: string;
-    isSystemAdmin: boolean;
-  };
-  activeOrganizationId: string | null;
-  organizations: WorkspaceMembership[];
-}
 
 export const Route = createFileRoute("/workspaces")({
   validateSearch: (
@@ -57,10 +36,20 @@ function WorkspacesPage() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
+  const [processingInviteId, setProcessingInviteId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newOrgName, setNewOrgName] = useState("");
   const [creatingOrg, setCreatingOrg] = useState(false);
+
+  const [showInviteForm, setShowInviteForm] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<FormattedAuthError | null>(null);
 
@@ -71,6 +60,9 @@ function WorkspacesPage() {
       const sdk = getBrowserSdk();
       const me = (await sdk.auth.me()) as MeProfile;
       setProfile(me);
+      if (me.activeOrganizationId) {
+        sdk.setOrganizationId(me.activeOrganizationId);
+      }
     } catch (err) {
       const formatted = formatAuthError(err);
       if (formatted.statusCode === 401) {
@@ -97,6 +89,7 @@ function WorkspacesPage() {
     try {
       const sdk = getBrowserSdk();
       await sdk.auth.setActiveOrganization({ organizationId: orgId });
+      sdk.setOrganizationId(orgId);
       await loadProfile();
       if (search.redirectTo) {
         window.location.assign(search.redirectTo);
@@ -107,6 +100,44 @@ function WorkspacesPage() {
       setError(formatAuthError(err));
     } finally {
       setSwitchingOrgId(null);
+    }
+  }
+
+  async function handleAcceptInvite(invitationId: string, organizationId: string) {
+    setProcessingInviteId(invitationId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.invitations.acceptInvitation(invitationId);
+      await sdk.auth.setActiveOrganization({ organizationId });
+      sdk.setOrganizationId(organizationId);
+      await loadProfile();
+      if (search.redirectTo) {
+        window.location.assign(search.redirectTo);
+        return;
+      }
+      setStatusMessage("Organization invitation accepted and workspace activated.");
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setProcessingInviteId(null);
+    }
+  }
+
+  async function handleDeclineInvite(invitationId: string) {
+    setProcessingInviteId(invitationId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.invitations.rejectInvitation(invitationId);
+      await loadProfile();
+      setStatusMessage("Organization invitation declined.");
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setProcessingInviteId(null);
     }
   }
 
@@ -127,6 +158,7 @@ function WorkspacesPage() {
       });
       if (created?.id) {
         await sdk.auth.setActiveOrganization({ organizationId: created.id });
+        sdk.setOrganizationId(created.id);
       }
       setNewOrgName("");
       setShowCreateForm(false);
@@ -136,6 +168,49 @@ function WorkspacesPage() {
       setError(formatAuthError(err));
     } finally {
       setCreatingOrg(false);
+    }
+  }
+
+  async function handleSendInvitation(e: FormEvent) {
+    e.preventDefault();
+    if (!profile?.activeOrganizationId) return;
+
+    const cleanEmail = inviteEmail.trim().toLowerCase();
+    if (!cleanEmail) return;
+
+    setSendingInvite(true);
+    setError(null);
+    setStatusMessage(null);
+    setCreatedInviteUrl(null);
+    try {
+      const sdk = getBrowserSdk({ organizationId: profile.activeOrganizationId });
+      const created = (await sdk.organizations.createInvitation({
+        email: cleanEmail,
+        role: inviteRole,
+        resend: true,
+      })) as { id?: string };
+
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      if (created?.id) {
+        setCreatedInviteUrl(`${origin}/accept-invite/${encodeURIComponent(created.id)}`);
+      }
+      setInviteEmail("");
+      setStatusMessage(`Invitation sent to ${cleanEmail}.`);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSendingInvite(false);
+    }
+  }
+
+  async function handleCopyInviteUrl() {
+    if (!createdInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(createdInviteUrl);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // ignore clipboard errors
     }
   }
 
@@ -152,13 +227,22 @@ function WorkspacesPage() {
     }
   }
 
+  const activeMembership =
+    profile?.organizations.find((o) => o.id === profile.activeOrganizationId) ??
+    null;
+  const canInviteMembers =
+    activeMembership !== null &&
+    (activeMembership.role.includes("owner") ||
+      activeMembership.role.includes("admin"));
+  const pendingInvites = profile?.pendingInvitations ?? [];
+
   return (
     <AuthSplitLayout
       panelSubtitle="Active Identity & Workspaces"
       panelTitle="Select your active operations workspace."
-      panelDescription="Your active organization scopes ERP ledgers, inventory warehouses, POS registers, and OAuth2 authorizations."
+      panelDescription="Your active organization scopes ERP ledgers, inventory warehouses, POS registers, MCP agents, and OAuth2 authorizations."
       panelFooterLeft="MULTI-TENANT RBAC · SESSION ACTIVE"
-      formMaxWidthClass="max-w-[520px]"
+      formMaxWidthClass="max-w-[540px]"
       panelBody={
         <div className="p-gutter-lg rounded-md bg-light-primary-container flex flex-col gap-gutter-sm">
           <div className="flex items-center justify-between gap-2">
@@ -188,10 +272,16 @@ function WorkspacesPage() {
         </div>
       }
       topBar={
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex flex-wrap items-center justify-end gap-gutter-sm">
+          <Link
+            to="/mcp"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
+          >
+            MCP Agents
+          </Link>
           <Link
             to="/oauth/device"
-            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
           >
             Authorize Device
           </Link>
@@ -199,7 +289,7 @@ function WorkspacesPage() {
             type="button"
             disabled={signingOut}
             onClick={() => void handleSignOut()}
-            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md cursor-pointer disabled:opacity-60"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             {signingOut ? "Signing Out..." : "Sign Out"}
           </button>
@@ -212,29 +302,40 @@ function WorkspacesPage() {
           </span>
           <Link
             to="/accept-invite"
-            className="font-label text-label-sm text-light-primary hover:underline"
+            className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
           >
             Join another organization via invite
           </Link>
         </>
       }
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h2 className="font-headline text-headline-lg text-light-on-surface">
             Your Workspaces
           </h2>
           <p className="font-body text-body-md text-light-on-surface-variant">
-            Switch organization context or launch your target application.
+            Switch organization context, accept pending invites, or launch your destination.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreateForm((prev) => !prev)}
-          className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap cursor-pointer"
-        >
-          {showCreateForm ? "Cancel" : "New Workspace"}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {canInviteMembers ? (
+            <button
+              type="button"
+              onClick={() => setShowInviteForm((prev) => !prev)}
+              className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {showInviteForm ? "Close Invite" : "Invite Member"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((prev) => !prev)}
+            className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {showCreateForm ? "Cancel" : "New Workspace"}
+          </button>
+        </div>
       </div>
 
       {statusMessage ? (
@@ -271,12 +372,120 @@ function WorkspacesPage() {
             <button
               type="submit"
               disabled={creatingOrg}
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md disabled:opacity-60 cursor-pointer"
+              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
             >
               {creatingOrg ? "Creating..." : "Create"}
             </button>
           </div>
         </form>
+      ) : null}
+
+      {showInviteForm && activeMembership ? (
+        <form
+          onSubmit={handleSendInvitation}
+          className="p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-sm"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-label text-label-md text-light-on-surface">
+              Invite teammate to {activeMembership.name}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="teammate@company.co.ke"
+              required
+              className="sm:col-span-2 px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-md text-light-on-surface focus:border-light-primary focus:outline-none"
+            />
+            <select
+              value={inviteRole}
+              onChange={(e) =>
+                setInviteRole(e.target.value === "admin" ? "admin" : "member")
+              }
+              className="px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-md text-light-on-surface focus:border-light-primary focus:outline-none"
+            >
+              <option value="member">member</option>
+              <option value="admin">admin</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-end">
+            <button
+              type="submit"
+              disabled={sendingInvite}
+              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+            >
+              {sendingInvite ? "Sending Invite..." : "Send Invitation"}
+            </button>
+          </div>
+          {createdInviteUrl ? (
+            <div className="p-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] text-light-on-surface truncate">
+                {createdInviteUrl}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyInviteUrl()}
+                className="px-2 py-1 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copiedInvite ? "Copied" : "Copy Link"}
+              </button>
+            </div>
+          ) : null}
+        </form>
+      ) : null}
+
+      {/* Pending Organization Invitations */}
+      {!loading && pendingInvites.length > 0 ? (
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="font-title text-title-md text-light-on-surface">
+              Pending Organization Invitations
+            </h3>
+            <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+              {pendingInvites.length} waiting
+            </span>
+          </div>
+          {pendingInvites.map((inv) => {
+            const isBusy = processingInviteId === inv.id;
+            return (
+              <div
+                key={inv.id}
+                className="p-gutter-md rounded-md border border-light-primary/40 bg-info-container/30 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="font-title text-title-md text-light-on-surface truncate">
+                    {inv.organization.name}
+                  </p>
+                  <p className="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 truncate">
+                    role: {inv.role} · invited by {inv.inviter.name}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleDeclineInvite(inv.id)}
+                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      void handleAcceptInvite(inv.id, inv.organization.id)
+                    }
+                    className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    {isBusy ? "Joining..." : "Accept Invite"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : null}
 
       {loading ? (
@@ -304,7 +513,7 @@ function WorkspacesPage() {
                       {org.name}
                     </p>
                     {isActive ? (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap shrink-0">
                         Active
                       </span>
                     ) : null}
@@ -318,7 +527,7 @@ function WorkspacesPage() {
                   type="button"
                   disabled={isSwitching}
                   onClick={() => void handleSwitchOrganization(org.id)}
-                  className={`px-3 py-1.5 rounded font-label text-label-md whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  className={`px-3 py-1.5 rounded font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
                     isActive
                       ? "border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container"
                       : "bg-light-primary text-light-on-primary hover:bg-light-primary-container"

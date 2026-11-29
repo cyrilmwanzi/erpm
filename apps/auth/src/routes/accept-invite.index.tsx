@@ -1,7 +1,16 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
-import { AuthErrorAlert, AuthSplitLayout } from "../components/AuthLayout.js";
-import type { FormattedAuthError } from "../lib/api.js";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  AuthErrorAlert,
+  AuthSplitLayout,
+  AuthStatusBanner,
+} from "../components/AuthLayout.js";
+import {
+  formatAuthError,
+  getBrowserSdk,
+  type FormattedAuthError,
+  type PendingOrganizationInvitation,
+} from "../lib/api.js";
 
 export const Route = createFileRoute("/accept-invite/")({
   head: () => ({
@@ -33,7 +42,73 @@ function extractInvitationId(input: string): string {
 function AcceptInviteLookupPage() {
   const navigate = useNavigate();
   const [inviteInput, setInviteInput] = useState("");
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [myInvites, setMyInvites] = useState<PendingOrganizationInvitation[]>([]);
+  const [loadingMine, setLoadingMine] = useState(true);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<FormattedAuthError | null>(null);
+
+  async function loadMyInvitations() {
+    setLoadingMine(true);
+    try {
+      const sdk = getBrowserSdk();
+      const session = await sdk.auth.getSession().catch(() => null);
+      if (!session?.user?.email) {
+        setSignedInEmail(null);
+        setMyInvites([]);
+        return;
+      }
+      setSignedInEmail(session.user.email);
+      const res = (await sdk.invitations.listMyInvitations()) as {
+        items?: PendingOrganizationInvitation[];
+      };
+      setMyInvites(Array.isArray(res?.items) ? res.items : []);
+    } catch {
+      setMyInvites([]);
+    } finally {
+      setLoadingMine(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadMyInvitations();
+  }, []);
+
+  async function handleAccept(inv: PendingOrganizationInvitation) {
+    setProcessingId(inv.id);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.invitations.acceptInvitation(inv.id);
+      await sdk.auth.setActiveOrganization({
+        organizationId: inv.organization.id,
+      });
+      sdk.setOrganizationId(inv.organization.id);
+      await navigate({ to: "/workspaces", search: {} });
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setProcessingId(null);
+    }
+  }
+
+  async function handleDecline(invId: string) {
+    setProcessingId(invId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.invitations.rejectInvitation(invId);
+      setStatusMessage("Invitation declined.");
+      await loadMyInvitations();
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setProcessingId(null);
+    }
+  }
 
   async function handleLookup(e: FormEvent) {
     e.preventDefault();
@@ -56,9 +131,10 @@ function AcceptInviteLookupPage() {
     <AuthSplitLayout
       panelSubtitle="Team Invitation"
       panelTitle="Join an existing Scace organization."
-      panelDescription="Enter the invitation code or paste the invite link shared by your workspace administrator to preview your assigned role and join."
+      panelDescription="Accept pending invitations for your signed-in email or paste an invitation code shared by your workspace administrator."
       panelFooterLeft="ROLE-SCOPED INVITE"
       panelFooterRight="Verified Invite"
+      formMaxWidthClass="max-w-[480px]"
       panelBody={
         <div className="p-gutter-lg rounded-md bg-light-primary-container flex flex-col gap-gutter-sm">
           <p className="font-label text-label-lg text-light-on-primary">
@@ -76,12 +152,21 @@ function AcceptInviteLookupPage() {
         </div>
       }
       topBar={
-        <Link
-          to="/sign-in"
-          className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
-        >
-          <span className="font-label text-label-md">Back to Sign In</span>
-        </Link>
+        signedInEmail ? (
+          <Link
+            to="/workspaces"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100 whitespace-nowrap shrink-0"
+          >
+            <span className="font-label text-label-md">Back to Workspaces</span>
+          </Link>
+        ) : (
+          <Link
+            to="/sign-in"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100 whitespace-nowrap shrink-0"
+          >
+            <span className="font-label text-label-md">Back to Sign In</span>
+          </Link>
+        )
       }
       bottomBar={
         <>
@@ -90,7 +175,7 @@ function AcceptInviteLookupPage() {
           </span>
           <Link
             to="/sign-up"
-            className="font-label text-label-sm text-light-primary hover:underline"
+            className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
           >
             Create a new organization instead
           </Link>
@@ -99,14 +184,83 @@ function AcceptInviteLookupPage() {
     >
       <div className="flex flex-col gap-1">
         <h2 className="font-headline text-headline-lg text-light-on-surface">
-          Enter invitation code
+          Organization Invitations
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant">
-          Paste the invite token from your invitation email to inspect and accept it.
+          {signedInEmail
+            ? `Review pending invitations for ${signedInEmail} or look up an invite token.`
+            : "Paste the invite token from your invitation email to inspect and accept it."}
         </p>
       </div>
 
+      {statusMessage ? (
+        <AuthStatusBanner
+          tone="success"
+          icon="check_circle"
+          message={statusMessage}
+        />
+      ) : null}
+
       <AuthErrorAlert error={error} />
+
+      {!loadingMine && signedInEmail && myInvites.length > 0 ? (
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="font-title text-title-md text-light-on-surface">
+              Your Pending Invitations
+            </h3>
+            <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+              {myInvites.length} pending
+            </span>
+          </div>
+          {myInvites.map((inv) => {
+            const busy = processingId === inv.id;
+            return (
+              <div
+                key={inv.id}
+                className="p-gutter-md rounded-md border border-light-primary/40 bg-light-surface-container-low flex flex-col gap-gutter-sm"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-title text-title-md text-light-on-surface truncate">
+                      {inv.organization.name}
+                    </p>
+                    <p className="font-mono text-mono-sm text-light-on-surface-variant truncate">
+                      role: {inv.role} · invited by {inv.inviter.name}
+                    </p>
+                  </div>
+                  <Link
+                    to="/accept-invite/$invitationId"
+                    params={{ invitationId: inv.id }}
+                    className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Details
+                  </Link>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleDecline(inv.id)}
+                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleAccept(inv)}
+                    className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    {busy ? "Joining..." : "Accept & Join"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       <form onSubmit={handleLookup} className="flex flex-col gap-gutter-md">
         <div className="flex flex-col gap-1.5">

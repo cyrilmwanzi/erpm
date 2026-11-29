@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   Inject,
@@ -9,17 +10,22 @@ import {
   Query,
   Req,
   Res,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { getEnv } from "../config/env.js";
+import { PrismaService } from "../database/prisma.service.js";
 import {
   CurrentOrganization,
   RequireActiveOrganization,
   RequiredOrgPermissions,
   type AuthenticatedOrganization,
+  type OrganizationScopedRequest,
 } from "../organizations/organization.decorators.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
+import { isValidOrganizationRole } from "./permissions.js";
 
 const authorizeSchema = z.object({
   responseType: z.enum(["code"]).optional(),
@@ -56,6 +62,8 @@ export class OAuthProviderController {
   constructor(
     @Inject(OAuthProviderService)
     private readonly oauthProviderService: OAuthProviderService,
+    @Inject(PrismaService)
+    private readonly prismaService: PrismaService,
   ) {}
 
   @Get(".well-known/openid-configuration")
@@ -93,11 +101,14 @@ export class OAuthProviderController {
   }
 
   @Get("api/v1/oauth/authorize/preview")
-  @RequireActiveOrganization()
   async authorizePreview(
-    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Req() req: OrganizationScopedRequest,
     @Query() query: unknown,
   ) {
+    if (!req.session?.user?.id) {
+      throw new UnauthorizedException("Authentication required.");
+    }
+
     const parsed = authorizeSchema.safeParse(query ?? {});
     if (!parsed.success) {
       throw new BadRequestException({
@@ -117,24 +128,96 @@ export class OAuthProviderController {
       throw new BadRequestException("client_id and redirect_uri are required.");
     }
 
-    return this.oauthProviderService.previewAuthorizationRequest(tenant, {
-      clientId,
-      redirectUri,
-      scope: d.scope,
-      state: d.state,
-      resource: d.resource,
-      codeChallenge,
-      codeChallengeMethod,
-    });
+    return this.oauthProviderService.previewAuthorizationRequest(
+      {
+        userId: req.session.user.id,
+        organizationId:
+          req.authContext?.organizationId ??
+          req.session.session?.activeOrganizationId ??
+          null,
+      },
+      {
+        clientId,
+        redirectUri,
+        scope: d.scope,
+        state: d.state,
+        resource: d.resource,
+        codeChallenge,
+        codeChallengeMethod,
+      },
+    );
   }
 
   @Get("api/v1/oauth/authorize")
-  @RequireActiveOrganization()
+  @AllowAnonymous()
   async authorizeGet(
-    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Req() req: OrganizationScopedRequest,
     @Query() query: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    const acceptHeader = String(req.headers.accept ?? "").toLowerCase();
+    const hasBearerHeader = typeof req.headers.authorization === "string";
+    const queryObj =
+      query && typeof query === "object" ? (query as Record<string, unknown>) : {};
+    const explicitResponseMode =
+      queryObj.responseMode === "json" || queryObj.responseMode === "redirect";
+
+    if (
+      acceptHeader.includes("text/html") &&
+      !hasBearerHeader &&
+      !explicitResponseMode
+    ) {
+      const env = getEnv();
+      const portalBase = (
+        env.AUTH_PORTAL_URL ||
+        env.APP_URL ||
+        env.BETTER_AUTH_URL
+      ).replace(/\/+$/, "");
+      const rawQuery = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+      reply.redirect(`${portalBase}/oauth/consent${rawQuery}`, 302);
+      return;
+    }
+
+    if (!req.session?.user?.id) {
+      throw new UnauthorizedException("Authentication required.");
+    }
+
+    const orgId =
+      req.authContext?.organizationId ??
+      req.session.session?.activeOrganizationId ??
+      null;
+    if (!orgId) {
+      throw new BadRequestException("No active organization selected.");
+    }
+
+    const membership = await this.prismaService.raw.member.findFirst({
+      where: {
+        organizationId: orgId,
+        userId: req.session.user.id,
+      },
+      select: { id: true, role: true },
+    });
+    if (!membership) {
+      throw new ForbiddenException("You are not a member of the active organization.");
+    }
+
+    const roleName = isValidOrganizationRole(membership.role)
+      ? membership.role
+      : "member";
+
+    const tenant: AuthenticatedOrganization = {
+      organizationId: orgId,
+      memberId: membership.id,
+      userId: req.session.user.id,
+      role: roleName,
+      authMethod: req.authContext?.authMethod ?? "COOKIE_SESSION",
+      grantedScopes: req.authContext?.grantedScopes,
+      deviceId: req.authContext?.deviceId ?? null,
+      clientId: req.authContext?.clientId,
+      oauthClientId: req.authContext?.oauthClientId,
+      isServicePrincipal: req.authContext?.isServicePrincipal ?? false,
+    };
+
     return this.handleAuthorize(tenant, query, reply, "redirect");
   }
 

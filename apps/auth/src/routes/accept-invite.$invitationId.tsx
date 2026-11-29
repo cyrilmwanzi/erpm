@@ -11,28 +11,8 @@ import {
   getBrowserSdk,
   savePendingAuthFlow,
   type FormattedAuthError,
+  type PendingOrganizationInvitation,
 } from "../lib/api.js";
-
-interface InvitationPreviewData {
-  id: string;
-  status: string;
-  expired: boolean;
-  expiresAt: string;
-  role: string;
-  email: string | null;
-  emailMasked: string;
-  organization: {
-    id: string;
-    name: string;
-    slug: string;
-    logo?: string | null;
-  };
-  inviter: {
-    name: string;
-    email: string | null;
-  };
-  grantedApps: string[];
-}
 
 export const Route = createFileRoute("/accept-invite/$invitationId")({
   head: () => ({
@@ -41,7 +21,7 @@ export const Route = createFileRoute("/accept-invite/$invitationId")({
   component: AcceptInvitePage,
 });
 
-function formatExpiryLabel(expiresAtIso: string, expired: boolean): string {
+function formatExpiryLabel(expiresAtIso: string, expired?: boolean): string {
   if (expired) return "EXPIRED";
   const diffMs = new Date(expiresAtIso).getTime() - Date.now();
   if (!Number.isFinite(diffMs) || diffMs <= 0) return "EXPIRED";
@@ -61,7 +41,7 @@ function AcceptInvitePage() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
-  const [invite, setInvite] = useState<InvitationPreviewData | null>(null);
+  const [invite, setInvite] = useState<PendingOrganizationInvitation | null>(null);
   const [loadError, setLoadError] = useState<FormattedAuthError | null>(null);
 
   const [existingAccount, setExistingAccount] = useState(false);
@@ -74,6 +54,8 @@ function AcceptInvitePage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
 
   useEffect(() => {
@@ -89,7 +71,7 @@ function AcceptInvitePage() {
           sdk.auth.getSession().catch(() => null),
         ]);
         if (cancelled) return;
-        const preview = previewRes as InvitationPreviewData;
+        const preview = previewRes as PendingOrganizationInvitation;
         setInvite(preview);
         if (preview.email) {
           setEmailInput(preview.email);
@@ -119,6 +101,50 @@ function AcceptInvitePage() {
   const isPending =
     invite !== null && invite.status === "pending" && !invite.expired;
 
+  const isSignedInAsInvitedUser = Boolean(
+    sessionEmail &&
+      invite &&
+      (!invite.email || sessionEmail.toLowerCase() === invite.email.toLowerCase()),
+  );
+
+  const isWrongSignedInAccount = Boolean(
+    sessionEmail &&
+      invite?.email &&
+      sessionEmail.toLowerCase() !== invite.email.toLowerCase(),
+  );
+
+  async function handleSwitchAccount() {
+    setSwitchingAccount(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.auth.signOut();
+    } catch {
+      // ignore signOut errors
+    } finally {
+      setSessionEmail(null);
+      setSessionVerified(false);
+      setExistingAccount(true);
+      setPassword("");
+      setSwitchingAccount(false);
+    }
+  }
+
+  async function handleDecline() {
+    if (!invite) return;
+    setDeclining(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.invitations.rejectInvitation(invite.id);
+      await navigate({ to: "/workspaces", search: {} });
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setDeclining(false);
+    }
+  }
+
   async function handleAccept(e: FormEvent) {
     e.preventDefault();
     if (!invite) return;
@@ -129,12 +155,13 @@ function AcceptInvitePage() {
     const targetEmail = (invite.email ?? emailInput).trim().toLowerCase();
 
     try {
-      if (sessionEmail && sessionEmail.toLowerCase() === targetEmail) {
+      if (isSignedInAsInvitedUser) {
         if (!sessionVerified) {
           savePendingAuthFlow({
             email: targetEmail,
             mode: "email-verification",
             pendingInvitationId: invite.id,
+            pendingInvitationOrgId: invite.organization.id,
           });
           await sdk.auth.sendVerificationOtp({
             email: targetEmail,
@@ -150,6 +177,7 @@ function AcceptInvitePage() {
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
+        sdk.setOrganizationId(invite.organization.id);
         await navigate({ to: "/workspaces", search: {} });
         return;
       }
@@ -168,6 +196,7 @@ function AcceptInvitePage() {
             email: targetEmail,
             mode: "email-verification",
             pendingInvitationId: invite.id,
+            pendingInvitationOrgId: invite.organization.id,
           });
           await sdk.auth.sendVerificationOtp({
             email: targetEmail,
@@ -184,6 +213,7 @@ function AcceptInvitePage() {
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
+        sdk.setOrganizationId(invite.organization.id);
         await navigate({ to: "/workspaces", search: {} });
         return;
       }
@@ -204,6 +234,7 @@ function AcceptInvitePage() {
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
+        sdk.setOrganizationId(invite.organization.id);
         await navigate({ to: "/workspaces", search: {} });
         return;
       }
@@ -212,6 +243,7 @@ function AcceptInvitePage() {
         email: targetEmail,
         mode: "email-verification",
         pendingInvitationId: invite.id,
+        pendingInvitationOrgId: invite.organization.id,
       });
       await sdk.auth.sendVerificationOtp({
         email: targetEmail,
@@ -240,7 +272,7 @@ function AcceptInvitePage() {
     <AuthSplitLayout
       panelSubtitle="Team Invitation"
       panelTitle={`You've been invited to join ${orgName}.`}
-      panelDescription="Complete your profile below to activate your assigned roles, branch access, and terminal credentials."
+      panelDescription="Complete your profile or confirm your active session below to activate your assigned roles, branch access, and terminal credentials."
       panelFooterLeft={
         invite
           ? formatExpiryLabel(invite.expiresAt, invite.expired)
@@ -299,7 +331,7 @@ function AcceptInvitePage() {
           </span>
           <Link
             to="/sign-in"
-            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100 whitespace-nowrap shrink-0"
           >
             <span className="font-label text-label-md">Sign In Instead</span>
           </Link>
@@ -321,7 +353,9 @@ function AcceptInvitePage() {
           Accept your invitation
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant">
-          Confirm your details and set a password to join the team.
+          {isSignedInAsInvitedUser
+            ? "Your account session is active. Accept below to join the workspace."
+            : "Confirm your details and set a password to join the team."}
         </p>
       </div>
 
@@ -371,6 +405,24 @@ function AcceptInvitePage() {
             </span>
           </div>
 
+          {isWrongSignedInAccount ? (
+            <div className="p-gutter-md rounded-md border border-warning/40 bg-warning-container text-on-warning-container flex flex-col gap-2">
+              <p className="font-body text-body-sm">
+                Signed in as <span className="font-mono">{sessionEmail}</span>, but this invitation was issued for <span className="font-mono">{invite.email}</span>.
+              </p>
+              <button
+                type="button"
+                disabled={switchingAccount}
+                onClick={() => void handleSwitchAccount()}
+                className="self-start px-3 py-1.5 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {switchingAccount
+                  ? "Signing out..."
+                  : "Sign Out & Switch to Invited Email"}
+              </button>
+            </div>
+          ) : null}
+
           <AuthErrorAlert error={error} />
 
           <form onSubmit={handleAccept} className="flex flex-col gap-gutter-md">
@@ -396,9 +448,7 @@ function AcceptInvitePage() {
               />
             </div>
 
-            {sessionEmail &&
-            invite.email &&
-            sessionEmail.toLowerCase() === invite.email.toLowerCase() ? (
+            {isSignedInAsInvitedUser ? (
               <AuthStatusBanner
                 tone="info"
                 icon="verified_user"
@@ -479,7 +529,7 @@ function AcceptInvitePage() {
 
             <button
               type="submit"
-              disabled={submitting || !isPending}
+              disabled={submitting || !isPending || isWrongSignedInAccount}
               className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 mt-1 transition-colors duration-100 cursor-pointer"
             >
               <span
@@ -491,9 +541,22 @@ function AcceptInvitePage() {
               <span className="font-label text-label-lg">
                 {submitting
                   ? "Joining Workspace..."
-                  : "Accept Invite & Join Workspace"}
+                  : isSignedInAsInvitedUser && !sessionVerified
+                    ? "Verify Email & Join Workspace"
+                    : "Accept Invite & Join Workspace"}
               </span>
             </button>
+
+            {isSignedInAsInvitedUser && isPending ? (
+              <button
+                type="button"
+                disabled={declining || submitting}
+                onClick={() => void handleDecline()}
+                className="w-full py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md disabled:opacity-60 cursor-pointer"
+              >
+                {declining ? "Declining Invitation..." : "Decline Invitation"}
+              </button>
+            ) : null}
           </form>
         </>
       ) : null}

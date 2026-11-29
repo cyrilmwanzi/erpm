@@ -87,6 +87,7 @@ function SignUpPage() {
         });
         if (org?.id) {
           await sdk.auth.setActiveOrganization({ organizationId: org.id });
+          sdk.setOrganizationId(org.id);
           try {
             await sdk.organizations.updateSettings({
               features: suiteToFeatures(suite),

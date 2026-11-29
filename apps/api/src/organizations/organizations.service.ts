@@ -516,6 +516,129 @@ export class OrganizationsService {
     }
   }
 
+  private formatInvitationPreviewRecord(
+    invitation: {
+      id: string;
+      email: string;
+      role: string | null;
+      status: string;
+      expiresAt: Date;
+      organization: {
+        id: string;
+        name: string;
+        slug: string;
+        logo: string | null;
+      };
+      user: {
+        name: string;
+        email: string | null;
+      } | null;
+    },
+    features: unknown,
+  ) {
+    const expiresAtMs = new Date(invitation.expiresAt).getTime();
+    const expired = Number.isFinite(expiresAtMs) ? expiresAtMs <= Date.now() : false;
+    const isPending = invitation.status === "pending" && !expired;
+
+    const emailParts = invitation.email.split("@");
+    const localPart = emailParts[0] ?? "";
+    const domainPart = emailParts[1] ?? "";
+    const maskedLocal =
+      localPart.length <= 2
+        ? `${localPart[0] ?? "*"}***`
+        : `${localPart.slice(0, 2)}${"*".repeat(Math.min(6, Math.max(2, localPart.length - 2)))}`;
+    const emailMasked = domainPart ? `${maskedLocal}@${domainPart}` : maskedLocal;
+
+    const featuresObj =
+      features && typeof features === "object" && !Array.isArray(features)
+        ? (features as Record<string, unknown>)
+        : null;
+    const grantedApps: string[] = [];
+    if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Vektor ERP");
+    if (!featuresObj || featuresObj.pos !== false) grantedApps.push("Scace POS");
+    if (!featuresObj || featuresObj.production !== false) {
+      grantedApps.push("Vektor Production");
+    }
+
+    return {
+      id: invitation.id,
+      status: invitation.status,
+      expired,
+      expiresAt: invitation.expiresAt,
+      role: invitation.role ?? "member",
+      email: isPending ? invitation.email : null,
+      emailMasked,
+      organization: invitation.organization,
+      inviter: {
+        name: invitation.user?.name ?? "Workspace Admin",
+        email: invitation.user?.email ?? null,
+      },
+      grantedApps,
+    };
+  }
+
+  async listUserPendingInvitations(email: string) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { items: [] };
+    }
+
+    const invitations = await this.prismaService.raw.invitation.findMany({
+      where: {
+        email: { equals: cleanEmail, mode: "insensitive" },
+        status: "pending",
+        expiresAt: { gt: new Date() },
+      },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logo: true,
+          },
+        },
+        user: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (invitations.length === 0) {
+      return { items: [] };
+    }
+
+    const orgIds = Array.from(new Set(invitations.map((inv) => inv.organization.id)));
+    const settingsRows =
+      orgIds.length > 0
+        ? await this.prismaService.raw.organizationSettings.findMany({
+            where: { organizationId: { in: orgIds } },
+            select: { organizationId: true, features: true },
+          })
+        : [];
+    const featuresByOrg = new Map(
+      settingsRows.map((row) => [row.organizationId, row.features]),
+    );
+
+    return {
+      items: invitations.map((inv) =>
+        this.formatInvitationPreviewRecord(
+          inv,
+          featuresByOrg.get(inv.organization.id) ?? null,
+        ),
+      ),
+    };
+  }
+
   async getInvitationPreview(invitationId: string) {
     const cleanId = invitationId.trim();
     if (!cleanId) {
@@ -556,55 +679,32 @@ export class OrganizationsService {
       select: { features: true },
     });
 
-    const expiresAtMs = new Date(invitation.expiresAt).getTime();
-    const expired = Number.isFinite(expiresAtMs) ? expiresAtMs <= Date.now() : false;
-    const isPending = invitation.status === "pending" && !expired;
-
-    const emailParts = invitation.email.split("@");
-    const localPart = emailParts[0] ?? "";
-    const domainPart = emailParts[1] ?? "";
-    const maskedLocal =
-      localPart.length <= 2
-        ? `${localPart[0] ?? "*"}***`
-        : `${localPart.slice(0, 2)}${"*".repeat(Math.min(6, Math.max(2, localPart.length - 2)))}`;
-    const emailMasked = domainPart ? `${maskedLocal}@${domainPart}` : maskedLocal;
-
-    const featuresObj =
-      settings?.features &&
-      typeof settings.features === "object" &&
-      !Array.isArray(settings.features)
-        ? (settings.features as Record<string, unknown>)
-        : null;
-    const grantedApps: string[] = [];
-    if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Vektor ERP");
-    if (!featuresObj || featuresObj.pos !== false) grantedApps.push("Scace POS");
-    if (!featuresObj || featuresObj.production !== false) {
-      grantedApps.push("Vektor Production");
-    }
-
-    return {
-      id: invitation.id,
-      status: invitation.status,
-      expired,
-      expiresAt: invitation.expiresAt,
-      role: invitation.role ?? "member",
-      email: isPending ? invitation.email : null,
-      emailMasked,
-      organization: invitation.organization,
-      inviter: {
-        name: invitation.user?.name ?? "Workspace Admin",
-        email: invitation.user?.email ?? null,
-      },
-      grantedApps,
-    };
+    return this.formatInvitationPreviewRecord(
+      invitation,
+      settings?.features ?? null,
+    );
   }
 
   async acceptInvitation(
     invitationId: string,
     emailVerified: boolean | undefined,
     rawHeaders: IncomingHttpHeaders,
+    userId?: string,
   ) {
-    if (!emailVerified) {
+    let isVerified = Boolean(emailVerified);
+    if (!isVerified && userId) {
+      try {
+        const dbUser = await this.prismaService.raw.user.findUnique({
+          where: { id: userId },
+          select: { emailVerified: true },
+        });
+        isVerified = Boolean(dbUser?.emailVerified);
+      } catch {
+        // Keep session value if offline mock lookup fails
+      }
+    }
+
+    if (!isVerified) {
       throw new ForbiddenException(
         "Verify your email address before accepting an organization invitation.",
       );
@@ -612,6 +712,22 @@ export class OrganizationsService {
 
     try {
       return await auth.api.acceptInvitation({
+        headers: fromNodeHeaders(rawHeaders),
+        body: {
+          invitationId,
+        },
+      });
+    } catch (error) {
+      throw this.mapBetterAuthError(error);
+    }
+  }
+
+  async rejectInvitation(
+    invitationId: string,
+    rawHeaders: IncomingHttpHeaders,
+  ) {
+    try {
+      return await auth.api.rejectInvitation({
         headers: fromNodeHeaders(rawHeaders),
         body: {
           invitationId,

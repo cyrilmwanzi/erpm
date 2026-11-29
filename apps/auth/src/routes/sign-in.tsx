@@ -7,8 +7,11 @@ import {
   PasswordField,
 } from "../components/AuthLayout.js";
 import {
+  clearPendingAuthFlow,
+  completePendingOnboarding,
   formatAuthError,
   getBrowserSdk,
+  loadPendingAuthFlow,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
   type FormattedAuthError,
@@ -71,8 +74,18 @@ function SignInPage() {
     const sdk = getBrowserSdk();
     sdk.auth
       .getSession()
-      .then((session) => {
+      .then(async (session) => {
         if (cancelled || !session?.user?.id) return;
+        const pendingFlow = loadPendingAuthFlow();
+        if (pendingFlow) {
+          try {
+            await completePendingOnboarding(sdk, pendingFlow);
+            clearPendingAuthFlow();
+          } catch {
+            // Keep UI interactive if pending onboarding needs attention
+          }
+        }
+        if (cancelled) return;
         if (search.redirectTo) {
           window.location.assign(search.redirectTo);
         } else {
@@ -104,13 +117,25 @@ function SignInPage() {
         { autoApplyToken: true },
       );
 
+      const pendingFlow = loadPendingAuthFlow();
+      const effectiveRedirect = search.redirectTo ?? pendingFlow?.redirectTo;
+
+      if (pendingFlow) {
+        try {
+          await completePendingOnboarding(sdk, pendingFlow);
+          clearPendingAuthFlow();
+        } catch {
+          // Non-fatal if invite was already accepted or invalid; workspaces handles pending invites
+        }
+      }
+
       if (result.redirect && result.url) {
         window.location.assign(result.url);
         return;
       }
 
-      if (search.redirectTo) {
-        window.location.assign(search.redirectTo);
+      if (effectiveRedirect) {
+        window.location.assign(effectiveRedirect);
         return;
       }
 
@@ -303,12 +328,20 @@ function SignInPage() {
           </span>
           <div className="flex items-center gap-gutter-md">
             <Link
+              to="/mcp"
+              className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
+            >
+              Authenticate MCP Agent
+            </Link>
+            <Link
               to="/accept-invite"
-              className="font-label text-label-sm text-light-primary hover:underline"
+              className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
             >
               Have an invite code?
             </Link>
-            <span className="font-body text-body-sm">Security &amp; Privacy</span>
+            <span className="font-body text-body-sm whitespace-nowrap shrink-0">
+              Security &amp; Privacy
+            </span>
           </div>
         </>
       }

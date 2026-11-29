@@ -40,10 +40,44 @@ export class MeController {
               },
             ]
           : [],
+        pendingInvitations: [],
       };
     }
 
-    const [dbUser, memberships] = await Promise.all([
+    const emailNormalized = (userSession.user.email ?? "").trim().toLowerCase();
+    type PendingInviteRow = {
+      id: string;
+      email: string;
+      role: string | null;
+      status: string;
+      expiresAt: Date;
+      organization: {
+        id: string;
+        name: string;
+        slug: string;
+        logo: string | null;
+      };
+      user: {
+        name: string;
+        email: string;
+      } | null;
+    };
+    type OrgSettingsFeatureRow = {
+      organizationId: string;
+      features: unknown;
+    };
+    const rawClient = this.prismaService.raw as unknown as {
+      invitation?: {
+        findMany?: (args: unknown) => Promise<PendingInviteRow[]>;
+      };
+      organizationSettings?: {
+        findMany?: (args: unknown) => Promise<OrgSettingsFeatureRow[]>;
+      };
+    };
+    const invitationDelegate = rawClient.invitation;
+    const orgSettingsDelegate = rawClient.organizationSettings;
+
+    const [dbUser, memberships, pendingInvitesRaw] = await Promise.all([
       this.prismaService.raw.user.findUnique({
         where: { id: userSession.user.id },
         select: { platformRole: true, email: true, emailVerified: true },
@@ -65,7 +99,52 @@ export class MeController {
         },
         orderBy: { createdAt: "asc" },
       }),
+      emailNormalized && typeof invitationDelegate?.findMany === "function"
+        ? invitationDelegate.findMany({
+            where: {
+              email: { equals: emailNormalized, mode: "insensitive" },
+              status: "pending",
+              expiresAt: { gt: new Date() },
+            },
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              status: true,
+              expiresAt: true,
+              organization: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  logo: true,
+                },
+              },
+              user: {
+                select: {
+                  name: true,
+                  email: true,
+                },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : Promise.resolve([] as PendingInviteRow[]),
     ]);
+
+    const inviteOrgIds = Array.from(
+      new Set(pendingInvitesRaw.map((inv) => inv.organization.id)),
+    );
+    const inviteOrgSettings: OrgSettingsFeatureRow[] =
+      inviteOrgIds.length > 0 && typeof orgSettingsDelegate?.findMany === "function"
+        ? await orgSettingsDelegate.findMany({
+            where: { organizationId: { in: inviteOrgIds } },
+            select: { organizationId: true, features: true },
+          })
+        : [];
+    const featuresByOrg = new Map(
+      inviteOrgSettings.map((row) => [row.organizationId, row.features]),
+    );
 
     const env = getEnv();
     const emailLower = (dbUser?.email ?? userSession.user.email).toLowerCase();
@@ -78,6 +157,7 @@ export class MeController {
     return {
       user: {
         ...userSession.user,
+        emailVerified: dbUser?.emailVerified ?? userSession.user.emailVerified ?? false,
         platformRole: effectivePlatformRole,
         isSystemAdmin:
           effectivePlatformRole === PlatformRole.SYSTEM_ADMIN &&
@@ -93,6 +173,32 @@ export class MeController {
         role: m.role,
         ...m.organization,
       })),
+      pendingInvitations: pendingInvitesRaw.map((inv) => {
+        const rawFeatures = featuresByOrg.get(inv.organization.id);
+        const featuresObj =
+          rawFeatures && typeof rawFeatures === "object" && !Array.isArray(rawFeatures)
+            ? (rawFeatures as Record<string, unknown>)
+            : null;
+        const grantedApps: string[] = [];
+        if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Vektor ERP");
+        if (!featuresObj || featuresObj.pos !== false) grantedApps.push("Scace POS");
+        if (!featuresObj || featuresObj.production !== false) {
+          grantedApps.push("Vektor Production");
+        }
+        return {
+          id: inv.id,
+          email: inv.email,
+          role: inv.role ?? "member",
+          status: inv.status,
+          expiresAt: inv.expiresAt,
+          organization: inv.organization,
+          inviter: {
+            name: inv.user?.name ?? "Workspace Admin",
+            email: inv.user?.email ?? null,
+          },
+          grantedApps,
+        };
+      }),
     };
   }
 }

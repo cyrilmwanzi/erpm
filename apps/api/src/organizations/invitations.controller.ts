@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, Param, Post, Req } from "@nestjs/common";
 import { AllowAnonymous, Session, type UserSession } from "@thallesp/nestjs-better-auth";
-import type { FastifyRequest } from "fastify";
+import type { OrganizationScopedRequest } from "./organization.decorators.js";
 import { OrganizationsService } from "./organizations.service.js";
 
 @Controller("api/v1/organizations/invitations")
@@ -9,6 +9,19 @@ export class InvitationsController {
     @Inject(OrganizationsService)
     private readonly organizationsService: OrganizationsService,
   ) {}
+
+  @Get("mine")
+  async listMyInvitations(
+    @Session() userSession: UserSession,
+    @Req() req: OrganizationScopedRequest,
+  ) {
+    if (req.authContext?.isServicePrincipal) {
+      return { items: [] };
+    }
+    return this.organizationsService.listUserPendingInvitations(
+      userSession.user.email,
+    );
+  }
 
   @Get(":invitationId")
   @AllowAnonymous()
@@ -20,11 +33,23 @@ export class InvitationsController {
   async acceptInvitation(
     @Param("invitationId") invitationId: string,
     @Session() userSession: UserSession,
-    @Req() req: FastifyRequest,
+    @Req() req: OrganizationScopedRequest,
   ) {
     return this.organizationsService.acceptInvitation(
       invitationId,
       userSession.user.emailVerified,
+      req.headers,
+      userSession.user.id,
+    );
+  }
+
+  @Post(":invitationId/reject")
+  async rejectInvitation(
+    @Param("invitationId") invitationId: string,
+    @Req() req: OrganizationScopedRequest,
+  ) {
+    return this.organizationsService.rejectInvitation(
+      invitationId,
       req.headers,
     );
   }

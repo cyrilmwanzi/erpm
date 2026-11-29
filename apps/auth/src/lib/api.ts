@@ -19,7 +19,52 @@ export interface PendingAuthFlow {
     suite: SuiteSelection;
   };
   pendingInvitationId?: string;
+  pendingInvitationOrgId?: string;
   rememberMe?: boolean;
+}
+
+export interface WorkspaceMembership {
+  memberId: string;
+  role: string;
+  id: string;
+  name: string;
+  slug: string;
+  logo?: string | null;
+}
+
+export interface PendingOrganizationInvitation {
+  id: string;
+  status: string;
+  expired?: boolean;
+  expiresAt: string;
+  role: string;
+  email: string | null;
+  emailMasked?: string;
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+    logo?: string | null;
+  };
+  inviter: {
+    name: string;
+    email: string | null;
+  };
+  grantedApps: string[];
+}
+
+export interface MeProfile {
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    platformRole: string;
+    isSystemAdmin: boolean;
+  };
+  activeOrganizationId: string | null;
+  organizations: WorkspaceMembership[];
+  pendingInvitations?: PendingOrganizationInvitation[];
 }
 
 const PENDING_FLOW_STORAGE_KEY = "scace.auth.pending_flow";
@@ -279,6 +324,30 @@ export function detectClientDeviceLabel(): string {
   return `${browser} on ${os}`;
 }
 
+export function buildMcpAgentConfigSnippet(params: {
+  apiUrl: string;
+  organizationId: string;
+  token: string;
+  clientName?: string;
+}): string {
+  const serverKey = slugifyOrganizationName(params.clientName || "scace-erp");
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [serverKey]: {
+          url: `${params.apiUrl.replace(/\/+$/, "")}/mcp`,
+          headers: {
+            Authorization: `Bearer ${params.token}`,
+            "X-Organization-Id": params.organizationId,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
 export async function completePendingOnboarding(
   sdk: ScaceSdk,
   flow: PendingAuthFlow | null,
@@ -292,7 +361,7 @@ export async function completePendingOnboarding(
       flow.pendingInvitationId,
     );
     const orgId =
-      accepted &&
+      (accepted &&
       typeof accepted === "object" &&
       "invitation" in accepted &&
       accepted.invitation &&
@@ -300,9 +369,10 @@ export async function completePendingOnboarding(
       "organizationId" in accepted.invitation &&
       typeof accepted.invitation.organizationId === "string"
         ? accepted.invitation.organizationId
-        : undefined;
+        : undefined) ?? flow.pendingInvitationOrgId;
     if (orgId) {
       await sdk.auth.setActiveOrganization({ organizationId: orgId });
+      sdk.setOrganizationId(orgId);
     }
     return { acceptedInvitationOrgId: orgId };
   }
@@ -316,6 +386,7 @@ export async function completePendingOnboarding(
     });
     if (org?.id) {
       await sdk.auth.setActiveOrganization({ organizationId: org.id });
+      sdk.setOrganizationId(org.id);
       try {
         await sdk.organizations.updateSettings({
           features: suiteToFeatures(flow.pendingOrganization.suite),

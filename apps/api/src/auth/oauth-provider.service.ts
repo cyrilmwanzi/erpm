@@ -700,7 +700,11 @@ export class OAuthProviderService {
   }
 
   async previewAuthorizationRequest(
-    tenant: AuthenticatedOrganization,
+    actor: {
+      userId: string;
+      organizationId?: string | null;
+      isServicePrincipal?: boolean;
+    },
     input: {
       clientId: string;
       redirectUri: string;
@@ -711,7 +715,7 @@ export class OAuthProviderService {
       codeChallengeMethod?: "S256";
     },
   ) {
-    if (tenant.isServicePrincipal) {
+    if (actor.isServicePrincipal) {
       throw new ForbiddenException(
         "Service principals cannot preview interactive PKCE consent flows.",
       );
@@ -722,16 +726,30 @@ export class OAuthProviderService {
     const client = await this.prismaService.raw.oAuthClient.findUnique({
       where: { clientId: input.clientId },
     });
-    if (
-      !client ||
-      client.status !== "ACTIVE" ||
-      client.organizationId !== tenant.organizationId
-    ) {
+    if (!client || client.status !== "ACTIVE") {
       this.oauthError(
         "unauthorized_client",
-        "OAuth2 client not found in the active organization.",
+        "OAuth2 client not found or inactive.",
       );
     }
+
+    const activeOrgId = actor.organizationId ?? null;
+    if (!activeOrgId || client.organizationId !== activeOrgId) {
+      const membership = await this.prismaService.raw.member.findFirst({
+        where: {
+          organizationId: client.organizationId,
+          userId: actor.userId,
+        },
+        select: { id: true, role: true },
+      });
+      if (!membership) {
+        this.oauthError(
+          "unauthorized_client",
+          "OAuth2 client not found in your organizations.",
+        );
+      }
+    }
+
     if (!client.allowedGrantTypes.includes("authorization_code")) {
       this.oauthError(
         "unauthorized_client",
@@ -753,7 +771,7 @@ export class OAuthProviderService {
 
     const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
     const organization = await this.prismaService.raw.organization.findUnique({
-      where: { id: tenant.organizationId },
+      where: { id: client.organizationId },
       select: { id: true, name: true, slug: true },
     });
 
@@ -768,10 +786,12 @@ export class OAuthProviderService {
         requireConsent: client.requireConsent,
       },
       organization: organization ?? {
-        id: tenant.organizationId,
-        name: tenant.organizationId,
+        id: client.organizationId,
+        name: client.organizationId,
         slug: "",
       },
+      activeOrganizationId: activeOrgId,
+      requiresOrganizationSwitch: activeOrgId !== client.organizationId,
       redirectUri: input.redirectUri,
       state: input.state ?? null,
       scopes,
