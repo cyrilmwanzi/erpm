@@ -516,6 +516,89 @@ export class OrganizationsService {
     }
   }
 
+  async getInvitationPreview(invitationId: string) {
+    const cleanId = invitationId.trim();
+    if (!cleanId) {
+      throw new BadRequestException("Invitation ID is required.");
+    }
+
+    const invitation = await this.prismaService.raw.invitation.findUnique({
+      where: { id: cleanId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logo: true,
+          },
+        },
+        user: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    if (!invitation) {
+      throw new NotFoundException("Organization invitation not found.");
+    }
+
+    const settings = await this.prismaService.raw.organizationSettings.findUnique({
+      where: { organizationId: invitation.organization.id },
+      select: { features: true },
+    });
+
+    const expiresAtMs = new Date(invitation.expiresAt).getTime();
+    const expired = Number.isFinite(expiresAtMs) ? expiresAtMs <= Date.now() : false;
+    const isPending = invitation.status === "pending" && !expired;
+
+    const emailParts = invitation.email.split("@");
+    const localPart = emailParts[0] ?? "";
+    const domainPart = emailParts[1] ?? "";
+    const maskedLocal =
+      localPart.length <= 2
+        ? `${localPart[0] ?? "*"}***`
+        : `${localPart.slice(0, 2)}${"*".repeat(Math.min(6, Math.max(2, localPart.length - 2)))}`;
+    const emailMasked = domainPart ? `${maskedLocal}@${domainPart}` : maskedLocal;
+
+    const featuresObj =
+      settings?.features &&
+      typeof settings.features === "object" &&
+      !Array.isArray(settings.features)
+        ? (settings.features as Record<string, unknown>)
+        : null;
+    const grantedApps: string[] = [];
+    if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Vektor ERP");
+    if (!featuresObj || featuresObj.pos !== false) grantedApps.push("Scace POS");
+    if (!featuresObj || featuresObj.production !== false) {
+      grantedApps.push("Vektor Production");
+    }
+
+    return {
+      id: invitation.id,
+      status: invitation.status,
+      expired,
+      expiresAt: invitation.expiresAt,
+      role: invitation.role ?? "member",
+      email: isPending ? invitation.email : null,
+      emailMasked,
+      organization: invitation.organization,
+      inviter: {
+        name: invitation.user?.name ?? "Workspace Admin",
+        email: invitation.user?.email ?? null,
+      },
+      grantedApps,
+    };
+  }
+
   async acceptInvitation(
     invitationId: string,
     emailVerified: boolean | undefined,

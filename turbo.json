@@ -14,7 +14,10 @@
     "RESEND_API_KEY",
     "RESEND_FROM_EMAIL",
     "GEMINI_API_KEY",
-    "APP_URL"
+    "APP_URL",
+    "AUTH_PORTAL_URL",
+    "SCACE_API_URL",
+    "VITE_API_URL"
   ],
   "tasks": {
     "db:generate": {
@@ -77,6 +80,17 @@
     },
     "@scace/docs#typecheck": {
       "dependsOn": ["@scace/docs#build"]
+    },
+    "@scace/auth#build": {
+      "dependsOn": ["@scace/sdk#build"],
+      "inputs": ["$TURBO_DEFAULT$", "../../packages/sdk/dist/**"],
+      "outputs": ["dist/**", ".tanstack/**", "src/routeTree.gen.ts"]
+    },
+    "@scace/auth#lint": {
+      "dependsOn": ["@scace/auth#build"]
+    },
+    "@scace/auth#typecheck": {
+      "dependsOn": ["@scace/auth#build"]
     },
     "build": {
       "dependsOn": ["^build"],

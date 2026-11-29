@@ -1,0 +1,316 @@
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import {
+  AuthErrorAlert,
+  AuthSplitLayout,
+  AuthStatusBanner,
+} from "../components/AuthLayout.js";
+import {
+  formatAuthError,
+  getBrowserSdk,
+  type FormattedAuthError,
+} from "../lib/api.js";
+
+interface ConsentPreview {
+  client: {
+    clientId: string;
+    name: string;
+    description: string | null;
+    clientType: string;
+    appCategory: string;
+    isFirstParty: boolean;
+    requireConsent: boolean;
+  };
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+  };
+  redirectUri: string;
+  state: string | null;
+  scopes: string[];
+}
+
+export const Route = createFileRoute("/oauth/consent")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    client_id:
+      typeof search.client_id === "string"
+        ? search.client_id
+        : typeof search.clientId === "string"
+          ? search.clientId
+          : "",
+    redirect_uri:
+      typeof search.redirect_uri === "string"
+        ? search.redirect_uri
+        : typeof search.redirectUri === "string"
+          ? search.redirectUri
+          : "",
+    scope: typeof search.scope === "string" ? search.scope : undefined,
+    state: typeof search.state === "string" ? search.state : undefined,
+    code_challenge:
+      typeof search.code_challenge === "string"
+        ? search.code_challenge
+        : typeof search.codeChallenge === "string"
+          ? search.codeChallenge
+          : "",
+    code_challenge_method:
+      search.code_challenge_method === "S256" ||
+      search.codeChallengeMethod === "S256"
+        ? ("S256" as const)
+        : ("S256" as const),
+    resource: typeof search.resource === "string" ? search.resource : undefined,
+    nonce: typeof search.nonce === "string" ? search.nonce : undefined,
+  }),
+  head: () => ({
+    meta: [{ title: "Authorize Application — Scace Auth" }],
+  }),
+  component: OAuthConsentPage,
+});
+
+function OAuthConsentPage() {
+  const search = Route.useSearch();
+  const navigate = useNavigate();
+
+  const [loading, setLoading] = useState(true);
+  const [preview, setPreview] = useState<ConsentPreview | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<FormattedAuthError | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadConsent() {
+      if (!search.client_id || !search.redirect_uri || !search.code_challenge) {
+        setError({
+          message:
+            "Missing required OAuth2 PKCE parameters (client_id, redirect_uri, code_challenge).",
+          needsEmailVerification: false,
+        });
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const sdk = getBrowserSdk();
+        const result = (await sdk.auth.oauth.authorizePreview({
+          client_id: search.client_id,
+          redirect_uri: search.redirect_uri,
+          scope: search.scope,
+          state: search.state,
+          resource: search.resource,
+          code_challenge: search.code_challenge,
+          code_challenge_method: search.code_challenge_method,
+        })) as ConsentPreview;
+        if (!cancelled) {
+          setPreview(result);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const formatted = formatAuthError(err);
+        if (formatted.statusCode === 401) {
+          const currentUrl =
+            typeof window !== "undefined"
+              ? `${window.location.pathname}${window.location.search}`
+              : "/oauth/consent";
+          await navigate({
+            to: "/sign-in",
+            search: { redirectTo: currentUrl },
+          });
+          return;
+        }
+        setError(formatted);
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadConsent();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    navigate,
+    search.client_id,
+    search.code_challenge,
+    search.code_challenge_method,
+    search.redirect_uri,
+    search.resource,
+    search.scope,
+    search.state,
+  ]);
+
+  async function handleApprove() {
+    if (!preview) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      const result = (await sdk.auth.oauth.authorizePost({
+        responseType: "code",
+        clientId: search.client_id,
+        redirectUri: search.redirect_uri,
+        scope: search.scope,
+        state: search.state,
+        resource: search.resource,
+        codeChallenge: search.code_challenge,
+        codeChallengeMethod: search.code_challenge_method,
+        nonce: search.nonce,
+        responseMode: "json",
+      })) as { redirectTo?: string };
+
+      if (result?.redirectTo) {
+        window.location.assign(result.redirectTo);
+      }
+    } catch (err) {
+      setError(formatAuthError(err));
+      setSubmitting(false);
+    }
+  }
+
+  function handleDeny() {
+    if (!search.redirect_uri) return;
+    try {
+      const url = new URL(search.redirect_uri);
+      url.searchParams.set("error", "access_denied");
+      if (search.state) {
+        url.searchParams.set("state", search.state);
+      }
+      window.location.assign(url.toString());
+    } catch {
+      void navigate({ to: "/workspaces", search: {} });
+    }
+  }
+
+  return (
+    <AuthSplitLayout
+      panelSubtitle="OAuth2 PKCE Authorization"
+      panelTitle={`Authorize ${preview?.client.name ?? "connected app"}.`}
+      panelDescription="Review the requested permissions and active workspace context before issuing an authorization code."
+      panelFooterLeft="OAUTH 2.1 · PKCE S256"
+      panelBody={
+        <div className="p-gutter-lg rounded-md bg-light-primary-container flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-body text-body-sm text-light-on-primary-container">
+              Workspace
+            </span>
+            <span className="font-label text-label-md text-light-on-primary truncate">
+              {preview?.organization.name ?? "Active Workspace"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-body text-body-sm text-light-on-primary-container">
+              Client ID
+            </span>
+            <span className="font-mono text-mono-sm text-light-on-primary truncate max-w-[190px]">
+              {search.client_id || "—"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-body text-body-sm text-light-on-primary-container">
+              Category
+            </span>
+            <span className="font-body text-body-sm text-light-on-primary">
+              {preview?.client.appCategory || "APPLICATION"}
+            </span>
+          </div>
+        </div>
+      }
+      topBar={
+        <Link
+          to="/workspaces"
+          search={{
+            redirectTo:
+              typeof window !== "undefined"
+                ? `${window.location.pathname}${window.location.search}`
+                : undefined,
+          }}
+          className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100"
+        >
+          Switch Workspace
+        </Link>
+      }
+      bottomBar={
+        <>
+          <span className="font-body text-body-sm">
+            Protected by Scace Zero-Trust Auth
+          </span>
+          <span className="font-mono text-mono-sm">REDIRECT VERIFIED</span>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-1">
+        <h2 className="font-headline text-headline-lg text-light-on-surface">
+          Application Permission Request
+        </h2>
+        <p className="font-body text-body-md text-light-on-surface-variant">
+          {preview
+            ? `${preview.client.name} is requesting scoped access to ${preview.organization.name}.`
+            : "Validating OAuth2 client registration and requested scopes."}
+        </p>
+      </div>
+
+      {loading ? (
+        <div className="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-low">
+          <p className="font-body text-body-md text-light-on-surface-variant">
+            Verifying client application...
+          </p>
+        </div>
+      ) : null}
+
+      <AuthErrorAlert error={error} />
+
+      {preview ? (
+        <>
+          {preview.client.description ? (
+            <AuthStatusBanner
+              tone="info"
+              icon="info"
+              message={preview.client.description}
+            />
+          ) : null}
+
+          <div className="p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-2">
+            <p className="font-label text-label-md text-light-on-surface">
+              Requested Scopes
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {preview.scopes.map((scope) => (
+                <span
+                  key={scope}
+                  className="px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant font-mono text-mono-sm text-light-on-surface"
+                >
+                  {scope}
+                </span>
+              ))}
+            </div>
+            <p className="font-body text-body-sm text-light-on-surface-variant pt-1 break-all">
+              Redirecting back to: <span className="font-mono">{preview.redirectUri}</span>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-gutter-sm">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleDeny}
+              className="py-2.5 px-4 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-lg disabled:opacity-60 cursor-pointer"
+            >
+              Deny Access
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleApprove()}
+              className="py-2.5 px-4 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? "Authorizing..." : "Approve & Authorize"}
+            </button>
+          </div>
+        </>
+      ) : null}
+    </AuthSplitLayout>
+  );
+}

@@ -37,6 +37,7 @@ export type {
 export type {
   BetterAuthAuthResult,
   BetterAuthClientNamespace,
+  BetterAuthEmailOtpVerifyResult,
   BetterAuthOrganization,
   BetterAuthSessionRecord,
   BetterAuthSessionResponse,
@@ -44,6 +45,7 @@ export type {
   BetterAuthSignUpInput,
   BetterAuthUser,
   CreateOrganizationInput,
+  EmailOtpType,
   SetActiveOrganizationInput,
 } from "./auth/better-auth.js";
 export * from "./generated/index.js";

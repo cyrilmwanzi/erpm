@@ -73,6 +73,18 @@ export interface SetActiveOrganizationInput {
   organizationSlug?: string;
 }
 
+export type EmailOtpType =
+  | "sign-in"
+  | "email-verification"
+  | "forget-password"
+  | "change-email";
+
+export interface BetterAuthEmailOtpVerifyResult {
+  status: boolean;
+  token: string | null;
+  user: BetterAuthUser;
+}
+
 export interface BetterAuthClientNamespace {
   /** Check Better Auth health (`/api/auth/ok`). */
   ok(options?: SdkRequestOptions): Promise<{ ok: boolean }>;
@@ -143,6 +155,42 @@ export interface BetterAuthClientNamespace {
     query: { token: string; callbackURL?: string },
     options?: SdkRequestOptions,
   ): Promise<{ user: BetterAuthUser; status: boolean }>;
+
+  /** Send a 6-digit Email OTP (`POST /api/auth/email-otp/send-verification-otp`). */
+  sendVerificationOtp(
+    input: { email: string; type: EmailOtpType },
+    options?: SdkRequestOptions,
+  ): Promise<{ success: boolean }>;
+
+  /** Check whether an Email OTP is valid without consuming it (`POST /api/auth/email-otp/check-verification-otp`). */
+  checkVerificationOtp(
+    input: { email: string; type: EmailOtpType; otp: string },
+    options?: SdkRequestOptions,
+  ): Promise<{ success: boolean }>;
+
+  /** Verify an email address with a 6-digit OTP (`POST /api/auth/email-otp/verify-email`). */
+  verifyEmailOtp(
+    input: { email: string; otp: string },
+    options?: SdkRequestOptions & { autoApplyToken?: boolean },
+  ): Promise<BetterAuthEmailOtpVerifyResult>;
+
+  /** Sign in passwordlessly using a 6-digit Email OTP (`POST /api/auth/sign-in/email-otp`). */
+  signInWithEmailOtp(
+    input: { email: string; otp: string },
+    options?: SdkRequestOptions & { autoApplyToken?: boolean },
+  ): Promise<BetterAuthAuthResult>;
+
+  /** Request a 6-digit password reset Email OTP (`POST /api/auth/email-otp/request-password-reset`). */
+  requestPasswordResetEmailOtp(
+    input: { email: string },
+    options?: SdkRequestOptions,
+  ): Promise<{ success: boolean }>;
+
+  /** Complete password reset using a 6-digit Email OTP (`POST /api/auth/email-otp/reset-password`). */
+  resetPasswordEmailOtp(
+    input: { email: string; otp: string; password: string },
+    options?: SdkRequestOptions,
+  ): Promise<{ success: boolean }>;
 
   /** Create a new Better Auth organization (`POST /api/auth/organization/create`). */
   createOrganization(
@@ -300,6 +348,70 @@ export function createBetterAuthNamespace(
         method: "GET",
         path: "/api/auth/verify-email",
         query,
+        skipAuth: true,
+        options,
+      }),
+
+    sendVerificationOtp: (input, options) =>
+      http.request({
+        method: "POST",
+        path: "/api/auth/email-otp/send-verification-otp",
+        body: input,
+        skipAuth: true,
+        options,
+      }),
+
+    checkVerificationOtp: (input, options) =>
+      http.request({
+        method: "POST",
+        path: "/api/auth/email-otp/check-verification-otp",
+        body: input,
+        skipAuth: true,
+        options,
+      }),
+
+    verifyEmailOtp: async (input, options) => {
+      const result = await http.request<BetterAuthEmailOtpVerifyResult>({
+        method: "POST",
+        path: "/api/auth/email-otp/verify-email",
+        body: input,
+        skipAuth: true,
+        options,
+      });
+      if (options?.autoApplyToken && result?.token) {
+        http.setBearerToken(result.token);
+      }
+      return result;
+    },
+
+    signInWithEmailOtp: async (input, options) => {
+      const result = await http.request<BetterAuthAuthResult>({
+        method: "POST",
+        path: "/api/auth/sign-in/email-otp",
+        body: input,
+        skipAuth: true,
+        options,
+      });
+      if (options?.autoApplyToken && result?.token) {
+        http.setBearerToken(result.token);
+      }
+      return result;
+    },
+
+    requestPasswordResetEmailOtp: (input, options) =>
+      http.request({
+        method: "POST",
+        path: "/api/auth/email-otp/request-password-reset",
+        body: input,
+        skipAuth: true,
+        options,
+      }),
+
+    resetPasswordEmailOtp: (input, options) =>
+      http.request({
+        method: "POST",
+        path: "/api/auth/email-otp/reset-password",
+        body: input,
         skipAuth: true,
         options,
       }),

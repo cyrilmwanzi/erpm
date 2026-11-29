@@ -20,7 +20,9 @@ const envSchema = z.object({
   BETTER_AUTH_URL: z.string().url().default("http://localhost:3000"),
   CORS_ALLOWED_ORIGINS: z
     .string()
-    .default("http://localhost:3000,http://localhost:5173"),
+    .default(
+      "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:5173,https://auth.scace.io",
+    ),
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z
     .string()
@@ -67,6 +69,7 @@ const envSchema = z.object({
     .max(60000)
     .default(10000),
   APP_URL: z.string().url().optional(),
+  AUTH_PORTAL_URL: z.string().url().optional(),
   AUTH_TOKEN_ENCRYPTION_KEY: z.string().optional(),
   OAUTH_ISSUER_URL: z.string().url().optional(),
   OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce
@@ -162,6 +165,7 @@ export type AppEnv = Omit<
   | "CRM_ENCRYPTION_KEY"
   | "CRM_ALLOW_PRIVATE_URLS"
   | "APP_URL"
+  | "AUTH_PORTAL_URL"
   | "AUTH_TOKEN_ENCRYPTION_KEY"
   | "OAUTH_ISSUER_URL"
   | "GOOGLE_OAUTH_CLIENT_ID"
@@ -196,6 +200,7 @@ export type AppEnv = Omit<
   CRM_ENCRYPTION_KEY: string | null;
   CRM_ALLOW_PRIVATE_URLS: boolean;
   APP_URL: string;
+  AUTH_PORTAL_URL: string;
   AUTH_TOKEN_ENCRYPTION_KEY: string | null;
   OAUTH_ISSUER_URL: string;
   GOOGLE_OAUTH_CLIENT_ID: string | null;
@@ -285,6 +290,9 @@ export function getEnv(): AppEnv {
     CRM_ENCRYPTION_KEY: crmEncryptionKey,
     CRM_ALLOW_PRIVATE_URLS: parsed.CRM_ALLOW_PRIVATE_URLS ?? false,
     APP_URL: appUrl,
+    AUTH_PORTAL_URL: (
+      trimOptional(parsed.AUTH_PORTAL_URL) ?? "https://auth.scace.io"
+    ).replace(/\/+$/, ""),
     AUTH_TOKEN_ENCRYPTION_KEY: trimOptional(parsed.AUTH_TOKEN_ENCRYPTION_KEY),
     OAUTH_ISSUER_URL: oauthIssuerUrl,
     GOOGLE_OAUTH_CLIENT_ID: trimOptional(parsed.GOOGLE_OAUTH_CLIENT_ID),

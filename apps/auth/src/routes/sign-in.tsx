@@ -1,0 +1,572 @@
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  AuthErrorAlert,
+  AuthSplitLayout,
+  AuthStatusBanner,
+  PasswordField,
+} from "../components/AuthLayout.js";
+import {
+  formatAuthError,
+  getBrowserSdk,
+  sanitizeRedirectUrl,
+  savePendingAuthFlow,
+  type FormattedAuthError,
+} from "../lib/api.js";
+
+interface PublicSsoProvider {
+  providerKey: string;
+  providerType: string;
+  displayName: string;
+  scope: string;
+  organizationId: string | null;
+  authUrlEndpoint: string;
+  callbackUrl: string;
+}
+
+export const Route = createFileRoute("/sign-in")({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    redirectTo?: string;
+    reset?: "success";
+    verified?: "success";
+    email?: string;
+  } => ({
+    redirectTo:
+      typeof search.redirectTo === "string"
+        ? sanitizeRedirectUrl(search.redirectTo)
+        : undefined,
+    reset: search.reset === "success" ? "success" : undefined,
+    verified: search.verified === "success" ? "success" : undefined,
+    email: typeof search.email === "string" ? search.email : undefined,
+  }),
+  head: () => ({
+    meta: [{ title: "Sign In — Scace Auth" }],
+  }),
+  component: SignInPage,
+});
+
+function SignInPage() {
+  const search = Route.useSearch();
+  const navigate = useNavigate();
+
+  const [email, setEmail] = useState(search.email ?? "");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [error, setError] = useState<FormattedAuthError | null>(null);
+
+  const [ssoOpen, setSsoOpen] = useState(false);
+  const [ssoLookupInput, setSsoLookupInput] = useState("");
+  const [ssoLoading, setSsoLoading] = useState(false);
+  const [ssoProviders, setSsoProviders] = useState<PublicSsoProvider[]>([]);
+  const [ssoFetched, setSsoFetched] = useState(false);
+  const [ssoError, setSsoError] = useState<FormattedAuthError | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sdk = getBrowserSdk();
+    sdk.auth
+      .getSession()
+      .then((session) => {
+        if (cancelled || !session?.user?.id) return;
+        if (search.redirectTo) {
+          window.location.assign(search.redirectTo);
+        } else {
+          void navigate({ to: "/workspaces", search: {} });
+        }
+      })
+      .catch(() => {
+        // Ignore anonymous session check failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, search.redirectTo]);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const sdk = getBrowserSdk();
+      const result = await sdk.auth.signInWithEmail(
+        {
+          email: email.trim(),
+          password,
+          rememberMe,
+          callbackURL: search.redirectTo,
+        },
+        { autoApplyToken: true },
+      );
+
+      if (result.redirect && result.url) {
+        window.location.assign(result.url);
+        return;
+      }
+
+      if (search.redirectTo) {
+        window.location.assign(search.redirectTo);
+        return;
+      }
+
+      await navigate({
+        to: "/workspaces",
+        search: {},
+      });
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleStartEmailOtp(type: "email-verification" | "sign-in") {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setError({
+        message: "Enter your work email address first to receive a verification code.",
+        needsEmailVerification: false,
+      });
+      return;
+    }
+
+    setSendingOtp(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.auth.sendVerificationOtp({
+        email: cleanEmail,
+        type,
+      });
+      savePendingAuthFlow({
+        email: cleanEmail,
+        mode: type,
+        redirectTo: search.redirectTo,
+        rememberMe,
+      });
+      await navigate({
+        to: "/verify-otp",
+        search: {
+          email: cleanEmail,
+          mode: type,
+          redirectTo: search.redirectTo,
+        },
+      });
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSendingOtp(false);
+    }
+  }
+
+  async function handleDiscoverSso(e?: FormEvent) {
+    e?.preventDefault();
+    setSsoLoading(true);
+    setSsoError(null);
+    try {
+      const sdk = getBrowserSdk();
+      const raw = ssoLookupInput.trim() || email.trim();
+      const emailDomain = raw.includes("@") ? raw.split("@")[1] : undefined;
+      const orgSlug =
+        raw && !raw.includes("@") ? raw.toLowerCase().replace(/\s+/g, "-") : undefined;
+
+      const res = await sdk.auth.sso.listPublicProviders({
+        ...(emailDomain ? { emailDomain } : {}),
+        ...(orgSlug ? { orgSlug } : {}),
+      });
+      setSsoProviders(res.providers ?? []);
+      setSsoFetched(true);
+    } catch (err) {
+      setSsoError(formatAuthError(err));
+    } finally {
+      setSsoLoading(false);
+    }
+  }
+
+  async function handleStartSsoProvider(provider: PublicSsoProvider) {
+    setSsoError(null);
+    try {
+      const sdk = getBrowserSdk();
+      const res = await sdk.auth.sso.getAuthorizationUrl(provider.providerKey, {
+        ...(provider.organizationId ? { organizationId: provider.organizationId } : {}),
+        mode: "redirect",
+        redirectAfter: search.redirectTo || "/workspaces",
+      });
+      if (res.url) {
+        window.location.assign(res.url);
+      }
+    } catch (err) {
+      setSsoError(formatAuthError(err));
+    }
+  }
+
+  async function handleSocialProvider(provider: "google" | "microsoft" | "github") {
+    setSsoError(null);
+    try {
+      const sdk = getBrowserSdk();
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const callbackURL = search.redirectTo || `${origin}/workspaces`;
+      const res = await sdk.auth.signInSocial({
+        provider,
+        callbackURL,
+        errorCallbackURL: `${origin}/sign-in`,
+      });
+      if (res.url) {
+        window.location.assign(res.url);
+      }
+    } catch (err) {
+      setSsoError(formatAuthError(err));
+    }
+  }
+
+  return (
+    <AuthSplitLayout
+      panelSubtitle="Identity & Access"
+      panelTitle="One sign-in for your entire operations suite."
+      panelDescription="Centralized authentication, role-based permissions, and branch session controls across ERP, POS, and Production."
+      panelFooterLeft="SSO · SAML 2.0 · MFA"
+      panelBody={
+        <div className="flex flex-col gap-gutter-sm pt-2">
+          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+            <span
+              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              aria-hidden="true"
+            >
+              apps
+            </span>
+            <div>
+              <p className="font-label text-label-lg text-light-on-primary">
+                Vektor ERP
+              </p>
+              <p className="font-body text-body-sm text-light-on-primary-container">
+                Inventory, procurement, HR &amp; ledger
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+            <span
+              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              aria-hidden="true"
+            >
+              point_of_sale
+            </span>
+            <div>
+              <p className="font-label text-label-lg text-light-on-primary">
+                Scace POS
+              </p>
+              <p className="font-body text-body-sm text-light-on-primary-container">
+                Counter sales, M-Pesa &amp; branch receiving
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+            <span
+              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              aria-hidden="true"
+            >
+              precision_manufacturing
+            </span>
+            <div>
+              <p className="font-label text-label-lg text-light-on-primary">
+                Vektor Production
+              </p>
+              <p className="font-body text-body-sm text-light-on-primary-container">
+                BOMs, live batches &amp; quality control
+              </p>
+            </div>
+          </div>
+        </div>
+      }
+      topBar={
+        <>
+          <span className="font-body text-body-sm text-light-on-surface-variant">
+            New to Scace?
+          </span>
+          <Link
+            to="/sign-up"
+            search={search.redirectTo ? { redirectTo: search.redirectTo } : {}}
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
+          >
+            <span className="font-label text-label-md">Create Workspace</span>
+          </Link>
+        </>
+      }
+      bottomBar={
+        <>
+          <span className="font-body text-body-sm">
+            Protected by Scace Zero-Trust Auth
+          </span>
+          <div className="flex items-center gap-gutter-md">
+            <Link
+              to="/accept-invite"
+              className="font-label text-label-sm text-light-primary hover:underline"
+            >
+              Have an invite code?
+            </Link>
+            <span className="font-body text-body-sm">Security &amp; Privacy</span>
+          </div>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-1">
+        <h2 className="font-headline text-headline-lg text-light-on-surface">
+          Sign in to Scace
+        </h2>
+        <p className="font-body text-body-md text-light-on-surface-variant">
+          Enter your work credentials to continue to your workspace.
+        </p>
+      </div>
+
+      {search.reset === "success" ? (
+        <AuthStatusBanner
+          tone="success"
+          icon="check_circle"
+          message="Your password has been updated. Sign in with your new credentials."
+        />
+      ) : null}
+
+      {search.verified === "success" ? (
+        <AuthStatusBanner
+          tone="success"
+          icon="verified_user"
+          message="Your email is verified. Sign in to continue to your workspace."
+        />
+      ) : null}
+
+      <AuthErrorAlert
+        error={error}
+        action={
+          error?.needsEmailVerification ? (
+            <button
+              type="button"
+              disabled={sendingOtp}
+              onClick={() => void handleStartEmailOtp("email-verification")}
+              className="inline-flex items-center gap-1.5 font-label text-label-sm underline hover:opacity-80 disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                mark_email_read
+              </span>
+              {sendingOtp
+                ? "Sending verification code..."
+                : "Verify email with 6-digit OTP"}
+            </button>
+          ) : null
+        }
+      />
+
+      <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="signin-email"
+            className="font-label text-label-md text-light-on-surface"
+          >
+            Work Email
+          </label>
+          <input
+            id="signin-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@company.co.ke"
+            autoComplete="email"
+            required
+            className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
+          />
+        </div>
+
+        <PasswordField
+          id="signin-password"
+          label="Password"
+          value={password}
+          onChange={setPassword}
+          placeholder="••••••••••••"
+          autoComplete="current-password"
+          showPassword={showPassword}
+          onToggleShow={() => setShowPassword((prev) => !prev)}
+          labelRight={
+            <Link
+              to="/forgot-password"
+              search={email.trim() ? { email: email.trim() } : {}}
+              className="font-label text-label-sm text-light-primary hover:underline"
+            >
+              Forgot password?
+            </Link>
+          }
+        />
+
+        <div className="flex items-center justify-between py-1">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="rounded border-light-outline-variant text-light-primary focus:ring-0"
+            />
+            <span className="font-body text-body-sm text-light-on-surface-variant">
+              Keep this device trusted for 30 days
+            </span>
+          </label>
+          <button
+            type="button"
+            disabled={sendingOtp}
+            onClick={() => void handleStartEmailOtp("sign-in")}
+            className="font-label text-label-sm text-light-primary hover:underline disabled:opacity-50"
+          >
+            {sendingOtp ? "Sending..." : "Use Email OTP"}
+          </button>
+        </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+        >
+          <span className="font-label text-label-lg">
+            {submitting ? "Signing In..." : "Sign In to Workspace"}
+          </span>
+          <span
+            className="material-symbols-outlined text-[18px]"
+            aria-hidden="true"
+          >
+            arrow_forward
+          </span>
+        </button>
+      </form>
+
+      <div className="flex items-center gap-3">
+        <div className="h-px flex-1 bg-light-outline-variant" />
+        <span className="font-label text-label-sm text-light-on-surface-variant uppercase tracking-wider">
+          Or continue with
+        </span>
+        <div className="h-px flex-1 bg-light-outline-variant" />
+      </div>
+
+      <div className="grid grid-cols-2 gap-gutter-sm">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !ssoOpen;
+            setSsoOpen(next);
+            if (next && !ssoFetched) {
+              void handleDiscoverSso();
+            }
+          }}
+          className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+        >
+          <span
+            className="material-symbols-outlined text-[18px]"
+            aria-hidden="true"
+          >
+            passkey
+          </span>
+          <span className="font-label text-label-md">Passkey / SSO</span>
+        </button>
+        <Link
+          to="/oauth/device"
+          className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100"
+        >
+          <span
+            className="material-symbols-outlined text-[18px]"
+            aria-hidden="true"
+          >
+            dialpad
+          </span>
+          <span className="font-label text-label-md">POS Terminal PIN</span>
+        </Link>
+      </div>
+
+      {ssoOpen ? (
+        <div className="p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-md">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-title text-title-md text-light-on-surface">
+                Enterprise SSO &amp; Identity Providers
+              </p>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Lookup your organization domain or workspace slug.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSsoOpen(false)}
+              className="text-light-on-surface-variant hover:text-light-on-surface p-1"
+              aria-label="Close SSO panel"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </div>
+
+          <form onSubmit={handleDiscoverSso} className="flex gap-2">
+            <input
+              type="text"
+              value={ssoLookupInput}
+              onChange={(e) => setSsoLookupInput(e.target.value)}
+              placeholder="Work email or org slug (e.g. vektor-ops)"
+              className="flex-1 px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm text-light-on-surface focus:border-light-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={ssoLoading}
+              className="px-3 py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              {ssoLoading ? "Checking..." : "Find SSO"}
+            </button>
+          </form>
+
+          <AuthErrorAlert error={ssoError} />
+
+          {ssoProviders.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              {ssoProviders.map((provider) => (
+                <button
+                  key={`${provider.organizationId ?? "platform"}-${provider.providerKey}`}
+                  type="button"
+                  onClick={() => void handleStartSsoProvider(provider)}
+                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container flex items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">
+                      {provider.displayName}
+                    </p>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      {provider.scope
+                        ? `${provider.scope} · ${provider.providerType}`
+                        : provider.providerType}
+                    </p>
+                  </div>
+                  <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                    open_in_new
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : ssoFetched && !ssoLoading ? (
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              No custom OIDC/Entra SSO providers matched. You can sign in with work credentials, Email OTP, or standard OAuth below:
+            </p>
+          ) : null}
+
+          <div className="grid grid-cols-3 gap-2">
+            {(["google", "microsoft", "github"] as const).map((provider) => (
+              <button
+                key={provider}
+                type="button"
+                onClick={() => void handleSocialProvider(provider)}
+                className="py-1.5 px-2 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container font-label text-label-sm text-light-on-surface capitalize cursor-pointer"
+              >
+                {provider}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </AuthSplitLayout>
+  );
+}

@@ -1,5 +1,5 @@
-import { Controller, Inject, Param, Post, Req } from "@nestjs/common";
-import { Session, type UserSession } from "@thallesp/nestjs-better-auth";
+import { Controller, Get, Inject, Param, Post, Req } from "@nestjs/common";
+import { AllowAnonymous, Session, type UserSession } from "@thallesp/nestjs-better-auth";
 import type { FastifyRequest } from "fastify";
 import { OrganizationsService } from "./organizations.service.js";
 
@@ -9,6 +9,12 @@ export class InvitationsController {
     @Inject(OrganizationsService)
     private readonly organizationsService: OrganizationsService,
   ) {}
+
+  @Get(":invitationId")
+  @AllowAnonymous()
+  async getInvitationPreview(@Param("invitationId") invitationId: string) {
+    return this.organizationsService.getInvitationPreview(invitationId);
+  }
 
   @Post(":invitationId/accept")
   async acceptInvitation(

@@ -1,0 +1,517 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { describe, it } from "node:test";
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from "@nestjs/common";
+import { auth } from "./auth.config.js";
+import { OAuthProviderService } from "./oauth-provider.service.js";
+import { emailDelivery } from "../email/email.service.js";
+import { OrganizationsService } from "../organizations/organizations.service.js";
+
+function createOrganizationsServiceWithMocks(records: {
+  invitations?: Array<Record<string, unknown>>;
+  organizationSettings?: Array<Record<string, unknown>>;
+  organizations?: Array<Record<string, unknown>>;
+}) {
+  const invitations = new Map(
+    (records.invitations ?? []).map((inv) => [String(inv.id), inv]),
+  );
+  const orgSettings = new Map(
+    (records.organizationSettings ?? []).map((s) => [String(s.organizationId), s]),
+  );
+  const organizations = new Map(
+    (records.organizations ?? []).map((o) => [String(o.id), o]),
+  );
+
+  const mockPrismaService = {
+    raw: {
+      invitation: {
+        findUnique: async ({ where }: { where: { id: string } }) =>
+          invitations.get(where.id) ?? null,
+      },
+      organizationSettings: {
+        findUnique: async ({
+          where,
+        }: {
+          where: { organizationId: string };
+        }) => orgSettings.get(where.organizationId) ?? null,
+      },
+      organization: {
+        findUnique: async ({ where }: { where: { id: string } }) =>
+          organizations.get(where.id) ?? null,
+      },
+    },
+    scoped: {},
+  };
+
+  const mockRedisService = {
+    getJson: async () => null,
+    setJson: async () => undefined,
+  };
+
+  const mockAnalyticsService = {
+    captureDomainEvent: () => undefined,
+  };
+
+  return new OrganizationsService(
+    mockPrismaService as never,
+    mockRedisService as never,
+    mockAnalyticsService as never,
+  );
+}
+
+function createOAuthServiceWithMocks(records: {
+  clients: Array<Record<string, unknown>>;
+  organizations: Array<Record<string, unknown>>;
+}) {
+  const clients = new Map(
+    records.clients.map((c) => [String(c.clientId), c]),
+  );
+  const organizations = new Map(
+    records.organizations.map((o) => [String(o.id), o]),
+  );
+
+  const mockPrismaService = {
+    raw: {
+      oAuthClient: {
+        findUnique: async ({ where }: { where: { clientId: string } }) =>
+          clients.get(where.clientId) ?? null,
+      },
+      organization: {
+        findUnique: async ({ where }: { where: { id: string } }) =>
+          organizations.get(where.id) ?? null,
+      },
+      authSigningKey: {
+        findMany: async () => [],
+        create: async () => null,
+      },
+    },
+  };
+
+  const mockRedisService = {
+    client: {
+      status: "ready",
+      set: async () => "OK",
+      get: async () => null,
+      del: async () => 1,
+    },
+  };
+
+  return new OAuthProviderService(
+    mockPrismaService as never,
+    mockRedisService as never,
+  );
+}
+
+function getAvailablePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("Failed to resolve ephemeral port"));
+        return;
+      }
+      const { port } = addr;
+      srv.close(() => resolve(port));
+    });
+    srv.on("error", reject);
+  });
+}
+
+async function waitForHttpReady(url: string, timeoutMs = 15000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+    } catch {
+      // retry until deadline
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+async function stopChildProcess(proc: ChildProcess | undefined) {
+  if (!proc || proc.killed || proc.exitCode !== null) return;
+  proc.kill("SIGTERM");
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      resolve();
+    }, 3000);
+    proc.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+describe("Auth Portal API & SSR End-to-End", () => {
+  it("exposes Better Auth Email OTP methods and formats offline OTP delivery safely", async () => {
+    const apiRecord = auth.api as unknown as Record<string, unknown>;
+    assert.equal(typeof apiRecord.sendVerificationOTP, "function");
+    assert.equal(typeof apiRecord.checkVerificationOTP, "function");
+    assert.equal(typeof apiRecord.verifyEmailOTP, "function");
+    assert.equal(typeof apiRecord.signInEmailOTP, "function");
+    assert.equal(typeof apiRecord.requestPasswordResetEmailOTP, "function");
+    assert.equal(typeof apiRecord.resetPasswordEmailOTP, "function");
+
+    await emailDelivery.sendEmailOtp({
+      to: "cfo@apexretail.com",
+      otp: "482913",
+      type: "sign-in",
+      expiresInMinutes: 10,
+    });
+  });
+
+  it("returns sanitized public invitation previews and enforces verified email on acceptance", async () => {
+    const service = createOrganizationsServiceWithMocks({
+      invitations: [
+        {
+          id: "inv_pending_1",
+          email: "maya.lin@apexretail.com",
+          role: "admin",
+          status: "pending",
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          organization: {
+            id: "org_1",
+            name: "Apex Retail Group",
+            slug: "apex-retail",
+            logo: null,
+          },
+          user: {
+            name: "Liam Vance",
+            email: "liam@apexretail.com",
+          },
+        },
+        {
+          id: "inv_expired_1",
+          email: "old.user@apexretail.com",
+          role: "member",
+          status: "pending",
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+          organization: {
+            id: "org_1",
+            name: "Apex Retail Group",
+            slug: "apex-retail",
+            logo: null,
+          },
+          user: {
+            name: "Liam Vance",
+            email: "liam@apexretail.com",
+          },
+        },
+      ],
+      organizationSettings: [
+        {
+          organizationId: "org_1",
+          features: { erp: true, pos: true, production: false },
+        },
+      ],
+    });
+
+    const pending = await service.getInvitationPreview("inv_pending_1");
+    assert.equal(pending.id, "inv_pending_1");
+    assert.equal(pending.status, "pending");
+    assert.equal(pending.expired, false);
+    assert.equal(pending.email, "maya.lin@apexretail.com");
+    assert.equal(pending.emailMasked, "ma******@apexretail.com");
+    assert.equal(pending.organization.name, "Apex Retail Group");
+    assert.deepEqual(pending.grantedApps, ["Vektor ERP", "Scace POS"]);
+
+    const expired = await service.getInvitationPreview("inv_expired_1");
+    assert.equal(expired.expired, true);
+    assert.equal(expired.email, null);
+
+    await assert.rejects(
+      () => service.getInvitationPreview("inv_missing"),
+      (err: unknown) => err instanceof NotFoundException,
+    );
+
+    await assert.rejects(
+      () => service.acceptInvitation("inv_pending_1", false, {}),
+      (err: unknown) => err instanceof ForbiddenException,
+    );
+  });
+
+  it("previews OAuth2 PKCE consent metadata and validates redirect URI, scopes, and challenge", async () => {
+    const oauthService = createOAuthServiceWithMocks({
+      organizations: [
+        {
+          id: "org_1",
+          name: "Apex Retail Group",
+          slug: "apex-retail",
+        },
+      ],
+      clients: [
+        {
+          id: "client_row_1",
+          organizationId: "org_1",
+          clientId: "vektor-web-pos",
+          name: "Scace POS Terminal",
+          description: "Front-counter checkout client",
+          clientType: "PUBLIC",
+          appCategory: "POS",
+          isFirstParty: true,
+          requireConsent: true,
+          status: "ACTIVE",
+          allowedGrantTypes: ["authorization_code"],
+          redirectUris: ["https://pos.scace.io/callback"],
+          allowedScopes: ["openid", "profile", "item:read", "order:posCheckout"],
+        },
+      ],
+    });
+
+    const tenant = {
+      organizationId: "org_1",
+      memberId: "mem_1",
+      userId: "user_1",
+      role: "owner",
+    };
+
+    const preview = await oauthService.previewAuthorizationRequest(tenant, {
+      clientId: "vektor-web-pos",
+      redirectUri: "https://pos.scace.io/callback",
+      scope: "openid item:read",
+      state: "xyz_state_123",
+      codeChallenge: "a".repeat(43),
+      codeChallengeMethod: "S256",
+    });
+
+    assert.equal(preview.client.clientId, "vektor-web-pos");
+    assert.equal(preview.client.name, "Scace POS Terminal");
+    assert.equal(preview.organization.name, "Apex Retail Group");
+    assert.deepEqual(preview.scopes, ["openid", "item:read"]);
+    assert.equal(preview.state, "xyz_state_123");
+
+    await assert.rejects(
+      () =>
+        oauthService.previewAuthorizationRequest(tenant, {
+          clientId: "vektor-web-pos",
+          redirectUri: "https://evil.example.com/callback",
+          codeChallenge: "a".repeat(43),
+          codeChallengeMethod: "S256",
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+
+    await assert.rejects(
+      () =>
+        oauthService.previewAuthorizationRequest(tenant, {
+          clientId: "vektor-web-pos",
+          redirectUri: "https://pos.scace.io/callback",
+          scope: "erp:admin",
+          codeChallenge: "a".repeat(43),
+          codeChallengeMethod: "S256",
+        }),
+      (err: unknown) => err instanceof BadRequestException,
+    );
+  });
+
+  it("renders all apps/auth SSR routes, defaults API URL to https://auth.scace.io, and proxies API requests", async () => {
+    const authAppDir = path.resolve(process.cwd(), "../auth");
+    const serverScript = path.join(authAppDir, "server.mjs");
+    const builtServerEntry = path.join(authAppDir, "dist/server/server.js");
+
+    if (!fs.existsSync(builtServerEntry)) {
+      throw new Error(
+        `Missing built SSR bundle at ${builtServerEntry}. Run "pnpm --filter @scace/auth build" before running E2E tests.`,
+      );
+    }
+
+    // 1) Verify unset API env defaults strictly to https://auth.scace.io
+    const fallbackPort = await getAvailablePort();
+    const fallbackEnv = { ...process.env };
+    delete fallbackEnv.SCACE_API_URL;
+    delete fallbackEnv.API_URL;
+    delete fallbackEnv.VITE_API_URL;
+    delete fallbackEnv.NGINX_PORT;
+    fallbackEnv.PORT = String(fallbackPort);
+    fallbackEnv.HOST = "127.0.0.1";
+
+    const fallbackProc = spawn(process.execPath, [serverScript], {
+      cwd: authAppDir,
+      env: fallbackEnv,
+      stdio: "pipe",
+    });
+
+    try {
+      await waitForHttpReady(`http://127.0.0.1:${fallbackPort}/healthz`);
+      const healthRes = await fetch(
+        `http://127.0.0.1:${fallbackPort}/healthz`,
+      );
+      const healthJson = (await healthRes.json()) as {
+        status: string;
+        apiTarget: string;
+      };
+      assert.equal(healthJson.status, "ok");
+      assert.equal(healthJson.apiTarget, "https://auth.scace.io");
+
+      const cfgRes = await fetch(
+        `http://127.0.0.1:${fallbackPort}/runtime-config.json`,
+      );
+      const cfgJson = (await cfgRes.json()) as { apiUrl: string };
+      assert.equal(cfgJson.apiUrl, "https://auth.scace.io");
+    } finally {
+      await stopChildProcess(fallbackProc);
+    }
+
+    // 2) Verify SSR rendering across all routes + reverse proxy against local upstream API
+    const receivedRequests: Array<{
+      method: string;
+      url: string;
+      body: string;
+    }> = [];
+    const upstreamPort = await getAvailablePort();
+    const upstreamServer = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        receivedRequests.push({
+          method: req.method ?? "GET",
+          url: req.url ?? "/",
+          body,
+        });
+
+        if (req.url === "/api/v1/organizations/invitations/inv_e2e_1") {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              id: "inv_e2e_1",
+              status: "pending",
+              expired: false,
+              expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+              role: "admin",
+              email: "maya@apexretail.com",
+              emailMasked: "ma**@apexretail.com",
+              organization: {
+                id: "org_1",
+                name: "Apex Retail Group",
+                slug: "apex-retail",
+                logo: null,
+              },
+              inviter: {
+                name: "Liam Vance",
+                email: "liam@apexretail.com",
+              },
+              grantedApps: ["Vektor ERP", "Scace POS"],
+            }),
+          );
+          return;
+        }
+
+        if (req.url === "/api/auth/email-otp/send-verification-otp") {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader(
+            "Set-Cookie",
+            "scace.session_token=test_tok; Path=/; Domain=auth.scace.io; HttpOnly; Secure; SameSite=None",
+          );
+          res.end(JSON.stringify({ success: true }));
+          return;
+        }
+
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      upstreamServer.listen(upstreamPort, "127.0.0.1", resolve),
+    );
+
+    const authPort = await getAvailablePort();
+    const proxyEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PORT: String(authPort),
+      HOST: "127.0.0.1",
+      SCACE_API_URL: `http://127.0.0.1:${upstreamPort}`,
+    };
+    delete proxyEnv.NGINX_PORT;
+
+    const authProc = spawn(process.execPath, [serverScript], {
+      cwd: authAppDir,
+      env: proxyEnv,
+      stdio: "pipe",
+    });
+
+    try {
+      await waitForHttpReady(`http://127.0.0.1:${authPort}/healthz`);
+
+      const ssrRoutes = [
+        "/sign-in",
+        "/sign-up",
+        "/forgot-password",
+        "/reset-password",
+        "/verify-otp",
+        "/accept-invite",
+        "/accept-invite/inv_e2e_1",
+        "/workspaces",
+        "/oauth/consent",
+        "/oauth/device",
+      ];
+
+      for (const route of ssrRoutes) {
+        const pageRes = await fetch(`http://127.0.0.1:${authPort}${route}`);
+        assert.equal(pageRes.status, 200, `Expected 200 for ${route}`);
+        const html = await pageRes.text();
+        assert.ok(
+          html.includes("Scace"),
+          `Expected rendered HTML for ${route} to contain Scace branding`,
+        );
+      }
+
+      const inviteRes = await fetch(
+        `http://127.0.0.1:${authPort}/api/v1/organizations/invitations/inv_e2e_1`,
+      );
+      assert.equal(inviteRes.status, 200);
+      const inviteJson = (await inviteRes.json()) as {
+        organization: { name: string };
+      };
+      assert.equal(inviteJson.organization.name, "Apex Retail Group");
+
+      const otpRes = await fetch(
+        `http://127.0.0.1:${authPort}/api/auth/email-otp/send-verification-otp`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: "maya@apexretail.com",
+            type: "sign-in",
+          }),
+        },
+      );
+      assert.equal(otpRes.status, 200);
+      const setCookie = otpRes.headers.get("set-cookie") ?? "";
+      assert.ok(setCookie.includes("scace.session_token=test_tok"));
+      assert.ok(!/;\s*Domain=/i.test(setCookie));
+      assert.ok(!/;\s*Secure/i.test(setCookie));
+      assert.ok(setCookie.includes("SameSite=Lax"));
+
+      assert.equal(receivedRequests.length, 2);
+      assert.equal(
+        receivedRequests[1]?.url,
+        "/api/auth/email-otp/send-verification-otp",
+      );
+      assert.deepEqual(JSON.parse(receivedRequests[1]?.body ?? "{}"), {
+        email: "maya@apexretail.com",
+        type: "sign-in",
+      });
+    } finally {
+      await stopChildProcess(authProc);
+      await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
+    }
+  });
+});

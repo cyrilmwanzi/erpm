@@ -699,6 +699,85 @@ export class OAuthProviderService {
     };
   }
 
+  async previewAuthorizationRequest(
+    tenant: AuthenticatedOrganization,
+    input: {
+      clientId: string;
+      redirectUri: string;
+      scope?: string;
+      state?: string;
+      resource?: string;
+      codeChallenge?: string;
+      codeChallengeMethod?: "S256";
+    },
+  ) {
+    if (tenant.isServicePrincipal) {
+      throw new ForbiddenException(
+        "Service principals cannot preview interactive PKCE consent flows.",
+      );
+    }
+
+    this.validateResourceIndicator(input.resource);
+
+    const client = await this.prismaService.raw.oAuthClient.findUnique({
+      where: { clientId: input.clientId },
+    });
+    if (
+      !client ||
+      client.status !== "ACTIVE" ||
+      client.organizationId !== tenant.organizationId
+    ) {
+      this.oauthError(
+        "unauthorized_client",
+        "OAuth2 client not found in the active organization.",
+      );
+    }
+    if (!client.allowedGrantTypes.includes("authorization_code")) {
+      this.oauthError(
+        "unauthorized_client",
+        "authorization_code grant is not enabled for this client.",
+      );
+    }
+    if (!client.redirectUris.includes(input.redirectUri)) {
+      this.oauthError(
+        "invalid_request",
+        "redirect_uri is not registered for this client.",
+      );
+    }
+    if (
+      input.codeChallenge &&
+      (input.codeChallengeMethod !== "S256" || input.codeChallenge.length < 43)
+    ) {
+      this.oauthError("invalid_request", "PKCE S256 code_challenge is required.");
+    }
+
+    const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
+    const organization = await this.prismaService.raw.organization.findUnique({
+      where: { id: tenant.organizationId },
+      select: { id: true, name: true, slug: true },
+    });
+
+    return {
+      client: {
+        clientId: client.clientId,
+        name: client.name,
+        description: client.description,
+        clientType: client.clientType,
+        appCategory: client.appCategory,
+        isFirstParty: client.isFirstParty,
+        requireConsent: client.requireConsent,
+      },
+      organization: organization ?? {
+        id: tenant.organizationId,
+        name: tenant.organizationId,
+        slug: "",
+      },
+      redirectUri: input.redirectUri,
+      state: input.state ?? null,
+      scopes,
+    };
+  }
+
   async authorizePkce(
     tenant: AuthenticatedOrganization,
     input: {

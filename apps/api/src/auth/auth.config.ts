@@ -2,7 +2,7 @@ import { prisma, PlatformRole, type Prisma } from "@scace/db";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { redisStorage } from "@better-auth/redis-storage";
 import { betterAuth } from "better-auth";
-import { bearer, genericOAuth, organization } from "better-auth/plugins";
+import { bearer, emailOTP, genericOAuth, organization } from "better-auth/plugins";
 import { Redis } from "ioredis";
 import { provisionInitialTrialForOrganization } from "../billing/billing-bootstrap.service.js";
 import { getEnv } from "../config/env.js";
@@ -289,7 +289,11 @@ export const auth = betterAuth({
     new Set([
       ...env.CORS_ALLOWED_ORIGINS,
       env.APP_URL,
+      env.AUTH_PORTAL_URL,
       env.BETTER_AUTH_URL,
+      "http://localhost:3001",
+      "http://127.0.0.1:3001",
+      "https://auth.scace.io",
     ]),
   ),
   advanced: isHttpsDeployment
@@ -372,6 +376,20 @@ export const auth = betterAuth({
   },
   plugins: [
     bearer(),
+    emailOTP({
+      otpLength: 6,
+      expiresIn: 600,
+      allowedAttempts: 5,
+      sendVerificationOnSignUp: false,
+      async sendVerificationOTP({ email, otp, type }) {
+        await emailDelivery.sendEmailOtp({
+          to: email,
+          otp,
+          type,
+          expiresInMinutes: 10,
+        });
+      },
+    }),
     ...(genericOAuthConfigs.length > 0
       ? [genericOAuth({ config: genericOAuthConfigs })]
       : []),
@@ -384,9 +402,8 @@ export const auth = betterAuth({
       cancelPendingInvitationsOnReInvite: true,
       requireEmailVerificationOnInvitation: true,
       async sendInvitationEmail(data) {
-        const acceptUrl = `${env.BETTER_AUTH_URL}/api/v1/organizations/invitations/${encodeURIComponent(
-          data.id,
-        )}/accept`;
+        const portalBase = env.AUTH_PORTAL_URL || env.APP_URL || env.BETTER_AUTH_URL;
+        const acceptUrl = `${portalBase}/accept-invite/${encodeURIComponent(data.id)}`;
 
         await emailDelivery.sendOrganizationInvitationEmail({
           to: data.email,

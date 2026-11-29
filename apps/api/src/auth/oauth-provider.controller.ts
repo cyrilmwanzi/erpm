@@ -92,6 +92,42 @@ export class OAuthProviderController {
     return this.oauthProviderService.getJwks();
   }
 
+  @Get("api/v1/oauth/authorize/preview")
+  @RequireActiveOrganization()
+  async authorizePreview(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = authorizeSchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid OAuth2 authorization preview request.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    const d = parsed.data;
+    const clientId = d.clientId ?? d.client_id;
+    const redirectUri = d.redirectUri ?? d.redirect_uri;
+    const codeChallenge = d.codeChallenge ?? d.code_challenge;
+    const codeChallengeMethod =
+      d.codeChallengeMethod ?? d.code_challenge_method ?? "S256";
+
+    if (!clientId || !redirectUri) {
+      throw new BadRequestException("client_id and redirect_uri are required.");
+    }
+
+    return this.oauthProviderService.previewAuthorizationRequest(tenant, {
+      clientId,
+      redirectUri,
+      scope: d.scope,
+      state: d.state,
+      resource: d.resource,
+      codeChallenge,
+      codeChallengeMethod,
+    });
+  }
+
   @Get("api/v1/oauth/authorize")
   @RequireActiveOrganization()
   async authorizeGet(

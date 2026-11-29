@@ -36,6 +36,13 @@ export interface OrganizationInvitationEmailInput {
   expiresAt: Date;
 }
 
+export interface EmailOtpInput {
+  to: string;
+  otp: string;
+  type: "sign-in" | "email-verification" | "forget-password" | "change-email";
+  expiresInMinutes?: number;
+}
+
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
@@ -137,6 +144,46 @@ export class EmailService {
           </p>
           <p style="margin:0;font-size:13px;color:#6b7280;word-break:break-all;">
             Accept endpoint: ${safeUrl}
+          </p>
+        </div>
+      `,
+    });
+  }
+
+  async sendEmailOtp(input: EmailOtpInput): Promise<void> {
+    const ttlMinutes = input.expiresInMinutes ?? 10;
+    const purposeLabel =
+      input.type === "sign-in"
+        ? "Sign in to Scace"
+        : input.type === "forget-password"
+          ? "Reset your Scace password"
+          : input.type === "change-email"
+            ? "Confirm your new Scace email address"
+            : "Verify your Scace email address";
+    const safeOtp = escapeHtml(input.otp);
+
+    if (!this.resend) {
+      this.logger.log(
+        `[DEV OTP FALLBACK] To=${input.to} | Type=${input.type} | Code=${input.otp} | Expires=${ttlMinutes}m`,
+      );
+      return;
+    }
+
+    await this.sendEmail({
+      to: input.to,
+      subject: `${input.otp} — ${purposeLabel}`,
+      text: `${purposeLabel}\n\nYour 6-digit Scace verification code is: ${input.otp}\n\nThis code expires in ${ttlMinutes} minutes. If you did not request this code, you can ignore this email.`,
+      html: `
+        <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#091426;">
+          <h2 style="margin:0 0 12px;font-size:20px;">${escapeHtml(purposeLabel)}</h2>
+          <p style="margin:0 0 16px;line-height:1.5;color:#45474c;">
+            Enter the 6-digit verification code below to continue. This code expires in ${ttlMinutes} minutes.
+          </p>
+          <div style="margin:0 0 20px;padding:16px 20px;background:#f5f3f4;border:1px solid #c5c6cd;border-radius:6px;text-align:center;">
+            <span style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:8px;color:#091426;">${safeOtp}</span>
+          </div>
+          <p style="margin:0;font-size:13px;color:#6b7280;">
+            If you did not request this verification code, you can safely ignore this message.
           </p>
         </div>
       `,
