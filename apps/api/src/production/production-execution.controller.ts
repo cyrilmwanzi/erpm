@@ -28,6 +28,17 @@ import { ProductionExecutionService } from "./production-execution.service.js";
 
 const scheduleBatchSchema = z.object({
   startAt: z.string().datetime().nullable().optional(),
+  respectStaffShifts: z.boolean().optional(),
+  autoAssignOperators: z.boolean().optional(),
+  createWorkItems: z.boolean().optional(),
+  requiredSkills: z.array(z.string().trim().min(1)).max(30).optional(),
+});
+
+const scheduleOverviewQuerySchema = z.object({
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  locationId: z.string().trim().min(1).optional(),
+  workCenterId: z.string().trim().min(1).optional(),
 });
 
 const dispatchQueueQuerySchema = z.object({
@@ -140,6 +151,25 @@ export class ProductionExecutionController {
   // ==========================================
   // Work Center Dispatch & Scheduling
   // ==========================================
+
+  @Get("schedule")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async getScheduleOverview(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = scheduleOverviewQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid production schedule query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.executionService.getProductionScheduleOverview(
+      tenant,
+      parsed.data,
+    );
+  }
 
   @Get("work-centers/:workCenterId/dispatch-queue")
   @RequiredOrgPermissions({ production: ["read"] })

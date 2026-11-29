@@ -197,6 +197,18 @@ model Organization {
   deliveryWebhookEvents         DeliveryWebhookEvent[]
   deliveryAttempts              DeliveryAttempt[]
   deliveryProofs                DeliveryProof[]
+  shiftTemplates                ShiftTemplate[]
+  staffShifts                   StaffShift[]
+  shiftSwapRequests             ShiftSwapRequest[]
+  staffAttendanceLogs           StaffAttendanceLog[]
+  workItems                     WorkItem[]
+  workItemDependencies          WorkItemDependency[]
+  workItemTimeEntries           WorkItemTimeEntry[]
+  workItemComments              WorkItemComment[]
+  performanceScoringConfig      PerformanceScoringConfig?
+  performanceReviewCycles       PerformanceReviewCycle[]
+  performanceReviews            PerformanceReview[]
+  performanceGoals              PerformanceGoal[]
 
   @@map("organization")
 }
@@ -494,6 +506,10 @@ model Location {
   stockExpiryWriteOffs   StockExpiryWriteOff[]
   deliveryVehicles       DeliveryVehicle[]
   deliveryRuns           DeliveryRun[]
+  shiftTemplates         ShiftTemplate[]
+  staffShifts            StaffShift[]
+  staffAttendanceLogs    StaffAttendanceLog[]
+  workItems              WorkItem[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1234,9 +1250,13 @@ model Department {
   archivedAt         DateTime?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
-  staffMembers       StaffProfile[]   @relation("DepartmentStaff")
-  teams              Team[]
-  staffJobs          StaffJob[]
+  staffMembers            StaffProfile[]           @relation("DepartmentStaff")
+  teams                   Team[]
+  staffJobs               StaffJob[]
+  shiftTemplates          ShiftTemplate[]
+  staffShifts             StaffShift[]
+  workItems               WorkItem[]
+  performanceReviewCycles PerformanceReviewCycle[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status])
@@ -1314,6 +1334,18 @@ model StaffProfile {
   conductedCheckpoints  ProductionQcCheckpoint[] @relation("CheckpointConductedBy")
   approvedCheckpoints   ProductionQcCheckpoint[] @relation("CheckpointApprovedBy")
   deliveryRuns          DeliveryRun[]            @relation("DeliveryRunDriver")
+  staffShifts           StaffShift[]             @relation("ShiftAssignedStaff")
+  claimedShifts         StaffShift[]             @relation("ShiftClaimedBy")
+  swapRequestsInitiated ShiftSwapRequest[]       @relation("SwapRequester")
+  swapRequestsTargeted  ShiftSwapRequest[]       @relation("SwapTarget")
+  attendanceLogs        StaffAttendanceLog[]     @relation("AttendanceStaff")
+  assignedWorkItems     WorkItem[]               @relation("WorkItemAssignee")
+  createdWorkItems      WorkItem[]               @relation("WorkItemCreator")
+  workItemTimeEntries   WorkItemTimeEntry[]      @relation("WorkItemTimeStaff")
+  workItemComments      WorkItemComment[]        @relation("WorkItemCommentStaff")
+  performanceReviews    PerformanceReview[]      @relation("PerformanceReviewStaff")
+  reviewedEvaluations   PerformanceReview[]      @relation("PerformanceReviewManager")
+  performanceGoals      PerformanceGoal[]        @relation("PerformanceGoalStaff")
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -1390,6 +1422,9 @@ model Team {
   members              TeamMember[]
   calendarFeeds        CalendarFeed[]
   staffJobs            StaffJob[]
+  shiftTemplates       ShiftTemplate[]
+  staffShifts          StaffShift[]
+  workItems            WorkItem[]
 
   @@unique([organizationId, slug])
   @@index([organizationId, status, kind])
@@ -2058,6 +2093,7 @@ model Order {
   fulfillment         OrderFulfillment?
   staffJobs           StaffJob[]
   notifications       CustomerNotification[]
+  workItems           WorkItem[]
 
   @@unique([organizationId, orderNumber])
   @@index([organizationId, channel, status])
@@ -2524,6 +2560,7 @@ model OrderFulfillment {
   thirdPartyShipments        ThirdPartyShipment[]
   deliveryAttempts           DeliveryAttempt[]
   deliveryProofs             DeliveryProof[]
+  workItems                  WorkItem[]
 
   @@unique([organizationId, fulfillmentNumber])
   @@index([organizationId, type, status])
@@ -2817,6 +2854,7 @@ model StaffJob {
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @updatedAt
   notifications        CustomerNotification[]
+  workItems            WorkItem[]
 
   @@unique([organizationId, jobNumber])
   @@index([organizationId, fulfillmentId, status])
@@ -3307,6 +3345,10 @@ model WorkCenter {
   routingOperations      RoutingOperation[]
   productionOperations   ProductionOperation[]
   timeLogs               ProductionTimeLog[]
+  shiftTemplates         ShiftTemplate[]
+  staffShifts            StaffShift[]
+  attendanceLogs         StaffAttendanceLog[]
+  workItems              WorkItem[]
 
   @@unique([organizationId, code])
   @@index([organizationId, locationId, status])
@@ -3484,6 +3526,7 @@ model ProductionBatch {
   costEntries               ProductionCostEntry[]
   documentAttachments       DocumentAttachment[]
   timeLogs                  ProductionTimeLog[]
+  workItems                 WorkItem[]
 
   @@unique([organizationId, batchNumber])
   @@index([organizationId, status, priority])
@@ -3569,6 +3612,7 @@ model ProductionOperation {
   consumptions          ProductionConsumption[]
   qcCheckpoints         ProductionQcCheckpoint[]
   documentAttachments   DocumentAttachment[]
+  workItems             WorkItem[]
 
   @@unique([productionBatchId, sequence])
   @@index([organizationId, productionBatchId])
@@ -3602,6 +3646,7 @@ model ProductionTimeLog {
   overheadCostCents       Int                    @default(0)
   notes                   String?
   createdAt               DateTime               @default(now())
+  workItemTimeEntries     WorkItemTimeEntry[]
 
   @@index([organizationId, productionBatchId])
   @@index([organizationId, productionOperationId])
@@ -4492,6 +4537,525 @@ model PlatformBillingAuditLog {
   @@index([action, createdAt])
   @@map("platform_billing_audit_log")
 }
+
+// ==========================================
+// Workforce Shift Scheduling, Work Items & Performance Valuations
+// ==========================================
+
+enum StaffShiftStatus {
+  DRAFT
+  PUBLISHED
+  OPEN
+  CLAIMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ShiftSwapRequestType {
+  DIRECT_SWAP
+  OPEN_OFFER
+}
+
+enum ShiftSwapRequestStatus {
+  PENDING_PEER
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AttendanceLogStatus {
+  CLOCKED_IN
+  ON_BREAK
+  CLOCKED_OUT
+  MISSED
+  MANUAL_ADJUSTMENT
+}
+
+enum WorkItemSourceType {
+  GENERAL
+  PRODUCTION_OPERATION
+  STAFF_JOB
+  QUALITY_CHECK
+  MAINTENANCE
+  DELIVERY
+}
+
+enum WorkItemStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+enum WorkItemPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum WorkItemDependencyType {
+  FINISH_TO_START
+}
+
+enum WorkItemOutcome {
+  ON_TIME
+  LATE
+  REWORK
+  CANCELLED
+}
+
+enum ReviewCycleFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+  PROBATION
+  AD_HOC
+}
+
+enum ReviewCycleStatus {
+  DRAFT
+  ACTIVE
+  CALIBRATING
+  CLOSED
+  ARCHIVED
+}
+
+enum PerformanceReviewStatus {
+  DRAFT
+  SELF_REVIEW
+  MANAGER_REVIEW
+  CALIBRATED
+  SHARED
+  ACKNOWLEDGED
+}
+
+enum PerformanceRatingTier {
+  EXCEEDS
+  MEETS_PLUS
+  MEETS
+  DEVELOPING
+  NEEDS_IMPROVEMENT
+}
+
+enum PerformanceGoalStatus {
+  DRAFT
+  ACTIVE
+  ACHIEVED
+  MISSED
+  CANCELLED
+}
+
+model ShiftTemplate {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code            String
+  name            String
+  description     String?
+  startTime       String
+  endTime         String
+  breakMinutes    Int          @default(0)
+  crossesMidnight Boolean      @default(false)
+  colorHex        String?
+  locationId      String?
+  location        Location?    @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  departmentId    String?
+  department      Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  teamId          String?
+  team            Team?        @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  workCenterId    String?
+  workCenter      WorkCenter?  @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  requiredSkills  String[]     @default([])
+  isActive        Boolean      @default(true)
+  createdByUserId String?
+  updatedByUserId String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  shifts          StaffShift[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("shift_template")
+}
+
+model StaffShift {
+  id                 String               @id @default(cuid())
+  organizationId     String
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shiftNumber        String
+  shiftTemplateId    String?
+  shiftTemplate      ShiftTemplate?       @relation(fields: [shiftTemplateId], references: [id], onDelete: SetNull)
+  staffId            String?
+  staff              StaffProfile?        @relation("ShiftAssignedStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  locationId         String?
+  location           Location?            @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  departmentId       String?
+  department         Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  teamId             String?
+  team               Team?                @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  workCenterId       String?
+  workCenter         WorkCenter?          @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  title              String?
+  shiftDate          DateTime
+  startAt            DateTime
+  endAt              DateTime
+  plannedBreakMinutes Int                 @default(0)
+  plannedWorkMinutes Int                  @default(0)
+  timezone           String               @default("UTC")
+  status             StaffShiftStatus     @default(DRAFT)
+  requiredSkills     String[]             @default([])
+  notes              String?
+  publishedAt        DateTime?
+  publishedByUserId  String?
+  claimedAt          DateTime?
+  claimedByStaffId   String?
+  claimedByStaff     StaffProfile?        @relation("ShiftClaimedBy", fields: [claimedByStaffId], references: [id], onDelete: SetNull)
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdByUserId    String?
+  updatedByUserId    String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  swapRequestsFrom   ShiftSwapRequest[]   @relation("SwapFromShift")
+  swapRequestsTo     ShiftSwapRequest[]   @relation("SwapTargetShift")
+  attendanceLogs     StaffAttendanceLog[]
+  workItems          WorkItem[]
+
+  @@unique([organizationId, shiftNumber])
+  @@index([organizationId, staffId, shiftDate])
+  @@index([organizationId, status, startAt])
+  @@index([organizationId, workCenterId, startAt])
+  @@index([organizationId, locationId, shiftDate])
+  @@map("staff_shift")
+}
+
+model ShiftSwapRequest {
+  id               String                 @id @default(cuid())
+  organizationId   String
+  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shiftId          String
+  shift            StaffShift             @relation("SwapFromShift", fields: [shiftId], references: [id], onDelete: Cascade)
+  requestType      ShiftSwapRequestType   @default(OPEN_OFFER)
+  requesterStaffId String
+  requesterStaff   StaffProfile           @relation("SwapRequester", fields: [requesterStaffId], references: [id], onDelete: Cascade)
+  targetStaffId    String?
+  targetStaff      StaffProfile?          @relation("SwapTarget", fields: [targetStaffId], references: [id], onDelete: SetNull)
+  targetShiftId    String?
+  targetShift      StaffShift?            @relation("SwapTargetShift", fields: [targetShiftId], references: [id], onDelete: SetNull)
+  status           ShiftSwapRequestStatus @default(PENDING_APPROVAL)
+  reason           String?
+  peerRespondedAt  DateTime?
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  reviewNote       String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  @@index([organizationId, shiftId, status])
+  @@index([organizationId, requesterStaffId, status])
+  @@index([organizationId, targetStaffId, status])
+  @@map("shift_swap_request")
+}
+
+model StaffAttendanceLog {
+  id                 String              @id @default(cuid())
+  organizationId     String
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffId            String
+  staff              StaffProfile        @relation("AttendanceStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  shiftId            String?
+  shift              StaffShift?         @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  locationId         String?
+  location           Location?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  workCenterId       String?
+  workCenter         WorkCenter?         @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  status             AttendanceLogStatus @default(CLOCKED_IN)
+  clockInAt          DateTime            @default(now())
+  clockOutAt         DateTime?
+  breakStartedAt     DateTime?
+  totalBreakMinutes  Int                 @default(0)
+  workedMinutes      Int                 @default(0)
+  lateMinutes        Int                 @default(0)
+  earlyLeaveMinutes  Int                 @default(0)
+  overtimeMinutes    Int                 @default(0)
+  adherencePct       Float?
+  notes              String?
+  adjustedByUserId   String?
+  adjustmentReason   String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([organizationId, staffId, clockInAt])
+  @@index([organizationId, shiftId])
+  @@index([organizationId, status])
+  @@map("staff_attendance_log")
+}
+
+model WorkItem {
+  id                    String                 @id @default(cuid())
+  organizationId        String
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemNumber            String
+  title                 String
+  description           String?
+  sourceType            WorkItemSourceType     @default(GENERAL)
+  status                WorkItemStatus         @default(TODO)
+  priority              WorkItemPriority       @default(NORMAL)
+  locationId            String?
+  location              Location?              @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  departmentId          String?
+  department            Department?            @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  teamId                String?
+  team                  Team?                  @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  assignedStaffId       String?
+  assignedStaff         StaffProfile?          @relation("WorkItemAssignee", fields: [assignedStaffId], references: [id], onDelete: SetNull)
+  assignedByUserId      String?
+  createdByStaffId      String?
+  createdByStaff        StaffProfile?          @relation("WorkItemCreator", fields: [createdByStaffId], references: [id], onDelete: SetNull)
+  createdByUserId       String?
+  staffShiftId          String?
+  staffShift            StaffShift?            @relation(fields: [staffShiftId], references: [id], onDelete: SetNull)
+  workCenterId          String?
+  workCenter            WorkCenter?            @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  productionBatchId     String?
+  productionBatch       ProductionBatch?       @relation(fields: [productionBatchId], references: [id], onDelete: SetNull)
+  productionOperationId String?
+  productionOperation   ProductionOperation?   @relation(fields: [productionOperationId], references: [id], onDelete: SetNull)
+  staffJobId            String?
+  staffJob              StaffJob?              @relation(fields: [staffJobId], references: [id], onDelete: SetNull)
+  fulfillmentId         String?
+  fulfillment           OrderFulfillment?      @relation(fields: [fulfillmentId], references: [id], onDelete: SetNull)
+  orderId               String?
+  order                 Order?                 @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  parentWorkItemId      String?
+  parentWorkItem        WorkItem?              @relation("WorkItemHierarchy", fields: [parentWorkItemId], references: [id], onDelete: SetNull)
+  subItems              WorkItem[]             @relation("WorkItemHierarchy")
+  requiredSkills        String[]               @default([])
+  tags                  String[]               @default([])
+  checklist             Json?
+  estimatedMinutes      Int                    @default(0)
+  actualMinutes         Int                    @default(0)
+  scheduledStartAt      DateTime?
+  scheduledEndAt        DateTime?
+  dueAt                 DateTime?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  cancelledAt           DateTime?
+  slaBreached           Boolean                @default(false)
+  completionOutcome     WorkItemOutcome?
+  blockedReason         String?
+  completionNotes       String?
+  metadata              Json?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  dependencies          WorkItemDependency[]   @relation("DependentWorkItem")
+  blockingFor           WorkItemDependency[]   @relation("BlockingWorkItem")
+  timeEntries           WorkItemTimeEntry[]
+  comments              WorkItemComment[]
+
+  @@unique([organizationId, itemNumber])
+  @@index([organizationId, status, priority])
+  @@index([organizationId, assignedStaffId, status])
+  @@index([organizationId, sourceType, status])
+  @@index([organizationId, productionBatchId])
+  @@index([organizationId, productionOperationId])
+  @@index([organizationId, staffJobId])
+  @@index([organizationId, dueAt])
+  @@map("work_item")
+}
+
+model WorkItemDependency {
+  id                  String                 @id @default(cuid())
+  organizationId      String
+  organization        Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workItemId          String
+  workItem            WorkItem               @relation("DependentWorkItem", fields: [workItemId], references: [id], onDelete: Cascade)
+  dependsOnWorkItemId String
+  dependsOnWorkItem   WorkItem               @relation("BlockingWorkItem", fields: [dependsOnWorkItemId], references: [id], onDelete: Cascade)
+  dependencyType      WorkItemDependencyType @default(FINISH_TO_START)
+  createdAt           DateTime               @default(now())
+
+  @@unique([workItemId, dependsOnWorkItemId])
+  @@index([organizationId, dependsOnWorkItemId])
+  @@map("work_item_dependency")
+}
+
+model WorkItemTimeEntry {
+  id                  String             @id @default(cuid())
+  organizationId      String
+  organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workItemId          String
+  workItem            WorkItem           @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  staffId             String
+  staff               StaffProfile       @relation("WorkItemTimeStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  userId              String?
+  startedAt           DateTime           @default(now())
+  endedAt             DateTime?
+  durationMinutes     Int                @default(0)
+  isRunning           Boolean            @default(false)
+  notes               String?
+  productionTimeLogId String?
+  productionTimeLog   ProductionTimeLog? @relation(fields: [productionTimeLogId], references: [id], onDelete: SetNull)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([organizationId, workItemId])
+  @@index([organizationId, staffId, isRunning])
+  @@map("work_item_time_entry")
+}
+
+model WorkItemComment {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workItemId     String
+  workItem       WorkItem      @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  authorUserId   String?
+  authorStaffId  String?
+  authorStaff    StaffProfile? @relation("WorkItemCommentStaff", fields: [authorStaffId], references: [id], onDelete: SetNull)
+  body           String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([organizationId, workItemId, createdAt])
+  @@map("work_item_comment")
+}
+
+model PerformanceScoringConfig {
+  id                  String       @id @default(cuid())
+  organizationId      String       @unique
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  attendanceWeightPct Int          @default(25)
+  workItemWeightPct   Int          @default(30)
+  productionWeightPct Int          @default(30)
+  goalWeightPct       Int          @default(15)
+  lateGraceMinutes    Int          @default(10)
+  exceedsMinScore     Int          @default(90)
+  meetsPlusMinScore   Int          @default(80)
+  meetsMinScore       Int          @default(65)
+  developingMinScore  Int          @default(50)
+  defaultCompetencies Json?
+  updatedByUserId     String?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  @@map("performance_scoring_config")
+}
+
+model PerformanceReviewCycle {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                String
+  name                String
+  description         String?
+  frequency           ReviewCycleFrequency @default(QUARTERLY)
+  status              ReviewCycleStatus    @default(DRAFT)
+  periodStart         DateTime
+  periodEnd           DateTime
+  selfReviewDueAt     DateTime?
+  managerReviewDueAt  DateTime?
+  departmentId        String?
+  department          Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  competencyRubric    Json?
+  weightsSnapshot     Json?
+  createdByUserId     String?
+  closedAt            DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  reviews             PerformanceReview[]
+  goals               PerformanceGoal[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status, periodStart])
+  @@map("performance_review_cycle")
+}
+
+model PerformanceReview {
+  id                       String                  @id @default(cuid())
+  organizationId           String
+  organization             Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reviewNumber             String
+  cycleId                  String
+  cycle                    PerformanceReviewCycle  @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  staffId                  String
+  staff                    StaffProfile            @relation("PerformanceReviewStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  reviewerStaffId          String?
+  reviewerStaff            StaffProfile?           @relation("PerformanceReviewManager", fields: [reviewerStaffId], references: [id], onDelete: SetNull)
+  status                   PerformanceReviewStatus @default(DRAFT)
+  periodStart              DateTime
+  periodEnd                DateTime
+  metricsSnapshot          Json
+  attendanceScore          Float                   @default(0)
+  workItemScore            Float                   @default(0)
+  productionScore          Float                   @default(0)
+  goalScore                Float                   @default(0)
+  systemScore              Float                   @default(0)
+  selfRatingScore          Float?
+  selfCompetencyRatings    Json?
+  selfSummary              String?
+  selfSubmittedAt          DateTime?
+  managerRatingScore       Float?
+  managerCompetencyRatings Json?
+  managerSummary           String?
+  strengths                String?
+  improvements             String?
+  actionPlan               String?
+  managerSubmittedAt       DateTime?
+  calibratedByUserId       String?
+  calibratedAt             DateTime?
+  calibrationNotes         String?
+  finalScore               Float                   @default(0)
+  ratingTier               PerformanceRatingTier   @default(MEETS)
+  sharedAt                 DateTime?
+  acknowledgedAt           DateTime?
+  staffAcknowledgementNote String?
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+
+  @@unique([organizationId, reviewNumber])
+  @@unique([cycleId, staffId])
+  @@index([organizationId, staffId, status])
+  @@index([organizationId, cycleId, status])
+  @@map("performance_review")
+}
+
+model PerformanceGoal {
+  id              String                  @id @default(cuid())
+  organizationId  String
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffId         String
+  staff           StaffProfile            @relation("PerformanceGoalStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  cycleId         String?
+  cycle           PerformanceReviewCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+  title           String
+  description     String?
+  metricName      String?
+  targetValue     Float
+  currentValue    Float                   @default(0)
+  unit            String?
+  weightPct       Int                     @default(100)
+  progressPct     Float                   @default(0)
+  status          PerformanceGoalStatus   @default(ACTIVE)
+  dueAt           DateTime?
+  achievedAt      DateTime?
+  createdByUserId String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  @@index([organizationId, staffId, status])
+  @@index([organizationId, cycleId])
+  @@map("performance_goal")
+}
+
 
 
 

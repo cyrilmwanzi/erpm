@@ -1,5 +1,11 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { CalendarFeedScope, StaffStatus, TimeOffStatus } from "@scace/db";
+import {
+  CalendarFeedScope,
+  StaffShiftStatus,
+  StaffStatus,
+  TimeOffStatus,
+  WorkItemStatus,
+} from "@scace/db";
 import { PrismaService } from "../database/prisma.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
@@ -107,29 +113,78 @@ export class AvailabilityService {
     });
 
     const staffIds = staffList.map((s) => s.id);
-    const [holidays, approvedTimeOff, defaultSchedule] = await Promise.all([
-      this.prismaService.scoped.holiday.findMany({
-        where: { organizationId: tenant.organizationId },
-      }),
-      staffIds.length > 0
-        ? this.prismaService.scoped.timeOffRequest.findMany({
-            where: {
-              organizationId: tenant.organizationId,
-              staffId: { in: staffIds },
-              status: TimeOffStatus.APPROVED,
-              startDate: { lte: toDate },
-              endDate: { gte: fromDate },
-            },
-          })
-        : Promise.resolve([]),
-      this.prismaService.scoped.workSchedule.findFirst({
-        where: {
-          organizationId: tenant.organizationId,
-          isDefault: true,
-          isActive: true,
-        },
-      }),
-    ]);
+    const rangeEndExclusive = new Date(toDate.getTime() + 24 * 60 * 60 * 1000);
+    const [holidays, approvedTimeOff, defaultSchedule, concreteShifts, scheduledWorkItems] =
+      await Promise.all([
+        this.prismaService.scoped.holiday.findMany({
+          where: { organizationId: tenant.organizationId },
+        }),
+        staffIds.length > 0
+          ? this.prismaService.scoped.timeOffRequest.findMany({
+              where: {
+                organizationId: tenant.organizationId,
+                staffId: { in: staffIds },
+                status: TimeOffStatus.APPROVED,
+                startDate: { lte: toDate },
+                endDate: { gte: fromDate },
+              },
+            })
+          : Promise.resolve([]),
+        this.prismaService.scoped.workSchedule.findFirst({
+          where: {
+            organizationId: tenant.organizationId,
+            isDefault: true,
+            isActive: true,
+          },
+        }),
+        staffIds.length > 0 && this.prismaService.scoped.staffShift
+          ? this.prismaService.scoped.staffShift.findMany({
+              where: {
+                organizationId: tenant.organizationId,
+                staffId: { in: staffIds },
+                shiftDate: { gte: fromDate, lt: rangeEndExclusive },
+                status: {
+                  notIn: [
+                    StaffShiftStatus.CANCELLED,
+                    StaffShiftStatus.NO_SHOW,
+                    StaffShiftStatus.DRAFT,
+                  ],
+                },
+              },
+            })
+          : Promise.resolve([]),
+        staffIds.length > 0 && this.prismaService.scoped.workItem
+          ? this.prismaService.scoped.workItem.findMany({
+              where: {
+                organizationId: tenant.organizationId,
+                assignedStaffId: { in: staffIds },
+                status: {
+                  in: [
+                    WorkItemStatus.TODO,
+                    WorkItemStatus.IN_PROGRESS,
+                    WorkItemStatus.BLOCKED,
+                    WorkItemStatus.IN_REVIEW,
+                  ],
+                },
+                OR: [
+                  {
+                    scheduledStartAt: { gte: fromDate, lt: rangeEndExclusive },
+                  },
+                  {
+                    dueAt: { gte: fromDate, lt: rangeEndExclusive },
+                  },
+                ],
+              },
+              select: {
+                assignedStaffId: true,
+                estimatedMinutes: true,
+                actualMinutes: true,
+                scheduledStartAt: true,
+                dueAt: true,
+              },
+            })
+          : Promise.resolve([]),
+      ]);
 
     const fallbackDays = normalizeWorkingDays(
       defaultSchedule?.workingDays ?? DEFAULT_WORKING_DAYS,
@@ -148,6 +203,10 @@ export class AvailabilityService {
         : fallbackDays;
 
       const staffTimeOff = approvedTimeOff.filter((r) => r.staffId === staff.id);
+      const staffConcreteShifts = concreteShifts.filter((s) => s.staffId === staff.id);
+      const staffWorkItems = scheduledWorkItems.filter(
+        (w) => w.assignedStaffId === staff.id,
+      );
 
       let scheduledTotal = 0;
       let holidayDeductedTotal = 0;
@@ -159,7 +218,13 @@ export class AvailabilityService {
       for (const day of dates) {
         const dayStr = formatUtcDateString(day);
         const weekdayKey = WEEKDAY_KEYS[day.getUTCDay()] ?? "monday";
-        const baseMinutes = computeDailyShiftMinutes(workingDays[weekdayKey]);
+        const dayConcreteShifts = staffConcreteShifts.filter(
+          (s) => formatUtcDateString(s.shiftDate) === dayStr,
+        );
+        const baseMinutes =
+          dayConcreteShifts.length > 0
+            ? dayConcreteShifts.reduce((sum, s) => sum + s.plannedWorkMinutes, 0)
+            : computeDailyShiftMinutes(workingDays[weekdayKey]);
 
         const holiday = holidays.find((h) => {
           if (h.locationId && h.locationId !== staff.locationId) {
@@ -176,7 +241,7 @@ export class AvailabilityService {
         });
 
         let holidayDeducted = 0;
-        if (holiday && baseMinutes > 0) {
+        if (dayConcreteShifts.length === 0 && holiday && baseMinutes > 0) {
           holidayDeducted = holiday.isHalfDay
             ? Math.floor(baseMinutes / 2)
             : baseMinutes;
@@ -189,7 +254,8 @@ export class AvailabilityService {
             day.getTime() >= normalizeUtcDate(req.startDate).getTime() &&
             day.getTime() <= normalizeUtcDate(req.endDate).getTime(),
         );
-        const timeOffDeducted = hasApprovedLeave ? afterHoliday : 0;
+        const timeOffDeducted =
+          dayConcreteShifts.length === 0 && hasApprovedLeave ? afterHoliday : 0;
         const workingCapacityAfterLeave = Math.max(0, afterHoliday - timeOffDeducted);
 
         const activeDayAllocPct = staff.teamMemberships.reduce((acc, tm) => {
@@ -203,8 +269,21 @@ export class AvailabilityService {
         }, 0);
 
         const effectiveAllocPct = Math.min(100, Math.max(0, activeDayAllocPct));
-        const allocatedMinutes = Math.round(
+        const teamAllocatedMinutes = Math.round(
           (workingCapacityAfterLeave * effectiveAllocPct) / 100,
+        );
+        const workItemMinutes = staffWorkItems
+          .filter((w) => {
+            const refDate = w.scheduledStartAt ?? w.dueAt;
+            return refDate ? formatUtcDateString(refDate) === dayStr : false;
+          })
+          .reduce(
+            (sum, w) => sum + Math.max(0, w.estimatedMinutes - w.actualMinutes),
+            0,
+          );
+        const allocatedMinutes = Math.min(
+          workingCapacityAfterLeave,
+          teamAllocatedMinutes + workItemMinutes,
         );
         const netAvailableMinutes = Math.max(
           0,
@@ -448,12 +527,59 @@ export class AvailabilityService {
     }
 
     if (includeShifts && staffMembers.length > 0) {
-      const defaultSched = await this.prismaService.raw.workSchedule.findFirst({
-        where: { organizationId, isDefault: true, isActive: true },
-      });
+      const rangeEndExclusive = new Date(toDate.getTime() + 24 * 60 * 60 * 1000);
+      const [defaultSched, concreteShifts] = await Promise.all([
+        this.prismaService.raw.workSchedule.findFirst({
+          where: { organizationId, isDefault: true, isActive: true },
+        }),
+        staffIds.length > 0 && this.prismaService.raw.staffShift
+          ? this.prismaService.raw.staffShift.findMany({
+              where: {
+                organizationId,
+                staffId: { in: staffIds },
+                shiftDate: { gte: fromDate, lt: rangeEndExclusive },
+                status: {
+                  notIn: [
+                    StaffShiftStatus.CANCELLED,
+                    StaffShiftStatus.NO_SHOW,
+                    StaffShiftStatus.DRAFT,
+                  ],
+                },
+              },
+              include: {
+                staff: { select: { id: true, displayName: true, timezone: true } },
+              },
+            })
+          : Promise.resolve([]),
+      ]);
       const fallbackDays = normalizeWorkingDays(
         defaultSched?.workingDays ?? DEFAULT_WORKING_DAYS,
       );
+
+      const concreteDatesByStaff = new Set<string>();
+      for (const s of concreteShifts) {
+        if (!s.staffId || !s.staff) continue;
+        const dayStr = formatUtcDateString(s.shiftDate);
+        concreteDatesByStaff.add(`${s.staffId}:${dayStr}`);
+        events.push({
+          id: `work-shift-${s.id}`,
+          kind: "WORK_SHIFT",
+          title: `${s.staff.displayName} - ${s.title ?? s.shiftNumber}`,
+          start: s.startAt.toISOString(),
+          end: s.endAt.toISOString(),
+          allDay: false,
+          timezone: s.timezone || s.staff.timezone,
+          staffId: s.staffId,
+          staffName: s.staff.displayName,
+          metadata: {
+            shiftId: s.id,
+            shiftNumber: s.shiftNumber,
+            status: s.status,
+            workCenterId: s.workCenterId,
+            breakMinutes: s.plannedBreakMinutes,
+          },
+        });
+      }
 
       for (const staff of staffMembers) {
         const daysMap = staff.workSchedule
@@ -461,12 +587,15 @@ export class AvailabilityService {
           : fallbackDays;
 
         for (const d of dates) {
+          const dayStr = formatUtcDateString(d);
+          if (concreteDatesByStaff.has(`${staff.id}:${dayStr}`)) {
+            continue;
+          }
           const weekdayKey = WEEKDAY_KEYS[d.getUTCDay()] ?? "monday";
           const dayCfg = daysMap[weekdayKey];
           if (!dayCfg.enabled) {
             continue;
           }
-          const dayStr = formatUtcDateString(d);
           events.push({
             id: `shift-${staff.id}-${dayStr}`,
             kind: "WORK_SHIFT",

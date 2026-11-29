@@ -135,6 +135,9 @@ for (const key of [
   "tracking",
   "carrierWebhooks",
   "staffJobs",
+  "workShifts",
+  "workItems",
+  "performance",
   "storage",
   "observability",
   "health",
@@ -157,6 +160,61 @@ for (const m of ["issueDeliveryOtp", "recordProofOfDelivery", "recordFailedAttem
   assert.equal(typeof sdk.fulfillments[m], "function", `Missing sdk.fulfillments.${m}`);
 }
 assert.equal(typeof sdk.tracking.getPublicTracking, "function", "Missing sdk.tracking.getPublicTracking");
+for (const m of [
+  "createTemplate",
+  "listTemplates",
+  "createShift",
+  "generateRoster",
+  "publishShifts",
+  "claimOpenShift",
+  "createSwapRequest",
+  "respondToSwapRequest",
+  "reviewSwapRequest",
+  "clockIn",
+  "toggleBreak",
+  "clockOut",
+  "adjustAttendance",
+]) {
+  assert.equal(typeof sdk.workShifts[m], "function", `Missing sdk.workShifts.${m}`);
+}
+for (const m of [
+  "createWorkItem",
+  "listWorkItems",
+  "getMyWorkQueue",
+  "syncFromProductionOperation",
+  "syncFromStaffJob",
+  "assignWorkItem",
+  "updateWorkItemStatus",
+  "addDependency",
+  "startTimer",
+  "stopTimer",
+  "logTime",
+  "addComment",
+]) {
+  assert.equal(typeof sdk.workItems[m], "function", `Missing sdk.workItems.${m}`);
+}
+for (const m of [
+  "getScoringConfig",
+  "upsertScoringConfig",
+  "computeStaffKpiMetrics",
+  "getTeamLeaderboard",
+  "createGoal",
+  "updateGoalProgress",
+  "createReviewCycle",
+  "launchReviewCycle",
+  "closeReviewCycle",
+  "submitSelfAssessment",
+  "submitManagerEvaluation",
+  "calibrateReview",
+  "acknowledgeReview",
+]) {
+  assert.equal(typeof sdk.performance[m], "function", `Missing sdk.performance.${m}`);
+}
+assert.equal(
+  typeof sdk.production.getScheduleOverview,
+  "function",
+  "Missing sdk.production.getScheduleOverview",
+);
 for (const orgKey of [
   "getCurrentOrganization",
   "getPermissions",
@@ -283,6 +341,40 @@ await sdk.tracking.getPublicTracking("TRK-ABC123", { phoneLast4: "9876" });
 assert.equal(
   requests.at(-1).url,
   "https://api.scace.test/api/v1/tracking/TRK-ABC123?phoneLast4=9876",
+);
+
+await sdk.workShifts.generateRoster({
+  from: "2026-12-01",
+  to: "2026-12-07",
+  shiftTemplateId: "tpl_1",
+  staffIds: ["staff_1"],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-shifts/generate-roster",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.workItems.syncFromProductionOperation("op_1", { assignedStaffId: "staff_1" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-items/sync-from-operation/op_1",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.performance.computeStaffKpiMetrics("staff_1", {
+  from: "2026-11-01",
+  to: "2026-11-30",
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/performance/metrics/staff/staff_1?from=2026-11-01&to=2026-11-30",
+);
+
+await sdk.production.getScheduleOverview({ workCenterId: "wc_1" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/production/schedule?workCenterId=wc_1",
 );
 
 // Test ScaceApiError + sdk.safe() result wrapper

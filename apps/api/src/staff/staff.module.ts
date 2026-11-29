@@ -10,10 +10,12 @@ import {
   SchedulesController,
   TimeOffController,
 } from "./schedules-leave.controller.js";
+import { ShiftSchedulingService } from "./shift-scheduling.service.js";
 import { StaffController } from "./staff.controller.js";
 import { StaffService } from "./staff.service.js";
 import { TeamsController } from "./teams.controller.js";
 import { TeamsService } from "./teams.service.js";
+import { WorkShiftsController } from "./work-shifts.controller.js";
 
 @Module({
   controllers: [
@@ -24,6 +26,7 @@ import { TeamsService } from "./teams.service.js";
     HolidaysController,
     TimeOffController,
     AvailabilityCalendarController,
+    WorkShiftsController,
   ],
   providers: [
     DepartmentsService,
@@ -32,6 +35,7 @@ import { TeamsService } from "./teams.service.js";
     ScheduleLeaveService,
     AvailabilityService,
     CalendarFeedService,
+    ShiftSchedulingService,
   ],
   exports: [
     DepartmentsService,
@@ -40,6 +44,7 @@ import { TeamsService } from "./teams.service.js";
     ScheduleLeaveService,
     AvailabilityService,
     CalendarFeedService,
+    ShiftSchedulingService,
   ],
 })
 export class StaffModule {}

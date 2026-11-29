@@ -21,8 +21,12 @@ import {
   ProductionQcCheckpointStatus,
   ProductionQcCheckpointType,
   ProductionQcStatus,
+  StaffShiftStatus,
   StockMovementType,
   StorageEntityType,
+  WorkItemPriority,
+  WorkItemSourceType,
+  WorkItemStatus,
   OrganizationContext,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
@@ -47,6 +51,17 @@ import {
 
 export interface ScheduleBatchInput {
   startAt?: string | null;
+  respectStaffShifts?: boolean;
+  autoAssignOperators?: boolean;
+  createWorkItems?: boolean;
+  requiredSkills?: string[];
+}
+
+export interface ProductionScheduleOverviewQuery {
+  from?: string;
+  to?: string;
+  locationId?: string;
+  workCenterId?: string;
 }
 
 export interface DispatchQueueQuery {
@@ -767,6 +782,56 @@ export class ProductionExecutionService {
         : batch.scheduledStartAt ?? new Date();
       let cursorTime = baselineStart;
       const scheduledOps = [];
+      const staffingWarnings: Array<{
+        operationId: string;
+        operationCode: string;
+        workCenterId: string;
+        windowStart: string;
+        windowEnd: string;
+        message: string;
+      }> = [];
+      const assignedShiftIdsByOp = new Map<string, string>();
+      const requiredSkills = input.requiredSkills ?? [];
+
+      const activeShifts = tx.staffShift
+        ? await tx.staffShift.findMany({
+            where: {
+              organizationId,
+              status: {
+                in: [
+                  StaffShiftStatus.PUBLISHED,
+                  StaffShiftStatus.CLAIMED,
+                  StaffShiftStatus.IN_PROGRESS,
+                ],
+              },
+              staffId: { not: null },
+              endAt: { gte: baselineStart },
+            },
+            include: {
+              staff: {
+                select: {
+                  id: true,
+                  displayName: true,
+                  skills: true,
+                },
+              },
+            },
+            orderBy: { startAt: "asc" },
+          })
+        : [];
+
+      const mapBatchPrioToWorkItem = (p: ProductionPriority): WorkItemPriority => {
+        switch (p) {
+          case ProductionPriority.URGENT:
+            return WorkItemPriority.URGENT;
+          case ProductionPriority.HIGH:
+            return WorkItemPriority.HIGH;
+          case ProductionPriority.LOW:
+            return WorkItemPriority.LOW;
+          default:
+            return WorkItemPriority.NORMAL;
+        }
+      };
 
       for (const op of batch.operations) {
         const durationMinutes = Math.max(
@@ -775,7 +840,6 @@ export class ProductionExecutionService {
         );
         const dailyCap = Math.max(1, op.workCenter.dailyCapacityMinutes || 480);
 
-        // Find already scheduled active operations on this work center excluding current batch
         const existingOps = await tx.productionOperation.findMany({
           where: {
             organizationId,
@@ -798,7 +862,6 @@ export class ProductionExecutionService {
         let slotStart = new Date(cursorTime);
         const slotDurationMs = durationMinutes * 60_000;
 
-        // Advance day-by-day if daily capacity would be exceeded, and avoid overlapping higher/existing slots
         for (let guard = 0; guard < 365; guard++) {
           const dayStart = new Date(
             Date.UTC(
@@ -828,8 +891,32 @@ export class ProductionExecutionService {
             return acc;
           }, 0);
 
+          const matchingDayShifts = activeShifts.filter((sh) => {
+            if (sh.workCenterId && sh.workCenterId !== op.workCenterId) {
+              return false;
+            }
+            if (sh.locationId && sh.locationId !== batch.locationId) {
+              return false;
+            }
+            if (
+              requiredSkills.length > 0 &&
+              !requiredSkills.every((sk) => sh.staff?.skills.includes(sk))
+            ) {
+              return false;
+            }
+            return sh.endAt.getTime() > slotStart.getTime() && sh.startAt.getTime() < dayEnd.getTime();
+          });
+
+          if (
+            input.respectStaffShifts &&
+            matchingDayShifts.length === 0 &&
+            guard < 60
+          ) {
+            slotStart = new Date(dayEnd.getTime() + 8 * 3_600_000);
+            continue;
+          }
+
           if (usedTodayMins + durationMinutes <= dailyCap || durationMinutes > dailyCap) {
-            // Find non-overlapping start on this day
             let candidateStart = slotStart.getTime();
             for (const ex of existingOps) {
               if (!ex.scheduledStartAt || !ex.scheduledEndAt) continue;
@@ -847,21 +934,124 @@ export class ProductionExecutionService {
               break;
             }
           }
-          // Move to start of next UTC day
           slotStart = new Date(dayEnd.getTime() + 8 * 3_600_000);
         }
 
         const slotEnd = new Date(slotStart.getTime() + slotDurationMs);
+
+        // Find shift covering the slot window for staffing check & optional auto-assignment
+        const coveringShifts = activeShifts.filter((sh) => {
+          if (sh.workCenterId && sh.workCenterId !== op.workCenterId) {
+            return false;
+          }
+          if (sh.locationId && sh.locationId !== batch.locationId) {
+            return false;
+          }
+          if (
+            requiredSkills.length > 0 &&
+            !requiredSkills.every((sk) => sh.staff?.skills.includes(sk))
+          ) {
+            return false;
+          }
+          return (
+            sh.startAt.getTime() <= slotStart.getTime() &&
+            sh.endAt.getTime() >= slotEnd.getTime()
+          );
+        });
+
+        let assignedStaffId = op.assignedStaffId;
+        if (input.autoAssignOperators && !assignedStaffId && coveringShifts.length > 0) {
+          const candidateShift = coveringShifts[0];
+          if (candidateShift?.staffId) {
+            assignedStaffId = candidateShift.staffId;
+            assignedShiftIdsByOp.set(op.id, candidateShift.id);
+          }
+        } else if (assignedStaffId) {
+          const matchingShift = coveringShifts.find(
+            (sh) => sh.staffId === assignedStaffId,
+          );
+          if (matchingShift) {
+            assignedShiftIdsByOp.set(op.id, matchingShift.id);
+          }
+        }
+
+        if (coveringShifts.length === 0) {
+          staffingWarnings.push({
+            operationId: op.id,
+            operationCode: op.operationCode,
+            workCenterId: op.workCenterId,
+            windowStart: slotStart.toISOString(),
+            windowEnd: slotEnd.toISOString(),
+            message: `No published staff shift covers operation "${op.operationCode}" at work center "${op.workCenter.code}" during this window.`,
+          });
+        }
+
         const updatedOp = await tx.productionOperation.update({
           where: { id: op.id },
           data: {
             scheduledStartAt: slotStart,
             scheduledEndAt: slotEnd,
+            ...(assignedStaffId !== op.assignedStaffId
+              ? { assignedStaffId }
+              : {}),
           },
           include: {
             workCenter: { select: { id: true, code: true, name: true } },
+            assignedStaff: { select: { id: true, displayName: true, employeeCode: true } },
           },
         });
+
+        if (input.createWorkItems && tx.workItem) {
+          const existingWi = await tx.workItem.findFirst({
+            where: { organizationId, productionOperationId: op.id },
+          });
+          const opShiftId = assignedShiftIdsByOp.get(op.id) ?? null;
+          if (existingWi) {
+            await tx.workItem.update({
+              where: { id: existingWi.id },
+              data: {
+                assignedStaffId: updatedOp.assignedStaffId,
+                staffShiftId: opShiftId ?? existingWi.staffShiftId,
+                scheduledStartAt: slotStart,
+                scheduledEndAt: slotEnd,
+                dueAt: existingWi.dueAt ?? slotEnd,
+                estimatedMinutes: durationMinutes,
+              },
+            });
+          } else {
+            await tx.workItem.create({
+              data: {
+                organizationId,
+                itemNumber: `WI-${Date.now().toString(36).toUpperCase()}-${Math.random()
+                  .toString(36)
+                  .slice(2, 6)
+                  .toUpperCase()}`,
+                title: `${batch.batchNumber} / ${op.operationCode}: ${op.name}`,
+                description: op.instructions ?? null,
+                sourceType: WorkItemSourceType.PRODUCTION_OPERATION,
+                status:
+                  op.status === ProductionOperationStatus.READY
+                    ? WorkItemStatus.TODO
+                    : WorkItemStatus.BACKLOG,
+                priority: mapBatchPrioToWorkItem(batch.priority),
+                locationId: batch.locationId,
+                assignedStaffId: updatedOp.assignedStaffId,
+                assignedByUserId: updatedOp.assignedStaffId ? tenant.userId : null,
+                createdByUserId: tenant.userId,
+                staffShiftId: opShiftId,
+                workCenterId: op.workCenterId,
+                productionBatchId: batch.id,
+                productionOperationId: op.id,
+                requiredSkills,
+                estimatedMinutes: durationMinutes,
+                scheduledStartAt: slotStart,
+                scheduledEndAt: slotEnd,
+                dueAt: slotEnd,
+              },
+            });
+          }
+        }
+
         scheduledOps.push(updatedOp);
         cursorTime = slotEnd;
       }
@@ -891,6 +1081,7 @@ export class ProductionExecutionService {
             scheduledStartAt: firstStart.toISOString(),
             scheduledEndAt: lastEnd.toISOString(),
             operationCount: scheduledOps.length,
+            staffingWarningCount: staffingWarnings.length,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
@@ -902,8 +1093,131 @@ export class ProductionExecutionService {
         scheduledStartAt: updatedBatch.scheduledStartAt,
         scheduledEndAt: updatedBatch.scheduledEndAt,
         operations: scheduledOps,
+        staffingSummary: {
+          coveredOperations: scheduledOps.length - staffingWarnings.length,
+          uncoveredOperations: staffingWarnings.length,
+          assignedOperators: scheduledOps.filter((o) => Boolean(o.assignedStaffId)).length,
+        },
+        staffingWarnings,
       };
     });
+  }
+
+  async getProductionScheduleOverview(
+    tenant: AuthenticatedOrganization,
+    query: ProductionScheduleOverviewQuery,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const fromDate = query.from ? new Date(query.from) : new Date();
+    const toDate = query.to
+      ? new Date(query.to)
+      : new Date(fromDate.getTime() + 7 * 86_400_000);
+
+    const [operations, shifts, workCenters] = await Promise.all([
+      this.prismaService.scoped.productionOperation.findMany({
+        where: {
+          organizationId,
+          ...(query.workCenterId ? { workCenterId: query.workCenterId } : {}),
+          ...(query.locationId
+            ? { productionBatch: { locationId: query.locationId } }
+            : {}),
+          status: {
+            in: [
+              ProductionOperationStatus.PENDING,
+              ProductionOperationStatus.READY,
+              ProductionOperationStatus.IN_PROGRESS,
+              ProductionOperationStatus.PAUSED,
+              ProductionOperationStatus.QC_PENDING,
+            ],
+          },
+          OR: [
+            {
+              scheduledStartAt: { gte: fromDate, lte: toDate },
+            },
+            { scheduledStartAt: null },
+          ],
+        },
+        include: {
+          productionBatch: {
+            select: {
+              id: true,
+              batchNumber: true,
+              name: true,
+              priority: true,
+              status: true,
+              locationId: true,
+            },
+          },
+          workCenter: {
+            select: { id: true, code: true, name: true, dailyCapacityMinutes: true },
+          },
+          assignedStaff: {
+            select: { id: true, displayName: true, employeeCode: true },
+          },
+        },
+        orderBy: [{ scheduledStartAt: "asc" }, { sequence: "asc" }],
+      }),
+      this.prismaService.scoped.staffShift
+        ? this.prismaService.scoped.staffShift.findMany({
+            where: {
+              organizationId,
+              ...(query.locationId ? { locationId: query.locationId } : {}),
+              ...(query.workCenterId ? { workCenterId: query.workCenterId } : {}),
+              startAt: { lte: toDate },
+              endAt: { gte: fromDate },
+              status: {
+                notIn: [
+                  StaffShiftStatus.CANCELLED,
+                  StaffShiftStatus.NO_SHOW,
+                  StaffShiftStatus.DRAFT,
+                ],
+              },
+            },
+            include: {
+              staff: { select: { id: true, displayName: true, skills: true } },
+              workCenter: { select: { id: true, code: true, name: true } },
+            },
+            orderBy: { startAt: "asc" },
+          })
+        : Promise.resolve([]),
+      this.prismaService.scoped.workCenter.findMany({
+        where: {
+          organizationId,
+          isActive: true,
+          ...(query.locationId ? { locationId: query.locationId } : {}),
+          ...(query.workCenterId ? { id: query.workCenterId } : {}),
+        },
+        select: { id: true, code: true, name: true, dailyCapacityMinutes: true },
+      }),
+    ]);
+
+    const scheduledOperationMinutes = operations.reduce(
+      (sum, op) => sum + op.plannedSetupMinutes + op.plannedRunMinutes,
+      0,
+    );
+    const shiftStaffMinutes = shifts.reduce(
+      (sum, sh) => sum + sh.plannedWorkMinutes,
+      0,
+    );
+    const unassignedOperations = operations.filter((op) => !op.assignedStaffId);
+
+    return {
+      window: {
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+      },
+      summary: {
+        workCenterCount: workCenters.length,
+        operationCount: operations.length,
+        unassignedOperationCount: unassignedOperations.length,
+        scheduledOperationMinutes,
+        shiftCount: shifts.length,
+        shiftStaffMinutes,
+      },
+      workCenters,
+      operations,
+      shifts,
+    };
   }
 
   async getWorkCenterDispatchQueue(

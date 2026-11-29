@@ -22,6 +22,7 @@ import { ObservabilityInterceptor } from "./observability/observability.intercep
 import { ObservabilityModule } from "./observability/observability.module.js";
 import { OrdersModule } from "./orders/orders.module.js";
 import { PaymentsModule } from "./payments/payments.module.js";
+import { PerformanceModule } from "./performance/performance.module.js";
 import { PricingModule } from "./pricing/pricing.module.js";
 import { ProcurementModule } from "./procurement/procurement.module.js";
 import { ProductionModule } from "./production/production.module.js";
@@ -32,6 +33,7 @@ import { StorageModule } from "./storage/storage.module.js";
 import { OrganizationContextModule } from "./organizations/organization-context.module.js";
 import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { VariantsModule } from "./variants/variants.module.js";
+import { WorkItemsModule } from "./work-items/work-items.module.js";
 
 @Module({
   imports: [
@@ -63,6 +65,8 @@ import { VariantsModule } from "./variants/variants.module.js";
     ProcurementModule,
     ProductionModule,
     StaffModule,
+    WorkItemsModule,
+    PerformanceModule,
     CrmModule,
     PricingModule,
     CustomersModule,
