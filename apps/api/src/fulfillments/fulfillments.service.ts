@@ -5,12 +5,21 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import {
+  AttachmentDocumentType as DbAttachmentDocumentType,
+  CodStatus,
   CommunicationChannel,
   CustomerPaymentStatus,
   CustomerStatus,
+  DeliveryAttemptOutcome,
+  DeliveryFailureReason,
+  DeliveryMode,
+  DeliveryPodMethod,
+  DeliveryRunStatus,
   DeliveryStage,
+  DeliveryStopStatus,
   FulfillmentStatus,
   FulfillmentType,
   LocationStatus,
@@ -23,6 +32,8 @@ import {
   Prisma,
   StaffJobStatus,
   StaffStatus,
+  StoredObjectStatus,
+  ThirdPartyShipmentStatus,
   OrganizationContext,
 } from "@scace/db";
 import {
@@ -35,6 +46,15 @@ import type { PrintableReceiptDocument } from "../orders/document-renderer.utils
 import { OrdersService, type OrderLineInput } from "../orders/orders.service.js";
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import {
+  generateNumericOtp,
+  generateTrackingCode,
+  generateTrackingToken,
+  hashDeliveryOtp,
+  hashTrackingToken,
+  verifyDeliveryOtpHash,
+  verifyTrackingToken,
+} from "./delivery-security.utils.js";
 import { FulfillmentNotificationsService } from "./fulfillment-notifications.service.js";
 import { StaffJobsService } from "./staff-jobs.service.js";
 
@@ -48,6 +68,15 @@ export interface UpdateFulfillmentSettingsInput {
   autoNotifyOnPreorderReady?: boolean;
   autoNotifyOnJobCompleted?: boolean;
   autoNotifyOnDeliveryUpdates?: boolean;
+  defaultDeliveryMode?: DeliveryMode;
+  requirePodForInHouse?: boolean;
+  requirePodForThirdParty?: boolean;
+  defaultPodMethod?: DeliveryPodMethod;
+  otpExpiryMinutes?: number;
+  maxDeliveryAttempts?: number;
+  autoRescheduleFailedDeliveries?: boolean;
+  defaultRetryDelayMinutes?: number;
+  publicTrackingRequirePhoneLast4?: boolean;
 }
 
 export interface CreateFulfillmentInput {
@@ -77,6 +106,13 @@ export interface CreateFulfillmentInput {
   pickupWindowEnd?: string | null;
   pickupInstructions?: string | null;
   // Delivery fields
+  deliveryMode?: DeliveryMode | null;
+  deliveryFeeCents?: number;
+  parcelCount?: number;
+  totalWeightGrams?: number | null;
+  codExpectedCents?: number;
+  requiredPodMethod?: DeliveryPodMethod;
+  maxAttempts?: number;
   deliveryAddressLine1?: string | null;
   deliveryAddressLine2?: string | null;
   deliveryCity?: string | null;
@@ -105,6 +141,13 @@ export interface UpdateFulfillmentInput {
   pickupWindowStart?: string | null;
   pickupWindowEnd?: string | null;
   pickupInstructions?: string | null;
+  deliveryMode?: DeliveryMode | null;
+  deliveryFeeCents?: number;
+  parcelCount?: number;
+  totalWeightGrams?: number | null;
+  codExpectedCents?: number;
+  requiredPodMethod?: DeliveryPodMethod;
+  maxAttempts?: number;
   deliveryAddressLine1?: string | null;
   deliveryAddressLine2?: string | null;
   deliveryCity?: string | null;
@@ -135,10 +178,48 @@ export interface RecordFulfillmentCashPaymentInput {
   notes?: string | null;
 }
 
+export interface RecordProofOfDeliveryInput {
+  method?: DeliveryPodMethod;
+  recipientName?: string | null;
+  recipientRelation?: string | null;
+  otpCode?: string | null;
+  signatureStoredObjectId?: string | null;
+  photoStoredObjectId?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  notes?: string | null;
+  bypassPolicy?: boolean;
+}
+
+export interface RecordFailedAttemptInput {
+  failureReason: DeliveryFailureReason;
+  notes?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  photoStoredObjectId?: string | null;
+  autoReschedule?: boolean;
+  nextRetryAt?: string | null;
+  runStopId?: string | null;
+  shipmentId?: string | null;
+}
+
+export interface RescheduleDeliveryInput {
+  nextRetryAt?: string | null;
+  deliveryWindowStart?: string | null;
+  deliveryWindowEnd?: string | null;
+  courierStaffId?: string | null;
+  courierName?: string | null;
+  courierPhone?: string | null;
+  notes?: string | null;
+  increaseMaxAttempts?: boolean;
+}
+
 export interface ListFulfillmentsQuery {
   type?: FulfillmentType;
   status?: FulfillmentStatus;
+  deliveryMode?: DeliveryMode;
   deliveryStage?: DeliveryStage;
+  codStatus?: CodStatus;
   depositStatus?: PreorderDepositStatus;
   customerId?: string;
   locationId?: string;
@@ -249,6 +330,17 @@ export class FulfillmentsService {
           autoNotifyOnJobCompleted: input.autoNotifyOnJobCompleted ?? true,
           autoNotifyOnDeliveryUpdates:
             input.autoNotifyOnDeliveryUpdates ?? true,
+          defaultDeliveryMode: input.defaultDeliveryMode ?? DeliveryMode.IN_HOUSE,
+          requirePodForInHouse: input.requirePodForInHouse ?? true,
+          requirePodForThirdParty: input.requirePodForThirdParty ?? false,
+          defaultPodMethod: input.defaultPodMethod ?? DeliveryPodMethod.SIGNATURE,
+          otpExpiryMinutes: input.otpExpiryMinutes ?? 120,
+          maxDeliveryAttempts: input.maxDeliveryAttempts ?? 3,
+          autoRescheduleFailedDeliveries:
+            input.autoRescheduleFailedDeliveries ?? false,
+          defaultRetryDelayMinutes: input.defaultRetryDelayMinutes ?? 1440,
+          publicTrackingRequirePhoneLast4:
+            input.publicTrackingRequirePhoneLast4 ?? false,
         },
         update: {
           ...(input.autoConvertPreordersToJobs !== undefined
@@ -278,6 +370,39 @@ export class FulfillmentsService {
           ...(input.autoNotifyOnDeliveryUpdates !== undefined
             ? {
                 autoNotifyOnDeliveryUpdates: input.autoNotifyOnDeliveryUpdates,
+              }
+            : {}),
+          ...(input.defaultDeliveryMode !== undefined
+            ? { defaultDeliveryMode: input.defaultDeliveryMode }
+            : {}),
+          ...(input.requirePodForInHouse !== undefined
+            ? { requirePodForInHouse: input.requirePodForInHouse }
+            : {}),
+          ...(input.requirePodForThirdParty !== undefined
+            ? { requirePodForThirdParty: input.requirePodForThirdParty }
+            : {}),
+          ...(input.defaultPodMethod !== undefined
+            ? { defaultPodMethod: input.defaultPodMethod }
+            : {}),
+          ...(input.otpExpiryMinutes !== undefined
+            ? { otpExpiryMinutes: input.otpExpiryMinutes }
+            : {}),
+          ...(input.maxDeliveryAttempts !== undefined
+            ? { maxDeliveryAttempts: input.maxDeliveryAttempts }
+            : {}),
+          ...(input.autoRescheduleFailedDeliveries !== undefined
+            ? {
+                autoRescheduleFailedDeliveries:
+                  input.autoRescheduleFailedDeliveries,
+              }
+            : {}),
+          ...(input.defaultRetryDelayMinutes !== undefined
+            ? { defaultRetryDelayMinutes: input.defaultRetryDelayMinutes }
+            : {}),
+          ...(input.publicTrackingRequirePhoneLast4 !== undefined
+            ? {
+                publicTrackingRequirePhoneLast4:
+                  input.publicTrackingRequirePhoneLast4,
               }
             : {}),
         },
@@ -534,6 +659,38 @@ export class FulfillmentsService {
           });
         }
 
+        const deliveryMode =
+          input.deliveryMode ??
+          (input.type === FulfillmentType.DELIVERY
+            ? settings.defaultDeliveryMode
+            : null);
+        const isDeliveryFulfillment =
+          input.type === FulfillmentType.DELIVERY || deliveryMode !== null;
+        const trackingCode = isDeliveryFulfillment ? generateTrackingCode() : null;
+        const trackingTokenHash = isDeliveryFulfillment
+          ? hashTrackingToken(generateTrackingToken())
+          : null;
+        const codExpectedCents = input.codExpectedCents ?? 0;
+        const codStatus =
+          codExpectedCents > 0
+            ? cashPaymentCents >= codExpectedCents
+              ? CodStatus.COLLECTED
+              : cashPaymentCents > 0
+                ? CodStatus.PARTIAL
+                : CodStatus.PENDING
+            : CodStatus.NOT_APPLICABLE;
+        const requiredPodMethod =
+          input.requiredPodMethod ??
+          (deliveryMode === DeliveryMode.IN_HOUSE
+            ? settings.requirePodForInHouse
+              ? settings.defaultPodMethod
+              : DeliveryPodMethod.NONE
+            : deliveryMode === DeliveryMode.THIRD_PARTY
+              ? settings.requirePodForThirdParty
+                ? settings.defaultPodMethod
+                : DeliveryPodMethod.NONE
+              : DeliveryPodMethod.NONE);
+
         const fulfillment = await tx.orderFulfillment.create({
           data: {
             organizationId,
@@ -543,7 +700,20 @@ export class FulfillmentsService {
             customerId: customer?.id ?? null,
             type: input.type,
             status: FulfillmentStatus.PENDING,
-            deliveryStage: DeliveryStage.NONE,
+            deliveryMode,
+            deliveryStage: isDeliveryFulfillment
+              ? DeliveryStage.PENDING_DISPATCH
+              : DeliveryStage.NONE,
+            trackingCode,
+            trackingTokenHash,
+            deliveryFeeCents: input.deliveryFeeCents ?? 0,
+            parcelCount: input.parcelCount ?? 1,
+            totalWeightGrams: input.totalWeightGrams ?? null,
+            codExpectedCents,
+            codCollectedCents: Math.min(cashPaymentCents, codExpectedCents),
+            codStatus,
+            requiredPodMethod,
+            maxAttempts: input.maxAttempts ?? settings.maxDeliveryAttempts,
             stockReserved: shouldConfirm,
             stockDeducted: false,
             scheduledFulfillmentAt: input.scheduledFulfillmentAt
@@ -674,6 +844,41 @@ export class FulfillmentsService {
         }
       }
 
+      const existingSettings = await tx.fulfillmentSettings.findUnique({
+        where: { organizationId },
+      });
+      const deliveryMode =
+        input.deliveryMode ??
+        (input.type === FulfillmentType.DELIVERY
+          ? (existingSettings?.defaultDeliveryMode ?? DeliveryMode.IN_HOUSE)
+          : null);
+      const isDeliveryFulfillment =
+        input.type === FulfillmentType.DELIVERY || deliveryMode !== null;
+      const trackingCode = isDeliveryFulfillment ? generateTrackingCode() : null;
+      const trackingTokenHash = isDeliveryFulfillment
+        ? hashTrackingToken(generateTrackingToken())
+        : null;
+      const codExpectedCents = input.codExpectedCents ?? 0;
+      const codStatus =
+        codExpectedCents > 0
+          ? existingOrder.paidAmountCents >= codExpectedCents
+            ? CodStatus.COLLECTED
+            : existingOrder.paidAmountCents > 0
+              ? CodStatus.PARTIAL
+              : CodStatus.PENDING
+          : CodStatus.NOT_APPLICABLE;
+      const requiredPodMethod =
+        input.requiredPodMethod ??
+        (deliveryMode === DeliveryMode.IN_HOUSE
+          ? (existingSettings?.requirePodForInHouse ?? true)
+            ? (existingSettings?.defaultPodMethod ?? DeliveryPodMethod.SIGNATURE)
+            : DeliveryPodMethod.NONE
+          : deliveryMode === DeliveryMode.THIRD_PARTY
+            ? (existingSettings?.requirePodForThirdParty ?? false)
+              ? (existingSettings?.defaultPodMethod ?? DeliveryPodMethod.SIGNATURE)
+              : DeliveryPodMethod.NONE
+            : DeliveryPodMethod.NONE);
+
       const fulfillment = await tx.orderFulfillment.create({
         data: {
           organizationId,
@@ -683,7 +888,24 @@ export class FulfillmentsService {
           customerId: existingOrder.customerId,
           type: input.type,
           status: FulfillmentStatus.PENDING,
-          deliveryStage: DeliveryStage.NONE,
+          deliveryMode,
+          deliveryStage: isDeliveryFulfillment
+            ? DeliveryStage.PENDING_DISPATCH
+            : DeliveryStage.NONE,
+          trackingCode,
+          trackingTokenHash,
+          deliveryFeeCents: input.deliveryFeeCents ?? 0,
+          parcelCount: input.parcelCount ?? 1,
+          totalWeightGrams: input.totalWeightGrams ?? null,
+          codExpectedCents,
+          codCollectedCents: Math.min(
+            existingOrder.paidAmountCents,
+            codExpectedCents,
+          ),
+          codStatus,
+          requiredPodMethod,
+          maxAttempts:
+            input.maxAttempts ?? (existingSettings?.maxDeliveryAttempts ?? 3),
           stockReserved: shouldConfirm,
           stockDeducted: false,
           scheduledFulfillmentAt: input.scheduledFulfillmentAt
@@ -968,6 +1190,40 @@ export class FulfillmentsService {
             : {}),
           ...(input.pickupInstructions !== undefined
             ? { pickupInstructions: input.pickupInstructions?.trim() || null }
+            : {}),
+          ...(input.deliveryMode !== undefined
+            ? {
+                deliveryMode: input.deliveryMode,
+                trackingCode: existing.trackingCode ?? generateTrackingCode(),
+              }
+            : {}),
+          ...(input.deliveryFeeCents !== undefined
+            ? { deliveryFeeCents: input.deliveryFeeCents }
+            : {}),
+          ...(input.parcelCount !== undefined
+            ? { parcelCount: input.parcelCount }
+            : {}),
+          ...(input.totalWeightGrams !== undefined
+            ? { totalWeightGrams: input.totalWeightGrams }
+            : {}),
+          ...(input.codExpectedCents !== undefined
+            ? {
+                codExpectedCents: input.codExpectedCents,
+                codStatus:
+                  input.codExpectedCents > 0
+                    ? existing.codCollectedCents >= input.codExpectedCents
+                      ? CodStatus.COLLECTED
+                      : existing.codCollectedCents > 0
+                        ? CodStatus.PARTIAL
+                        : CodStatus.PENDING
+                    : CodStatus.NOT_APPLICABLE,
+              }
+            : {}),
+          ...(input.requiredPodMethod !== undefined
+            ? { requiredPodMethod: input.requiredPodMethod }
+            : {}),
+          ...(input.maxAttempts !== undefined
+            ? { maxAttempts: input.maxAttempts }
             : {}),
           ...(input.deliveryAddressLine1 !== undefined
             ? {
@@ -1623,16 +1879,158 @@ export class FulfillmentsService {
   async markDelivered(
     tenant: AuthenticatedOrganization,
     fulfillmentId: string,
-    notes?: string | null,
+    notesOrInput?: string | null | RecordProofOfDeliveryInput,
+    ipAddress?: string,
+  ) {
+    const podInput: RecordProofOfDeliveryInput =
+      typeof notesOrInput === "string" || notesOrInput === null || notesOrInput === undefined
+        ? { notes: notesOrInput ?? null, bypassPolicy: true }
+        : notesOrInput;
+    return this.recordProofOfDelivery(
+      tenant,
+      fulfillmentId,
+      podInput,
+      ipAddress,
+    );
+  }
+
+  async issueDeliveryOtp(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const settings = await this.getOrCreateSettings(tenant);
+
+    const fulfillment = await this.prismaService.raw.orderFulfillment.findFirst({
+      where: { id: fulfillmentId, organizationId },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        deliveryStage: true,
+        fulfillmentNumber: true,
+        trackingCode: true,
+      },
+    });
+    if (!fulfillment) {
+      throw new NotFoundException("Order fulfillment was not found.");
+    }
+    if (
+      fulfillment.type !== FulfillmentType.DELIVERY &&
+      fulfillment.type !== FulfillmentType.PREORDER
+    ) {
+      throw new BadRequestException(
+        "Delivery OTP is only supported for DELIVERY or PREORDER fulfillments.",
+      );
+    }
+    if (
+      fulfillment.status === FulfillmentStatus.COMPLETED ||
+      fulfillment.status === FulfillmentStatus.CANCELLED
+    ) {
+      throw new BadRequestException(
+        `Cannot issue a delivery OTP for a ${fulfillment.status} fulfillment.`,
+      );
+    }
+
+    const otpCode = generateNumericOtp(6);
+    const otpHash = hashDeliveryOtp(fulfillment.id, otpCode);
+    const otpExpiresAt = new Date(
+      Date.now() + settings.otpExpiryMinutes * 60_000,
+    );
+
+    await this.prismaService.raw.$transaction(async (tx) => {
+      await tx.orderFulfillment.update({
+        where: { id: fulfillment.id },
+        data: {
+          podOtpHash: otpHash,
+          podOtpExpiresAt: otpExpiresAt,
+          podOtpAttemptCount: 0,
+          podOtpVerifiedAt: null,
+          updatedByUserId: tenant.userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "fulfillment.delivery.otp_issued",
+          resourceType: "OrderFulfillment",
+          resourceId: fulfillment.id,
+          metadata: {
+            fulfillmentNumber: fulfillment.fulfillmentNumber,
+            otpExpiresAt: otpExpiresAt.toISOString(),
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    const notification =
+      await this.notificationsService.dispatchFulfillmentNotification(
+        tenant,
+        {
+          fulfillmentId: fulfillment.id,
+          eventType: NotificationEventType.DELIVERY_OTP_ISSUED,
+          otpCode,
+          triggerSource: "MANUAL",
+          overrideDisabled: true,
+        },
+        ipAddress,
+      );
+
+    return {
+      fulfillmentId: fulfillment.id,
+      trackingCode: fulfillment.trackingCode,
+      otpIssued: true,
+      otpExpiresAt,
+      notification,
+    };
+  }
+
+  async recordProofOfDelivery(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
+    input: RecordProofOfDeliveryInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const settings = await this.getOrCreateSettings(tenant);
 
     await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.orderFulfillment.findFirst({
         where: { id: fulfillmentId, organizationId },
-        include: { order: true },
+        include: {
+          order: true,
+          runStops: {
+            where: {
+              status: {
+                in: [
+                  DeliveryStopStatus.PENDING,
+                  DeliveryStopStatus.EN_ROUTE,
+                  DeliveryStopStatus.ARRIVED,
+                ],
+              },
+            },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+          },
+          thirdPartyShipments: {
+            where: {
+              status: {
+                notIn: [
+                  ThirdPartyShipmentStatus.CANCELLED,
+                  ThirdPartyShipmentStatus.RETURNED,
+                ],
+              },
+            },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+          },
+        },
       });
+
       if (!existing) {
         throw new NotFoundException("Order fulfillment was not found.");
       }
@@ -1641,7 +2039,7 @@ export class FulfillmentsService {
         existing.type !== FulfillmentType.PREORDER
       ) {
         throw new BadRequestException(
-          "Delivery completion is only valid for DELIVERY or PREORDER fulfillments.",
+          "Proof of delivery is only valid for DELIVERY or PREORDER fulfillments.",
         );
       }
       if (
@@ -1649,11 +2047,159 @@ export class FulfillmentsService {
         existing.status === FulfillmentStatus.CANCELLED
       ) {
         throw new BadRequestException(
-          `Cannot mark a ${existing.status} fulfillment as delivered.`,
+          `Cannot complete delivery for a ${existing.status} fulfillment.`,
         );
       }
 
+      const policyMethod =
+        existing.requiredPodMethod !== DeliveryPodMethod.NONE
+          ? existing.requiredPodMethod
+          : existing.deliveryMode === DeliveryMode.THIRD_PARTY
+            ? settings.requirePodForThirdParty
+              ? settings.defaultPodMethod
+              : DeliveryPodMethod.NONE
+            : settings.requirePodForInHouse
+              ? settings.defaultPodMethod
+              : DeliveryPodMethod.NONE;
+
+      const requestedMethod = input.method ?? policyMethod;
       const now = new Date();
+      let otpVerified = Boolean(existing.podOtpVerifiedAt);
+
+      if (!input.bypassPolicy && policyMethod !== DeliveryPodMethod.NONE) {
+        const needsSignature =
+          policyMethod === DeliveryPodMethod.SIGNATURE ||
+          (policyMethod === DeliveryPodMethod.COMBINED &&
+            !input.photoStoredObjectId);
+        const needsPhoto =
+          policyMethod === DeliveryPodMethod.PHOTO ||
+          (policyMethod === DeliveryPodMethod.COMBINED &&
+            !input.signatureStoredObjectId);
+        const needsOtp =
+          policyMethod === DeliveryPodMethod.OTP ||
+          policyMethod === DeliveryPodMethod.COMBINED;
+
+        if (
+          needsSignature &&
+          !input.signatureStoredObjectId &&
+          policyMethod === DeliveryPodMethod.SIGNATURE
+        ) {
+          throw new BadRequestException(
+            "Signature attachment (signatureStoredObjectId) is required by POD policy.",
+          );
+        }
+        if (
+          needsPhoto &&
+          !input.photoStoredObjectId &&
+          policyMethod === DeliveryPodMethod.PHOTO
+        ) {
+          throw new BadRequestException(
+            "Delivery photo (photoStoredObjectId) is required by POD policy.",
+          );
+        }
+        if (
+          policyMethod === DeliveryPodMethod.COMBINED &&
+          !input.signatureStoredObjectId &&
+          !input.photoStoredObjectId
+        ) {
+          throw new BadRequestException(
+            "Combined POD requires OTP plus either a signature or photo stored object.",
+          );
+        }
+        if (needsOtp && !otpVerified) {
+          if (!input.otpCode || !input.otpCode.trim()) {
+            throw new BadRequestException(
+              "Customer delivery OTP code is required by POD policy.",
+            );
+          }
+        }
+      }
+
+      if (input.otpCode && input.otpCode.trim()) {
+        if (!existing.podOtpHash || !existing.podOtpExpiresAt) {
+          throw new BadRequestException(
+            "No active delivery OTP has been issued for this fulfillment.",
+          );
+        }
+        if (existing.podOtpAttemptCount >= 5) {
+          throw new BadRequestException(
+            "Maximum OTP verification attempts exceeded. Issue a new delivery OTP.",
+          );
+        }
+        if (existing.podOtpExpiresAt.getTime() < now.getTime()) {
+          throw new BadRequestException(
+            "Delivery OTP has expired. Issue a new delivery OTP.",
+          );
+        }
+        const matched = verifyDeliveryOtpHash(
+          existing.id,
+          input.otpCode,
+          existing.podOtpHash,
+        );
+        if (!matched) {
+          await this.prismaService.raw.orderFulfillment.update({
+            where: { id: existing.id },
+            data: { podOtpAttemptCount: { increment: 1 } },
+          });
+          throw new BadRequestException("Invalid customer delivery OTP code.");
+        }
+        otpVerified = true;
+      }
+
+      let signatureAttachmentId: string | null = null;
+      if (input.signatureStoredObjectId) {
+        const sigObj = await tx.storedObject.findFirst({
+          where: {
+            id: input.signatureStoredObjectId,
+            organizationId,
+            status: { not: StoredObjectStatus.DELETED },
+          },
+          select: { id: true },
+        });
+        if (!sigObj) {
+          throw new NotFoundException(
+            `Signature stored object "${input.signatureStoredObjectId}" was not found.`,
+          );
+        }
+        const att = await tx.documentAttachment.create({
+          data: {
+            organizationId,
+            storedObjectId: sigObj.id,
+            documentType: DbAttachmentDocumentType.POD_SIGNATURE,
+            caption: `POD Signature for ${existing.fulfillmentNumber}`,
+            uploadedByUserId: tenant.userId,
+          },
+        });
+        signatureAttachmentId = att.id;
+      }
+
+      let photoAttachmentId: string | null = null;
+      if (input.photoStoredObjectId) {
+        const photoObj = await tx.storedObject.findFirst({
+          where: {
+            id: input.photoStoredObjectId,
+            organizationId,
+            status: { not: StoredObjectStatus.DELETED },
+          },
+          select: { id: true },
+        });
+        if (!photoObj) {
+          throw new NotFoundException(
+            `POD photo stored object "${input.photoStoredObjectId}" was not found.`,
+          );
+        }
+        const att = await tx.documentAttachment.create({
+          data: {
+            organizationId,
+            storedObjectId: photoObj.id,
+            documentType: DbAttachmentDocumentType.POD_PHOTO,
+            caption: `POD Photo for ${existing.fulfillmentNumber}`,
+            uploadedByUserId: tenant.userId,
+          },
+        });
+        photoAttachmentId = att.id;
+      }
+
       if (!existing.stockDeducted) {
         await this.ordersService.deductOrderStockInTx(tx, {
           organizationId,
@@ -1679,6 +2225,70 @@ export class FulfillmentsService {
         },
       });
 
+      const activeStop = existing.runStops[0] ?? null;
+      const activeShipment = existing.thirdPartyShipments[0] ?? null;
+      const nextAttemptNumber = existing.attemptCount + 1;
+
+      const proof = await tx.deliveryProof.create({
+        data: {
+          organizationId,
+          fulfillmentId: existing.id,
+          runStopId: activeStop?.id ?? null,
+          shipmentId: activeShipment?.id ?? null,
+          method: requestedMethod,
+          recipientName: input.recipientName?.trim() || null,
+          recipientRelation: input.recipientRelation?.trim() || null,
+          otpVerified,
+          signatureAttachmentId,
+          photoAttachmentId,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          notes: input.notes?.trim() || null,
+          capturedByUserId: tenant.userId,
+          capturedAt: now,
+        },
+      });
+
+      await tx.deliveryAttempt.create({
+        data: {
+          organizationId,
+          fulfillmentId: existing.id,
+          runStopId: activeStop?.id ?? null,
+          shipmentId: activeShipment?.id ?? null,
+          attemptNumber: nextAttemptNumber,
+          outcome: DeliveryAttemptOutcome.SUCCEEDED,
+          notes: input.notes?.trim() || "Delivery completed with POD",
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          photoAttachmentId,
+          attemptedByUserId: tenant.userId,
+          attemptedAt: now,
+        },
+      });
+
+      if (activeStop) {
+        await tx.deliveryRunStop.update({
+          where: { id: activeStop.id },
+          data: {
+            status: DeliveryStopStatus.DELIVERED,
+            arrivedAt: activeStop.arrivedAt ?? now,
+            completedAt: now,
+          },
+        });
+        await this.syncRunCompletionInTx(tx, activeStop.runId, now);
+      }
+
+      if (activeShipment) {
+        await tx.thirdPartyShipment.update({
+          where: { id: activeShipment.id },
+          data: {
+            status: ThirdPartyShipmentStatus.DELIVERED,
+            deliveredAt: now,
+            updatedByUserId: tenant.userId,
+          },
+        });
+      }
+
       await tx.orderFulfillment.update({
         where: { id: existing.id },
         data: {
@@ -1689,13 +2299,17 @@ export class FulfillmentsService {
           readyAt: existing.readyAt ?? now,
           completedAt: now,
           completedByUserId: tenant.userId,
+          attemptCount: nextAttemptNumber,
+          lastAttemptAt: now,
+          nextRetryAt: null,
+          ...(otpVerified ? { podOtpVerifiedAt: now } : {}),
           stockReserved: false,
           stockDeducted: true,
-          ...(notes
+          ...(input.notes
             ? {
                 deliveryInstructions: existing.deliveryInstructions
-                  ? `${existing.deliveryInstructions}\n[Delivered]: ${notes.trim()}`
-                  : notes.trim(),
+                  ? `${existing.deliveryInstructions}\n[Delivered]: ${input.notes.trim()}`
+                  : input.notes.trim(),
               }
             : {}),
           updatedByUserId: tenant.userId,
@@ -1712,6 +2326,9 @@ export class FulfillmentsService {
           metadata: {
             fulfillmentNumber: existing.fulfillmentNumber,
             orderNumber: existing.order.orderNumber,
+            proofId: proof.id,
+            podMethod: proof.method,
+            otpVerified,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
@@ -1746,6 +2363,752 @@ export class FulfillmentsService {
       fulfillment: delivered,
       notification,
     };
+  }
+
+  async recordFailedAttempt(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
+    input: RecordFailedAttemptInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const settings = await this.getOrCreateSettings(tenant);
+
+    const txResult = await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.orderFulfillment.findFirst({
+        where: { id: fulfillmentId, organizationId },
+        include: {
+          order: { select: { id: true, orderNumber: true } },
+          runStops: {
+            where: {
+              status: {
+                in: [
+                  DeliveryStopStatus.PENDING,
+                  DeliveryStopStatus.EN_ROUTE,
+                  DeliveryStopStatus.ARRIVED,
+                ],
+              },
+            },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+          },
+        },
+      });
+
+      if (!existing) {
+        throw new NotFoundException("Order fulfillment was not found.");
+      }
+      if (
+        existing.type !== FulfillmentType.DELIVERY &&
+        existing.type !== FulfillmentType.PREORDER
+      ) {
+        throw new BadRequestException(
+          "Failed attempt logging is only valid for DELIVERY or PREORDER fulfillments.",
+        );
+      }
+      if (
+        existing.status === FulfillmentStatus.COMPLETED ||
+        existing.status === FulfillmentStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot record failed attempt on a ${existing.status} fulfillment.`,
+        );
+      }
+
+      let photoAttachmentId: string | null = null;
+      if (input.photoStoredObjectId) {
+        const photoObj = await tx.storedObject.findFirst({
+          where: {
+            id: input.photoStoredObjectId,
+            organizationId,
+            status: { not: StoredObjectStatus.DELETED },
+          },
+          select: { id: true },
+        });
+        if (!photoObj) {
+          throw new NotFoundException(
+            `Attempt photo stored object "${input.photoStoredObjectId}" was not found.`,
+          );
+        }
+        const att = await tx.documentAttachment.create({
+          data: {
+            organizationId,
+            storedObjectId: photoObj.id,
+            documentType: DbAttachmentDocumentType.POD_PHOTO,
+            caption: `Failed attempt evidence for ${existing.fulfillmentNumber}`,
+            uploadedByUserId: tenant.userId,
+          },
+        });
+        photoAttachmentId = att.id;
+      }
+
+      const now = new Date();
+      const attemptNumber = existing.attemptCount + 1;
+      const canAutoReschedule =
+        attemptNumber < existing.maxAttempts &&
+        (input.autoReschedule ?? settings.autoRescheduleFailedDeliveries);
+      const nextRetryAt = input.nextRetryAt
+        ? new Date(input.nextRetryAt)
+        : canAutoReschedule
+          ? new Date(now.getTime() + settings.defaultRetryDelayMinutes * 60_000)
+          : null;
+      const nextStage = canAutoReschedule
+        ? DeliveryStage.RESCHEDULED
+        : DeliveryStage.ATTEMPT_FAILED;
+
+      const activeStopId = input.runStopId ?? existing.runStops[0]?.id ?? null;
+
+      const attempt = await tx.deliveryAttempt.create({
+        data: {
+          organizationId,
+          fulfillmentId: existing.id,
+          runStopId: activeStopId,
+          shipmentId: input.shipmentId ?? null,
+          attemptNumber,
+          outcome: DeliveryAttemptOutcome.FAILED,
+          failureReason: input.failureReason,
+          notes: input.notes?.trim() || null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          photoAttachmentId,
+          attemptedByUserId: tenant.userId,
+          attemptedAt: now,
+          nextRetryAt,
+        },
+      });
+
+      if (activeStopId) {
+        const stop = await tx.deliveryRunStop.update({
+          where: { id: activeStopId },
+          data: {
+            status: DeliveryStopStatus.FAILED,
+            arrivedAt: existing.runStops[0]?.arrivedAt ?? now,
+            completedAt: now,
+            notes: input.notes?.trim() || existing.runStops[0]?.notes || null,
+          },
+        });
+        await this.syncRunCompletionInTx(tx, stop.runId, now);
+      }
+
+      await tx.orderFulfillment.update({
+        where: { id: existing.id },
+        data: {
+          deliveryStage: nextStage,
+          attemptCount: attemptNumber,
+          lastAttemptAt: now,
+          nextRetryAt,
+          updatedByUserId: tenant.userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "fulfillment.delivery.attempt_failed",
+          resourceType: "OrderFulfillment",
+          resourceId: existing.id,
+          metadata: {
+            fulfillmentNumber: existing.fulfillmentNumber,
+            attemptNumber,
+            failureReason: input.failureReason,
+            nextStage,
+            nextRetryAt: nextRetryAt?.toISOString() ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return { attempt, nextStage, nextRetryAt };
+    });
+
+    const notification =
+      await this.notificationsService.dispatchFulfillmentNotification(
+        tenant,
+        {
+          fulfillmentId,
+          eventType: NotificationEventType.DELIVERY_ATTEMPT_FAILED,
+          attemptNumber: txResult.attempt.attemptNumber,
+          failureReason: input.failureReason,
+          nextRetryAt: txResult.nextRetryAt,
+          triggerSource: "AUTO",
+        },
+        ipAddress,
+      );
+
+    return {
+      attempt: txResult.attempt,
+      fulfillment: await this.getFulfillment(tenant, fulfillmentId),
+      notification,
+    };
+  }
+
+  async rescheduleDelivery(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
+    input: RescheduleDeliveryInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    if (input.courierStaffId) {
+      const courier = await this.prismaService.raw.staffProfile.findFirst({
+        where: { id: input.courierStaffId, organizationId },
+        select: { id: true, status: true },
+      });
+      if (!courier || courier.status === StaffStatus.OFFBOARDED) {
+        throw new BadRequestException(
+          "Assigned courier staff profile must exist and not be offboarded.",
+        );
+      }
+    }
+
+    await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.orderFulfillment.findFirst({
+        where: { id: fulfillmentId, organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Order fulfillment was not found.");
+      }
+      if (
+        existing.status === FulfillmentStatus.COMPLETED ||
+        existing.status === FulfillmentStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot reschedule a ${existing.status} fulfillment.`,
+        );
+      }
+      if (
+        existing.attemptCount >= existing.maxAttempts &&
+        !input.increaseMaxAttempts
+      ) {
+        throw new BadRequestException(
+          `Maximum delivery attempts (${existing.maxAttempts}) reached. Pass increaseMaxAttempts=true to extend or mark as RETURNED.`,
+        );
+      }
+
+      const nextRetryAt = input.nextRetryAt
+        ? new Date(input.nextRetryAt)
+        : input.deliveryWindowStart
+          ? new Date(input.deliveryWindowStart)
+          : new Date(Date.now() + 86_400_000);
+
+      await tx.orderFulfillment.update({
+        where: { id: existing.id },
+        data: {
+          deliveryStage: DeliveryStage.RESCHEDULED,
+          nextRetryAt,
+          ...(input.increaseMaxAttempts &&
+          existing.attemptCount >= existing.maxAttempts
+            ? { maxAttempts: existing.attemptCount + 1 }
+            : {}),
+          ...(input.deliveryWindowStart !== undefined
+            ? {
+                deliveryWindowStart: input.deliveryWindowStart
+                  ? new Date(input.deliveryWindowStart)
+                  : null,
+              }
+            : {}),
+          ...(input.deliveryWindowEnd !== undefined
+            ? {
+                deliveryWindowEnd: input.deliveryWindowEnd
+                  ? new Date(input.deliveryWindowEnd)
+                  : null,
+              }
+            : {}),
+          ...(input.courierStaffId !== undefined
+            ? { courierStaffId: input.courierStaffId }
+            : {}),
+          ...(input.courierName !== undefined
+            ? { courierName: input.courierName?.trim() || null }
+            : {}),
+          ...(input.courierPhone !== undefined
+            ? { courierPhone: input.courierPhone?.trim() || null }
+            : {}),
+          ...(input.notes
+            ? {
+                deliveryInstructions: existing.deliveryInstructions
+                  ? `${existing.deliveryInstructions}\n[Rescheduled]: ${input.notes.trim()}`
+                  : input.notes.trim(),
+              }
+            : {}),
+          updatedByUserId: tenant.userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "fulfillment.delivery.rescheduled",
+          resourceType: "OrderFulfillment",
+          resourceId: existing.id,
+          metadata: {
+            fulfillmentNumber: existing.fulfillmentNumber,
+            nextRetryAt: nextRetryAt.toISOString(),
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    const notification =
+      await this.notificationsService.dispatchFulfillmentNotification(
+        tenant,
+        {
+          fulfillmentId,
+          eventType: NotificationEventType.DELIVERY_RESCHEDULED,
+          triggerSource: "AUTO",
+        },
+        ipAddress,
+      );
+
+    return {
+      fulfillment: await this.getFulfillment(tenant, fulfillmentId),
+      notification,
+    };
+  }
+
+  async markReturned(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
+    reason?: string | null,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.orderFulfillment.findFirst({
+        where: { id: fulfillmentId, organizationId },
+        include: {
+          order: { select: { id: true, orderNumber: true } },
+          runStops: {
+            where: {
+              status: {
+                in: [
+                  DeliveryStopStatus.PENDING,
+                  DeliveryStopStatus.EN_ROUTE,
+                  DeliveryStopStatus.ARRIVED,
+                ],
+              },
+            },
+          },
+        },
+      });
+      if (!existing) {
+        throw new NotFoundException("Order fulfillment was not found.");
+      }
+      if (
+        existing.status === FulfillmentStatus.COMPLETED ||
+        existing.status === FulfillmentStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot mark a ${existing.status} fulfillment as returned.`,
+        );
+      }
+
+      const now = new Date();
+      if (existing.stockReserved && !existing.stockDeducted) {
+        await this.ordersService.releaseOrderStockInTx(tx, {
+          organizationId,
+          orderId: existing.orderId,
+        });
+      }
+
+      for (const stop of existing.runStops) {
+        await tx.deliveryRunStop.update({
+          where: { id: stop.id },
+          data: {
+            status: DeliveryStopStatus.SKIPPED,
+            completedAt: now,
+            notes: reason?.trim() || "Returned to sender",
+          },
+        });
+        await this.syncRunCompletionInTx(tx, stop.runId, now);
+      }
+
+      await tx.thirdPartyShipment.updateMany({
+        where: {
+          organizationId,
+          fulfillmentId: existing.id,
+          status: {
+            notIn: [
+              ThirdPartyShipmentStatus.DELIVERED,
+              ThirdPartyShipmentStatus.CANCELLED,
+            ],
+          },
+        },
+        data: {
+          status: ThirdPartyShipmentStatus.RETURNED,
+          updatedByUserId: tenant.userId,
+        },
+      });
+
+      await tx.orderFulfillment.update({
+        where: { id: existing.id },
+        data: {
+          status: FulfillmentStatus.CANCELLED,
+          deliveryStage: DeliveryStage.RETURNED,
+          stockReserved: false,
+          returnedAt: now,
+          returnReason: reason?.trim() || null,
+          cancelledAt: now,
+          cancelReason: reason?.trim() || "Delivery returned",
+          updatedByUserId: tenant.userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "fulfillment.delivery.returned",
+          resourceType: "OrderFulfillment",
+          resourceId: existing.id,
+          metadata: {
+            fulfillmentNumber: existing.fulfillmentNumber,
+            orderNumber: existing.order.orderNumber,
+            reason: reason?.trim() || null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    return this.getFulfillment(tenant, fulfillmentId);
+  }
+
+  async getDeliveryTimeline(
+    tenant: AuthenticatedOrganization,
+    fulfillmentId: string,
+  ) {
+    const fulfillment = await this.getFulfillment(tenant, fulfillmentId);
+
+    const events: Array<{
+      timestamp: string;
+      category: "STATUS" | "DISPATCH" | "ATTEMPT" | "POD" | "SHIPMENT" | "NOTIFICATION";
+      title: string;
+      details: string | null;
+      metadata?: Record<string, unknown>;
+    }> = [];
+
+    events.push({
+      timestamp: fulfillment.createdAt.toISOString(),
+      category: "STATUS",
+      title: "Fulfillment created",
+      details: `${fulfillment.fulfillmentNumber} (${fulfillment.type}${fulfillment.deliveryMode ? ` / ${fulfillment.deliveryMode}` : ""})`,
+    });
+
+    if (fulfillment.confirmedAt) {
+      events.push({
+        timestamp: fulfillment.confirmedAt.toISOString(),
+        category: "STATUS",
+        title: "Fulfillment confirmed",
+        details: fulfillment.stockReserved ? "Inventory reserved" : null,
+      });
+    }
+
+    if (fulfillment.outForDeliveryAt) {
+      events.push({
+        timestamp: fulfillment.outForDeliveryAt.toISOString(),
+        category: "DISPATCH",
+        title: "Out for delivery",
+        details: fulfillment.courierName
+          ? `Courier: ${fulfillment.courierName}`
+          : null,
+      });
+    }
+
+    for (const stop of fulfillment.runStops ?? []) {
+      if (stop.run?.dispatchedAt) {
+        events.push({
+          timestamp: stop.run.dispatchedAt.toISOString(),
+          category: "DISPATCH",
+          title: `Dispatched on run ${stop.run.runNumber}`,
+          details: `Stop #${stop.sequence}`,
+        });
+      }
+      if (stop.arrivedAt) {
+        events.push({
+          timestamp: stop.arrivedAt.toISOString(),
+          category: "DISPATCH",
+          title: `Rider arrived at stop #${stop.sequence}`,
+          details: stop.run?.runNumber ?? null,
+        });
+      }
+    }
+
+    for (const shipment of fulfillment.thirdPartyShipments ?? []) {
+      events.push({
+        timestamp: shipment.createdAt.toISOString(),
+        category: "SHIPMENT",
+        title: `Third-party shipment ${shipment.shipmentNumber} (${shipment.mode})`,
+        details: `${shipment.carrierNameSnapshot}${shipment.trackingNumber ? ` • Tracking: ${shipment.trackingNumber}` : ""}`,
+      });
+      if (shipment.dispatchedAt) {
+        events.push({
+          timestamp: shipment.dispatchedAt.toISOString(),
+          category: "SHIPMENT",
+          title: `Handed over to ${shipment.carrierNameSnapshot}`,
+          details: shipment.trackingNumber ?? null,
+        });
+      }
+    }
+
+    for (const attempt of fulfillment.deliveryAttempts ?? []) {
+      events.push({
+        timestamp: attempt.attemptedAt.toISOString(),
+        category: "ATTEMPT",
+        title:
+          attempt.outcome === DeliveryAttemptOutcome.SUCCEEDED
+            ? `Delivery attempt #${attempt.attemptNumber} succeeded`
+            : `Delivery attempt #${attempt.attemptNumber} failed (${attempt.failureReason ?? "OTHER"})`,
+        details: attempt.notes,
+        metadata: {
+          outcome: attempt.outcome,
+          failureReason: attempt.failureReason,
+          nextRetryAt: attempt.nextRetryAt?.toISOString() ?? null,
+        },
+      });
+    }
+
+    for (const proof of fulfillment.deliveryProofs ?? []) {
+      events.push({
+        timestamp: proof.capturedAt.toISOString(),
+        category: "POD",
+        title: `Proof of Delivery captured (${proof.method})`,
+        details: proof.recipientName
+          ? `Received by ${proof.recipientName}${proof.recipientRelation ? ` (${proof.recipientRelation})` : ""}`
+          : null,
+        metadata: {
+          otpVerified: proof.otpVerified,
+          hasSignature: Boolean(proof.signatureAttachmentId),
+          hasPhoto: Boolean(proof.photoAttachmentId),
+        },
+      });
+    }
+
+    if (fulfillment.deliveredAt) {
+      events.push({
+        timestamp: fulfillment.deliveredAt.toISOString(),
+        category: "STATUS",
+        title: "Delivered",
+        details: null,
+      });
+    }
+
+    if (fulfillment.returnedAt) {
+      events.push({
+        timestamp: fulfillment.returnedAt.toISOString(),
+        category: "STATUS",
+        title: "Returned to sender",
+        details: fulfillment.returnReason,
+      });
+    }
+
+    for (const notif of fulfillment.notifications ?? []) {
+      events.push({
+        timestamp: notif.createdAt.toISOString(),
+        category: "NOTIFICATION",
+        title: `Notification: ${notif.eventType} (${notif.channel})`,
+        details: `Status: ${notif.status}`,
+      });
+    }
+
+    events.sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+    );
+
+    return {
+      fulfillmentId: fulfillment.id,
+      fulfillmentNumber: fulfillment.fulfillmentNumber,
+      trackingCode: fulfillment.trackingCode,
+      deliveryMode: fulfillment.deliveryMode,
+      deliveryStage: fulfillment.deliveryStage,
+      status: fulfillment.status,
+      events,
+    };
+  }
+
+  async getPublicTracking(
+    trackingCode: string,
+    verification?: { token?: string; phoneLast4?: string },
+  ) {
+    const cleanCode = trackingCode.trim().toUpperCase();
+    const fulfillment = await this.prismaService.raw.orderFulfillment.findUnique(
+      {
+        where: { trackingCode: cleanCode },
+        include: {
+          organization: {
+            select: {
+              id: true,
+              name: true,
+              fulfillmentSettings: {
+                select: { publicTrackingRequirePhoneLast4: true },
+              },
+            },
+          },
+          order: { select: { orderNumber: true } },
+          location: { select: { name: true, city: true } },
+          customer: { select: { phone: true } },
+          courierStaff: { select: { displayName: true } },
+          thirdPartyShipments: {
+            where: { status: { not: ThirdPartyShipmentStatus.CANCELLED } },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: {
+              carrierNameSnapshot: true,
+              trackingNumber: true,
+              trackingUrl: true,
+              status: true,
+              dispatchedAt: true,
+              deliveredAt: true,
+            },
+          },
+          deliveryAttempts: {
+            orderBy: { attemptNumber: "asc" },
+            select: {
+              attemptNumber: true,
+              outcome: true,
+              failureReason: true,
+              attemptedAt: true,
+              nextRetryAt: true,
+            },
+          },
+          deliveryProofs: {
+            orderBy: { capturedAt: "desc" },
+            take: 1,
+            select: {
+              method: true,
+              capturedAt: true,
+              otpVerified: true,
+            },
+          },
+        },
+      },
+    );
+
+    if (!fulfillment) {
+      throw new NotFoundException("Tracking record was not found.");
+    }
+
+    const requirePhoneLast4 =
+      fulfillment.organization.fulfillmentSettings
+        ?.publicTrackingRequirePhoneLast4 ?? false;
+
+    const tokenMatches = verification?.token
+      ? verifyTrackingToken(verification.token, fulfillment.trackingTokenHash)
+      : false;
+
+    if (requirePhoneLast4 && !tokenMatches) {
+      const customerDigits = (fulfillment.customer?.phone ?? "").replace(
+        /\D/g,
+        "",
+      );
+      const providedLast4 = (verification?.phoneLast4 ?? "").replace(/\D/g, "");
+      if (
+        !customerDigits ||
+        providedLast4.length !== 4 ||
+        !customerDigits.endsWith(providedLast4)
+      ) {
+        throw new UnauthorizedException(
+          "Valid tracking token or recipient phone last 4 digits required.",
+        );
+      }
+    }
+
+    const activeShipment = fulfillment.thirdPartyShipments[0] ?? null;
+    const rawCourierName =
+      fulfillment.courierStaff?.displayName ?? fulfillment.courierName ?? null;
+    const maskedCourierFirstName = rawCourierName
+      ? rawCourierName.trim().split(/\s+/)[0] ?? null
+      : null;
+
+    return {
+      trackingCode: fulfillment.trackingCode,
+      organizationName: fulfillment.organization.name,
+      originCity: fulfillment.location.city ?? fulfillment.location.name,
+      destinationCity: fulfillment.deliveryCity,
+      orderNumber: fulfillment.order.orderNumber,
+      status: fulfillment.status,
+      deliveryMode: fulfillment.deliveryMode,
+      deliveryStage: fulfillment.deliveryStage,
+      parcelCount: fulfillment.parcelCount,
+      deliveryWindowStart: fulfillment.deliveryWindowStart,
+      deliveryWindowEnd: fulfillment.deliveryWindowEnd,
+      courierFirstName: maskedCourierFirstName,
+      carrier: activeShipment
+        ? {
+            name: activeShipment.carrierNameSnapshot,
+            trackingNumber: activeShipment.trackingNumber,
+            trackingUrl: activeShipment.trackingUrl,
+            status: activeShipment.status,
+          }
+        : null,
+      attemptCount: fulfillment.attemptCount,
+      nextRetryAt: fulfillment.nextRetryAt,
+      outForDeliveryAt: fulfillment.outForDeliveryAt,
+      deliveredAt: fulfillment.deliveredAt,
+      returnedAt: fulfillment.returnedAt,
+      proofCaptured: fulfillment.deliveryProofs.length > 0,
+      attempts: fulfillment.deliveryAttempts.map((a) => ({
+        attemptNumber: a.attemptNumber,
+        outcome: a.outcome,
+        failureReason: a.failureReason,
+        attemptedAt: a.attemptedAt,
+        nextRetryAt: a.nextRetryAt,
+      })),
+    };
+  }
+
+  private async syncRunCompletionInTx(
+    tx: Prisma.TransactionClient,
+    runId: string,
+    now: Date,
+  ) {
+    const run = await tx.deliveryRun.findUnique({
+      where: { id: runId },
+      include: { stops: true },
+    });
+    if (
+      !run ||
+      run.status === DeliveryRunStatus.CANCELLED ||
+      run.status === DeliveryRunStatus.COMPLETED
+    ) {
+      return;
+    }
+
+    const allTerminal =
+      run.stops.length > 0 &&
+      run.stops.every(
+        (s) =>
+          s.status === DeliveryStopStatus.DELIVERED ||
+          s.status === DeliveryStopStatus.FAILED ||
+          s.status === DeliveryStopStatus.SKIPPED,
+      );
+
+    if (!allTerminal) {
+      if (run.status === DeliveryRunStatus.DISPATCHED) {
+        await tx.deliveryRun.update({
+          where: { id: run.id },
+          data: { status: DeliveryRunStatus.IN_PROGRESS },
+        });
+      }
+      return;
+    }
+
+    const needsSettlement =
+      run.codCollectedTotalCents > 0 && run.codReconciledAt === null;
+
+    await tx.deliveryRun.update({
+      where: { id: run.id },
+      data: {
+        status: needsSettlement
+          ? DeliveryRunStatus.AWAITING_SETTLEMENT
+          : DeliveryRunStatus.COMPLETED,
+        ...(needsSettlement ? {} : { completedAt: now }),
+      },
+    });
   }
 
   async cancelFulfillment(
@@ -1856,7 +3219,9 @@ export class FulfillmentsService {
       where: {
         ...(query.type ? { type: query.type } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.deliveryMode ? { deliveryMode: query.deliveryMode } : {}),
         ...(query.deliveryStage ? { deliveryStage: query.deliveryStage } : {}),
+        ...(query.codStatus ? { codStatus: query.codStatus } : {}),
         ...(query.depositStatus ? { depositStatus: query.depositStatus } : {}),
         ...(query.customerId ? { customerId: query.customerId } : {}),
         ...(query.locationId ? { locationId: query.locationId } : {}),
@@ -1866,6 +3231,7 @@ export class FulfillmentsService {
           ? {
               OR: [
                 { fulfillmentNumber: { contains: search, mode: "insensitive" } },
+                { trackingCode: { contains: search, mode: "insensitive" } },
                 {
                   order: {
                     orderNumber: { contains: search, mode: "insensitive" },
@@ -1908,7 +3274,12 @@ export class FulfillmentsService {
           },
         },
         _count: {
-          select: { staffJobs: true, notifications: true },
+          select: {
+            staffJobs: true,
+            notifications: true,
+            deliveryAttempts: true,
+            deliveryProofs: true,
+          },
         },
       },
       take: take + 1,
@@ -1958,6 +3329,87 @@ export class FulfillmentsService {
               },
               assignedTeam: {
                 select: { id: true, slug: true, name: true },
+              },
+            },
+          },
+          runStops: {
+            orderBy: { createdAt: "desc" },
+            include: {
+              run: {
+                select: {
+                  id: true,
+                  runNumber: true,
+                  status: true,
+                  dispatchedAt: true,
+                  driverStaffId: true,
+                  driverName: true,
+                  driverPhone: true,
+                  vehicle: {
+                    select: {
+                      id: true,
+                      code: true,
+                      name: true,
+                      plateNumber: true,
+                      vehicleType: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          thirdPartyShipments: {
+            orderBy: { createdAt: "desc" },
+            include: {
+              carrier: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  providerType: true,
+                },
+              },
+            },
+          },
+          deliveryAttempts: {
+            orderBy: { attemptNumber: "desc" },
+            include: {
+              photoAttachment: {
+                include: {
+                  storedObject: {
+                    select: {
+                      id: true,
+                      originalName: true,
+                      mimeType: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          deliveryProofs: {
+            orderBy: { capturedAt: "desc" },
+            include: {
+              signatureAttachment: {
+                include: {
+                  storedObject: {
+                    select: {
+                      id: true,
+                      originalName: true,
+                      mimeType: true,
+                    },
+                  },
+                },
+              },
+              photoAttachment: {
+                include: {
+                  storedObject: {
+                    select: {
+                      id: true,
+                      originalName: true,
+                      mimeType: true,
+                    },
+                  },
+                },
               },
             },
           },

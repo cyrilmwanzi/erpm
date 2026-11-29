@@ -751,6 +751,11 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     OrdersController: ["orders"],
     InvoicesController: ["invoices"],
     FulfillmentsController: ["fulfillments"],
+    DeliveryFleetController: ["deliveryFleet"],
+    DeliveryRunsController: ["deliveryRuns"],
+    DeliveryCarriersController: ["deliveryCarriers"],
+    DeliveryTrackingController: ["tracking"],
+    CarrierWebhookController: ["carrierWebhooks"],
     StaffJobsController: ["staffJobs"],
     StaffController: ["staff"],
     DepartmentsController: ["departments"],
@@ -1169,7 +1174,7 @@ function main() {
   file: SdkBinaryInput;
   filename?: string;
   mimeType?: string;
-  entityType?: "ORGANIZATION" | "ITEM" | "VENDOR_BILL" | "PURCHASE_ORDER" | "GOODS_RECEIPT" | "GOODS_RECEIPT_LINE" | "STOCK_LOT" | "PRODUCTION_BATCH" | "PRODUCTION_OPERATION" | "PRODUCTION_QC_CHECKPOINT" | "SUPPLIER" | "CUSTOMER" | "ORDER" | "SALES_INVOICE" | "PAYMENT_RECEIPT";
+  entityType?: "ORGANIZATION" | "ITEM" | "VENDOR_BILL" | "PURCHASE_ORDER" | "GOODS_RECEIPT" | "GOODS_RECEIPT_LINE" | "STOCK_LOT" | "PRODUCTION_BATCH" | "PRODUCTION_OPERATION" | "PRODUCTION_QC_CHECKPOINT" | "SUPPLIER" | "CUSTOMER" | "ORDER" | "SALES_INVOICE" | "PAYMENT_RECEIPT" | "DELIVERY_PROOF" | "THIRD_PARTY_SHIPMENT";
   entityId?: string | null;
   tags?: string[];
   metadata?: Record<string, unknown> | null;

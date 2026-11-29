@@ -129,6 +129,11 @@ for (const key of [
   "timeOff",
   "calendar",
   "fulfillments",
+  "deliveryFleet",
+  "deliveryRuns",
+  "deliveryCarriers",
+  "tracking",
+  "carrierWebhooks",
   "staffJobs",
   "storage",
   "observability",
@@ -139,6 +144,19 @@ for (const key of [
 ]) {
   assert.ok(key in sdk, `Missing namespace sdk.${key}`);
 }
+for (const m of ["createVehicle", "listVehicles", "listRiders"]) {
+  assert.equal(typeof sdk.deliveryFleet[m], "function", `Missing sdk.deliveryFleet.${m}`);
+}
+for (const m of ["createRun", "addStops", "dispatchRun", "recordStopCodCollection", "reconcileRunCod"]) {
+  assert.equal(typeof sdk.deliveryRuns[m], "function", `Missing sdk.deliveryRuns.${m}`);
+}
+for (const m of ["createCarrier", "createShipment", "updateManualTracking", "rotateWebhookSecret"]) {
+  assert.equal(typeof sdk.deliveryCarriers[m], "function", `Missing sdk.deliveryCarriers.${m}`);
+}
+for (const m of ["issueDeliveryOtp", "recordProofOfDelivery", "recordFailedAttempt", "rescheduleDelivery", "markReturned", "getDeliveryTimeline"]) {
+  assert.equal(typeof sdk.fulfillments[m], "function", `Missing sdk.fulfillments.${m}`);
+}
+assert.equal(typeof sdk.tracking.getPublicTracking, "function", "Missing sdk.tracking.getPublicTracking");
 for (const orgKey of [
   "getCurrentOrganization",
   "getPermissions",
@@ -243,6 +261,28 @@ assert.ok(itemReq.headers["x-request-id"]);
 assert.equal(
   itemReq.url,
   "https://api.scace.test/api/v1/items?limit=10&search=espresso",
+);
+
+await sdk.deliveryRuns.createRun({ locationId: "loc_1", driverStaffId: "staff_1" });
+assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/delivery-runs");
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.deliveryCarriers.createShipment({ fulfillmentId: "ful_1", mode: "MANUAL" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/delivery-carriers/shipments",
+);
+
+await sdk.fulfillments.recordProofOfDelivery("ful_1", { method: "OTP", otpCode: "123456" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/fulfillments/ful_1/delivery/pod",
+);
+
+await sdk.tracking.getPublicTracking("TRK-ABC123", { phoneLast4: "9876" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/tracking/TRK-ABC123?phoneLast4=9876",
 );
 
 // Test ScaceApiError + sdk.safe() result wrapper

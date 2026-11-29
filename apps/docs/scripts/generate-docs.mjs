@@ -643,6 +643,11 @@ const NAMESPACE_LABELS = {
   orders: { title: "Orders & POS Checkout", category: "Sales & Commerce" },
   invoices: { title: "Sales Invoices", category: "Sales & Commerce" },
   fulfillments: { title: "Order Fulfillment", category: "Sales & Commerce" },
+  deliveryFleet: { title: "Delivery Fleet & Riders", category: "Delivery & Logistics" },
+  deliveryRuns: { title: "Dispatch Runs & COD", category: "Delivery & Logistics" },
+  deliveryCarriers: { title: "Third-Party Carriers", category: "Delivery & Logistics" },
+  tracking: { title: "Public Order Tracking", category: "Delivery & Logistics" },
+  carrierWebhooks: { title: "Carrier Webhooks", category: "Delivery & Logistics" },
   pricing: { title: "Pricing Engine", category: "Sales & Commerce" },
   customers: { title: "Customers", category: "Sales & Commerce" },
   crm: { title: "CRM Connections", category: "Sales & Commerce" },
@@ -746,6 +751,11 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     OrdersController: ["orders"],
     InvoicesController: ["invoices"],
     FulfillmentsController: ["fulfillments"],
+    DeliveryFleetController: ["deliveryFleet"],
+    DeliveryRunsController: ["deliveryRuns"],
+    DeliveryCarriersController: ["deliveryCarriers"],
+    DeliveryTrackingController: ["tracking"],
+    CarrierWebhookController: ["carrierWebhooks"],
     StaffJobsController: ["staffJobs"],
     StaffController: ["staff"],
     DepartmentsController: ["departments"],
@@ -953,7 +963,7 @@ function main() {
         let bodyTypeStr = null;
         let bodyOptional = false;
         if (isMultipart) {
-          bodyTypeStr = `{ file: BinaryFile; filename?: string; mimeType?: string; entityType?: "ORGANIZATION" | "ITEM" | "VENDOR_BILL" | "PURCHASE_ORDER" | "GOODS_RECEIPT" | "STOCK_LOT" | "PRODUCTION_BATCH" | "SUPPLIER" | "CUSTOMER" | "ORDER" | "SALES_INVOICE" | "PAYMENT_RECEIPT"; entityId?: string | null; tags?: string[]; metadata?: Record<string, unknown> | null; }`;
+          bodyTypeStr = `{ file: BinaryFile; filename?: string; mimeType?: string; entityType?: "ORGANIZATION" | "ITEM" | "VENDOR_BILL" | "PURCHASE_ORDER" | "GOODS_RECEIPT" | "STOCK_LOT" | "PRODUCTION_BATCH" | "SUPPLIER" | "CUSTOMER" | "ORDER" | "SALES_INVOICE" | "PAYMENT_RECEIPT" | "DELIVERY_PROOF" | "THIRD_PARTY_SHIPMENT"; entityId?: string | null; tags?: string[]; metadata?: Record<string, unknown> | null; }`;
         } else if (bodyZodNode) {
           bodyTypeStr = serializer.serializeZodSchema(checker.getTypeAtLocation(bodyZodNode));
           bodyOptional = bodyFallsBackToEmptyObject || canTypeBeOmitted(bodyTypeStr);

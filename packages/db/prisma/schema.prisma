@@ -189,6 +189,14 @@ model Organization {
   billingInvoices               BillingInvoice[]
   billingPaymentTransactions    BillingPaymentTransaction[]
   platformBillingAudits         PlatformBillingAuditLog[]
+  deliveryVehicles              DeliveryVehicle[]
+  deliveryRuns                  DeliveryRun[]
+  deliveryRunStops              DeliveryRunStop[]
+  deliveryCarriers              DeliveryCarrier[]
+  thirdPartyShipments           ThirdPartyShipment[]
+  deliveryWebhookEvents         DeliveryWebhookEvent[]
+  deliveryAttempts              DeliveryAttempt[]
+  deliveryProofs                DeliveryProof[]
 
   @@map("organization")
 }
@@ -484,6 +492,8 @@ model Location {
   productionConsumptions ProductionConsumption[]
   stockExpiryAlerts      StockExpiryAlert[]
   stockExpiryWriteOffs   StockExpiryWriteOff[]
+  deliveryVehicles       DeliveryVehicle[]
+  deliveryRuns           DeliveryRun[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1067,6 +1077,8 @@ enum StorageEntityType {
   SALES_INVOICE
   PAYMENT_RECEIPT
   REPORT_RUN
+  DELIVERY_PROOF
+  THIRD_PARTY_SHIPMENT
 }
 
 enum AttachmentDocumentType {
@@ -1077,6 +1089,10 @@ enum AttachmentDocumentType {
   INSPECTION_REPORT
   SUPPLIER_INVOICE
   SAFETY_DATA_SHEET
+  POD_PHOTO
+  POD_SIGNATURE
+  SHIPPING_LABEL
+  WAYBILL
   OTHER
 }
 
@@ -1101,6 +1117,7 @@ model StoredObject {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
   documentAttachments DocumentAttachment[]
+  shipmentLabels      ThirdPartyShipment[] @relation("ShipmentLabel")
 
   @@unique([organizationId, bucket, objectKey])
   @@index([organizationId, status, createdAt])
@@ -1128,6 +1145,9 @@ model DocumentAttachment {
   productionOperation      ProductionOperation?    @relation(fields: [productionOperationId], references: [id], onDelete: Cascade)
   productionQcCheckpointId String?
   productionQcCheckpoint   ProductionQcCheckpoint? @relation(fields: [productionQcCheckpointId], references: [id], onDelete: Cascade)
+  deliveryProofSignature   DeliveryProof[]         @relation("DeliveryProofSignature")
+  deliveryProofPhoto       DeliveryProof[]         @relation("DeliveryProofPhoto")
+  deliveryAttemptPhoto     DeliveryAttempt[]       @relation("DeliveryAttemptPhoto")
   uploadedByUserId         String?
   createdAt                DateTime                @default(now())
   updatedAt                DateTime                @updatedAt
@@ -1293,6 +1313,7 @@ model StaffProfile {
   signedOperations      ProductionOperation[]    @relation("OperationSignOffStaff")
   conductedCheckpoints  ProductionQcCheckpoint[] @relation("CheckpointConductedBy")
   approvedCheckpoints   ProductionQcCheckpoint[] @relation("CheckpointApprovedBy")
+  deliveryRuns          DeliveryRun[]            @relation("DeliveryRunDriver")
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -2236,8 +2257,116 @@ enum FulfillmentStatus {
 
 enum DeliveryStage {
   NONE
+  PENDING_DISPATCH
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
   OUT_FOR_DELIVERY
+  ATTEMPT_FAILED
+  RESCHEDULED
   DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+enum DeliveryMode {
+  IN_HOUSE
+  THIRD_PARTY
+}
+
+enum CodStatus {
+  NOT_APPLICABLE
+  PENDING
+  PARTIAL
+  COLLECTED
+  RECONCILED
+}
+
+enum VehicleType {
+  MOTORCYCLE
+  VAN
+  TRUCK
+  CAR
+  BICYCLE
+  OTHER
+}
+
+enum VehicleStatus {
+  ACTIVE
+  MAINTENANCE
+  INACTIVE
+}
+
+enum DeliveryRunStatus {
+  PLANNED
+  LOADING
+  DISPATCHED
+  IN_PROGRESS
+  AWAITING_SETTLEMENT
+  COMPLETED
+  CANCELLED
+}
+
+enum DeliveryStopStatus {
+  PENDING
+  EN_ROUTE
+  ARRIVED
+  DELIVERED
+  FAILED
+  SKIPPED
+}
+
+enum CarrierProviderType {
+  MANUAL
+  CUSTOM_WEBHOOK
+  DHL
+  FEDEX
+  UPS
+  GLOVO
+  SENDY
+  FARAS
+}
+
+enum ThirdPartyShipmentMode {
+  MANUAL
+  API_DISPATCH
+}
+
+enum ThirdPartyShipmentStatus {
+  CREATED
+  LABEL_READY
+  DISPATCHED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  ATTEMPT_FAILED
+  DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+enum DeliveryAttemptOutcome {
+  SUCCEEDED
+  FAILED
+}
+
+enum DeliveryFailureReason {
+  NO_ANSWER
+  WRONG_ADDRESS
+  CUSTOMER_REFUSED
+  PAYMENT_UNAVAILABLE
+  ACCESS_ISSUE
+  DAMAGED_GOODS
+  WEATHER_DELAY
+  OTHER
+}
+
+enum DeliveryPodMethod {
+  NONE
+  SIGNATURE
+  PHOTO
+  OTP
+  COMBINED
 }
 
 enum PreorderDepositStatus {
@@ -2265,7 +2394,11 @@ enum CommunicationChannel {
 enum NotificationEventType {
   PREORDER_READY
   JOB_COMPLETED
+  DELIVERY_DISPATCHED
   DELIVERY_OUT_FOR_DELIVERY
+  DELIVERY_OTP_ISSUED
+  DELIVERY_ATTEMPT_FAILED
+  DELIVERY_RESCHEDULED
   DELIVERY_DELIVERED
   CUSTOM
 }
@@ -2279,20 +2412,29 @@ enum NotificationDeliveryStatus {
 }
 
 model FulfillmentSettings {
-  id                           String               @id @default(cuid())
-  organizationId               String               @unique
-  organization                 Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  autoConvertPreordersToJobs   Boolean              @default(false)
-  defaultJobLeadMinutes        Int                  @default(120)
-  defaultJobAssigneeStaffId    String?
-  defaultJobAssigneeRole       String?
-  syncJobsToCrm                Boolean              @default(false)
-  defaultChannel               CommunicationChannel @default(SMS)
-  autoNotifyOnPreorderReady    Boolean              @default(true)
-  autoNotifyOnJobCompleted     Boolean              @default(true)
-  autoNotifyOnDeliveryUpdates  Boolean              @default(true)
-  createdAt                    DateTime             @default(now())
-  updatedAt                    DateTime             @updatedAt
+  id                                String               @id @default(cuid())
+  organizationId                    String               @unique
+  organization                      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  autoConvertPreordersToJobs        Boolean              @default(false)
+  defaultJobLeadMinutes             Int                  @default(120)
+  defaultJobAssigneeStaffId         String?
+  defaultJobAssigneeRole            String?
+  syncJobsToCrm                     Boolean              @default(false)
+  defaultChannel                    CommunicationChannel @default(SMS)
+  autoNotifyOnPreorderReady         Boolean              @default(true)
+  autoNotifyOnJobCompleted          Boolean              @default(true)
+  autoNotifyOnDeliveryUpdates       Boolean              @default(true)
+  defaultDeliveryMode               DeliveryMode         @default(IN_HOUSE)
+  requirePodForInHouse              Boolean              @default(true)
+  requirePodForThirdParty           Boolean              @default(false)
+  defaultPodMethod                  DeliveryPodMethod    @default(SIGNATURE)
+  otpExpiryMinutes                  Int                  @default(120)
+  maxDeliveryAttempts               Int                  @default(3)
+  autoRescheduleFailedDeliveries    Boolean              @default(false)
+  defaultRetryDelayMinutes          Int                  @default(1440)
+  publicTrackingRequirePhoneLast4   Boolean              @default(false)
+  createdAt                         DateTime             @default(now())
+  updatedAt                         DateTime             @updatedAt
 
   @@map("fulfillment_settings")
 }
@@ -2310,7 +2452,27 @@ model OrderFulfillment {
   customer                   Customer?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
   type                       FulfillmentType
   status                     FulfillmentStatus      @default(PENDING)
+  deliveryMode               DeliveryMode?
   deliveryStage              DeliveryStage          @default(NONE)
+  trackingCode               String?                @unique
+  trackingTokenHash          String?
+  deliveryFeeCents           Int                    @default(0)
+  parcelCount                Int                    @default(1)
+  totalWeightGrams           Int?
+  codExpectedCents           Int                    @default(0)
+  codCollectedCents          Int                    @default(0)
+  codStatus                  CodStatus              @default(NOT_APPLICABLE)
+  requiredPodMethod          DeliveryPodMethod      @default(NONE)
+  podOtpHash                 String?
+  podOtpExpiresAt            DateTime?
+  podOtpAttemptCount         Int                    @default(0)
+  podOtpVerifiedAt           DateTime?
+  attemptCount               Int                    @default(0)
+  maxAttempts                Int                    @default(3)
+  lastAttemptAt              DateTime?
+  nextRetryAt                DateTime?
+  returnedAt                 DateTime?
+  returnReason               String?
   stockReserved              Boolean                @default(false)
   stockDeducted              Boolean                @default(false)
   scheduledFulfillmentAt     DateTime?
@@ -2358,13 +2520,266 @@ model OrderFulfillment {
   staffJobs                  StaffJob[]
   notifications              CustomerNotification[]
   paymentTransactions        PaymentTransaction[]
+  runStops                   DeliveryRunStop[]
+  thirdPartyShipments        ThirdPartyShipment[]
+  deliveryAttempts           DeliveryAttempt[]
+  deliveryProofs             DeliveryProof[]
 
   @@unique([organizationId, fulfillmentNumber])
   @@index([organizationId, type, status])
+  @@index([organizationId, deliveryMode, deliveryStage])
   @@index([organizationId, customerId])
   @@index([organizationId, locationId])
   @@index([organizationId, scheduledFulfillmentAt])
   @@map("order_fulfillment")
+}
+
+model DeliveryVehicle {
+  id              String        @id @default(cuid())
+  organizationId  String
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code            String
+  name            String
+  vehicleType     VehicleType   @default(VAN)
+  plateNumber     String?
+  maxWeightGrams  Int?
+  maxParcels      Int?
+  homeLocationId  String?
+  homeLocation    Location?     @relation(fields: [homeLocationId], references: [id], onDelete: SetNull)
+  status          VehicleStatus @default(ACTIVE)
+  notes           String?
+  metadata        Json?
+  createdByUserId String?
+  updatedByUserId String?
+  archivedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deliveryRuns    DeliveryRun[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status])
+  @@index([organizationId, homeLocationId])
+  @@map("delivery_vehicle")
+}
+
+model DeliveryRun {
+  id                     String            @id @default(cuid())
+  organizationId         String
+  organization           Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  runNumber              String
+  locationId             String
+  location               Location          @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  driverStaffId          String?
+  driverStaff            StaffProfile?     @relation("DeliveryRunDriver", fields: [driverStaffId], references: [id], onDelete: SetNull)
+  driverName             String?
+  driverPhone            String?
+  vehicleId              String?
+  vehicle                DeliveryVehicle?  @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  status                 DeliveryRunStatus @default(PLANNED)
+  plannedDepartureAt     DateTime?
+  dispatchedAt           DateTime?
+  dispatchedByUserId     String?
+  completedAt            DateTime?
+  cancelledAt            DateTime?
+  cancelReason           String?
+  codExpectedTotalCents  Int               @default(0)
+  codCollectedTotalCents Int               @default(0)
+  codReconciledCents     Int               @default(0)
+  codReconciledAt        DateTime?
+  codReconciledByUserId  String?
+  codReconciliationNotes String?
+  notes                  String?
+  metadata               Json?
+  createdByUserId        String?
+  updatedByUserId        String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  stops                  DeliveryRunStop[]
+
+  @@unique([organizationId, runNumber])
+  @@index([organizationId, status, plannedDepartureAt])
+  @@index([organizationId, driverStaffId, status])
+  @@index([organizationId, vehicleId])
+  @@map("delivery_run")
+}
+
+model DeliveryRunStop {
+  id                String             @id @default(cuid())
+  organizationId    String
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  runId             String
+  run               DeliveryRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  fulfillmentId     String
+  fulfillment       OrderFulfillment   @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+  sequence          Int
+  status            DeliveryStopStatus @default(PENDING)
+  etaAt             DateTime?
+  arrivedAt         DateTime?
+  completedAt       DateTime?
+  codExpectedCents  Int                @default(0)
+  codCollectedCents Int                @default(0)
+  codPaymentMethod  String?
+  notes             String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  attempts          DeliveryAttempt[]
+  proofs            DeliveryProof[]
+
+  @@unique([runId, sequence])
+  @@unique([runId, fulfillmentId])
+  @@index([organizationId, runId, status])
+  @@index([organizationId, fulfillmentId])
+  @@map("delivery_run_stop")
+}
+
+model DeliveryCarrier {
+  id                       String               @id @default(cuid())
+  organizationId           String
+  organization             Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                     String
+  name                     String
+  providerType             CarrierProviderType  @default(MANUAL)
+  isActive                 Boolean              @default(true)
+  isDefault                Boolean              @default(false)
+  outboundDispatchUrl      String?
+  trackingUrlTemplate      String?
+  defaultServiceLevel      String?
+  apiCredentialsEncrypted  String?
+  apiCredentialHint        String?
+  webhookToken             String               @unique
+  webhookSecretEncrypted   String?
+  webhookSecretHint        String?
+  metadata                 Json?
+  createdByUserId          String?
+  updatedByUserId          String?
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+  shipments                ThirdPartyShipment[]
+  webhookEvents            DeliveryWebhookEvent[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive, providerType])
+  @@map("delivery_carrier")
+}
+
+model ThirdPartyShipment {
+  id                  String                     @id @default(cuid())
+  organizationId      String
+  organization        Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shipmentNumber      String
+  fulfillmentId       String
+  fulfillment         OrderFulfillment           @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+  carrierId           String?
+  carrier             DeliveryCarrier?           @relation(fields: [carrierId], references: [id], onDelete: SetNull)
+  carrierNameSnapshot String
+  mode                ThirdPartyShipmentMode     @default(MANUAL)
+  status              ThirdPartyShipmentStatus   @default(CREATED)
+  serviceLevel        String?
+  externalShipmentId  String?
+  trackingNumber      String?
+  waybillNumber       String?
+  trackingUrl         String?
+  labelStoredObjectId String?
+  labelStoredObject   StoredObject?              @relation("ShipmentLabel", fields: [labelStoredObjectId], references: [id], onDelete: SetNull)
+  shippingCostCents   Int                        @default(0)
+  currency            String                     @default("USD")
+  rawEvents           Json?
+  lastWebhookAt       DateTime?
+  dispatchedAt        DateTime?
+  deliveredAt         DateTime?
+  cancelledAt         DateTime?
+  notes               String?
+  createdByUserId     String?
+  updatedByUserId     String?
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  attempts            DeliveryAttempt[]
+  proofs              DeliveryProof[]
+  webhookEvents       DeliveryWebhookEvent[]
+
+  @@unique([organizationId, shipmentNumber])
+  @@index([organizationId, fulfillmentId])
+  @@index([organizationId, trackingNumber])
+  @@index([organizationId, carrierId, status])
+  @@map("third_party_shipment")
+}
+
+model DeliveryWebhookEvent {
+  id              String              @id @default(cuid())
+  organizationId  String
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  carrierId       String
+  carrier         DeliveryCarrier     @relation(fields: [carrierId], references: [id], onDelete: Cascade)
+  shipmentId      String?
+  shipment        ThirdPartyShipment? @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  externalEventId String
+  eventType       String
+  signatureValid  Boolean             @default(false)
+  payload         Json
+  processedAt     DateTime            @default(now())
+
+  @@unique([carrierId, externalEventId])
+  @@index([organizationId, carrierId, processedAt])
+  @@index([organizationId, shipmentId])
+  @@map("delivery_webhook_event")
+}
+
+model DeliveryAttempt {
+  id                String                 @id @default(cuid())
+  organizationId    String
+  organization      Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fulfillmentId     String
+  fulfillment       OrderFulfillment       @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+  runStopId         String?
+  runStop           DeliveryRunStop?       @relation(fields: [runStopId], references: [id], onDelete: SetNull)
+  shipmentId        String?
+  shipment          ThirdPartyShipment?    @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  attemptNumber     Int
+  outcome           DeliveryAttemptOutcome
+  failureReason     DeliveryFailureReason?
+  notes             String?
+  latitude          Float?
+  longitude         Float?
+  photoAttachmentId String?
+  photoAttachment   DocumentAttachment?    @relation("DeliveryAttemptPhoto", fields: [photoAttachmentId], references: [id], onDelete: SetNull)
+  attemptedByUserId String?
+  attemptedAt       DateTime               @default(now())
+  nextRetryAt       DateTime?
+  createdAt         DateTime               @default(now())
+
+  @@unique([fulfillmentId, attemptNumber])
+  @@index([organizationId, fulfillmentId, attemptedAt])
+  @@index([organizationId, outcome])
+  @@map("delivery_attempt")
+}
+
+model DeliveryProof {
+  id                    String              @id @default(cuid())
+  organizationId        String
+  organization          Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fulfillmentId         String
+  fulfillment           OrderFulfillment    @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+  runStopId             String?
+  runStop               DeliveryRunStop?    @relation(fields: [runStopId], references: [id], onDelete: SetNull)
+  shipmentId            String?
+  shipment              ThirdPartyShipment? @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+  method                DeliveryPodMethod
+  recipientName         String?
+  recipientRelation     String?
+  otpVerified           Boolean             @default(false)
+  signatureAttachmentId String?
+  signatureAttachment   DocumentAttachment? @relation("DeliveryProofSignature", fields: [signatureAttachmentId], references: [id], onDelete: SetNull)
+  photoAttachmentId     String?
+  photoAttachment       DocumentAttachment? @relation("DeliveryProofPhoto", fields: [photoAttachmentId], references: [id], onDelete: SetNull)
+  latitude              Float?
+  longitude             Float?
+  notes                 String?
+  capturedByUserId      String?
+  capturedAt            DateTime            @default(now())
+  createdAt             DateTime            @default(now())
+
+  @@index([organizationId, fulfillmentId, capturedAt])
+  @@map("delivery_proof")
 }
 
 model StaffJob {

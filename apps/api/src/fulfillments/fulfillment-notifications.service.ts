@@ -37,6 +37,12 @@ export interface DispatchFulfillmentNotificationInput {
   triggerSource?: "AUTO" | "MANUAL";
   staffJobId?: string | null;
   jobTitle?: string | null;
+  otpCode?: string | null;
+  trackingUrl?: string | null;
+  carrierName?: string | null;
+  attemptNumber?: number | null;
+  failureReason?: string | null;
+  nextRetryAt?: Date | string | null;
   customSubject?: string | null;
   customMessage?: string | null;
   overrideDisabled?: boolean;
@@ -71,6 +77,13 @@ export const SUPPORTED_PLACEHOLDERS = [
   "{delivery_window}",
   "{courier_name}",
   "{courier_phone}",
+  "{carrier_name}",
+  "{tracking_code}",
+  "{tracking_url}",
+  "{otp_code}",
+  "{attempt_number}",
+  "{failure_reason}",
+  "{next_retry_at}",
   "{job_title}",
   "{location_name}",
   "{status}",
@@ -121,27 +134,115 @@ const DEFAULT_TEMPLATES: DefaultTemplateDef[] = [
     subject: "Update on order {order_number}: {job_title} completed",
     body: "Hi {customer_name},\n\nThe preparation job '{job_title}' for order {order_number} has been marked completed by our staff.\n\nCurrent fulfillment status: {status}.",
   },
+  // DELIVERY_DISPATCHED
+  {
+    eventType: NotificationEventType.DELIVERY_DISPATCHED,
+    channel: CommunicationChannel.SMS,
+    name: "Delivery Dispatched (SMS)",
+    subject: null,
+    body: "Hi {customer_name}, order {order_number} has been dispatched via {carrier_name}. Tracking: {tracking_code} {tracking_url}",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_DISPATCHED,
+    channel: CommunicationChannel.WHATSAPP,
+    name: "Delivery Dispatched (WhatsApp)",
+    subject: null,
+    body: "Hi {customer_name}, your order *{order_number}* has been dispatched via *{carrier_name}*! Tracking code: {tracking_code}. Track here: {tracking_url}",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_DISPATCHED,
+    channel: CommunicationChannel.EMAIL,
+    name: "Delivery Dispatched (Email)",
+    subject: "Order {order_number} has been dispatched",
+    body: "Hi {customer_name},\n\nYour order {order_number} has been dispatched via {carrier_name}.\n\nTracking Code: {tracking_code}\nTracking Link: {tracking_url}\nExpected Delivery Window: {delivery_window}",
+  },
   // DELIVERY_OUT_FOR_DELIVERY
   {
     eventType: NotificationEventType.DELIVERY_OUT_FOR_DELIVERY,
     channel: CommunicationChannel.SMS,
     name: "Out for Delivery (SMS)",
     subject: null,
-    body: "Hi {customer_name}, order {order_number} is out for delivery with {courier_name} (window: {delivery_window}).",
+    body: "Hi {customer_name}, order {order_number} is out for delivery with {courier_name} (window: {delivery_window}). Tracking: {tracking_code}",
   },
   {
     eventType: NotificationEventType.DELIVERY_OUT_FOR_DELIVERY,
     channel: CommunicationChannel.WHATSAPP,
     name: "Out for Delivery (WhatsApp)",
     subject: null,
-    body: "Hi {customer_name}, your order *{order_number}* is on the way! Courier: {courier_name}. Expected window: {delivery_window}.",
+    body: "Hi {customer_name}, your order *{order_number}* is on the way! Courier: {courier_name}. Expected window: {delivery_window}. Tracking: {tracking_code}",
   },
   {
     eventType: NotificationEventType.DELIVERY_OUT_FOR_DELIVERY,
     channel: CommunicationChannel.EMAIL,
     name: "Out for Delivery (Email)",
     subject: "Order {order_number} is out for delivery",
-    body: "Hi {customer_name},\n\nYour order {order_number} is now out for delivery.\n\nCourier: {courier_name} ({courier_phone})\nDelivery Window: {delivery_window}",
+    body: "Hi {customer_name},\n\nYour order {order_number} is now out for delivery.\n\nCourier: {courier_name} ({courier_phone})\nDelivery Window: {delivery_window}\nTracking Code: {tracking_code}\nTracking Link: {tracking_url}",
+  },
+  // DELIVERY_OTP_ISSUED
+  {
+    eventType: NotificationEventType.DELIVERY_OTP_ISSUED,
+    channel: CommunicationChannel.SMS,
+    name: "Delivery Verification OTP (SMS)",
+    subject: null,
+    body: "Hi {customer_name}, share delivery code {otp_code} with {courier_name} upon receiving order {order_number}.",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_OTP_ISSUED,
+    channel: CommunicationChannel.WHATSAPP,
+    name: "Delivery Verification OTP (WhatsApp)",
+    subject: null,
+    body: "Hi {customer_name}, your delivery verification code for order *{order_number}* is *{otp_code}*. Share this code only upon receiving your parcel.",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_OTP_ISSUED,
+    channel: CommunicationChannel.EMAIL,
+    name: "Delivery Verification OTP (Email)",
+    subject: "Delivery handoff code for order {order_number}",
+    body: "Hi {customer_name},\n\nUse the verification code below when accepting delivery of order {order_number}:\n\nHandoff Code: {otp_code}\n\nCourier: {courier_name} ({courier_phone})",
+  },
+  // DELIVERY_ATTEMPT_FAILED
+  {
+    eventType: NotificationEventType.DELIVERY_ATTEMPT_FAILED,
+    channel: CommunicationChannel.SMS,
+    name: "Delivery Attempt Failed (SMS)",
+    subject: null,
+    body: "Hi {customer_name}, delivery attempt #{attempt_number} for order {order_number} could not be completed ({failure_reason}). Next retry: {next_retry_at}.",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_ATTEMPT_FAILED,
+    channel: CommunicationChannel.WHATSAPP,
+    name: "Delivery Attempt Failed (WhatsApp)",
+    subject: null,
+    body: "Hi {customer_name}, we missed you on attempt #{attempt_number} for order *{order_number}* ({failure_reason}). Next retry: {next_retry_at}.",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_ATTEMPT_FAILED,
+    channel: CommunicationChannel.EMAIL,
+    name: "Delivery Attempt Failed (Email)",
+    subject: "Delivery attempt failed for order {order_number}",
+    body: "Hi {customer_name},\n\nDelivery attempt #{attempt_number} for order {order_number} was unsuccessful.\nReason: {failure_reason}\nScheduled retry: {next_retry_at}\nTracking Code: {tracking_code}",
+  },
+  // DELIVERY_RESCHEDULED
+  {
+    eventType: NotificationEventType.DELIVERY_RESCHEDULED,
+    channel: CommunicationChannel.SMS,
+    name: "Delivery Rescheduled (SMS)",
+    subject: null,
+    body: "Hi {customer_name}, delivery for order {order_number} has been rescheduled for {delivery_window}. Tracking: {tracking_code}",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_RESCHEDULED,
+    channel: CommunicationChannel.WHATSAPP,
+    name: "Delivery Rescheduled (WhatsApp)",
+    subject: null,
+    body: "Hi {customer_name}, delivery for order *{order_number}* has been rescheduled to *{delivery_window}*.",
+  },
+  {
+    eventType: NotificationEventType.DELIVERY_RESCHEDULED,
+    channel: CommunicationChannel.EMAIL,
+    name: "Delivery Rescheduled (Email)",
+    subject: "Delivery rescheduled for order {order_number}",
+    body: "Hi {customer_name},\n\nYour delivery for order {order_number} has been rescheduled.\n\nNew Window: {delivery_window}\nTracking Code: {tracking_code}",
   },
   // DELIVERY_DELIVERED
   {
@@ -473,6 +574,13 @@ export class FulfillmentNotificationsService {
       channel,
     );
 
+    const retryDate =
+      input.nextRetryAt instanceof Date
+        ? input.nextRetryAt
+        : input.nextRetryAt
+          ? new Date(input.nextRetryAt)
+          : fulfillment.nextRetryAt;
+
     const vars: Record<string, string> = {
       customer_name:
         fulfillment.customer?.companyName ||
@@ -498,6 +606,24 @@ export class FulfillmentNotificationsService {
         "Assigned Courier",
       courier_phone:
         fulfillment.courierStaff?.phone || fulfillment.courierPhone || "-",
+      carrier_name:
+        input.carrierName?.trim() ||
+        fulfillment.courierName ||
+        "In-House Fleet",
+      tracking_code: fulfillment.trackingCode || fulfillment.fulfillmentNumber,
+      tracking_url:
+        input.trackingUrl?.trim() ||
+        (fulfillment.trackingCode
+          ? `/api/v1/tracking/${fulfillment.trackingCode}`
+          : "-"),
+      otp_code: input.otpCode?.trim() || "******",
+      attempt_number: String(
+        input.attemptNumber ?? Math.max(1, fulfillment.attemptCount),
+      ),
+      failure_reason: input.failureReason?.trim() || "Delivery unsuccessful",
+      next_retry_at: retryDate
+        ? `${retryDate.toISOString().slice(0, 16).replace("T", " ")} UTC`
+        : "To be scheduled",
       job_title: input.jobTitle?.trim() || "Order Preparation",
       location_name: fulfillment.location.name,
       status: fulfillment.status,
@@ -786,7 +912,11 @@ export class FulfillmentNotificationsService {
           fulfillment.notifyOnJobCompleted &&
           (settings?.autoNotifyOnJobCompleted ?? true)
         );
+      case NotificationEventType.DELIVERY_DISPATCHED:
       case NotificationEventType.DELIVERY_OUT_FOR_DELIVERY:
+      case NotificationEventType.DELIVERY_OTP_ISSUED:
+      case NotificationEventType.DELIVERY_ATTEMPT_FAILED:
+      case NotificationEventType.DELIVERY_RESCHEDULED:
       case NotificationEventType.DELIVERY_DELIVERED:
         return (
           fulfillment.notifyOnDeliveryUpdates &&

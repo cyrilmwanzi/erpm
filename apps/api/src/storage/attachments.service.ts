@@ -25,6 +25,10 @@ export const attachmentDocumentTypeEnum = z.enum([
   AttachmentDocumentType.INSPECTION_REPORT,
   AttachmentDocumentType.SUPPLIER_INVOICE,
   AttachmentDocumentType.SAFETY_DATA_SHEET,
+  AttachmentDocumentType.POD_PHOTO,
+  AttachmentDocumentType.POD_SIGNATURE,
+  AttachmentDocumentType.SHIPPING_LABEL,
+  AttachmentDocumentType.WAYBILL,
   AttachmentDocumentType.OTHER,
 ]);
 

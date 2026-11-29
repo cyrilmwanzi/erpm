@@ -40,6 +40,8 @@ const entityTypeEnum = z.enum([
   StorageEntityType.ORDER,
   StorageEntityType.SALES_INVOICE,
   StorageEntityType.PAYMENT_RECEIPT,
+  StorageEntityType.DELIVERY_PROOF,
+  StorageEntityType.THIRD_PARTY_SHIPMENT,
 ]);
 
 const objectStatusEnum = z.enum([

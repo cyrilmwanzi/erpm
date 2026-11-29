@@ -13,7 +13,11 @@ import {
   Req,
 } from "@nestjs/common";
 import {
+  CodStatus,
   CommunicationChannel,
+  DeliveryFailureReason,
+  DeliveryMode,
+  DeliveryPodMethod,
   DeliveryStage,
   FulfillmentStatus,
   FulfillmentType,
@@ -55,10 +59,60 @@ const channelEnum = z.enum([
   CommunicationChannel.EMAIL,
 ]);
 
+const deliveryModeEnum = z.enum([
+  DeliveryMode.IN_HOUSE,
+  DeliveryMode.THIRD_PARTY,
+]);
+
+const deliveryPodMethodEnum = z.enum([
+  DeliveryPodMethod.NONE,
+  DeliveryPodMethod.SIGNATURE,
+  DeliveryPodMethod.PHOTO,
+  DeliveryPodMethod.OTP,
+  DeliveryPodMethod.COMBINED,
+]);
+
+const deliveryStageEnum = z.enum([
+  DeliveryStage.NONE,
+  DeliveryStage.PENDING_DISPATCH,
+  DeliveryStage.ASSIGNED,
+  DeliveryStage.PICKED_UP,
+  DeliveryStage.IN_TRANSIT,
+  DeliveryStage.OUT_FOR_DELIVERY,
+  DeliveryStage.ATTEMPT_FAILED,
+  DeliveryStage.RESCHEDULED,
+  DeliveryStage.DELIVERED,
+  DeliveryStage.RETURNED,
+  DeliveryStage.CANCELLED,
+]);
+
+const codStatusEnum = z.enum([
+  CodStatus.NOT_APPLICABLE,
+  CodStatus.PENDING,
+  CodStatus.PARTIAL,
+  CodStatus.COLLECTED,
+  CodStatus.RECONCILED,
+]);
+
+const deliveryFailureReasonEnum = z.enum([
+  DeliveryFailureReason.NO_ANSWER,
+  DeliveryFailureReason.WRONG_ADDRESS,
+  DeliveryFailureReason.CUSTOMER_REFUSED,
+  DeliveryFailureReason.PAYMENT_UNAVAILABLE,
+  DeliveryFailureReason.ACCESS_ISSUE,
+  DeliveryFailureReason.DAMAGED_GOODS,
+  DeliveryFailureReason.WEATHER_DELAY,
+  DeliveryFailureReason.OTHER,
+]);
+
 const eventTypeEnum = z.enum([
   NotificationEventType.PREORDER_READY,
   NotificationEventType.JOB_COMPLETED,
+  NotificationEventType.DELIVERY_DISPATCHED,
   NotificationEventType.DELIVERY_OUT_FOR_DELIVERY,
+  NotificationEventType.DELIVERY_OTP_ISSUED,
+  NotificationEventType.DELIVERY_ATTEMPT_FAILED,
+  NotificationEventType.DELIVERY_RESCHEDULED,
   NotificationEventType.DELIVERY_DELIVERED,
   NotificationEventType.CUSTOM,
 ]);
@@ -82,6 +136,15 @@ const updateSettingsSchema = z.object({
   autoNotifyOnPreorderReady: z.boolean().optional(),
   autoNotifyOnJobCompleted: z.boolean().optional(),
   autoNotifyOnDeliveryUpdates: z.boolean().optional(),
+  defaultDeliveryMode: deliveryModeEnum.optional(),
+  requirePodForInHouse: z.boolean().optional(),
+  requirePodForThirdParty: z.boolean().optional(),
+  defaultPodMethod: deliveryPodMethodEnum.optional(),
+  otpExpiryMinutes: z.number().int().min(5).max(1440).optional(),
+  maxDeliveryAttempts: z.number().int().min(1).max(10).optional(),
+  autoRescheduleFailedDeliveries: z.boolean().optional(),
+  defaultRetryDelayMinutes: z.number().int().min(15).max(43_200).optional(),
+  publicTrackingRequirePhoneLast4: z.boolean().optional(),
 });
 
 const upsertTemplateSchema = z.object({
@@ -127,6 +190,13 @@ const createFulfillmentSchema = z.object({
   pickupWindowStart: dateStringSchema.nullable().optional(),
   pickupWindowEnd: dateStringSchema.nullable().optional(),
   pickupInstructions: z.string().trim().max(2000).nullable().optional(),
+  deliveryMode: deliveryModeEnum.nullable().optional(),
+  deliveryFeeCents: z.number().int().min(0).max(1_000_000_000).optional(),
+  parcelCount: z.number().int().min(1).max(10_000).optional(),
+  totalWeightGrams: z.number().int().min(1).max(100_000_000).nullable().optional(),
+  codExpectedCents: z.number().int().min(0).max(1_000_000_000).optional(),
+  requiredPodMethod: deliveryPodMethodEnum.optional(),
+  maxAttempts: z.number().int().min(1).max(10).optional(),
   deliveryAddressLine1: z.string().trim().max(200).nullable().optional(),
   deliveryAddressLine2: z.string().trim().max(200).nullable().optional(),
   deliveryCity: z.string().trim().max(120).nullable().optional(),
@@ -189,13 +259,9 @@ const listFulfillmentsQuerySchema = z.object({
       FulfillmentStatus.CANCELLED,
     ])
     .optional(),
-  deliveryStage: z
-    .enum([
-      DeliveryStage.NONE,
-      DeliveryStage.OUT_FOR_DELIVERY,
-      DeliveryStage.DELIVERED,
-    ])
-    .optional(),
+  deliveryMode: deliveryModeEnum.optional(),
+  deliveryStage: deliveryStageEnum.optional(),
+  codStatus: codStatusEnum.optional(),
   depositStatus: z
     .enum([
       PreorderDepositStatus.NOT_REQUIRED,
@@ -262,7 +328,43 @@ const outForDeliverySchema = z.object({
 });
 
 const deliveredSchema = z.object({
+  method: deliveryPodMethodEnum.optional(),
+  recipientName: z.string().trim().max(160).nullable().optional(),
+  recipientRelation: z.string().trim().max(80).nullable().optional(),
+  otpCode: z.string().trim().min(4).max(12).nullable().optional(),
+  signatureStoredObjectId: z.string().trim().min(1).nullable().optional(),
+  photoStoredObjectId: z.string().trim().min(1).nullable().optional(),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  bypassPolicy: z.boolean().optional(),
+});
+
+const failedAttemptSchema = z.object({
+  failureReason: deliveryFailureReasonEnum,
+  notes: z.string().trim().max(1000).nullable().optional(),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+  photoStoredObjectId: z.string().trim().min(1).nullable().optional(),
+  autoReschedule: z.boolean().optional(),
+  nextRetryAt: dateStringSchema.nullable().optional(),
+  runStopId: z.string().trim().min(1).nullable().optional(),
+  shipmentId: z.string().trim().min(1).nullable().optional(),
+});
+
+const rescheduleDeliverySchema = z.object({
+  nextRetryAt: dateStringSchema.nullable().optional(),
+  deliveryWindowStart: dateStringSchema.nullable().optional(),
+  deliveryWindowEnd: dateStringSchema.nullable().optional(),
+  courierStaffId: z.string().trim().min(1).nullable().optional(),
+  courierName: z.string().trim().max(160).nullable().optional(),
+  courierPhone: z.string().trim().max(64).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  increaseMaxAttempts: z.boolean().optional(),
+});
+
+const returnDeliverySchema = z.object({
+  reason: z.string().trim().max(500).nullable().optional(),
 });
 
 const cancelFulfillmentSchema = z.object({
@@ -624,12 +726,136 @@ export class FulfillmentsController {
         issues: parsed.error.issues,
       });
     }
+    const data = parsed.data;
+    const hasPodPayload =
+      data.method !== undefined ||
+      data.otpCode !== undefined ||
+      data.signatureStoredObjectId !== undefined ||
+      data.photoStoredObjectId !== undefined ||
+      data.recipientName !== undefined ||
+      data.bypassPolicy !== undefined;
+
     return this.fulfillmentsService.markDelivered(
       tenant,
       fulfillmentId,
-      parsed.data.notes,
+      hasPodPayload ? data : data.notes,
       req.ip,
     );
+  }
+
+  @Post(":fulfillmentId/delivery/issue-otp")
+  @RequiredOrgPermissions({ fulfillment: ["dispatch"] })
+  async issueDeliveryOtp(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.fulfillmentsService.issueDeliveryOtp(
+      tenant,
+      fulfillmentId,
+      req.ip,
+    );
+  }
+
+  @Post(":fulfillmentId/delivery/pod")
+  @RequiredOrgPermissions({ fulfillment: ["recordPod"] })
+  async recordProofOfDelivery(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = deliveredSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid Proof of Delivery payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.fulfillmentsService.recordProofOfDelivery(
+      tenant,
+      fulfillmentId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":fulfillmentId/delivery/attempt-failed")
+  @RequiredOrgPermissions({ fulfillment: ["recordAttempt"] })
+  async recordFailedAttempt(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = failedAttemptSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid failed delivery attempt payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.fulfillmentsService.recordFailedAttempt(
+      tenant,
+      fulfillmentId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":fulfillmentId/delivery/reschedule")
+  @RequiredOrgPermissions({ fulfillment: ["update"] })
+  async rescheduleDelivery(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = rescheduleDeliverySchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid delivery reschedule payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.fulfillmentsService.rescheduleDelivery(
+      tenant,
+      fulfillmentId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":fulfillmentId/delivery/return")
+  @RequiredOrgPermissions({ fulfillment: ["cancel"] })
+  async markReturned(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = returnDeliverySchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid delivery return payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.fulfillmentsService.markReturned(
+      tenant,
+      fulfillmentId,
+      parsed.data.reason,
+      req.ip,
+    );
+  }
+
+  @Get(":fulfillmentId/delivery/timeline")
+  @RequiredOrgPermissions({ fulfillment: ["read"] })
+  async getDeliveryTimeline(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("fulfillmentId") fulfillmentId: string,
+  ) {
+    return this.fulfillmentsService.getDeliveryTimeline(tenant, fulfillmentId);
   }
 
   @Post(":fulfillmentId/cancel")
