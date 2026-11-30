@@ -130,7 +130,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./apps/site
-          file: Dockerfile
+          file: apps/site/Dockerfile
           push: false
           build-args: |
             APP_URL=${{ vars.APP_URL || 'https://scace.io' }}
