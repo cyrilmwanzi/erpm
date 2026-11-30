@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
+import { DevicesService } from "../devices/devices.service.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
 import { auth } from "./auth.config.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
@@ -19,7 +21,8 @@ export type AuthMethodType =
   | "COOKIE_SESSION"
   | "BEARER_SESSION"
   | "PAT"
-  | "OAUTH2_ACCESS_TOKEN";
+  | "OAUTH2_ACCESS_TOKEN"
+  | "DEVICE_CREDENTIAL";
 
 function extractBearerOrApiKey(req: FastifyRequest): string | null {
   const authHeader = req.headers.authorization;
@@ -49,6 +52,19 @@ function extractRequestedOrganizationId(req: FastifyRequest): string | null {
   return null;
 }
 
+function extractDeviceCheckInToken(req: FastifyRequest): string | null {
+  const raw = req.headers["x-device-checkin-token"];
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    const first = raw[0]?.trim();
+    return first && first.length > 0 ? first : null;
+  }
+  return null;
+}
+
 function buildBearerOnlyHeaders(req: FastifyRequest): Headers {
   const headers = fromNodeHeaders(req.headers);
   headers.delete("cookie");
@@ -63,6 +79,9 @@ export class UnifiedAuthGuard implements CanActivate {
     @Inject(OAuthProviderService)
     private readonly oauthProviderService: OAuthProviderService,
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(DevicesService)
+    private readonly devicesService?: DevicesService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -78,8 +97,96 @@ export class UnifiedAuthGuard implements CanActivate {
 
     const bearer = extractBearerOrApiKey(request);
     const requestedOrgId = extractRequestedOrganizationId(request);
+    const checkInToken = extractDeviceCheckInToken(request);
 
     if (bearer) {
+      if (bearer.startsWith("scace_dev_")) {
+        const device = this.devicesService
+          ? await this.devicesService.verifyDeviceCredential(bearer, request.ip)
+          : null;
+        if (device) {
+          if (requestedOrgId && requestedOrgId !== device.organizationId) {
+            throw new ForbiddenException(
+              "Device credential is not authorized for the requested organization.",
+            );
+          }
+
+          if (checkInToken) {
+            const operator = await this.devicesService!.resolveActiveCheckInSession(
+              device.deviceId,
+              checkInToken,
+            );
+            if (!operator) {
+              throw new UnauthorizedException(
+                "Invalid, expired, or checked-out device operator check-in session.",
+              );
+            }
+            request.session = {
+              user: {
+                id: operator.userId,
+                email: operator.userEmail,
+                name: operator.userName,
+                emailVerified: operator.emailVerified,
+              },
+              session: {
+                id: `dchk:${operator.sessionId}`,
+                activeOrganizationId: device.organizationId,
+              },
+            };
+            request.authContext = {
+              authMethod: "DEVICE_CREDENTIAL",
+              organizationId: device.organizationId,
+              grantedScopes:
+                device.allowedScopes.length > 0 ? device.allowedScopes : undefined,
+              deviceId: device.deviceId,
+              deviceLocationId: device.locationId,
+              deviceWorkCenterId: device.workCenterId,
+              checkedInStaffId: operator.staffId,
+              checkInSessionId: operator.sessionId,
+              deviceRequiresUserCheckIn: device.requireUserCheckIn,
+              principalType: "DEVICE_TERMINAL",
+              isServicePrincipal: false,
+            };
+            (request as unknown as { user?: unknown }).user = request.session.user;
+            return true;
+          }
+
+          request.session = {
+            user: {
+              id: `device:${device.deviceId}`,
+              email: `${device.deviceCode ?? device.deviceId}@device.scace.local`,
+              name: device.name,
+              emailVerified: true,
+            },
+            session: {
+              id: `device:${device.deviceId}`,
+              activeOrganizationId: device.organizationId,
+            },
+          };
+          request.authContext = {
+            authMethod: "DEVICE_CREDENTIAL",
+            organizationId: device.organizationId,
+            grantedScopes:
+              device.allowedScopes.length > 0 ? device.allowedScopes : undefined,
+            deviceId: device.deviceId,
+            deviceLocationId: device.locationId,
+            deviceWorkCenterId: device.workCenterId,
+            deviceRequiresUserCheckIn: device.requireUserCheckIn,
+            principalType: "DEVICE_TERMINAL",
+            serviceRole: "member",
+            isServicePrincipal: true,
+          };
+          (request as unknown as { user?: unknown }).user = request.session.user;
+          return true;
+        }
+        if (!isPublic && !isOptional) {
+          throw new UnauthorizedException(
+            "Invalid, suspended, or revoked device credential.",
+          );
+        }
+        return true;
+      }
+
       if (bearer.startsWith("scace_pat_")) {
         const pat = await this.patService.verifyToken(bearer, request.ip);
         if (pat) {
@@ -127,6 +234,45 @@ export class UnifiedAuthGuard implements CanActivate {
               "OAuth2 access token is not authorized for the requested organization.",
             );
           }
+          if (oauthToken.deviceId && checkInToken && this.devicesService) {
+            const operator = await this.devicesService.resolveActiveCheckInSession(
+              oauthToken.deviceId,
+              checkInToken,
+            );
+            if (!operator) {
+              throw new UnauthorizedException(
+                "Invalid, expired, or checked-out device operator check-in session.",
+              );
+            }
+            request.session = {
+              user: {
+                id: operator.userId,
+                email: operator.userEmail,
+                name: operator.userName,
+                emailVerified: operator.emailVerified,
+              },
+              session: {
+                id: `oauth:${oauthToken.jti || oauthToken.oauthClientId}:dchk:${operator.sessionId}`,
+                activeOrganizationId: oauthToken.organizationId,
+              },
+            };
+            request.authContext = {
+              authMethod: "OAUTH2_ACCESS_TOKEN",
+              organizationId: oauthToken.organizationId,
+              grantedScopes: oauthToken.scopes,
+              oauthClientId: oauthToken.oauthClientId,
+              clientId: oauthToken.clientId,
+              deviceId: oauthToken.deviceId,
+              deviceLocationId: operator.locationId,
+              checkedInStaffId: operator.staffId,
+              checkInSessionId: operator.sessionId,
+              principalType: oauthToken.principalType,
+              isServicePrincipal: false,
+            };
+            (request as unknown as { user?: unknown }).user = request.session.user;
+            return true;
+          }
+
           const isServicePrincipal = oauthToken.principalType !== "USER";
           request.session = {
             user: {

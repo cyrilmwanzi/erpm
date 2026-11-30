@@ -732,6 +732,7 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     RootController: ["system"],
     HealthController: ["health"],
     ObservabilityController: ["observability"],
+    DevicesController: ["devices"],
     OrganizationsController: ["organizations"],
     InvitationsController: ["invitations"],
     ItemsController: ["items"],

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -162,6 +163,11 @@ export class OrdersService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    if (tenant.deviceLocationId && input.locationId !== tenant.deviceLocationId) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch and cannot process POS checkout for this location.",
+      );
+    }
     await this.billingEnforcement?.assertQuotaAvailable(
       organizationId,
       "maxMonthlyOrders",

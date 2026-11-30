@@ -26,6 +26,10 @@ export type ScaceSdk = Omit<GeneratedSdkNamespaces, "auth"> & {
   setBearerToken(token: string): void;
   /** Convenience helper to configure a Personal Access Token (`scace_pat_*`). */
   setPat(token: string): void;
+  /** Convenience helper to configure an initialized device credential (`scace_dev_*`) and optional check-in session token. */
+  setDeviceCredential(credential: string, checkInToken?: string): void;
+  /** Set or clear the `X-Device-Checkin-Token` header for operator-attributed device requests. */
+  setDeviceCheckInToken(token: string | undefined): void;
   /** Clear active auth credentials (`{ type: "none" }`). */
   clearAuth(): void;
   /** Set or clear the default `X-Organization-Id` header for organization-scoped requests. */
@@ -52,6 +56,9 @@ export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
     setAuth: (nextAuth) => http.setAuth(nextAuth),
     setBearerToken: (token) => http.setBearerToken(token),
     setPat: (token) => http.setPat(token),
+    setDeviceCredential: (credential, checkInToken) =>
+      http.setDeviceCredential(credential, checkInToken),
+    setDeviceCheckInToken: (token) => http.setDeviceCheckInToken(token),
     clearAuth: () => http.clearAuth(),
     setOrganizationId: (organizationId) => http.setOrganizationId(organizationId),
   };

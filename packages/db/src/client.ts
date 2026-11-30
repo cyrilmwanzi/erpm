@@ -73,6 +73,9 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "OAuthRefreshToken",
   "PersonalAccessToken",
   "RegisteredDevice",
+  "DeviceSetupToken",
+  "StaffDeviceCredential",
+  "DeviceCheckInSession",
   "OrganizationSsoProvider",
   "DocumentAttachment",
   "WorkCenter",
@@ -363,25 +366,49 @@ function sanitizeAuditLogData(
   if (model !== "AuditLog") {
     return data;
   }
-  const actorUserId = data.actorUserId;
+
+  const contextMeta = OrganizationContext.getAuditMetadata();
+  const existingMeta =
+    data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)
+      ? (data.metadata as Record<string, unknown>)
+      : {};
+
+  const enrichedMeta: Record<string, unknown> = {
+    ...(contextMeta?.deviceId ? { deviceId: contextMeta.deviceId } : {}),
+    ...(contextMeta?.locationId ? { deviceLocationId: contextMeta.locationId } : {}),
+    ...(contextMeta?.staffId ? { checkedInStaffId: contextMeta.staffId } : {}),
+    ...(contextMeta?.checkInSessionId
+      ? { checkInSessionId: contextMeta.checkInSessionId }
+      : {}),
+    ...existingMeta,
+  };
+
+  let actorUserId = data.actorUserId;
   if (
     typeof actorUserId === "string" &&
     (actorUserId.startsWith("service:") || actorUserId.startsWith("device:"))
   ) {
-    const existingMeta =
-      data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)
-        ? (data.metadata as Record<string, unknown>)
-        : {};
-    return {
-      ...data,
-      actorUserId: null,
-      metadata: {
-        actorPrincipalId: actorUserId,
-        ...existingMeta,
-      },
-    };
+    enrichedMeta.actorPrincipalId = actorUserId;
+    actorUserId =
+      contextMeta?.actorUserId &&
+      !contextMeta.actorUserId.startsWith("service:") &&
+      !contextMeta.actorUserId.startsWith("device:")
+        ? contextMeta.actorUserId
+        : null;
+  } else if (
+    !actorUserId &&
+    contextMeta?.actorUserId &&
+    !contextMeta.actorUserId.startsWith("service:") &&
+    !contextMeta.actorUserId.startsWith("device:")
+  ) {
+    actorUserId = contextMeta.actorUserId;
   }
-  return data;
+
+  return {
+    ...data,
+    ...(actorUserId !== undefined ? { actorUserId } : {}),
+    ...(Object.keys(enrichedMeta).length > 0 ? { metadata: enrichedMeta } : {}),
+  };
 }
 
 export function withOrganizationIsolation(

@@ -15,15 +15,26 @@ export const ORG_ROLES_KEY = "scace:org_roles";
 export const ORG_PERMISSIONS_KEY = "scace:org_permissions";
 export const BILLING_LOCK_EXEMPT_KEY = "scace:billing_lock_exempt";
 export const BILLING_FEATURE_KEY = "scace:billing_feature";
+export const DEVICE_CHECKIN_OPTIONAL_KEY = "scace:device_checkin_optional";
 
 export interface AuthContextMetadata {
-  authMethod: "COOKIE_SESSION" | "BEARER_SESSION" | "PAT" | "OAUTH2_ACCESS_TOKEN";
+  authMethod:
+    | "COOKIE_SESSION"
+    | "BEARER_SESSION"
+    | "PAT"
+    | "OAUTH2_ACCESS_TOKEN"
+    | "DEVICE_CREDENTIAL";
   organizationId: string | null;
   grantedScopes?: string[];
   patId?: string;
   oauthClientId?: string;
   clientId?: string;
   deviceId?: string | null;
+  deviceLocationId?: string | null;
+  deviceWorkCenterId?: string | null;
+  checkedInStaffId?: string | null;
+  checkInSessionId?: string | null;
+  deviceRequiresUserCheckIn?: boolean;
   principalType?: "USER" | "SERVICE_PRINCIPAL" | "DEVICE_TERMINAL";
   serviceRole?: string;
   isServicePrincipal?: boolean;
@@ -40,6 +51,10 @@ export interface AuthenticatedOrganization {
   oauthClientId?: string;
   clientId?: string;
   deviceId?: string | null;
+  deviceLocationId?: string | null;
+  deviceWorkCenterId?: string | null;
+  checkedInStaffId?: string | null;
+  checkInSessionId?: string | null;
   isServicePrincipal?: boolean;
 }
 
@@ -81,6 +96,9 @@ export const AllowWhenBillingLocked = () =>
 
 export const RequiredBillingFeature = (feature: string) =>
   SetMetadata(BILLING_FEATURE_KEY, feature);
+
+export const BypassDeviceCheckInRequirement = () =>
+  SetMetadata(DEVICE_CHECKIN_OPTIONAL_KEY, true);
 
 export const RequireActiveOrganization = () =>
   applyDecorators(

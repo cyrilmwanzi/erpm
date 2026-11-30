@@ -19,6 +19,7 @@ import { RedisService } from "../redis/redis.service.js";
 import {
   BILLING_FEATURE_KEY,
   BILLING_LOCK_EXEMPT_KEY,
+  DEVICE_CHECKIN_OPTIONAL_KEY,
   ORG_PERMISSIONS_KEY,
   ORG_ROLES_KEY,
   type AuthenticatedOrganization,
@@ -28,6 +29,19 @@ import {
 interface CachedMembership {
   memberId: string;
   role: string;
+}
+
+function extractRequestedBranchHeader(request: OrganizationScopedRequest): string | null {
+  const raw = request.headers["x-location-id"] ?? request.headers["x-branch-id"];
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    const first = raw[0]?.trim();
+    return first && first.length > 0 ? first : null;
+  }
+  return null;
 }
 
 @Injectable()
@@ -70,12 +84,44 @@ export class OrganizationGuard implements CanActivate {
       );
     }
 
+    const bypassDeviceCheckIn =
+      this.reflector.getAllAndOverride<boolean>(DEVICE_CHECKIN_OPTIONAL_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ?? false;
+
+    const isUncheckedInDeviceCredential =
+      authContext?.authMethod === "DEVICE_CREDENTIAL" &&
+      Boolean(authContext.isServicePrincipal) &&
+      !authContext.checkInSessionId;
+
+    if (
+      isUncheckedInDeviceCredential &&
+      !bypassDeviceCheckIn &&
+      authContext.deviceRequiresUserCheckIn !== false
+    ) {
+      throw new ForbiddenException({
+        code: "DEVICE_CHECKIN_REQUIRED",
+        message:
+          "An active staff user check-in is required on this device before performing actions. Check in via POST /api/v1/devices/check-in and include the X-Device-Checkin-Token header.",
+      });
+    }
+
+    if (authContext?.deviceLocationId) {
+      const requestedBranchId = extractRequestedBranchHeader(request);
+      if (requestedBranchId && requestedBranchId !== authContext.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch location.",
+        );
+      }
+    }
+
     const userId = userSession.user.id;
     let membership: CachedMembership | null = null;
 
     if (authContext?.isServicePrincipal) {
       membership = {
-        memberId: `service:${authContext.oauthClientId ?? authContext.clientId ?? "client"}`,
+        memberId: `service:${authContext.oauthClientId ?? authContext.deviceId ?? authContext.clientId ?? "client"}`,
         role: authContext.serviceRole ?? "member",
       };
     } else {
@@ -119,41 +165,43 @@ export class OrganizationGuard implements CanActivate {
       }
     }
 
-    const requiredRoles = this.reflector.getAllAndOverride<string[]>(
-      ORG_ROLES_KEY,
-      [context.getHandler(), context.getClass()],
-    );
-
-    if (requiredRoles && requiredRoles.length > 0) {
-      const userRoles = membership.role
-        .split(",")
-        .map((r) => r.trim())
-        .filter(Boolean);
-      const hasRole = requiredRoles.some((role) => userRoles.includes(role));
-      if (!hasRole) {
-        throw new ForbiddenException(
-          `Insufficient organization permissions. Required role: ${requiredRoles.join(" or ")}.`,
-        );
-      }
-    }
-
-    const requiredPermissions =
-      this.reflector.getAllAndOverride<OrgPermissionRequirement>(
-        ORG_PERMISSIONS_KEY,
+    if (!(isUncheckedInDeviceCredential && bypassDeviceCheckIn)) {
+      const requiredRoles = this.reflector.getAllAndOverride<string[]>(
+        ORG_ROLES_KEY,
         [context.getHandler(), context.getClass()],
       );
 
-    if (
-      requiredPermissions &&
-      !hasOrganizationPermission(
-        membership.role,
-        requiredPermissions,
-        authContext?.grantedScopes,
-      )
-    ) {
-      throw new ForbiddenException(
-        "Insufficient organization permissions or token scope for the requested action.",
-      );
+      if (requiredRoles && requiredRoles.length > 0) {
+        const userRoles = membership.role
+          .split(",")
+          .map((r) => r.trim())
+          .filter(Boolean);
+        const hasRole = requiredRoles.some((role) => userRoles.includes(role));
+        if (!hasRole) {
+          throw new ForbiddenException(
+            `Insufficient organization permissions. Required role: ${requiredRoles.join(" or ")}.`,
+          );
+        }
+      }
+
+      const requiredPermissions =
+        this.reflector.getAllAndOverride<OrgPermissionRequirement>(
+          ORG_PERMISSIONS_KEY,
+          [context.getHandler(), context.getClass()],
+        );
+
+      if (
+        requiredPermissions &&
+        !hasOrganizationPermission(
+          membership.role,
+          requiredPermissions,
+          authContext?.grantedScopes,
+        )
+      ) {
+        throw new ForbiddenException(
+          "Insufficient organization permissions or token scope for the requested action.",
+        );
+      }
     }
 
     if (this.billingEnforcement) {
@@ -215,6 +263,10 @@ export class OrganizationGuard implements CanActivate {
       oauthClientId: authContext?.oauthClientId,
       clientId: authContext?.clientId,
       deviceId: authContext?.deviceId,
+      deviceLocationId: authContext?.deviceLocationId ?? null,
+      deviceWorkCenterId: authContext?.deviceWorkCenterId ?? null,
+      checkedInStaffId: authContext?.checkedInStaffId ?? null,
+      checkInSessionId: authContext?.checkInSessionId ?? null,
       isServicePrincipal: authContext?.isServicePrincipal ?? false,
     };
     request.organization = organization;

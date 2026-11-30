@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -1380,6 +1381,11 @@ export class ProductionExecutionService {
       if (!batch) {
         throw new NotFoundException("Production batch was not found.");
       }
+      if (tenant.deviceLocationId && batch.locationId !== tenant.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch and cannot execute operations on this production batch.",
+        );
+      }
       if (
         batch.status !== ProductionBatchStatus.RELEASED &&
         batch.status !== ProductionBatchStatus.IN_PROGRESS &&
@@ -1703,6 +1709,11 @@ export class ProductionExecutionService {
 
       const now = new Date();
       const batch = op.productionBatch;
+      if (tenant.deviceLocationId && batch.locationId !== tenant.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch and cannot complete operations on this production batch.",
+        );
+      }
       const completedQty = input.completedQty ?? batch.plannedOutputQty;
       const scrapQty = input.scrapQty ?? 0;
 

@@ -8,6 +8,7 @@ import {
   type JsonWebKey,
   type KeyObject,
   randomBytes,
+  scryptSync,
   sign as cryptoSign,
   timingSafeEqual,
   verify as cryptoVerify,
@@ -364,3 +365,49 @@ export function verifyJwtSignature(
     return false;
   }
 }
+
+export function hashPinSecret(pin: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const derived = scryptSync(pin, salt, 32).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPinSecret(pin: string, storedHash: string | null | undefined): boolean {
+  if (!storedHash || !pin) {
+    return false;
+  }
+  const parts = storedHash.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") {
+    return false;
+  }
+  const [, saltHex, hashHex] = parts;
+  if (!saltHex || !hashHex) {
+    return false;
+  }
+  try {
+    const derived = scryptSync(pin, saltHex, 32);
+    const expected = Buffer.from(hashHex, "hex");
+    if (derived.length !== expected.length) {
+      return false;
+    }
+    return timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+const SETUP_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ23456789";
+
+export function generateDeviceSetupCode(): string {
+  const bytes = randomBytes(8);
+  let chars = "";
+  for (let i = 0; i < 8; i++) {
+    chars += SETUP_CODE_ALPHABET[(bytes[i] ?? 0) % SETUP_CODE_ALPHABET.length];
+  }
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
+
+export function normalizeSetupCode(code: string): string {
+  return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+

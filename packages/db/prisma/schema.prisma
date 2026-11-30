@@ -209,6 +209,9 @@ model Organization {
   performanceReviewCycles       PerformanceReviewCycle[]
   performanceReviews            PerformanceReview[]
   performanceGoals              PerformanceGoal[]
+  deviceSetupTokens             DeviceSetupToken[]
+  staffDeviceCredentials        StaffDeviceCredential[]
+  deviceCheckInSessions         DeviceCheckInSession[]
 
   @@map("organization")
 }
@@ -510,6 +513,7 @@ model Location {
   staffShifts            StaffShift[]
   staffAttendanceLogs    StaffAttendanceLog[]
   workItems              WorkItem[]
+  deviceCheckInSessions  DeviceCheckInSession[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1346,6 +1350,8 @@ model StaffProfile {
   performanceReviews    PerformanceReview[]      @relation("PerformanceReviewStaff")
   reviewedEvaluations   PerformanceReview[]      @relation("PerformanceReviewManager")
   performanceGoals      PerformanceGoal[]        @relation("PerformanceGoalStaff")
+  deviceCredential      StaffDeviceCredential?
+  deviceCheckInSessions DeviceCheckInSession[]
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -2963,6 +2969,7 @@ enum RegisteredDeviceType {
 }
 
 enum RegisteredDeviceStatus {
+  PENDING_INITIALIZATION
   ACTIVE
   SUSPENDED
   REVOKED
@@ -3159,35 +3166,52 @@ model PersonalAccessToken {
 }
 
 model RegisteredDevice {
-  id               String                 @id @default(cuid())
-  organizationId   String
-  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  oauthClientId    String?
-  oauthClient      OAuthClient?           @relation(fields: [oauthClientId], references: [id], onDelete: SetNull)
-  userId           String?
-  user             User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
-  locationId       String?
-  location         Location?              @relation(fields: [locationId], references: [id], onDelete: SetNull)
-  deviceType       RegisteredDeviceType
-  deviceIdentifier String
-  name             String
-  osVersion        String?
-  appVersion       String?
-  status           RegisteredDeviceStatus @default(ACTIVE)
-  trusted          Boolean                @default(true)
-  ipAllowlist      String[]               @default([])
-  lastSeenAt       DateTime?
-  lastIp           String?
-  revokedAt        DateTime?
-  revokedByUserId  String?
-  revokeReason     String?
-  metadata         Json?
-  createdAt        DateTime               @default(now())
-  updatedAt        DateTime               @updatedAt
-  refreshTokens    OAuthRefreshToken[]
+  id                    String                 @id @default(cuid())
+  organizationId        String
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  oauthClientId         String?
+  oauthClient           OAuthClient?           @relation(fields: [oauthClientId], references: [id], onDelete: SetNull)
+  userId                String?
+  user                  User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  locationId            String?
+  location              Location?              @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  workCenterId          String?
+  workCenter            WorkCenter?            @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  deviceType            RegisteredDeviceType
+  deviceCode            String?
+  deviceIdentifier      String
+  name                  String
+  osVersion             String?
+  appVersion            String?
+  credentialPrefix      String?                @unique
+  credentialHash        String?                @unique
+  allowedScopes         String[]               @default([])
+  requireUserCheckIn    Boolean                @default(true)
+  restrictToBranchStaff Boolean                @default(false)
+  checkInTtlMinutes     Int                    @default(720)
+  idleTimeoutMinutes    Int                    @default(30)
+  status                RegisteredDeviceStatus @default(ACTIVE)
+  trusted               Boolean                @default(true)
+  ipAllowlist           String[]               @default([])
+  initializedAt         DateTime?
+  initializedByUserId   String?
+  createdByUserId       String?
+  lastSeenAt            DateTime?
+  lastIp                String?
+  revokedAt             DateTime?
+  revokedByUserId       String?
+  revokeReason          String?
+  metadata              Json?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  refreshTokens         OAuthRefreshToken[]
+  setupTokens           DeviceSetupToken[]
+  checkInSessions       DeviceCheckInSession[]
 
   @@unique([organizationId, deviceIdentifier, deviceType])
+  @@unique([organizationId, deviceCode])
   @@index([organizationId, deviceType, status])
+  @@index([organizationId, locationId, status])
   @@index([organizationId, userId])
   @@map("registered_device")
 }
@@ -3349,6 +3373,7 @@ model WorkCenter {
   staffShifts            StaffShift[]
   attendanceLogs         StaffAttendanceLog[]
   workItems              WorkItem[]
+  registeredDevices      RegisteredDevice[]
 
   @@unique([organizationId, code])
   @@index([organizationId, locationId, status])
@@ -5055,6 +5080,100 @@ model PerformanceGoal {
   @@index([organizationId, cycleId])
   @@map("performance_goal")
 }
+
+// ==========================================
+// Devices, Branch Initialization & Operator Check-In
+// ==========================================
+
+enum DeviceCheckInStatus {
+  ACTIVE
+  CHECKED_OUT
+  SWITCHED
+  EXPIRED
+  FORCE_REVOKED
+}
+
+enum DeviceCheckInMethod {
+  PIN
+  BADGE
+  MANUAL
+}
+
+model DeviceSetupToken {
+  id                   String           @id @default(cuid())
+  organizationId       String
+  organization         Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deviceId             String
+  device               RegisteredDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  setupCodePrefix      String
+  setupCodeHash        String           @unique
+  setupTokenHash       String           @unique
+  createdByUserId      String?
+  expiresAt            DateTime
+  consumedAt           DateTime?
+  consumedByIdentifier String?
+  revokedAt            DateTime?
+  createdAt            DateTime         @default(now())
+
+  @@index([organizationId, deviceId])
+  @@index([expiresAt])
+  @@map("device_setup_token")
+}
+
+model StaffDeviceCredential {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffId         String       @unique
+  staff           StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  pinHash         String?
+  badgeCodeHash   String?
+  badgeCodeLast4  String?
+  failedAttempts  Int          @default(0)
+  lockedUntil     DateTime?
+  lastUsedAt      DateTime?
+  isActive        Boolean      @default(true)
+  updatedByUserId String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([organizationId, badgeCodeHash])
+  @@index([organizationId, isActive])
+  @@map("staff_device_credential")
+}
+
+model DeviceCheckInSession {
+  id                 String              @id @default(cuid())
+  organizationId     String
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deviceId           String
+  device             RegisteredDevice    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  staffId            String
+  staff              StaffProfile        @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  memberId           String
+  userId             String
+  locationId         String?
+  location           Location?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  checkInMethod      DeviceCheckInMethod @default(PIN)
+  sessionTokenPrefix String              @unique
+  sessionTokenHash   String              @unique
+  status             DeviceCheckInStatus @default(ACTIVE)
+  checkedInAt        DateTime            @default(now())
+  lastActivityAt     DateTime            @default(now())
+  expiresAt          DateTime
+  checkedOutAt       DateTime?
+  checkedOutByUserId String?
+  checkOutReason     String?
+  ipAddress          String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([organizationId, deviceId, status])
+  @@index([organizationId, staffId, status])
+  @@index([expiresAt])
+  @@map("device_check_in_session")
+}
+
 
 
 

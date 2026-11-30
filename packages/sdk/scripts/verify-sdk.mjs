@@ -102,6 +102,7 @@ const sdk = esm.createScaceClient({
 // Verify namespace structure
 for (const key of [
   "auth",
+  "devices",
   "organizations",
   "invitations",
   "items",
@@ -309,6 +310,25 @@ for (const authKey of [
 ]) {
   assert.ok(authKey in sdk.auth, `Missing sdk.auth.${authKey}`);
 }
+for (const devKey of [
+  "initialize",
+  "getCurrentContext",
+  "checkIn",
+  "checkOut",
+  "setStaffCredential",
+  "revokeStaffCredential",
+  "createDevice",
+  "listDevices",
+  "getDevice",
+  "updateDevice",
+  "issueSetupToken",
+  "forceCheckOut",
+  "listActivity",
+  "revokeDevicePost",
+  "revokeDeviceDelete",
+]) {
+  assert.equal(typeof sdk.devices[devKey], "function", `Missing sdk.devices.${devKey}`);
+}
 
 // Test PAT + org header + query serialization + path encoding
 await sdk.items.listItems({ limit: 10, search: "espresso" });
@@ -430,6 +450,17 @@ const tokenCalls = requests.filter((r) =>
 );
 assert.equal(tokenCalls.length, 1, "Expected OAuth2 M2M token to be cached");
 assert.equal(requests.at(-1).headers.authorization, "Bearer jwt.mock.token");
+
+// Test initialized device credential + operator check-in token headers
+sdk.setDeviceCredential("scace_dev_pos01_secret", "scace_dchk_op01_token");
+await sdk.devices.getCurrentContext();
+assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/devices/current");
+assert.equal(requests.at(-1).headers.authorization, "Bearer scace_dev_pos01_secret");
+assert.equal(requests.at(-1).headers["x-device-checkin-token"], "scace_dchk_op01_token");
+sdk.setDeviceCheckInToken(undefined);
+await sdk.devices.checkIn({ pin: "4821" });
+assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/devices/check-in");
+assert.equal(requests.at(-1).headers["x-device-checkin-token"], undefined);
 
 // Test CJS bundle parity
 const cjsSdk = cjs.createScaceClient({

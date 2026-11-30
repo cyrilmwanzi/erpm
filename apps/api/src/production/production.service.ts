@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -787,6 +788,11 @@ export class ProductionService {
       if (!existing) {
         throw new NotFoundException("Production batch was not found.");
       }
+      if (tenant.deviceLocationId && existing.locationId !== tenant.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch and cannot start this production batch.",
+        );
+      }
       if (
         existing.status !== ProductionBatchStatus.PLANNED &&
         existing.status !== ProductionBatchStatus.RELEASED
@@ -883,6 +889,11 @@ export class ProductionService {
       });
       if (!batch) {
         throw new NotFoundException("Production batch was not found.");
+      }
+      if (tenant.deviceLocationId && batch.locationId !== tenant.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch and cannot consume materials for this production batch.",
+        );
       }
 
       if (
@@ -998,6 +1009,11 @@ export class ProductionService {
 
       if (!batch) {
         throw new NotFoundException("Production batch was not found.");
+      }
+      if (tenant.deviceLocationId && batch.locationId !== tenant.deviceLocationId) {
+        throw new ForbiddenException(
+          "This device is initialized to a different branch and cannot complete this production batch.",
+        );
       }
 
       if (

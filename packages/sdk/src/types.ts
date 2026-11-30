@@ -31,6 +31,7 @@ export type ScaceAuthConfig =
   | { type: "pat"; token: string }
   | { type: "bearer"; token: string }
   | { type: "apiKey"; token: string }
+  | { type: "deviceCredential"; credential: string; checkInToken?: string }
   | { type: "cookie"; credentials?: RequestCredentials }
   | {
       type: "oauth2ClientCredentials";

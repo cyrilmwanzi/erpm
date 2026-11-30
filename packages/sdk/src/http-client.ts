@@ -99,6 +99,7 @@ export class ScaceHttpClient {
   private readonly onError?: ScaceClientConfig["onError"];
   private authConfig: ScaceAuthConfig;
   private organizationId?: string;
+  private deviceCheckInToken?: string;
 
   private cachedOAuthToken: {
     accessToken: string;
@@ -121,6 +122,9 @@ export class ScaceHttpClient {
     this.fetchImpl = fetchFn.bind(globalThis);
     this.authConfig = config.auth ?? { type: "cookie", credentials: "include" };
     this.organizationId = config.organizationId;
+    if (this.authConfig.type === "deviceCredential" && this.authConfig.checkInToken) {
+      this.deviceCheckInToken = this.authConfig.checkInToken;
+    }
     this.defaultHeaders = { ...(config.headers ?? {}) };
     this.defaultCredentials = config.credentials;
     this.defaultTimeoutMs = config.timeoutMs;
@@ -150,7 +154,27 @@ export class ScaceHttpClient {
     this.setAuth({ type: "pat", token });
   }
 
+  setDeviceCredential(credential: string, checkInToken?: string): void {
+    this.deviceCheckInToken = checkInToken;
+    this.setAuth({ type: "deviceCredential", credential, checkInToken });
+  }
+
+  getDeviceCheckInToken(): string | undefined {
+    return this.deviceCheckInToken;
+  }
+
+  setDeviceCheckInToken(token: string | undefined): void {
+    this.deviceCheckInToken = token;
+    if (this.authConfig.type === "deviceCredential") {
+      this.authConfig = {
+        ...this.authConfig,
+        checkInToken: token,
+      };
+    }
+  }
+
   clearAuth(): void {
+    this.deviceCheckInToken = undefined;
     this.setAuth({ type: "none" });
   }
 
@@ -198,34 +222,65 @@ export class ScaceHttpClient {
       return { headers: {} };
     }
 
+    let result: {
+      headers: Record<string, string>;
+      credentials?: RequestCredentials;
+    };
+
     switch (this.authConfig.type) {
       case "none":
-        return { headers: {} };
+        result = { headers: {} };
+        break;
       case "pat":
       case "bearer":
-        return {
+        result = {
           headers: { Authorization: `Bearer ${this.authConfig.token}` },
         };
+        break;
       case "apiKey":
-        return {
+        result = {
           headers: { "X-API-Key": this.authConfig.token },
         };
+        break;
+      case "deviceCredential": {
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${this.authConfig.credential}`,
+        };
+        const activeCheckIn = this.deviceCheckInToken ?? this.authConfig.checkInToken;
+        if (activeCheckIn) {
+          headers["X-Device-Checkin-Token"] = activeCheckIn;
+        }
+        result = { headers };
+        break;
+      }
       case "cookie":
-        return {
+        result = {
           headers: {},
           credentials: this.authConfig.credentials ?? "include",
         };
+        break;
       case "custom":
-        return {
+        result = {
           headers: await this.authConfig.getHeaders(),
         };
+        break;
       case "oauth2ClientCredentials": {
         const token = await this.getOrFetchOAuth2ClientToken(this.authConfig);
-        return {
+        result = {
           headers: { Authorization: `Bearer ${token}` },
         };
+        break;
       }
     }
+
+    if (
+      this.deviceCheckInToken &&
+      !result.headers["X-Device-Checkin-Token"]
+    ) {
+      result.headers["X-Device-Checkin-Token"] = this.deviceCheckInToken;
+    }
+
+    return result;
   }
 
   private async getOrFetchOAuth2ClientToken(

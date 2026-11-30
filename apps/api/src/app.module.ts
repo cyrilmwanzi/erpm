@@ -11,6 +11,7 @@ import { CommunicationsModule } from "./communications/communications.module.js"
 import { CrmModule } from "./crm/crm.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
 import { DatabaseModule } from "./database/database.module.js";
+import { DevicesModule } from "./devices/devices.module.js";
 import { EmailModule } from "./email/email.module.js";
 import { ExpiryModule } from "./expiry/expiry.module.js";
 import { FulfillmentsModule } from "./fulfillments/fulfillments.module.js";
@@ -56,6 +57,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
         rawBody: true,
       },
     }),
+    DevicesModule,
     EnterpriseAuthModule,
     HealthModule,
     OrganizationsModule,
