@@ -2,14 +2,27 @@ packages:
   - "apps/*"
   - "packages/*"
 allowBuilds:
-  '@google/genai': set this to true or false
   '@prisma/engines': true
   esbuild: true
   pnpm: true
   prisma: true
-  protobufjs: set this to true or false
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-s3@3.1176.0"
   - "@aws-sdk/s3-request-presigner@3.1176.0"
   - lucide-react@1.82.0
   - vite@8.4.0
+permissions:
+  '@tanstack/react-router':
+    skills: [migrate-from-react-router, react-router, router-query]
+  '@tanstack/react-start':
+    skills: [migrate-from-nextjs, react-start]
+  dotenv:
+    skills: [dotenv, dotenvx]
+skills:
+  dirs:
+    - .agent/skills
+    - .agents/skills
+    - .claude/skills
+    - .cursor/skills
+    - .gemini/skills
+    - .github/skills
