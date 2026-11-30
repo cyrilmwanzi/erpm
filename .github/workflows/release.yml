@@ -110,6 +110,11 @@ jobs:
           pnpm build
           pnpm --filter @scace/sdk build
           pnpm --filter @scace/sdk test
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://scace.io' }}
+          VITE_SANITY_PROJECT_ID: ${{ vars.VITE_SANITY_PROJECT_ID || '' }}
+          VITE_SANITY_DATASET: ${{ vars.VITE_SANITY_DATASET || 'production' }}
+          VITE_SANITY_API_VERSION: ${{ vars.VITE_SANITY_API_VERSION || '2025-02-01' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -120,6 +125,18 @@ jobs:
           context: .
           file: apps/docs/Dockerfile
           push: false
+
+      - name: Verify Site Docker image build
+        uses: docker/build-push-action@v6
+        with:
+          context: ./apps/site
+          file: Dockerfile
+          push: false
+          build-args: |
+            APP_URL=${{ vars.APP_URL || 'https://scace.io' }}
+            VITE_SANITY_PROJECT_ID=${{ vars.VITE_SANITY_PROJECT_ID || '' }}
+            VITE_SANITY_DATASET=${{ vars.VITE_SANITY_DATASET || 'production' }}
+            VITE_SANITY_API_VERSION=${{ vars.VITE_SANITY_API_VERSION || '2025-02-01' }}
 
       - name: Determine release publish command
         id: publish_cmd

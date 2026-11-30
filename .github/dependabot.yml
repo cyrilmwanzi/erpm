@@ -35,6 +35,20 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      tanstack:
+        patterns:
+          - "@tanstack/*"
+        update-types:
+          - "minor"
+          - "patch"
+      sanity:
+        patterns:
+          - "sanity"
+          - "@sanity/*"
+          - "next-sanity"
+        update-types:
+          - "minor"
+          - "patch"
       dev-dependencies:
         dependency-type: "development"
         update-types:
@@ -56,7 +70,10 @@ updates:
       - "github-actions"
 
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/apps/docs"
+      - "/apps/site"
     schedule:
       interval: "weekly"
       day: "monday"

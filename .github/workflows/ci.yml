@@ -76,6 +76,9 @@ jobs:
       - name: Push Prisma schema to PostgreSQL 18
         run: pnpm db:push
 
+      - name: Check code formatting (Site)
+        run: pnpm --filter ./apps/site format:check
+
       - name: Lint workspace
         run: pnpm lint
 
@@ -87,6 +90,11 @@ jobs:
 
       - name: Build workspace
         run: pnpm build
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://scace.io' }}
+          VITE_SANITY_PROJECT_ID: ${{ vars.VITE_SANITY_PROJECT_ID || '' }}
+          VITE_SANITY_DATASET: ${{ vars.VITE_SANITY_DATASET || 'production' }}
+          VITE_SANITY_API_VERSION: ${{ vars.VITE_SANITY_API_VERSION || '2025-02-01' }}
 
       - name: Smoke test API against PostgreSQL 18, Redis 7, and Storage
         run: |

@@ -1,0 +1,13 @@
+node_modules
+.output
+.tanstack
+.nitro
+dist
+coverage
+.git
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+public/assets/aistudio

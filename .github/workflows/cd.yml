@@ -7,6 +7,7 @@ on:
       - "v*"
       - "@scace/api@*"
       - "@scace/docs@*"
+      - "@scace/sitename@*"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -23,6 +24,7 @@ env:
   REGISTRY: ghcr.io
   API_IMAGE_NAME: ${{ github.repository_owner }}/scace-api
   DOCS_IMAGE_NAME: ${{ github.repository_owner }}/scace-docs
+  SITE_IMAGE_NAME: ${{ github.repository_owner }}/scace-sitename
 
 jobs:
   build-and-push:
@@ -110,5 +112,54 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  build-and-push-site:
+    name: Build & Push Scace Site Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.SITE_IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=match,pattern=@scace/sitename@(.*),group=1
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Site Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./apps/site
+          file: Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_URL=${{ vars.APP_URL || 'https://scace.io' }}
+            VITE_SANITY_PROJECT_ID=${{ vars.VITE_SANITY_PROJECT_ID || '' }}
+            VITE_SANITY_DATASET=${{ vars.VITE_SANITY_DATASET || 'production' }}
+            VITE_SANITY_API_VERSION=${{ vars.VITE_SANITY_API_VERSION || '2025-02-01' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

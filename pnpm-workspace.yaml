@@ -2,10 +2,12 @@ packages:
   - "apps/*"
   - "packages/*"
 allowBuilds:
+  '@google/genai': set this to true or false
   '@prisma/engines': true
   esbuild: true
   pnpm: true
   prisma: true
+  protobufjs: set this to true or false
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-s3@3.1176.0"
   - "@aws-sdk/s3-request-presigner@3.1176.0"
