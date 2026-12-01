@@ -1,6 +1,0 @@
-{
-  "name": "Scace",
-  "description": "One unified operations platform for multi-branch ERP, M-Pesa POS, recipe-driven production, and workforce management with Sanity CMS.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

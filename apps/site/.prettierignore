@@ -1,8 +1,0 @@
-dist/
-.output/
-.tanstack/
-.nitro/
-node_modules/
-public/assets/aistudio/
-src/routeTree.gen.ts
-package-lock.json
