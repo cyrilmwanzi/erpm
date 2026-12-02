@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   BomIssueMethod,
@@ -14,6 +15,7 @@ import {
   ItemType,
   LocationStatus,
   LotAllocationStrategy,
+  NotificationEventType,
   Prisma,
   ProductionBatchStatus,
   ProductionCostCategory,
@@ -32,8 +34,14 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import { resolveEffectiveExpiryPolicyTx } from "../locations/lot-allocation.utils.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
+import {
+  allocateProducedStockToLinkedOrderInTx,
+  type LinkedOrderCompletionSyncResult,
+  markOrderLinkedBatchAttentionInTx,
+} from "../orders/order-stock.utils.js";
 import {
   type BulkQuantityInput,
   decomposeBaseToBulk,
@@ -147,6 +155,9 @@ export class ProductionExecutionService {
     private readonly attachmentsService: AttachmentsService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(FulfillmentNotificationsService)
+    private readonly notificationsService?: FulfillmentNotificationsService,
   ) {}
 
   // ==========================================
@@ -793,6 +804,7 @@ export class ProductionExecutionService {
       }> = [];
       const assignedShiftIdsByOp = new Map<string, string>();
       const requiredSkills = input.requiredSkills ?? [];
+      const inTxStaffLoadMinutes = new Map<string, number>();
 
       const activeShifts = tx.staffShift
         ? await tx.staffShift.findMany({
@@ -820,6 +832,43 @@ export class ProductionExecutionService {
             orderBy: { startAt: "asc" },
           })
         : [];
+
+      const shiftStaffIds = Array.from(
+        new Set(
+          activeShifts
+            .map((sh) => sh.staffId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (input.autoAssignOperators && shiftStaffIds.length > 0 && tx.workItem) {
+        const activeItems = await tx.workItem.findMany({
+          where: {
+            organizationId,
+            assignedStaffId: { in: shiftStaffIds },
+            status: {
+              in: [
+                WorkItemStatus.BACKLOG,
+                WorkItemStatus.TODO,
+                WorkItemStatus.IN_PROGRESS,
+                WorkItemStatus.BLOCKED,
+                WorkItemStatus.IN_REVIEW,
+              ],
+            },
+          },
+          select: {
+            assignedStaffId: true,
+            estimatedMinutes: true,
+          },
+        });
+        for (const wi of activeItems) {
+          if (!wi.assignedStaffId) continue;
+          inTxStaffLoadMinutes.set(
+            wi.assignedStaffId,
+            (inTxStaffLoadMinutes.get(wi.assignedStaffId) ?? 0) +
+              Math.max(0, wi.estimatedMinutes ?? 0),
+          );
+        }
+      }
 
       const mapBatchPrioToWorkItem = (p: ProductionPriority): WorkItemPriority => {
         switch (p) {
@@ -962,10 +1011,29 @@ export class ProductionExecutionService {
 
         let assignedStaffId = op.assignedStaffId;
         if (input.autoAssignOperators && !assignedStaffId && coveringShifts.length > 0) {
-          const candidateShift = coveringShifts[0];
+          const sortedByLoad = [...coveringShifts]
+            .filter((sh) => Boolean(sh.staffId))
+            .sort((a, b) => {
+              const loadA = inTxStaffLoadMinutes.get(a.staffId!) ?? 0;
+              const loadB = inTxStaffLoadMinutes.get(b.staffId!) ?? 0;
+              const capA = Math.max(1, a.plannedWorkMinutes || 480);
+              const capB = Math.max(1, b.plannedWorkMinutes || 480);
+              const utilA = loadA / capA;
+              const utilB = loadB / capB;
+              if (Math.abs(utilA - utilB) > 0.0001) {
+                return utilA - utilB;
+              }
+              return a.startAt.getTime() - b.startAt.getTime();
+            });
+          const candidateShift = sortedByLoad[0] ?? coveringShifts[0];
           if (candidateShift?.staffId) {
             assignedStaffId = candidateShift.staffId;
             assignedShiftIdsByOp.set(op.id, candidateShift.id);
+            inTxStaffLoadMinutes.set(
+              candidateShift.staffId,
+              (inTxStaffLoadMinutes.get(candidateShift.staffId) ?? 0) +
+                durationMinutes,
+            );
           }
         } else if (assignedStaffId) {
           const matchingShift = coveringShifts.find(
@@ -2325,6 +2393,25 @@ export class ProductionExecutionService {
 
       const costing = await recalculateBatchCosting(tx, organizationId, batch.id);
 
+      let orderSync: LinkedOrderCompletionSyncResult = {
+        synced: false,
+        allocatedBaseQty: 0,
+      };
+      if (input.disposition === "RELEASE") {
+        orderSync = await allocateProducedStockToLinkedOrderInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+          now,
+        });
+      } else if (input.disposition === "SCRAP") {
+        await markOrderLinkedBatchAttentionInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+        });
+      }
+
       const refreshed = await tx.productionBatch.findFirstOrThrow({
         where: { id: batch.id, organizationId },
         include: {
@@ -2347,40 +2434,70 @@ export class ProductionExecutionService {
             disposition: input.disposition,
             qcStatus: refreshed.qcStatus,
             status: refreshed.status,
+            ...(orderSync.synced
+              ? {
+                  linkedOrderId: orderSync.orderId,
+                  allocatedBaseQty: orderSync.allocatedBaseQty,
+                  orderPlanningStatus: orderSync.planningStatus,
+                }
+              : {}),
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
       return {
-        id: refreshed.id,
-        batchNumber: refreshed.batchNumber,
-        status: refreshed.status,
-        qcStatus: refreshed.qcStatus,
-        qcReleasedAt: refreshed.qcReleasedAt,
-        qcReleasedByUserId: refreshed.qcReleasedByUserId,
-        outputLot: refreshed.outputLot,
-        qcCheckpoints: refreshed.qcCheckpoints.map((c) =>
-          this.formatQcCheckpoint(c),
-        ),
-        costing,
+        response: {
+          id: refreshed.id,
+          batchNumber: refreshed.batchNumber,
+          status: refreshed.status,
+          qcStatus: refreshed.qcStatus,
+          qcReleasedAt: refreshed.qcReleasedAt,
+          qcReleasedByUserId: refreshed.qcReleasedByUserId,
+          outputLot: refreshed.outputLot,
+          qcCheckpoints: refreshed.qcCheckpoints.map((c) =>
+            this.formatQcCheckpoint(c),
+          ),
+          costing,
+        },
+        orderSync,
       };
     });
+
+    if (
+      result.orderSync.shouldNotifyPreorderReady &&
+      result.orderSync.fulfillmentId &&
+      this.notificationsService
+    ) {
+      try {
+        await this.notificationsService.dispatchFulfillmentNotification(
+          tenant,
+          {
+            fulfillmentId: result.orderSync.fulfillmentId,
+            eventType: NotificationEventType.PREORDER_READY,
+            triggerSource: "AUTO",
+          },
+          ipAddress,
+        );
+      } catch {
+        // Non-blocking customer ready notification
+      }
+    }
 
     this.analyticsService.captureDomainEvent({
       event: "production_batch.qc_released",
       distinctId: tenant.userId,
       organizationId,
       properties: {
-        production_batch_id: result.id,
-        batch_number: result.batchNumber,
+        production_batch_id: result.response.id,
+        batch_number: result.response.batchNumber,
         disposition: input.disposition,
-        qc_status: result.qcStatus,
-        status: result.status,
+        qc_status: result.response.qcStatus,
+        status: result.response.status,
       },
     });
 
-    return result;
+    return result.response;
   }
 
   async listQcCheckpointFiles(

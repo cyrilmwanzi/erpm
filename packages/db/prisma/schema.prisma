@@ -215,6 +215,8 @@ model Organization {
   customerAccounts              CustomerAccount[]
   customerSessions              CustomerSession[]
   customerOtpChallenges         CustomerOtpChallenge[]
+  capacityPolicies              CapacityPolicy[]
+  orderCapacityReservations     OrderCapacityReservation[]
 
   @@map("organization")
 }
@@ -517,6 +519,8 @@ model Location {
   staffAttendanceLogs    StaffAttendanceLog[]
   workItems              WorkItem[]
   deviceCheckInSessions  DeviceCheckInSession[]
+  capacityPolicies       CapacityPolicy[]
+  orderCapacityReservations OrderCapacityReservation[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1896,6 +1900,28 @@ enum CustomerPoStatus {
 enum OrderChannel {
   POS
   B2B
+  PORTAL
+}
+
+enum OrderType {
+  STANDARD
+  CUSTOM
+  PREORDER
+}
+
+enum OrderPlanningStatus {
+  NOT_REQUIRED
+  PENDING_REVIEW
+  SCHEDULED
+  IN_PRODUCTION
+  READY
+  CANCELLED
+}
+
+enum CapacityReservationStatus {
+  ACTIVE
+  CONSUMED
+  RELEASED
 }
 
 enum OrderStatus {
@@ -2058,30 +2084,37 @@ model CustomerPurchaseOrderLine {
 }
 
 model Order {
-  id                 String            @id @default(cuid())
+  id                 String              @id @default(cuid())
   organizationId     String
-  organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   orderNumber        String
   channel            OrderChannel
-  status             OrderStatus       @default(DRAFT)
+  orderType          OrderType           @default(STANDARD)
+  planningStatus     OrderPlanningStatus @default(NOT_REQUIRED)
+  status             OrderStatus         @default(DRAFT)
   locationId         String
-  location           Location          @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  location           Location            @relation(fields: [locationId], references: [id], onDelete: Restrict)
   customerId         String?
-  customer           Customer?         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer           Customer?           @relation(fields: [customerId], references: [id], onDelete: Restrict)
   customerPurchaseOrderId String?
   customerPurchaseOrder   CustomerPurchaseOrder? @relation(fields: [customerPurchaseOrderId], references: [id], onDelete: SetNull)
   customerPoNumber   String?
   priceBookId        String?
-  priceBook          PriceBook?        @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
+  priceBook          PriceBook?          @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
   externalDealId     String?
   customerSegment    String?
-  promoCodes         String[]          @default([])
-  currency           String            @default("USD")
-  subtotalCents      Int               @default(0)
-  discountTotalCents Int               @default(0)
-  taxCents           Int               @default(0)
-  totalCents         Int               @default(0)
-  paidAmountCents    Int               @default(0)
+  promoCodes         String[]            @default([])
+  currency           String              @default("USD")
+  subtotalCents      Int                 @default(0)
+  discountTotalCents Int                 @default(0)
+  taxCents           Int                 @default(0)
+  totalCents         Int                 @default(0)
+  paidAmountCents    Int                 @default(0)
+  depositRequiredCents Int               @default(0)
+  scheduledTargetAt  DateTime?
+  slotWindowStart    DateTime?
+  slotWindowEnd      DateTime?
+  autoPlanProduction Boolean             @default(false)
   notes              String?
   metadata           Json?
   confirmedAt        DateTime?
@@ -2093,8 +2126,8 @@ model Order {
   cancelReason       String?
   createdByUserId    String?
   updatedByUserId    String?
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
   lines              OrderLine[]
   invoices            SalesInvoice[]
   payments            CustomerPayment[]
@@ -2104,9 +2137,13 @@ model Order {
   staffJobs           StaffJob[]
   notifications       CustomerNotification[]
   workItems           WorkItem[]
+  productionBatches   ProductionBatch[]
+  capacityReservations OrderCapacityReservation[]
 
   @@unique([organizationId, orderNumber])
   @@index([organizationId, channel, status])
+  @@index([organizationId, orderType, planningStatus])
+  @@index([organizationId, scheduledTargetAt])
   @@index([organizationId, customerId])
   @@index([organizationId, customerPurchaseOrderId])
   @@index([organizationId, locationId])
@@ -2115,35 +2152,45 @@ model Order {
 }
 
 model OrderLine {
-  id               String             @id @default(cuid())
-  organizationId   String
-  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  orderId          String
-  order            Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  itemId           String
-  item             Item               @relation(fields: [itemId], references: [id], onDelete: Restrict)
-  packId           String?
-  pack             ItemPack?          @relation(fields: [packId], references: [id], onDelete: SetNull)
-  servicePlanId    String?
-  servicePlan      ServicePlan?       @relation(fields: [servicePlanId], references: [id], onDelete: SetNull)
-  sku              String
-  name             String
-  description      String?
-  unitOfMeasure    String             @default("unit")
-  unitsPerPack     Int                @default(1)
-  quantity         Int
-  fulfilledQty     Int                @default(0)
-  orderedBaseQty   Int                @default(0)
-  reservedBaseQty  Int                @default(0)
-  fulfilledBaseQty Int                @default(0)
-  bonusUnits       Int                @default(0)
-  unitPriceCents   Int
-  discountCents    Int                @default(0)
-  lineTotalCents   Int
-  pricingSnapshot  Json?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  invoiceLines     SalesInvoiceLine[]
+  id                         String             @id @default(cuid())
+  organizationId             String
+  organization               Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  orderId                    String
+  order                      Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  itemId                     String
+  item                       Item               @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  packId                     String?
+  pack                       ItemPack?          @relation(fields: [packId], references: [id], onDelete: SetNull)
+  servicePlanId              String?
+  servicePlan                ServicePlan?       @relation(fields: [servicePlanId], references: [id], onDelete: SetNull)
+  sku                        String
+  name                       String
+  description                String?
+  unitOfMeasure              String             @default("unit")
+  unitsPerPack               Int                @default(1)
+  quantity                   Int
+  fulfilledQty               Int                @default(0)
+  orderedBaseQty             Int                @default(0)
+  reservedBaseQty            Int                @default(0)
+  fulfilledBaseQty           Int                @default(0)
+  productionRequiredBaseQty  Int                @default(0)
+  estimatedProductionMinutes Int                @default(0)
+  bonusUnits                 Int                @default(0)
+  isCustom                   Boolean            @default(false)
+  customizationSpecs         Json?
+  customNotes                String?
+  customBomId                String?
+  customRoutingId            String?
+  requestedDueAt             DateTime?
+  requiredSkills             String[]           @default([])
+  unitPriceCents             Int
+  discountCents              Int                @default(0)
+  lineTotalCents             Int
+  pricingSnapshot            Json?
+  createdAt                  DateTime           @default(now())
+  updatedAt                  DateTime           @updatedAt
+  invoiceLines               SalesInvoiceLine[]
+  productionBatches          ProductionBatch[]
 
   @@index([organizationId, orderId])
   @@index([organizationId, itemId])
@@ -2571,6 +2618,8 @@ model OrderFulfillment {
   deliveryAttempts           DeliveryAttempt[]
   deliveryProofs             DeliveryProof[]
   workItems                  WorkItem[]
+  productionBatches          ProductionBatch[]
+  capacityReservations       OrderCapacityReservation[]
 
   @@unique([organizationId, fulfillmentNumber])
   @@index([organizationId, type, status])
@@ -2579,6 +2628,74 @@ model OrderFulfillment {
   @@index([organizationId, locationId])
   @@index([organizationId, scheduledFulfillmentAt])
   @@map("order_fulfillment")
+}
+
+model CapacityPolicy {
+  id                          String                    @id @default(cuid())
+  organizationId              String
+  organization                Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  locationId                  String?
+  location                    Location?                 @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  workCenterId                String?
+  workCenter                WorkCenter?               @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  code                        String
+  name                        String
+  orderType                   OrderType?
+  slotIntervalMinutes         Int                       @default(60)
+  maxOrdersPerSlot            Int                       @default(10)
+  maxUnitsPerSlot             Int                       @default(50)
+  maxProductionMinutesPerSlot Int                       @default(240)
+  dailyProductionCapMinutes   Int?
+  minLeadTimeMinutes          Int                       @default(120)
+  cutoffLeadMinutes           Int                       @default(60)
+  maxStaffUtilizationPct      Int                       @default(90)
+  operatingHours              Json?
+  isActive                    Boolean                   @default(true)
+  metadata                    Json?
+  createdByUserId             String?
+  updatedByUserId             String?
+  createdAt                   DateTime                  @default(now())
+  updatedAt                   DateTime                  @updatedAt
+  reservations                OrderCapacityReservation[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, locationId, isActive])
+  @@index([organizationId, workCenterId, isActive])
+  @@map("capacity_policy")
+}
+
+model OrderCapacityReservation {
+  id                 String                    @id @default(cuid())
+  organizationId     String
+  organization       Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  capacityPolicyId   String?
+  capacityPolicy     CapacityPolicy?           @relation(fields: [capacityPolicyId], references: [id], onDelete: SetNull)
+  orderId            String
+  order              Order                     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderFulfillmentId String?
+  orderFulfillment   OrderFulfillment?         @relation(fields: [orderFulfillmentId], references: [id], onDelete: SetNull)
+  locationId         String
+  location           Location                  @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  workCenterId       String?
+  workCenter         WorkCenter?               @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  slotStart          DateTime
+  slotEnd            DateTime
+  reservedOrders     Int                       @default(1)
+  reservedUnits      Int                       @default(0)
+  reservedMinutes    Int                       @default(0)
+  status             CapacityReservationStatus @default(ACTIVE)
+  overriddenByUserId String?
+  overrideReason     String?
+  releasedAt         DateTime?
+  consumedAt         DateTime?
+  createdByUserId    String?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([organizationId, locationId, slotStart, status])
+  @@index([organizationId, orderId, status])
+  @@index([organizationId, capacityPolicyId, slotStart])
+  @@map("order_capacity_reservation")
 }
 
 model DeliveryVehicle {
@@ -3378,6 +3495,8 @@ model WorkCenter {
   attendanceLogs         StaffAttendanceLog[]
   workItems              WorkItem[]
   registeredDevices      RegisteredDevice[]
+  capacityPolicies       CapacityPolicy[]
+  orderCapacityReservations OrderCapacityReservation[]
 
   @@unique([organizationId, code])
   @@index([organizationId, locationId, status])
@@ -3511,6 +3630,12 @@ model ProductionBatch {
   parentBatchId             String?
   parentBatch               ProductionBatch?                @relation("SubAssemblyBatches", fields: [parentBatchId], references: [id], onDelete: SetNull)
   childBatches              ProductionBatch[]               @relation("SubAssemblyBatches")
+  orderId                   String?
+  order                     Order?                          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderLineId               String?
+  orderLine                 OrderLine?                      @relation(fields: [orderLineId], references: [id], onDelete: SetNull)
+  orderFulfillmentId        String?
+  orderFulfillment          OrderFulfillment?               @relation(fields: [orderFulfillmentId], references: [id], onDelete: SetNull)
   status                    ProductionBatchStatus           @default(PLANNED)
   priority                  ProductionPriority              @default(NORMAL)
   qcStatus                  ProductionQcStatus              @default(NOT_REQUIRED)
@@ -3561,6 +3686,9 @@ model ProductionBatch {
   @@index([organizationId, status, priority])
   @@index([organizationId, locationId])
   @@index([organizationId, outputItemId])
+  @@index([organizationId, orderId])
+  @@index([organizationId, orderLineId])
+  @@index([organizationId, orderFulfillmentId])
   @@map("production_batch")
 }
 

@@ -67,3 +67,9 @@ Multi-organization backend monorepo powered by **Turborepo**, **pnpm**, **NestJS
 - `POST|GET|PATCH /api/v1/suppliers` & `PUT|DELETE /api/v1/suppliers/:supplierId/items` — Supplier directory, archival, and supplier-item cost/SKU mapping (`supplier:*`).
 - `POST|GET|PATCH /api/v1/purchase-orders` (`submit`, `cancel`, `receive`) — Purchase order lifecycle and partial/full goods receiving into destination locations (`purchaseOrder:*`).
 - `POST|GET /api/v1/vendor-bills` (`post`, `payments`, `void`) — Supplier bills matched to POs/receipts with payment recording and voiding (`vendorBill:*`).
+- `GET|POST /api/v1/order-planning/capacity-policies`, `POST /api/v1/order-planning/availability`, `GET /api/v1/order-planning/slots`, `POST /api/v1/order-planning/orders` (`plan`, `reschedule`, `cancel`, `tracking`), `GET /api/v1/order-planning/workload`, `POST /api/v1/order-planning/workload/assign` — Custom order & preorder stock/BOM readiness checks, capacity-enforced slot reservations, shift-aware load balancing, and MTO production integration.
+- `POST /api/v1/customer-portal/availability`, `GET /api/v1/customer-portal/slots`, `POST /api/v1/customer-portal/orders`, `GET /api/v1/customer-portal/orders/:orderId/tracking` — Customer-isolated self-service custom/preorder submission and live production tracking.
+
+## Documentation
+
+- [`docs/PRODUCTION_UI_APPS_FLOW.md`](docs/PRODUCTION_UI_APPS_FLOW.md) — Complete architecture, `@scace/sdk` patterns, state machines, and screen-by-screen workflows for building the ERP, Workforce Load Board, Production & QC Kiosk, Fulfillment/Courier, and Customer Self-Service Portal UI applications.

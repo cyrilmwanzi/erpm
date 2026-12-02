@@ -23,6 +23,7 @@ import { EnterpriseExceptionFilter } from "./observability/enterprise-exception.
 import { ObservabilityInterceptor } from "./observability/observability.interceptor.js";
 import { ObservabilityModule } from "./observability/observability.module.js";
 import { OrdersModule } from "./orders/orders.module.js";
+import { OrderPlanningModule } from "./order-planning/order-planning.module.js";
 import { PaymentsModule } from "./payments/payments.module.js";
 import { PerformanceModule } from "./performance/performance.module.js";
 import { PricingModule } from "./pricing/pricing.module.js";
@@ -75,6 +76,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     PricingModule,
     CustomersModule,
     OrdersModule,
+    OrderPlanningModule,
     PaymentsModule,
     FulfillmentsModule,
     CommunicationsModule,

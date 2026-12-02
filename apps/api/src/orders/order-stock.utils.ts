@@ -1,8 +1,19 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
-import { LocationStatus, Prisma, StockMovementType } from "@scace/db";
+import {
+  CapacityReservationStatus,
+  FulfillmentStatus,
+  LocationStatus,
+  OrderPlanningStatus,
+  OrderStatus,
+  Prisma,
+  ProductionBatchStatus,
+  ProductionQcStatus,
+  StockMovementType,
+} from "@scace/db";
 import {
   allocateAndDeductLotsInTx,
   assertReservableStockExpiryInTx,
+  computeReservableAvailableQtyInTx,
   recordAllocatedStockMovementsInTx,
 } from "../locations/lot-allocation.utils.js";
 
@@ -422,4 +433,494 @@ export async function releaseOrderStockInTransaction(
       data: { reservedBaseQty: 0 },
     });
   }
+}
+
+export interface PartialOrderStockAllocationLine {
+  orderLineId: string;
+  itemId: string;
+  sku: string;
+  isCustom: boolean;
+  requestedBaseQty: number;
+  reservedNowBaseQty: number;
+  totalReservedBaseQty: number;
+  shortfallBaseQty: number;
+}
+
+export async function reserveAvailableOrderStockInTransaction(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    orderId: string;
+    reserveCustomLinesFromStock?: boolean;
+  },
+): Promise<{
+  reservedAny: boolean;
+  fullyReserved: boolean;
+  lineAllocations: PartialOrderStockAllocationLine[];
+}> {
+  const order = await tx.order.findFirst({
+    where: { id: params.orderId, organizationId: params.organizationId },
+    include: {
+      location: { select: { id: true, code: true, status: true } },
+      lines: { include: { item: true } },
+    },
+  });
+  if (!order) {
+    throw new NotFoundException("Order was not found.");
+  }
+  if (order.location.status !== LocationStatus.ACTIVE) {
+    throw new BadRequestException("Order location must be ACTIVE.");
+  }
+
+  let reservedAny = false;
+  let fullyReserved = true;
+  const lineAllocations: PartialOrderStockAllocationLine[] = [];
+
+  for (const line of order.lines) {
+    const remainingToReserve = Math.max(
+      0,
+      line.orderedBaseQty - line.fulfilledBaseQty - line.reservedBaseQty,
+    );
+    if (remainingToReserve <= 0) {
+      lineAllocations.push({
+        orderLineId: line.id,
+        itemId: line.itemId,
+        sku: line.sku,
+        isCustom: line.isCustom,
+        requestedBaseQty: 0,
+        reservedNowBaseQty: 0,
+        totalReservedBaseQty: line.reservedBaseQty,
+        shortfallBaseQty: 0,
+      });
+      continue;
+    }
+
+    if (line.isCustom && !params.reserveCustomLinesFromStock) {
+      fullyReserved = false;
+      await tx.orderLine.update({
+        where: { id: line.id },
+        data: { productionRequiredBaseQty: remainingToReserve },
+      });
+      lineAllocations.push({
+        orderLineId: line.id,
+        itemId: line.itemId,
+        sku: line.sku,
+        isCustom: true,
+        requestedBaseQty: remainingToReserve,
+        reservedNowBaseQty: 0,
+        totalReservedBaseQty: line.reservedBaseQty,
+        shortfallBaseQty: remainingToReserve,
+      });
+      continue;
+    }
+
+    const targets = await resolveLineStockTargets(
+      tx,
+      params.organizationId,
+      line.item,
+      remainingToReserve,
+      Math.max(1, line.quantity - line.fulfilledQty),
+    );
+
+    if (targets.length === 0) {
+      lineAllocations.push({
+        orderLineId: line.id,
+        itemId: line.itemId,
+        sku: line.sku,
+        isCustom: line.isCustom,
+        requestedBaseQty: remainingToReserve,
+        reservedNowBaseQty: 0,
+        totalReservedBaseQty: line.reservedBaseQty,
+        shortfallBaseQty: 0,
+      });
+      continue;
+    }
+
+    // Determine the reservable fraction across targets
+    let maxLineUnitsReservable = remainingToReserve;
+    for (const target of targets) {
+      const targetItem = await tx.item.findFirstOrThrow({
+        where: { id: target.itemId, organizationId: params.organizationId },
+        select: {
+          trackInventory: true,
+          allowNegativeStock: true,
+          trackExpiry: true,
+        },
+      });
+      const bal = await tx.stockBalance.findUnique({
+        where: {
+          organizationId_itemId_locationId: {
+            organizationId: params.organizationId,
+            itemId: target.itemId,
+            locationId: order.locationId,
+          },
+        },
+      });
+      const avail = await computeReservableAvailableQtyInTx(tx, {
+        organizationId: params.organizationId,
+        itemId: target.itemId,
+        trackInventory: targetItem.trackInventory,
+        trackExpiry: targetItem.trackExpiry,
+        allowNegativeStock: targetItem.allowNegativeStock,
+        locationId: order.locationId,
+        stockBalanceOnHand: bal?.onHandQty ?? 0,
+        alreadyReservedQty: bal?.reservedQty ?? 0,
+      });
+      if (!avail.unlimitedByPolicy) {
+        if (targets.length === 1) {
+          maxLineUnitsReservable = Math.min(
+            maxLineUnitsReservable,
+            avail.availableQty,
+          );
+        } else {
+          // Bundle components scale proportionally; cap if any required component is short
+          const perUnit = Math.max(
+            1,
+            Math.ceil(target.baseQty / Math.max(1, remainingToReserve)),
+          );
+          const supportedLineUnits = Math.floor(avail.availableQty / perUnit);
+          maxLineUnitsReservable = Math.min(
+            maxLineUnitsReservable,
+            supportedLineUnits,
+          );
+        }
+      }
+    }
+
+    let reservedNowBaseQty = 0;
+    if (maxLineUnitsReservable > 0) {
+      const reserveTargets =
+        targets.length === 1
+          ? [{ ...targets[0]!, baseQty: maxLineUnitsReservable }]
+          : await resolveLineStockTargets(
+              tx,
+              params.organizationId,
+              line.item,
+              maxLineUnitsReservable,
+              Math.max(1, Math.floor(maxLineUnitsReservable / Math.max(1, line.unitsPerPack))),
+            );
+
+      for (const rt of reserveTargets) {
+        if (rt.baseQty <= 0) continue;
+        await reserveStockBalance(tx, {
+          organizationId: params.organizationId,
+          itemId: rt.itemId,
+          locationId: order.locationId,
+          locationCode: order.location.code,
+          baseQty: rt.baseQty,
+        });
+        reservedNowBaseQty += rt.baseQty;
+      }
+    }
+
+    const totalReserved = line.reservedBaseQty + reservedNowBaseQty;
+    const shortfall = Math.max(0, remainingToReserve - maxLineUnitsReservable);
+    if (shortfall > 0) {
+      fullyReserved = false;
+    }
+    if (reservedNowBaseQty > 0) {
+      reservedAny = true;
+    }
+
+    await tx.orderLine.update({
+      where: { id: line.id },
+      data: {
+        ...(reservedNowBaseQty > 0 ? { reservedBaseQty: totalReserved } : {}),
+        productionRequiredBaseQty: shortfall,
+      },
+    });
+
+    lineAllocations.push({
+      orderLineId: line.id,
+      itemId: line.itemId,
+      sku: line.sku,
+      isCustom: line.isCustom,
+      requestedBaseQty: remainingToReserve,
+      reservedNowBaseQty,
+      totalReservedBaseQty: totalReserved,
+      shortfallBaseQty: shortfall,
+    });
+  }
+
+  return { reservedAny, fullyReserved, lineAllocations };
+}
+
+export async function releaseOrderCapacityReservationsInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    orderId: string;
+    now?: Date;
+  },
+): Promise<number> {
+  if (!tx.orderCapacityReservation) {
+    return 0;
+  }
+  const now = params.now ?? new Date();
+  const res = await tx.orderCapacityReservation.updateMany({
+    where: {
+      organizationId: params.organizationId,
+      orderId: params.orderId,
+      status: CapacityReservationStatus.ACTIVE,
+    },
+    data: {
+      status: CapacityReservationStatus.RELEASED,
+      releasedAt: now,
+    },
+  });
+  return res.count;
+}
+
+export interface LinkedOrderCompletionSyncResult {
+  synced: boolean;
+  orderId?: string;
+  orderNumber?: string;
+  allocatedBaseQty: number;
+  planningStatus?: OrderPlanningStatus;
+  fulfillmentId?: string;
+  fulfillmentMarkedReady?: boolean;
+  shouldNotifyPreorderReady?: boolean;
+}
+
+export async function allocateProducedStockToLinkedOrderInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    batchId: string;
+    actorUserId: string;
+    now?: Date;
+  },
+): Promise<LinkedOrderCompletionSyncResult> {
+  const now = params.now ?? new Date();
+  const batch = await tx.productionBatch.findFirst({
+    where: { id: params.batchId, organizationId: params.organizationId },
+    select: {
+      id: true,
+      batchNumber: true,
+      locationId: true,
+      outputItemId: true,
+      actualOutputQty: true,
+      status: true,
+      qcStatus: true,
+      orderId: true,
+      orderLineId: true,
+      orderFulfillmentId: true,
+    },
+  });
+
+  if (!batch?.orderId) {
+    return { synced: false, allocatedBaseQty: 0 };
+  }
+  if (
+    batch.status !== ProductionBatchStatus.COMPLETED ||
+    batch.qcStatus === ProductionQcStatus.PENDING ||
+    batch.qcStatus === ProductionQcStatus.FAILED
+  ) {
+    return { synced: false, allocatedBaseQty: 0 };
+  }
+
+  const order = await tx.order.findFirst({
+    where: { id: batch.orderId, organizationId: params.organizationId },
+    include: {
+      location: { select: { id: true, code: true } },
+      lines: { include: { item: true } },
+      fulfillment: true,
+    },
+  });
+  if (!order || order.status === OrderStatus.CANCELLED) {
+    return { synced: false, allocatedBaseQty: 0 };
+  }
+
+  let allocatedBaseQty = 0;
+  let availableFromBatch = Math.max(0, batch.actualOutputQty);
+
+  const candidateLines = batch.orderLineId
+    ? order.lines.filter((l) => l.id === batch.orderLineId)
+    : order.lines.filter((l) => l.itemId === batch.outputItemId);
+
+  for (const line of candidateLines) {
+    if (availableFromBatch <= 0) break;
+    const needed = Math.max(
+      0,
+      line.orderedBaseQty - line.fulfilledBaseQty - line.reservedBaseQty,
+    );
+    if (needed <= 0) continue;
+
+    const alloc = Math.min(needed, availableFromBatch);
+    if (alloc <= 0) continue;
+
+    if (line.item.trackInventory) {
+      const bal = await tx.stockBalance.findUnique({
+        where: {
+          organizationId_itemId_locationId: {
+            organizationId: params.organizationId,
+            itemId: line.itemId,
+            locationId: order.locationId,
+          },
+        },
+      });
+      const currentAvailable =
+        (bal?.onHandQty ?? 0) - (bal?.reservedQty ?? 0);
+      const actualReserve = Math.min(
+        alloc,
+        Math.max(0, currentAvailable),
+      );
+      if (actualReserve > 0 && bal) {
+        await tx.stockBalance.update({
+          where: { id: bal.id },
+          data: { reservedQty: bal.reservedQty + actualReserve },
+        });
+      }
+      const nextProdReq = Math.max(0, line.productionRequiredBaseQty - actualReserve);
+      await tx.orderLine.update({
+        where: { id: line.id },
+        data: {
+          reservedBaseQty: line.reservedBaseQty + actualReserve,
+          productionRequiredBaseQty: nextProdReq,
+        },
+      });
+      allocatedBaseQty += actualReserve;
+      availableFromBatch -= actualReserve;
+    } else {
+      await tx.orderLine.update({
+        where: { id: line.id },
+        data: {
+          reservedBaseQty: line.reservedBaseQty + alloc,
+          productionRequiredBaseQty: Math.max(
+            0,
+            line.productionRequiredBaseQty - alloc,
+          ),
+        },
+      });
+      allocatedBaseQty += alloc;
+      availableFromBatch -= alloc;
+    }
+  }
+
+  // Re-evaluate overall order & fulfillment readiness
+  const refreshedOrder = await tx.order.findFirstOrThrow({
+    where: { id: order.id, organizationId: params.organizationId },
+    include: {
+      lines: true,
+      fulfillment: true,
+    },
+  });
+
+  const openLinkedBatches = await tx.productionBatch.count({
+    where: {
+      organizationId: params.organizationId,
+      orderId: order.id,
+      id: { not: batch.id },
+      status: {
+        in: [
+          ProductionBatchStatus.PLANNED,
+          ProductionBatchStatus.RELEASED,
+          ProductionBatchStatus.IN_PROGRESS,
+          ProductionBatchStatus.QC_HOLD,
+        ],
+      },
+    },
+  });
+
+  const allLinesCovered = refreshedOrder.lines.every(
+    (l) =>
+      l.fulfilledBaseQty + l.reservedBaseQty >= l.orderedBaseQty &&
+      l.productionRequiredBaseQty <= 0,
+  );
+
+  const nextPlanningStatus =
+    allLinesCovered && openLinkedBatches === 0
+      ? OrderPlanningStatus.READY
+      : openLinkedBatches > 0
+        ? OrderPlanningStatus.IN_PRODUCTION
+        : OrderPlanningStatus.PENDING_REVIEW;
+
+  if (refreshedOrder.planningStatus !== nextPlanningStatus) {
+    await tx.order.update({
+      where: { id: refreshedOrder.id },
+      data: {
+        planningStatus: nextPlanningStatus,
+        updatedByUserId: params.actorUserId,
+      },
+    });
+  }
+
+  let fulfillmentMarkedReady = false;
+  let shouldNotifyPreorderReady = false;
+  const fulfillment = refreshedOrder.fulfillment;
+
+  if (
+    fulfillment &&
+    nextPlanningStatus === OrderPlanningStatus.READY &&
+    (fulfillment.status === FulfillmentStatus.PENDING ||
+      fulfillment.status === FulfillmentStatus.IN_PROGRESS)
+  ) {
+    await tx.orderFulfillment.update({
+      where: { id: fulfillment.id },
+      data: {
+        status: FulfillmentStatus.READY,
+        stockReserved: true,
+        readyAt: fulfillment.readyAt ?? now,
+        updatedByUserId: params.actorUserId,
+      },
+    });
+
+    if (tx.orderCapacityReservation) {
+      await tx.orderCapacityReservation.updateMany({
+        where: {
+          organizationId: params.organizationId,
+          orderId: refreshedOrder.id,
+          status: CapacityReservationStatus.ACTIVE,
+        },
+        data: {
+          status: CapacityReservationStatus.CONSUMED,
+          consumedAt: now,
+        },
+      });
+    }
+
+    fulfillmentMarkedReady = true;
+    shouldNotifyPreorderReady =
+      fulfillment.notificationsEnabled && fulfillment.notifyOnPreorderReady;
+  }
+
+  return {
+    synced: true,
+    orderId: refreshedOrder.id,
+    orderNumber: refreshedOrder.orderNumber,
+    allocatedBaseQty,
+    planningStatus: nextPlanningStatus,
+    fulfillmentId: fulfillment?.id,
+    fulfillmentMarkedReady,
+    shouldNotifyPreorderReady,
+  };
+}
+
+export async function markOrderLinkedBatchAttentionInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    batchId: string;
+    actorUserId: string;
+  },
+): Promise<void> {
+  const batch = await tx.productionBatch.findFirst({
+    where: { id: params.batchId, organizationId: params.organizationId },
+    select: { id: true, orderId: true },
+  });
+  if (!batch?.orderId) return;
+
+  const order = await tx.order.findFirst({
+    where: { id: batch.orderId, organizationId: params.organizationId },
+    select: { id: true, status: true },
+  });
+  if (!order || order.status === OrderStatus.CANCELLED) return;
+
+  await tx.order.update({
+    where: { id: order.id },
+    data: {
+      planningStatus: OrderPlanningStatus.PENDING_REVIEW,
+      updatedByUserId: params.actorUserId,
+    },
+  });
 }

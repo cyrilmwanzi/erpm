@@ -43,7 +43,11 @@ import {
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import type { PrintableReceiptDocument } from "../orders/document-renderer.utils.js";
-import { OrdersService, type OrderLineInput } from "../orders/orders.service.js";
+import {
+  OrdersService,
+  type OrderLineInput,
+} from "../orders/orders.service.js";
+import { releaseOrderCapacityReservationsInTx } from "../orders/order-stock.utils.js";
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
@@ -3155,6 +3159,12 @@ export class FulfillmentsService {
           cancelledAt: now,
           updatedByUserId: tenant.userId,
         },
+      });
+
+      await releaseOrderCapacityReservationsInTx(tx, {
+        organizationId,
+        orderId: existing.orderId,
+        now,
       });
 
       await tx.orderFulfillment.update({

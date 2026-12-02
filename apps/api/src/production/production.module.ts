@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { FulfillmentsModule } from "../fulfillments/fulfillments.module.js";
 import { LocationsModule } from "../locations/locations.module.js";
 import { ProductionEngineeringController } from "./engineering.controller.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
@@ -8,7 +9,7 @@ import { ProductionController } from "./production.controller.js";
 import { ProductionService } from "./production.service.js";
 
 @Module({
-  imports: [LocationsModule],
+  imports: [LocationsModule, FulfillmentsModule],
   controllers: [
     ProductionEngineeringController,
     ProductionExecutionController,

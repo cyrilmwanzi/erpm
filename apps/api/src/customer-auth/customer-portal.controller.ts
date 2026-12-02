@@ -14,9 +14,12 @@ import {
 import {
   CustomerOtpChannel,
   CustomerPoStatus,
+  DeliveryMode,
   DeliveryStage,
   FulfillmentStatus,
+  FulfillmentType,
   OrderStatus,
+  OrderType,
   SalesInvoiceStatus,
 } from "@scace/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -170,6 +173,67 @@ const submitPoSchema = z.object({
 
 const cancelPoSchema = z.object({
   reason: z.string().trim().max(500).optional(),
+});
+
+const portalPlannedLineSchema = z.object({
+  itemId: z.string().trim().min(1),
+  quantity: z.number().int().min(1).max(1_000_000),
+  packId: z.string().trim().min(1).nullable().optional(),
+  servicePlanId: z.string().trim().min(1).nullable().optional(),
+  isCustom: z.boolean().optional(),
+  customizationSpecs: z.record(z.string(), z.unknown()).nullable().optional(),
+  customNotes: z.string().trim().max(2000).nullable().optional(),
+  requestedDueAt: dateStringSchema.nullable().optional(),
+});
+
+const portalCheckAvailabilitySchema = z.object({
+  locationId: z.string().trim().min(1),
+  orderType: z
+    .enum([OrderType.STANDARD, OrderType.CUSTOM, OrderType.PREORDER])
+    .optional(),
+  promoCodes: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  targetSlotStart: dateStringSchema.nullable().optional(),
+  lines: z.array(portalPlannedLineSchema).min(1).max(100),
+});
+
+const portalSlotsQuerySchema = z.object({
+  locationId: z.string().trim().min(1),
+  orderType: z
+    .enum([OrderType.STANDARD, OrderType.CUSTOM, OrderType.PREORDER])
+    .optional(),
+  from: dateStringSchema.optional(),
+  to: dateStringSchema.optional(),
+  requiredUnits: z.coerce.number().int().min(0).max(1_000_000).optional(),
+});
+
+const portalSubmitOrderSchema = z.object({
+  locationId: z.string().trim().min(1),
+  orderType: z.enum([OrderType.CUSTOM, OrderType.PREORDER]),
+  promoCodes: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  scheduledTargetAt: dateStringSchema.nullable().optional(),
+  slotWindowStart: dateStringSchema.nullable().optional(),
+  slotWindowEnd: dateStringSchema.nullable().optional(),
+  fulfillmentType: z
+    .enum([
+      FulfillmentType.PREORDER,
+      FulfillmentType.PICKUP,
+      FulfillmentType.DELIVERY,
+    ])
+    .optional(),
+  deliveryMode: z
+    .enum([DeliveryMode.IN_HOUSE, DeliveryMode.THIRD_PARTY])
+    .nullable()
+    .optional(),
+  deliveryAddressLine1: z.string().trim().max(200).nullable().optional(),
+  deliveryAddressLine2: z.string().trim().max(200).nullable().optional(),
+  deliveryCity: z.string().trim().max(120).nullable().optional(),
+  deliveryState: z.string().trim().max(120).nullable().optional(),
+  deliveryPostalCode: z.string().trim().max(40).nullable().optional(),
+  deliveryCountry: z.string().trim().max(120).nullable().optional(),
+  deliveryInstructions: z.string().trim().max(1000).nullable().optional(),
+  pickupInstructions: z.string().trim().max(1000).nullable().optional(),
+  lines: z.array(portalPlannedLineSchema).min(1).max(100),
 });
 
 function sanitizeFilenameSegment(value: string): string {
@@ -454,5 +518,69 @@ export class CustomerPortalController {
       parsed.data.reason,
       req.ip,
     );
+  }
+
+  @Post("availability")
+  async checkAvailability(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Body() body: unknown,
+  ) {
+    const parsed = portalCheckAvailabilitySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid portal availability payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customerPortalService.checkOrderAvailability(
+      customer,
+      parsed.data,
+    );
+  }
+
+  @Get("slots")
+  async listAvailableSlots(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Query() query: unknown,
+  ) {
+    const parsed = portalSlotsQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid portal slots query.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customerPortalService.listAvailableSlots(customer, parsed.data);
+  }
+
+  @Post("orders")
+  async submitCustomOrPreorder(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = portalSubmitOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid custom order or preorder payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customerPortalService.submitCustomOrPreorder(
+      customer,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("orders/:orderId/tracking")
+  async getOrderTracking(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Param("orderId") orderId: string,
+  ) {
+    return this.customerPortalService.getOrderTracking(customer, orderId);
   }
 }

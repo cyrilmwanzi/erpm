@@ -125,6 +125,116 @@ function sortLotsByStrategy<
   });
 }
 
+export async function computeReservableAvailableQtyInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    itemId: string;
+    trackInventory: boolean;
+    trackExpiry: boolean;
+    allowNegativeStock: boolean;
+    locationId: string;
+    stockBalanceOnHand: number;
+    alreadyReservedQty: number;
+    now?: Date;
+  },
+): Promise<{
+  availableQty: number;
+  expiredBlockedQty: number;
+  unlimitedByPolicy: boolean;
+}> {
+  if (!params.trackInventory || params.allowNegativeStock) {
+    return {
+      availableQty: Number.MAX_SAFE_INTEGER,
+      expiredBlockedQty: 0,
+      unlimitedByPolicy: true,
+    };
+  }
+
+  const rawAvailable = Math.max(
+    0,
+    params.stockBalanceOnHand - params.alreadyReservedQty,
+  );
+  if (rawAvailable <= 0) {
+    return {
+      availableQty: 0,
+      expiredBlockedQty: 0,
+      unlimitedByPolicy: false,
+    };
+  }
+
+  const now = params.now ?? new Date();
+  const lots = tx.stockLot
+    ? await tx.stockLot.findMany({
+        where: {
+          organizationId: params.organizationId,
+          itemId: params.itemId,
+          locationId: params.locationId,
+          onHandQty: { gt: 0 },
+        },
+        select: {
+          id: true,
+          onHandQty: true,
+          expiresAt: true,
+        },
+      })
+    : [];
+
+  if (lots.length === 0) {
+    if (params.trackExpiry) {
+      return {
+        availableQty: 0,
+        expiredBlockedQty: 0,
+        unlimitedByPolicy: false,
+      };
+    }
+    return {
+      availableQty: rawAvailable,
+      expiredBlockedQty: 0,
+      unlimitedByPolicy: false,
+    };
+  }
+
+  const policy = tx.stockExpiryPolicy
+    ? await resolveEffectiveExpiryPolicyTx(tx, params.organizationId)
+    : { enforcementMode: ExpiryEnforcementMode.BLOCK_EXPIRED };
+
+  let totalLotOnHand = 0;
+  let nonExpiredLotOnHand = 0;
+  let expiredLotOnHand = 0;
+
+  for (const lot of lots) {
+    totalLotOnHand += lot.onHandQty;
+    if (!lot.expiresAt || lot.expiresAt.getTime() > now.getTime()) {
+      nonExpiredLotOnHand += lot.onHandQty;
+    } else {
+      expiredLotOnHand += lot.onHandQty;
+    }
+  }
+
+  if (policy.enforcementMode !== ExpiryEnforcementMode.BLOCK_EXPIRED) {
+    return {
+      availableQty: rawAvailable,
+      expiredBlockedQty: expiredLotOnHand,
+      unlimitedByPolicy: false,
+    };
+  }
+
+  const unlottedOnHand = params.trackExpiry
+    ? 0
+    : Math.max(0, params.stockBalanceOnHand - totalLotOnHand);
+  const nonExpiredAvailable = Math.max(
+    0,
+    nonExpiredLotOnHand + unlottedOnHand - params.alreadyReservedQty,
+  );
+
+  return {
+    availableQty: Math.min(rawAvailable, nonExpiredAvailable),
+    expiredBlockedQty: expiredLotOnHand,
+    unlimitedByPolicy: false,
+  };
+}
+
 export async function assertReservableStockExpiryInTx(
   tx: Prisma.TransactionClient,
   params: {

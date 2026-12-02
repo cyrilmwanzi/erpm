@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
@@ -12,21 +13,27 @@ import {
   CustomerOtpPurpose,
   CustomerPoStatus,
   CustomerStatus,
+  DeliveryMode,
   DeliveryStage,
   FulfillmentStatus,
+  FulfillmentType,
   ItemStatus,
   ItemVariantKind,
+  OrderChannel,
   OrderStatus,
+  OrderType,
   Prisma,
   SalesInvoiceStatus,
 } from "@scace/db";
 import { getEnv } from "../config/env.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
+import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import type {
   PrintableInvoiceDocument,
   PrintableParty,
 } from "../orders/document-renderer.utils.js";
+import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import type { AuthenticatedCustomer } from "./customer-auth.decorators.js";
 import { CustomerAuthService } from "./customer-auth.service.js";
 import {
@@ -115,6 +122,54 @@ export interface SubmitPortalPoInput {
   lines: SubmitPortalPoLineInput[];
 }
 
+export interface PortalPlannedLineInput {
+  itemId: string;
+  quantity: number;
+  packId?: string | null;
+  servicePlanId?: string | null;
+  isCustom?: boolean;
+  customizationSpecs?: Record<string, unknown> | null;
+  customNotes?: string | null;
+  requestedDueAt?: string | null;
+}
+
+export interface PortalCheckAvailabilityInput {
+  locationId: string;
+  orderType?: OrderType;
+  promoCodes?: string[];
+  targetSlotStart?: string | null;
+  lines: PortalPlannedLineInput[];
+}
+
+export interface PortalListSlotsQuery {
+  locationId: string;
+  orderType?: OrderType;
+  from?: string;
+  to?: string;
+  requiredUnits?: number;
+}
+
+export interface SubmitPortalCustomPreorderInput {
+  locationId: string;
+  orderType: "CUSTOM" | "PREORDER";
+  promoCodes?: string[];
+  notes?: string | null;
+  scheduledTargetAt?: string | null;
+  slotWindowStart?: string | null;
+  slotWindowEnd?: string | null;
+  fulfillmentType?: FulfillmentType;
+  deliveryMode?: DeliveryMode | null;
+  deliveryAddressLine1?: string | null;
+  deliveryAddressLine2?: string | null;
+  deliveryCity?: string | null;
+  deliveryState?: string | null;
+  deliveryPostalCode?: string | null;
+  deliveryCountry?: string | null;
+  deliveryInstructions?: string | null;
+  pickupInstructions?: string | null;
+  lines: PortalPlannedLineInput[];
+}
+
 function generateDocNumber(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random()
     .toString(36)
@@ -139,7 +194,28 @@ export class CustomerPortalService {
     private readonly customerAuthService: CustomerAuthService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(OrderPlanningService)
+    private readonly orderPlanningService?: OrderPlanningService,
   ) {}
+
+  private requireOrderPlanning(): OrderPlanningService {
+    if (!this.orderPlanningService) {
+      throw new BadRequestException("Order planning module is not enabled.");
+    }
+    return this.orderPlanningService;
+  }
+
+  private toSyntheticOrgTenant(
+    auth: AuthenticatedCustomer,
+  ): AuthenticatedOrganization {
+    return {
+      organizationId: auth.organizationId,
+      memberId: auth.customerAccountId,
+      role: "viewer",
+      userId: auth.customerAccountId,
+    };
+  }
 
   async getProfile(auth: AuthenticatedCustomer) {
     const [account, customer] = await Promise.all([
@@ -533,6 +609,8 @@ export class CustomerPortalService {
         id: true,
         orderNumber: true,
         channel: true,
+        orderType: true,
+        planningStatus: true,
         status: true,
         customerPoNumber: true,
         currency: true,
@@ -541,6 +619,9 @@ export class CustomerPortalService {
         taxCents: true,
         totalCents: true,
         paidAmountCents: true,
+        scheduledTargetAt: true,
+        slotWindowStart: true,
+        slotWindowEnd: true,
         notes: true,
         confirmedAt: true,
         fulfilledAt: true,
@@ -584,6 +665,8 @@ export class CustomerPortalService {
         id: true,
         orderNumber: true,
         channel: true,
+        orderType: true,
+        planningStatus: true,
         status: true,
         customerPoNumber: true,
         customerPurchaseOrderId: true,
@@ -593,6 +676,9 @@ export class CustomerPortalService {
         taxCents: true,
         totalCents: true,
         paidAmountCents: true,
+        scheduledTargetAt: true,
+        slotWindowStart: true,
+        slotWindowEnd: true,
         notes: true,
         confirmedAt: true,
         fulfilledAt: true,
@@ -615,6 +701,10 @@ export class CustomerPortalService {
             unitsPerPack: true,
             quantity: true,
             fulfilledQty: true,
+            isCustom: true,
+            customizationSpecs: true,
+            customNotes: true,
+            requestedDueAt: true,
             unitPriceCents: true,
             discountCents: true,
             lineTotalCents: true,
@@ -1480,5 +1570,233 @@ export class CustomerPortalService {
     });
 
     return this.getPurchaseOrder(auth, existing.id);
+  }
+
+  async checkOrderAvailability(
+    auth: AuthenticatedCustomer,
+    input: PortalCheckAvailabilityInput,
+  ) {
+    const result = await this.requireOrderPlanning().evaluateAvailability(
+      this.toSyntheticOrgTenant(auth),
+      {
+        locationId: input.locationId,
+        customerId: auth.customerId,
+        orderType: input.orderType ?? OrderType.PREORDER,
+        promoCodes: input.promoCodes,
+        targetSlotStart: input.targetSlotStart ?? null,
+        lines: input.lines.map((l) => ({
+          itemId: l.itemId,
+          quantity: l.quantity,
+          packId: l.packId ?? null,
+          servicePlanId: l.servicePlanId ?? null,
+          isCustom: Boolean(l.isCustom),
+          customizationSpecs: l.customizationSpecs ?? null,
+          customNotes: l.customNotes ?? null,
+          requestedDueAt: l.requestedDueAt ?? null,
+        })),
+      },
+      { isPortalCaller: true },
+    );
+
+    const mapCustomerReadiness = (
+      status: string,
+    ): "READY_FROM_STOCK" | "MADE_TO_ORDER" | "MATERIAL_CONSTRAINED" | "NEEDS_REVIEW" => {
+      if (status === "READY_FROM_STOCK") return "READY_FROM_STOCK";
+      if (status === "MATERIAL_CONSTRAINED") return "MATERIAL_CONSTRAINED";
+      if (status === "NEEDS_ENGINEERING_REVIEW") return "NEEDS_REVIEW";
+      return "MADE_TO_ORDER";
+    };
+
+    const mapSlotState = (
+      state: string,
+    ): "OPEN" | "LIMITED" | "FULL" | "CUTOFF_PASSED" => {
+      if (state === "CAPACITY_CONSTRAINED" || state === "FULL") return "FULL";
+      if (state === "CUTOFF_PASSED") return "CUTOFF_PASSED";
+      if (state === "LIMITED") return "LIMITED";
+      return "OPEN";
+    };
+
+    return {
+      organizationId: auth.organizationId,
+      location: result.location,
+      quote: result.quote,
+      summary: {
+        overallStatus: result.summary.slotBlocked
+          ? "CAPACITY_CONSTRAINED"
+          : !result.summary.allMaterialsReady
+            ? "MATERIAL_CONSTRAINED"
+            : result.summary.hasProductionNeeded
+              ? "MADE_TO_ORDER"
+              : "READY_FROM_STOCK",
+        hasProductionNeeded: result.summary.hasProductionNeeded,
+        allMaterialsReady: result.summary.allMaterialsReady,
+        slotBlocked: result.summary.slotBlocked,
+      },
+      lines: result.lines.map((l) => ({
+        lineIndex: l.lineIndex,
+        itemId: l.itemId,
+        sku: l.sku,
+        name: l.name,
+        isCustom: l.isCustom,
+        quantity: l.quantity,
+        unitsPerPack: l.unitsPerPack,
+        requestedBaseQty: l.requestedBaseQty,
+        inStockQty: l.reservableFromStockQty,
+        productionRequiredQty: l.productionRequiredQty,
+        readinessStatus: mapCustomerReadiness(l.readinessStatus),
+        materialReady: l.materialReady,
+      })),
+      targetSlot: result.targetSlot
+        ? {
+            slotStart: result.targetSlot.slotStart,
+            slotEnd: result.targetSlot.slotEnd,
+            state: mapSlotState(result.targetSlot.state),
+          }
+        : null,
+    };
+  }
+
+  async listAvailableSlots(
+    auth: AuthenticatedCustomer,
+    query: PortalListSlotsQuery,
+  ) {
+    const res = await this.requireOrderPlanning().getAvailableSlots(
+      this.toSyntheticOrgTenant(auth),
+      {
+        locationId: query.locationId,
+        orderType: query.orderType ?? OrderType.PREORDER,
+        from: query.from,
+        to: query.to,
+        requiredUnits: query.requiredUnits,
+      },
+    );
+
+    return {
+      organizationId: auth.organizationId,
+      location: res.location,
+      slotIntervalMinutes: res.policy.slotIntervalMinutes,
+      cutoffLeadMinutes: res.policy.cutoffLeadMinutes,
+      slots: res.slots.map((s) => ({
+        slotStart: s.slotStart,
+        slotEnd: s.slotEnd,
+        state:
+          s.state === "CAPACITY_CONSTRAINED" || s.state === "FULL"
+            ? ("FULL" as const)
+            : s.state,
+      })),
+    };
+  }
+
+  async submitCustomOrPreorder(
+    auth: AuthenticatedCustomer,
+    input: SubmitPortalCustomPreorderInput,
+    ipAddress?: string,
+  ) {
+    const tracking =
+      await this.requireOrderPlanning().createOrConfirmCustomPreorder(
+        this.toSyntheticOrgTenant(auth),
+        {
+          locationId: input.locationId,
+          customerId: auth.customerId,
+          orderType:
+            input.orderType === "CUSTOM" ? OrderType.CUSTOM : OrderType.PREORDER,
+          promoCodes: input.promoCodes,
+          notes: input.notes ?? null,
+          scheduledTargetAt: input.scheduledTargetAt ?? null,
+          slotWindowStart: input.slotWindowStart ?? null,
+          slotWindowEnd: input.slotWindowEnd ?? null,
+          autoPlanProduction: true,
+          autoAssignOperators: true,
+          fulfillmentType: input.fulfillmentType ?? FulfillmentType.PREORDER,
+          deliveryMode: input.deliveryMode ?? null,
+          deliveryAddressLine1: input.deliveryAddressLine1 ?? null,
+          deliveryAddressLine2: input.deliveryAddressLine2 ?? null,
+          deliveryCity: input.deliveryCity ?? null,
+          deliveryState: input.deliveryState ?? null,
+          deliveryPostalCode: input.deliveryPostalCode ?? null,
+          deliveryCountry: input.deliveryCountry ?? null,
+          deliveryInstructions: input.deliveryInstructions ?? null,
+          pickupInstructions: input.pickupInstructions ?? null,
+          overrideCapacity: false,
+          lines: input.lines.map((l) => ({
+            itemId: l.itemId,
+            quantity: l.quantity,
+            packId: l.packId ?? null,
+            servicePlanId: l.servicePlanId ?? null,
+            isCustom: Boolean(l.isCustom),
+            customizationSpecs: l.customizationSpecs ?? null,
+            customNotes: l.customNotes ?? null,
+            requestedDueAt: l.requestedDueAt ?? null,
+          })),
+        },
+        {
+          isPortalCaller: true,
+          channel: OrderChannel.PORTAL,
+          customerAccountId: auth.customerAccountId,
+        },
+        ipAddress,
+      );
+
+    return this.sanitizePortalTracking(tracking);
+  }
+
+  async getOrderTracking(auth: AuthenticatedCustomer, orderId: string) {
+    const tracking = await this.requireOrderPlanning().getOrderTrackingTimeline(
+      this.toSyntheticOrgTenant(auth),
+      orderId,
+      { restrictCustomerId: auth.customerId },
+    );
+
+    return this.sanitizePortalTracking(tracking);
+  }
+
+  private sanitizePortalTracking(
+    tracking: Awaited<
+      ReturnType<OrderPlanningService["getOrderTrackingTimeline"]>
+    >,
+  ) {
+    return {
+      order: tracking.order,
+      lines: tracking.lines.map((l) => ({
+        id: l.id,
+        sku: l.sku,
+        name: l.name,
+        isCustom: l.isCustom,
+        customizationSpecs: l.customizationSpecs,
+        customNotes: l.customNotes,
+        quantity: l.quantity,
+        orderedBaseQty: l.orderedBaseQty,
+        reservedBaseQty: l.reservedBaseQty,
+        fulfilledBaseQty: l.fulfilledBaseQty,
+        productionRequiredBaseQty: l.productionRequiredBaseQty,
+        requestedDueAt: l.requestedDueAt,
+      })),
+      slotWindow: tracking.capacityReservations
+        .filter((r) => r.status !== "RELEASED")
+        .slice(0, 1)
+        .map((r) => ({
+          status: r.status,
+          slotStart: r.slotStart,
+          slotEnd: r.slotEnd,
+        }))[0] ?? null,
+      production: tracking.production,
+      fulfillment: tracking.fulfillment
+        ? {
+            id: tracking.fulfillment.id,
+            fulfillmentNumber: tracking.fulfillment.fulfillmentNumber,
+            type: tracking.fulfillment.type,
+            status: tracking.fulfillment.status,
+            deliveryStage: tracking.fulfillment.deliveryStage,
+            trackingCode: tracking.fulfillment.trackingCode,
+            depositRequiredCents: tracking.fulfillment.depositRequiredCents,
+            depositStatus: tracking.fulfillment.depositStatus,
+            scheduledFulfillmentAt:
+              tracking.fulfillment.scheduledFulfillmentAt,
+            readyAt: tracking.fulfillment.readyAt,
+            deliveredAt: tracking.fulfillment.deliveredAt,
+            completedAt: tracking.fulfillment.completedAt,
+          }
+        : null,
+    };
   }
 }

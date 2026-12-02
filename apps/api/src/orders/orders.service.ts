@@ -14,6 +14,7 @@ import {
   ItemVariantKind,
   LocationStatus,
   OrderChannel,
+  OrderPlanningStatus,
   OrderStatus,
   PaymentMethod,
   PaymentTargetType,
@@ -39,6 +40,7 @@ import type { AuthenticatedOrganization } from "../organizations/organization.de
 import type { PrintableReceiptDocument } from "./document-renderer.utils.js";
 import {
   deductStockBalance as deductSharedStockBalance,
+  releaseOrderCapacityReservationsInTx,
   releaseOrderStockInTransaction,
   reserveOrderStockInTransaction,
   reserveStockBalance as reserveSharedStockBalance,
@@ -1500,6 +1502,9 @@ export class OrdersService {
         },
         data: {
           status: OrderStatus.CANCELLED,
+          ...(existing.planningStatus !== OrderPlanningStatus.NOT_REQUIRED
+            ? { planningStatus: OrderPlanningStatus.CANCELLED }
+            : {}),
           cancelledAt: new Date(),
           cancelReason: reason?.trim() || null,
           updatedByUserId: tenant.userId,
@@ -1510,6 +1515,11 @@ export class OrdersService {
           "Order state changed concurrently. Refresh and retry.",
         );
       }
+
+      await releaseOrderCapacityReservationsInTx(tx, {
+        organizationId,
+        orderId: existing.id,
+      });
 
       // Release reserved stock if any
       for (const line of existing.lines) {

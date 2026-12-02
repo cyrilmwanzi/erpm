@@ -136,7 +136,7 @@ const createInvoiceFromOrderSchema = z.object({
 });
 
 const listOrdersQuerySchema = z.object({
-  channel: z.enum([OrderChannel.POS, OrderChannel.B2B]).optional(),
+  channel: z.enum([OrderChannel.POS, OrderChannel.B2B, OrderChannel.PORTAL]).optional(),
   status: z
     .enum([
       OrderStatus.DRAFT,

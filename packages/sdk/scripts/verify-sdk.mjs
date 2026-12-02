@@ -111,8 +111,11 @@ for (const key of [
   "inventory",
   "pricing",
   "customers",
+  "customerAuth",
+  "customerPortal",
   "crm",
   "orders",
+  "orderPlanning",
   "invoices",
   "payments",
   "receipts",
@@ -216,6 +219,29 @@ assert.equal(
   "function",
   "Missing sdk.production.getScheduleOverview",
 );
+for (const m of [
+  "listCapacityPolicies",
+  "upsertCapacityPolicy",
+  "evaluateAvailability",
+  "getAvailableSlots",
+  "createPlannedOrder",
+  "planExistingOrder",
+  "rescheduleOrderSlot",
+  "cancelOrderPlanning",
+  "getOrderTrackingTimeline",
+  "getWorkloadOverview",
+  "assignBalancedLoad",
+]) {
+  assert.equal(typeof sdk.orderPlanning[m], "function", `Missing sdk.orderPlanning.${m}`);
+}
+for (const m of [
+  "checkAvailability",
+  "listAvailableSlots",
+  "submitCustomOrPreorder",
+  "getOrderTracking",
+]) {
+  assert.equal(typeof sdk.customerPortal[m], "function", `Missing sdk.customerPortal.${m}`);
+}
 for (const orgKey of [
   "getCurrentOrganization",
   "getPermissions",
