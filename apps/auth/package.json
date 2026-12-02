@@ -7,9 +7,9 @@
     "dev": "vite dev --port 3001 --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --port 3001 --host 0.0.0.0",
-    "prelint": "node -e \"import('node:fs').then(fs => { if (!fs.existsSync('src/routeTree.gen.ts')) process.exit(1); })\" || vite build",
+    "prelint": "vite build",
     "lint": "tsc --noEmit",
-    "pretypecheck": "node -e \"import('node:fs').then(fs => { if (!fs.existsSync('src/routeTree.gen.ts')) process.exit(1); })\" || vite build",
+    "pretypecheck": "vite build",
     "typecheck": "tsc --noEmit",
     "start": "node server.mjs",
     "clean": "rm -rf dist .tanstack src/routeTree.gen.ts *.tsbuildinfo"

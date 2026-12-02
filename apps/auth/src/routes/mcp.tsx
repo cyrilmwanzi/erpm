@@ -121,8 +121,14 @@ function formatShortDate(iso: string | null | undefined): string {
   });
 }
 
+interface McpSearchState {
+  redirectTo?: string;
+  organizationId?: string;
+  mode?: "pat" | "oauth";
+}
+
 function McpAuthPage() {
-  const search = Route.useSearch();
+  const search = Route.useSearch() as McpSearchState;
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
@@ -195,14 +201,16 @@ function McpAuthPage() {
           .catch(() => ({ items: [] as OAuthClientRecord[] })),
       ]);
 
-      const scopes = Array.isArray(scopesRes?.scopes) ? scopesRes.scopes : [];
+      const scopes = Array.isArray(scopesRes?.scopes)
+        ? (scopesRes.scopes as string[])
+        : [];
       setAvailableScopes(scopes);
       if (scopes.length > 0) {
         setSelectedScopes((prev) => {
-          const valid = prev.filter((s) => scopes.includes(s));
+          const valid = prev.filter((s: string) => scopes.includes(s));
           return valid.length > 0
             ? valid
-            : scopes.filter((s) => s.endsWith(":read")).slice(0, 8);
+            : scopes.filter((s: string) => s.endsWith(":read")).slice(0, 8);
         });
       }
       setPats(Array.isArray(patsRes?.items) ? (patsRes.items as PatRecord[]) : []);
@@ -296,9 +304,10 @@ function McpAuthPage() {
     try {
       const sdk = getBrowserSdk();
       const suffix = Math.random().toString(36).slice(2, 6);
+      const baseSlug = slugifyOrganizationName(cleanName) || "scace-workspace";
       const created = await sdk.auth.createOrganization({
         name: cleanName,
-        slug: `${slugifyOrganizationName(cleanName)}-${suffix}`,
+        slug: `${baseSlug}-${suffix}`,
       });
       setNewOrgName("");
       setShowCreateOrg(false);

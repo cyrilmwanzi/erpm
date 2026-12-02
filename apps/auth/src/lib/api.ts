@@ -1,8 +1,10 @@
 import {
   createScaceClient,
   isScaceApiError,
+  ScaceApiError,
   type EmailOtpType,
   type ScaceSdk,
+  type ValidationIssue,
 } from "@scace/sdk";
 
 export const FALLBACK_API_URL = "https://auth.scace.io";
@@ -166,26 +168,28 @@ export interface FormattedAuthError {
 }
 
 export function formatAuthError(error: unknown): FormattedAuthError {
-  if (isScaceApiError(error)) {
-    const lower = error.message.toLowerCase();
+  if (isScaceApiError(error) || error instanceof ScaceApiError) {
+    const apiError = error as ScaceApiError;
+    const lower = (apiError.message || "").toLowerCase();
     const needsVerification =
-      error.statusCode === 403 &&
+      apiError.statusCode === 403 &&
       (lower.includes("verify") ||
         lower.includes("verified") ||
-        error.code === "FORBIDDEN");
+        apiError.code === "FORBIDDEN");
 
+    const issues = (apiError.issues || []) as ValidationIssue[];
     const issueSummary =
-      error.issues && error.issues.length > 0
-        ? ` (${error.issues
-            .map((i) => (i.path ? `${i.path}: ${i.message}` : i.message))
+      issues.length > 0
+        ? ` (${issues
+            .map((i: ValidationIssue) => (i.path ? `${i.path}: ${i.message}` : i.message))
             .join("; ")})`
         : "";
 
     return {
-      message: `${error.message}${issueSummary}`,
-      code: error.code,
-      statusCode: error.statusCode,
-      requestId: error.requestId ?? undefined,
+      message: `${apiError.message || "Request failed"}${issueSummary}`,
+      code: apiError.code,
+      statusCode: apiError.statusCode,
+      requestId: apiError.requestId ?? undefined,
       needsEmailVerification: needsVerification,
     };
   }
@@ -203,6 +207,205 @@ export function formatAuthError(error: unknown): FormattedAuthError {
   };
 }
 
+export const TENANT_APP_DOMAIN = "app.scace.io";
+
+export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
+
+export const RESERVED_TENANT_SLUGS = new Set<string>([
+  "www",
+  "api",
+  "auth",
+  "app",
+  "docs",
+  "admin",
+  "mcp",
+  "oauth",
+  "mail",
+  "cdn",
+  "status",
+  "support",
+  "billing",
+  "help",
+  "assets",
+  "static",
+  "staging",
+  "dev",
+  "test",
+  "localhost",
+  "scace",
+  "root",
+  "system",
+]);
+
+export type OrganizationModuleSelection = {
+  erp: boolean;
+  pos: boolean;
+  production: boolean;
+};
+
+export interface CurrencyOption {
+  code: string;
+  label: string;
+}
+
+export const CURRENCY_OPTIONS: CurrencyOption[] = [
+  { code: "KES", label: "KES — Kenyan Shilling" },
+  { code: "USD", label: "USD — US Dollar" },
+  { code: "EUR", label: "EUR — Euro" },
+  { code: "GBP", label: "GBP — British Pound" },
+  { code: "UGX", label: "UGX — Ugandan Shilling" },
+  { code: "TZS", label: "TZS — Tanzanian Shilling" },
+  { code: "RWF", label: "RWF — Rwandan Franc" },
+  { code: "NGN", label: "NGN — Nigerian Naira" },
+  { code: "ZAR", label: "ZAR — South African Rand" },
+  { code: "AED", label: "AED — UAE Dirham" },
+  { code: "CAD", label: "CAD — Canadian Dollar" },
+  { code: "AUD", label: "AUD — Australian Dollar" },
+];
+
+export const PRIORITY_TIMEZONE_OPTIONS: string[] = [
+  "Africa/Nairobi",
+  "Africa/Kampala",
+  "Africa/Dar_es_Salaam",
+  "Africa/Kigali",
+  "Africa/Lagos",
+  "Africa/Johannesburg",
+  "Africa/Cairo",
+  "UTC",
+  "Europe/London",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Asia/Dubai",
+  "America/New_York",
+  "America/Chicago",
+  "America/Los_Angeles",
+  "Asia/Singapore",
+];
+
+export function detectBrowserTimezone(): string {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved && resolved.trim().length > 0) {
+      return resolved;
+    }
+  } catch {
+    // Fallback if Intl timezone resolution is unavailable
+  }
+  return "Africa/Nairobi";
+}
+
+export function getTimezoneOptions(preferredTimezone?: string): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  const pushUnique = (tz: string | undefined) => {
+    const clean = tz?.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    ordered.push(clean);
+  };
+
+  pushUnique(preferredTimezone);
+  for (const tz of PRIORITY_TIMEZONE_OPTIONS) {
+    pushUnique(tz);
+  }
+
+  try {
+    const intlObj = Intl as unknown as {
+      supportedValuesOf?: (key: string) => string[];
+    };
+    if (typeof intlObj.supportedValuesOf === "function") {
+      for (const tz of intlObj.supportedValuesOf("timeZone")) {
+        pushUnique(tz);
+      }
+    }
+  } catch {
+    // Ignore unsupported Intl.supportedValuesOf environments
+  }
+
+  return ordered;
+}
+
+export function sanitizeSlugInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 48);
+}
+
+export function validateTenantSlug(rawSlug: string): {
+  valid: boolean;
+  reserved?: boolean;
+  reason?: string;
+  cleanSlug: string;
+} {
+  const cleanSlug = rawSlug.trim().toLowerCase();
+  if (!cleanSlug) {
+    return {
+      valid: false,
+      reason: "Enter a workspace slug (2–48 lowercase letters, numbers, or hyphens).",
+      cleanSlug,
+    };
+  }
+  if (cleanSlug.length < 2) {
+    return {
+      valid: false,
+      reason: "Slug must be at least 2 characters long.",
+      cleanSlug,
+    };
+  }
+  if (cleanSlug.length > 48) {
+    return {
+      valid: false,
+      reason: "Slug cannot exceed 48 characters.",
+      cleanSlug,
+    };
+  }
+  if (!TENANT_SLUG_REGEX.test(cleanSlug)) {
+    return {
+      valid: false,
+      reason:
+        "Use lowercase letters, numbers, and internal hyphens only (cannot start or end with a hyphen).",
+      cleanSlug,
+    };
+  }
+  if (RESERVED_TENANT_SLUGS.has(cleanSlug)) {
+    return {
+      valid: false,
+      reserved: true,
+      reason: `"${cleanSlug}" is a reserved Scace infrastructure subdomain.`,
+      cleanSlug,
+    };
+  }
+  return { valid: true, cleanSlug };
+}
+
+export function buildTenantAppUrl(slug: string): string {
+  const validation = validateTenantSlug(slug);
+  if (!validation.valid) {
+    return `https://${TENANT_APP_DOMAIN}`;
+  }
+  return `https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`;
+}
+
+export function isAllowedTenantOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    const suffix = `.${TENANT_APP_DOMAIN}`;
+    if (!host.endsWith(suffix)) return false;
+    const label = host.slice(0, -suffix.length);
+    return validateTenantSlug(label).valid;
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
@@ -215,6 +418,9 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return undefined;
+    }
+    if (parsed.username || parsed.password) {
       return undefined;
     }
 
@@ -235,7 +441,10 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
       allowedOrigins.add(window.location.origin);
     }
 
-    if (allowedOrigins.has(parsed.origin)) {
+    if (
+      allowedOrigins.has(parsed.origin) ||
+      isAllowedTenantOrigin(parsed.origin)
+    ) {
       return parsed.toString();
     }
   } catch {
@@ -251,15 +460,11 @@ export function slugifyOrganizationName(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return base || "scace-workspace";
+    .slice(0, 48);
+  return base || "";
 }
 
-export function suiteToFeatures(suite: SuiteSelection): {
-  erp: boolean;
-  pos: boolean;
-  production: boolean;
-} {
+export function suiteToFeatures(suite: SuiteSelection): OrganizationModuleSelection {
   if (suite === "erp") {
     return { erp: true, pos: false, production: true };
   }

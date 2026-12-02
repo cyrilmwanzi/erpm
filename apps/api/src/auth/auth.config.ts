@@ -294,6 +294,8 @@ export const auth = betterAuth({
       "http://localhost:3001",
       "http://127.0.0.1:3001",
       "https://auth.scace.io",
+      "https://app.scace.io",
+      "https://*.app.scace.io",
     ]),
   ),
   advanced: isHttpsDeployment

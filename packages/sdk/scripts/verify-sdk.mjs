@@ -298,6 +298,8 @@ for (const authKey of [
   "signInWithEmail",
   "signOut",
   "getSession",
+  "createOrganization",
+  "checkOrganizationSlug",
   "setActiveOrganization",
   "me",
   "pats",
@@ -461,6 +463,14 @@ sdk.setDeviceCheckInToken(undefined);
 await sdk.devices.checkIn({ pin: "4821" });
 assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/devices/check-in");
 assert.equal(requests.at(-1).headers["x-device-checkin-token"], undefined);
+
+await sdk.auth.checkOrganizationSlug({ slug: "vektor-ke" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/auth/organization/check-slug",
+);
+assert.equal(requests.at(-1).method, "POST");
+assert.equal(requests.at(-1).body, JSON.stringify({ slug: "vektor-ke" }));
 
 // Test CJS bundle parity
 const cjsSdk = cjs.createScaceClient({

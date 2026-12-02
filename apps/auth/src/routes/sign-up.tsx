@@ -44,7 +44,7 @@ function SignUpPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
 
-  const derivedSlug = slugifyOrganizationName(organizationName);
+  const derivedSlug = slugifyOrganizationName(organizationName) || "scace-workspace";
   const passwordHasSymbolOrNumber = /[\d\W_]/.test(password);
   const passwordValid = password.length >= 12 && passwordHasSymbolOrNumber;
 

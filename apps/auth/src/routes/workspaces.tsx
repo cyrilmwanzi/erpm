@@ -6,10 +6,14 @@ import {
   AuthStatusBanner,
 } from "../components/AuthLayout.js";
 import {
+  OrganizationCreatorForm,
+  type CreatedOrganizationResult,
+} from "../components/OrganizationCreatorForm.js";
+import {
+  buildTenantAppUrl,
   formatAuthError,
   getBrowserSdk,
   sanitizeRedirectUrl,
-  slugifyOrganizationName,
   type FormattedAuthError,
   type MeProfile,
 } from "../lib/api.js";
@@ -40,8 +44,6 @@ function WorkspacesPage() {
   const [signingOut, setSigningOut] = useState(false);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newOrgName, setNewOrgName] = useState("");
-  const [creatingOrg, setCreatingOrg] = useState(false);
 
   const [showInviteForm, setShowInviteForm] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -141,34 +143,11 @@ function WorkspacesPage() {
     }
   }
 
-  async function handleCreateOrganization(e: FormEvent) {
-    e.preventDefault();
-    const cleanName = newOrgName.trim();
-    if (!cleanName) return;
-
-    setCreatingOrg(true);
-    setError(null);
-    setStatusMessage(null);
-    try {
-      const sdk = getBrowserSdk();
-      const suffix = Math.random().toString(36).slice(2, 6);
-      const created = await sdk.auth.createOrganization({
-        name: cleanName,
-        slug: `${slugifyOrganizationName(cleanName)}-${suffix}`,
-      });
-      if (created?.id) {
-        await sdk.auth.setActiveOrganization({ organizationId: created.id });
-        sdk.setOrganizationId(created.id);
-      }
-      setNewOrgName("");
-      setShowCreateForm(false);
-      await loadProfile();
-      setStatusMessage(`Workspace "${cleanName}" provisioned and activated.`);
-    } catch (err) {
-      setError(formatAuthError(err));
-    } finally {
-      setCreatingOrg(false);
-    }
+  async function handleOrganizationCreated(result: CreatedOrganizationResult) {
+    await loadProfile();
+    setStatusMessage(
+      `Workspace "${result.organization.name}" provisioned at ${result.tenantUrl}.`,
+    );
   }
 
   async function handleSendInvitation(e: FormEvent) {
@@ -349,35 +328,29 @@ function WorkspacesPage() {
       <AuthErrorAlert error={error} />
 
       {showCreateForm ? (
-        <form
-          onSubmit={handleCreateOrganization}
-          className="p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-sm"
-        >
-          <label
-            htmlFor="new-workspace-name"
-            className="font-label text-label-md text-light-on-surface"
-          >
-            Organization Name
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="new-workspace-name"
-              type="text"
-              value={newOrgName}
-              onChange={(e) => setNewOrgName(e.target.value)}
-              placeholder="Acme Logistics Kenya"
-              required
-              className="flex-1 px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-md text-light-on-surface focus:border-light-primary focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={creatingOrg}
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+        <div className="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-md">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-title text-title-md text-light-on-surface">
+                Create a new organization
+              </h3>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Reserve your app.scace.io subdomain and launch your tenant workspace.
+              </p>
+            </div>
+            <Link
+              to="/create-organization"
+              className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
             >
-              {creatingOrg ? "Creating..." : "Create"}
-            </button>
+              Open full setup page
+            </Link>
           </div>
-        </form>
+          <OrganizationCreatorForm
+            autoNavigate={true}
+            onSuccess={(result) => void handleOrganizationCreated(result)}
+            onCancel={() => setShowCreateForm(false)}
+          />
+        </div>
       ) : null}
 
       {showInviteForm && activeMembership ? (
@@ -498,49 +471,58 @@ function WorkspacesPage() {
           {profile.organizations.map((org) => {
             const isActive = profile.activeOrganizationId === org.id;
             const isSwitching = switchingOrgId === org.id;
+            const tenantUrl = buildTenantAppUrl(org.slug);
             return (
               <div
                 key={org.id}
-                className={`p-gutter-md rounded-md border flex items-center justify-between gap-3 transition-colors duration-100 ${
+                className={`p-gutter-md rounded-md border flex flex-wrap items-center justify-between gap-3 transition-colors duration-100 ${
                   isActive
                     ? "border-light-primary bg-light-surface-container-lowest"
                     : "border-light-outline-variant bg-light-surface-container-low"
                 }`}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <p className="font-title text-title-md text-light-on-surface truncate">
                       {org.name}
                     </p>
                     {isActive ? (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap shrink-0">
-                        Active
+                      <span className="font-label text-label-sm text-success whitespace-nowrap shrink-0">
+                        · Active
                       </span>
                     ) : null}
                   </div>
                   <p className="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 truncate">
-                    {org.slug} · role: {org.role}
+                    {org.slug}.app.scace.io · role: {org.role}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={isSwitching}
-                  onClick={() => void handleSwitchOrganization(org.id)}
-                  className={`px-3 py-1.5 rounded font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                    isActive
-                      ? "border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container"
-                      : "bg-light-primary text-light-on-primary hover:bg-light-primary-container"
-                  }`}
-                >
-                  {isSwitching
-                    ? "Switching..."
-                    : isActive
-                      ? search.redirectTo
-                        ? "Continue"
-                        : "Refresh"
-                      : "Activate"}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={tenantUrl}
+                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
+                  >
+                    Open App
+                  </a>
+                  <button
+                    type="button"
+                    disabled={isSwitching}
+                    onClick={() => void handleSwitchOrganization(org.id)}
+                    className={`px-3 py-1.5 rounded font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                      isActive
+                        ? "border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container"
+                        : "bg-light-primary text-light-on-primary hover:bg-light-primary-container"
+                    }`}
+                  >
+                    {isSwitching
+                      ? "Switching..."
+                      : isActive
+                        ? search.redirectTo
+                          ? "Continue"
+                          : "Refresh"
+                        : "Activate"}
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -551,8 +533,22 @@ function WorkspacesPage() {
             No organizations found
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Create a new organization workspace above or accept an organization invite to begin.
+            Create your organization workspace with a custom app.scace.io subdomain or accept an invite to begin.
           </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Link
+              to="/create-organization"
+              className="px-4 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-md whitespace-nowrap shrink-0"
+            >
+              Create Organization
+            </Link>
+            <Link
+              to="/accept-invite"
+              className="px-4 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0"
+            >
+              Accept Invite
+            </Link>
+          </div>
         </div>
       ) : null}
 

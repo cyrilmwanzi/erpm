@@ -31,8 +31,26 @@ async function bootstrap() {
     },
   );
 
+  const allowedOriginSet = new Set(env.CORS_ALLOWED_ORIGINS);
+  const tenantAppOriginRegex =
+    /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?\.app\.scace\.io$/;
+
   await app.register(cors, {
-    origin: env.CORS_ALLOWED_ORIGINS,
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (
+        allowedOriginSet.has(origin) ||
+        origin === "https://app.scace.io" ||
+        tenantAppOriginRegex.test(origin)
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: [

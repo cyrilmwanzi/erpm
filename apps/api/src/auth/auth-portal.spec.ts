@@ -602,6 +602,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
         "/accept-invite",
         "/accept-invite/inv_e2e_1",
         "/workspaces",
+        "/create-organization",
         "/mcp",
         "/oauth/consent",
         "/oauth/device",

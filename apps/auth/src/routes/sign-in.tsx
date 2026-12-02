@@ -74,7 +74,7 @@ function SignInPage() {
     const sdk = getBrowserSdk();
     sdk.auth
       .getSession()
-      .then(async (session) => {
+      .then(async (session: { user?: { id?: string } } | null) => {
         if (cancelled || !session?.user?.id) return;
         const pendingFlow = loadPendingAuthFlow();
         if (pendingFlow) {

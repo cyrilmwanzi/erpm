@@ -198,6 +198,12 @@ export interface BetterAuthClientNamespace {
     options?: SdkRequestOptions,
   ): Promise<BetterAuthOrganization>;
 
+  /** Check whether an organization slug is available (`POST /api/auth/organization/check-slug`). */
+  checkOrganizationSlug(
+    input: { slug: string },
+    options?: SdkRequestOptions,
+  ): Promise<{ status: boolean }>;
+
   /** Set the active organization on the current session (`POST /api/auth/organization/set-active`). */
   setActiveOrganization(
     input: SetActiveOrganizationInput,
@@ -420,6 +426,14 @@ export function createBetterAuthNamespace(
       http.request({
         method: "POST",
         path: "/api/auth/organization/create",
+        body: input,
+        options,
+      }),
+
+    checkOrganizationSlug: (input, options) =>
+      http.request({
+        method: "POST",
+        path: "/api/auth/organization/check-slug",
         body: input,
         options,
       }),
