@@ -7,6 +7,9 @@ import {
 } from "@nestjs/common";
 import {
   CrmProvider,
+  CustomerAccountStatus,
+  CustomerOtpChannel,
+  CustomerOtpPurpose,
   CustomerStatus,
   CustomerType,
   Prisma,
@@ -14,6 +17,12 @@ import {
 } from "@scace/db";
 import { CrmConnectionService } from "../crm/crm-connection.service.js";
 import { CustomerMatesClient } from "../crm/customermates.client.js";
+import { CustomerAuthService } from "../customer-auth/customer-auth.service.js";
+import {
+  hashCustomerPassword,
+  normalizeCustomerEmail,
+  normalizeCustomerPhone,
+} from "../customer-auth/customer-auth.utils.js";
 import { PrismaService } from "../database/prisma.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 
@@ -103,6 +112,20 @@ export interface ImportCustomerFromCrmInput {
   paymentTermsDays?: number;
 }
 
+export interface ProvisionCustomerPortalAccountInput {
+  email?: string | null;
+  phone?: string | null;
+  password?: string;
+  preVerified?: boolean;
+  sendOtp?: boolean;
+  channel?: CustomerOtpChannel;
+}
+
+export interface UpdatePortalAccountStatusInput {
+  status: "ACTIVE" | "SUSPENDED";
+  reason?: string | null;
+}
+
 function isUniqueConstraintError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -128,6 +151,8 @@ export class CustomersService {
     private readonly crmConnectionService: CrmConnectionService,
     @Inject(CustomerMatesClient)
     private readonly customerMatesClient: CustomerMatesClient,
+    @Inject(CustomerAuthService)
+    private readonly customerAuthService: CustomerAuthService,
   ) {}
 
   async createCustomer(
@@ -803,6 +828,363 @@ export class CustomersService {
       });
 
       return saved;
+    });
+  }
+
+  async getPortalAccounts(
+    tenant: AuthenticatedOrganization,
+    customerId: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const customer = await this.prismaService.raw.customer.findFirst({
+      where: { id: customerId, organizationId },
+      select: { id: true, code: true, name: true, email: true, phone: true },
+    });
+    if (!customer) {
+      throw new NotFoundException("Customer was not found.");
+    }
+
+    const now = new Date();
+    const accounts = await this.prismaService.raw.customerAccount.findMany({
+      where: { organizationId, customerId },
+      select: {
+        id: true,
+        organizationId: true,
+        customerId: true,
+        email: true,
+        phone: true,
+        emailVerified: true,
+        phoneVerified: true,
+        status: true,
+        failedLoginAttempts: true,
+        lockedUntil: true,
+        lastLoginAt: true,
+        lastLoginIp: true,
+        invitedByUserId: true,
+        suspendedAt: true,
+        suspendedByUserId: true,
+        suspendedReason: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: {
+          select: {
+            sessions: {
+              where: { revokedAt: null, expiresAt: { gt: now } },
+            },
+          },
+        },
+      },
+      orderBy: [{ createdAt: "desc" }],
+    });
+
+    return {
+      organizationId,
+      customerId,
+      items: accounts,
+    };
+  }
+
+  async provisionPortalAccount(
+    tenant: AuthenticatedOrganization,
+    customerId: string,
+    input: ProvisionCustomerPortalAccountInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const customer = await this.prismaService.raw.customer.findFirst({
+      where: { id: customerId, organizationId },
+    });
+    if (!customer) {
+      throw new NotFoundException("Customer was not found.");
+    }
+    if (customer.status === CustomerStatus.ARCHIVED) {
+      throw new BadRequestException(
+        "Cannot provision a portal account for an archived customer.",
+      );
+    }
+
+    const rawEmail = input.email !== undefined ? input.email : customer.email;
+    const rawPhone = input.phone !== undefined ? input.phone : customer.phone;
+    const email = rawEmail ? normalizeCustomerEmail(rawEmail) : null;
+    const phone = rawPhone ? normalizeCustomerPhone(rawPhone) : null;
+
+    if (!email && !phone) {
+      throw new BadRequestException(
+        "An email address or phone number is required to provision a customer portal account.",
+      );
+    }
+
+    const preVerified = Boolean(input.preVerified);
+    const passwordHash = input.password
+      ? hashCustomerPassword(input.password)
+      : null;
+
+    let account: {
+      id: string;
+      organizationId: string;
+      customerId: string;
+      email: string | null;
+      phone: string | null;
+      emailVerified: boolean;
+      phoneVerified: boolean;
+      status: CustomerAccountStatus;
+      invitedByUserId: string | null;
+      createdAt: Date;
+    };
+
+    try {
+      account = await this.prismaService.raw.$transaction(async (tx) => {
+        const conflictFilters: Prisma.CustomerAccountWhereInput[] = [];
+        if (email) conflictFilters.push({ email });
+        if (phone) conflictFilters.push({ phone });
+
+        const existing = await tx.customerAccount.findFirst({
+          where: {
+            organizationId,
+            OR: conflictFilters,
+          },
+          select: { id: true },
+        });
+        if (existing) {
+          throw new ConflictException(
+            "A customer portal account with that email or phone already exists in this organization.",
+          );
+        }
+
+        const created = await tx.customerAccount.create({
+          data: {
+            organizationId,
+            customerId: customer.id,
+            email,
+            phone,
+            emailVerified: preVerified && Boolean(email),
+            phoneVerified: preVerified && Boolean(phone),
+            passwordHash,
+            status: preVerified
+              ? CustomerAccountStatus.ACTIVE
+              : CustomerAccountStatus.PENDING_VERIFICATION,
+            invitedByUserId: tenant.userId,
+          },
+          select: {
+            id: true,
+            organizationId: true,
+            customerId: true,
+            email: true,
+            phone: true,
+            emailVerified: true,
+            phoneVerified: true,
+            status: true,
+            invitedByUserId: true,
+            createdAt: true,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: tenant.userId,
+            action: "customer.portal_account_provisioned",
+            resourceType: "CustomerAccount",
+            resourceId: created.id,
+            metadata: {
+              customerId: customer.id,
+              preVerified,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return created;
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          "A customer portal account with that email or phone already exists in this organization.",
+        );
+      }
+      throw error;
+    }
+
+    const shouldSendOtp = !preVerified && input.sendOtp !== false;
+    let otpDispatched = false;
+    if (shouldSendOtp) {
+      const channel =
+        input.channel ??
+        (email ? CustomerOtpChannel.EMAIL : CustomerOtpChannel.PHONE);
+      const identifier =
+        channel === CustomerOtpChannel.EMAIL ? email : phone;
+      if (identifier) {
+        const org = await this.prismaService.raw.organization.findUnique({
+          where: { id: organizationId },
+          select: { name: true },
+        });
+        await this.customerAuthService.createAndSendOtpChallenge({
+          organizationId,
+          organizationName: org?.name ?? "Scace ERP",
+          customerAccountId: account.id,
+          channel,
+          identifier,
+          purpose: CustomerOtpPurpose.REGISTER_VERIFY,
+          ipAddress,
+        });
+        otpDispatched = true;
+      }
+    }
+
+    return {
+      ...account,
+      otpDispatched,
+    };
+  }
+
+  async updatePortalAccountStatus(
+    tenant: AuthenticatedOrganization,
+    customerId: string,
+    accountId: string,
+    input: UpdatePortalAccountStatusInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const now = new Date();
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.customerAccount.findFirst({
+        where: { id: accountId, customerId, organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Customer portal account was not found.");
+      }
+
+      const isSuspending = input.status === "SUSPENDED";
+      const updated = await tx.customerAccount.update({
+        where: { id: existing.id },
+        data: isSuspending
+          ? {
+              status: CustomerAccountStatus.SUSPENDED,
+              suspendedAt: now,
+              suspendedByUserId: tenant.userId,
+              suspendedReason: input.reason?.trim() || null,
+              tokenVersion: { increment: 1 },
+            }
+          : {
+              status: CustomerAccountStatus.ACTIVE,
+              suspendedAt: null,
+              suspendedByUserId: null,
+              suspendedReason: null,
+              failedLoginAttempts: 0,
+              lockedUntil: null,
+            },
+        select: {
+          id: true,
+          organizationId: true,
+          customerId: true,
+          email: true,
+          phone: true,
+          emailVerified: true,
+          phoneVerified: true,
+          status: true,
+          suspendedAt: true,
+          suspendedReason: true,
+          updatedAt: true,
+        },
+      });
+
+      let revokedSessions = 0;
+      if (isSuspending) {
+        const res = await tx.customerSession.updateMany({
+          where: {
+            organizationId,
+            customerAccountId: existing.id,
+            revokedAt: null,
+          },
+          data: {
+            revokedAt: now,
+            revokedReason: "admin_suspended",
+          },
+        });
+        revokedSessions = res.count;
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: isSuspending
+            ? "customer.portal_account_suspended"
+            : "customer.portal_account_activated",
+          resourceType: "CustomerAccount",
+          resourceId: updated.id,
+          metadata: {
+            customerId,
+            revokedSessions,
+            reason: input.reason?.trim() || null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        ...updated,
+        revokedSessions,
+      };
+    });
+  }
+
+  async revokePortalAccountSessions(
+    tenant: AuthenticatedOrganization,
+    customerId: string,
+    accountId: string,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const now = new Date();
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.customerAccount.findFirst({
+        where: { id: accountId, customerId, organizationId },
+        select: { id: true },
+      });
+      if (!existing) {
+        throw new NotFoundException("Customer portal account was not found.");
+      }
+
+      const revoked = await tx.customerSession.updateMany({
+        where: {
+          organizationId,
+          customerAccountId: existing.id,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: now,
+          revokedReason: "admin_revoked",
+        },
+      });
+
+      await tx.customerAccount.update({
+        where: { id: existing.id },
+        data: { tokenVersion: { increment: 1 } },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "customer.portal_sessions_revoked",
+          resourceType: "CustomerAccount",
+          resourceId: existing.id,
+          metadata: {
+            customerId,
+            revokedSessions: revoked.count,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        revoked: true,
+        accountId: existing.id,
+        revokedSessions: revoked.count,
+      };
     });
   }
 

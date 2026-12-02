@@ -10,7 +10,7 @@ import {
   Query,
   Req,
 } from "@nestjs/common";
-import { CustomerStatus, CustomerType } from "@scace/db";
+import { CustomerOtpChannel, CustomerStatus, CustomerType } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -104,6 +104,22 @@ const importCrmSchema = z.object({
   type: z.enum([CustomerType.INDIVIDUAL, CustomerType.BUSINESS]).optional(),
   customerSegment: z.string().trim().max(80).nullable().optional(),
   paymentTermsDays: z.number().int().min(0).max(365).optional(),
+});
+
+const provisionPortalAccountSchema = z.object({
+  email: z.string().trim().email().max(200).nullable().optional(),
+  phone: z.string().trim().min(7).max(32).nullable().optional(),
+  password: z.string().min(8).max(128).optional(),
+  preVerified: z.boolean().optional(),
+  sendOtp: z.boolean().optional(),
+  channel: z
+    .enum([CustomerOtpChannel.EMAIL, CustomerOtpChannel.PHONE])
+    .optional(),
+});
+
+const updatePortalAccountStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "SUSPENDED"]),
+  reason: z.string().trim().max(500).nullable().optional(),
 });
 
 @Controller("api/v1/customers")
@@ -258,6 +274,81 @@ export class CustomersController {
       tenant,
       customerId,
       parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get(":customerId/portal-account")
+  @RequiredOrgPermissions({ customer: ["read"] })
+  async getPortalAccounts(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("customerId") customerId: string,
+  ) {
+    return this.customersService.getPortalAccounts(tenant, customerId);
+  }
+
+  @Post(":customerId/portal-account")
+  @RequiredOrgPermissions({ customer: ["update"] })
+  async provisionPortalAccount(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("customerId") customerId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = provisionPortalAccountSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid customer portal account payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customersService.provisionPortalAccount(
+      tenant,
+      customerId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Patch(":customerId/portal-account/:accountId/status")
+  @RequiredOrgPermissions({ customer: ["update"] })
+  async updatePortalAccountStatus(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("customerId") customerId: string,
+    @Param("accountId") accountId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = updatePortalAccountStatusSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid portal account status payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customersService.updatePortalAccountStatus(
+      tenant,
+      customerId,
+      accountId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":customerId/portal-account/:accountId/revoke-sessions")
+  @RequiredOrgPermissions({ customer: ["update"] })
+  async revokePortalAccountSessions(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("customerId") customerId: string,
+    @Param("accountId") accountId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.customersService.revokePortalAccountSessions(
+      tenant,
+      customerId,
+      accountId,
       req.ip,
     );
   }

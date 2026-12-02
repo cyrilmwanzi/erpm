@@ -85,7 +85,11 @@ export function buildSdkSnippet(
       `  baseUrl: ${JSON.stringify(baseUrl)},`,
     );
 
-    if (endpoint.authMode !== "public") {
+    if (endpoint.authMode === "customer") {
+      parts.push(
+        `  auth: { type: "customerBearer", token: process.env.SCACE_CUSTOMER_TOKEN! },`,
+      );
+    } else if (endpoint.authMode !== "public") {
       parts.push(`  auth: { type: "pat", token: process.env.SCACE_PAT! },`);
     }
     if (endpoint.authMode === "organization") {
@@ -202,6 +206,8 @@ export function authModeLabel(mode: ApiEndpointDoc["authMode"]): string {
       return "Authenticated User";
     case "organization":
       return "Organization Scoped";
+    case "customer":
+      return "Customer Portal JWT";
     case "systemAdmin":
       return "System Admin Only";
   }

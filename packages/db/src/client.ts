@@ -106,6 +106,9 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "CommunicationWebhook",
   "CommunicationOutboxEvent",
   "CommunicationDeliveryAttempt",
+  "CustomerAccount",
+  "CustomerSession",
+  "CustomerOtpChallenge",
 ]);
 
 let sharedPool: Pool | null = null;

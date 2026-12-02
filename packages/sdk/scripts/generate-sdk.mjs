@@ -748,6 +748,8 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     ProductionExecutionController: ["production"],
     PricingController: ["pricing"],
     CustomersController: ["customers"],
+    CustomerAuthController: ["customerAuth"],
+    CustomerPortalController: ["customerPortal"],
     CrmController: ["crm"],
     OrdersController: ["orders"],
     InvoicesController: ["invoices"],
@@ -938,6 +940,7 @@ function main() {
       let classRequiresOrganization = false;
       let classAllowAnonymous = false;
       let classOptionalAuth = false;
+      let classRequireCustomerAuth = false;
       let classPermissions = undefined;
 
       for (const dec of classDecorators) {
@@ -947,10 +950,12 @@ function main() {
           controllerPrefix = getStringLiteralValue(info.args[0]) ?? "";
         } else if (info.name === "RequireActiveOrganization") {
           classRequiresOrganization = true;
-        } else if (info.name === "AllowAnonymous") {
+        } else if (info.name === "AllowAnonymous" || info.name === "CustomerPublicRoute") {
           classAllowAnonymous = true;
-        } else if (info.name === "OptionalAuth") {
+        } else if (info.name === "OptionalAuth" || info.name === "CustomerOptionalCookieRoute") {
           classOptionalAuth = true;
+        } else if (info.name === "RequireCustomerAuth") {
+          classRequireCustomerAuth = true;
         } else if (info.name === "RequiredOrgPermissions") {
           classPermissions = extractPermissionsArg(info.args[0]);
         }
@@ -968,6 +973,7 @@ function main() {
         let methodRequiresOrganization = classRequiresOrganization;
         let methodAllowAnonymous = classAllowAnonymous;
         let methodOptionalAuth = classOptionalAuth;
+        let methodRequireCustomerAuth = classRequireCustomerAuth;
         let methodPermissions = classPermissions;
 
         for (const dec of methodDecorators) {
@@ -978,10 +984,12 @@ function main() {
             methodRoutePath = getStringLiteralValue(info.args[0]) ?? "";
           } else if (info.name === "RequireActiveOrganization") {
             methodRequiresOrganization = true;
-          } else if (info.name === "AllowAnonymous") {
+          } else if (info.name === "AllowAnonymous" || info.name === "CustomerPublicRoute") {
             methodAllowAnonymous = true;
-          } else if (info.name === "OptionalAuth") {
+          } else if (info.name === "OptionalAuth" || info.name === "CustomerOptionalCookieRoute") {
             methodOptionalAuth = true;
+          } else if (info.name === "RequireCustomerAuth") {
+            methodRequireCustomerAuth = true;
           } else if (info.name === "RequiredOrgPermissions") {
             methodPermissions = extractPermissionsArg(info.args[0]);
           }
@@ -1282,13 +1290,15 @@ function main() {
           baseTypeName,
           httpMethod,
           fullPath,
-          authMode: methodAllowAnonymous
-            ? "public"
-            : methodOptionalAuth
-              ? "optional"
-              : methodRequiresOrganization
-                ? "organization"
-                : "authenticated",
+          authMode: methodRequireCustomerAuth
+            ? "customer"
+            : methodAllowAnonymous
+              ? "public"
+              : methodOptionalAuth
+                ? "optional"
+                : methodRequiresOrganization
+                  ? "organization"
+                  : "authenticated",
           permissions: methodPermissions,
           pathParams,
           queryTypeStr,
@@ -1407,7 +1417,7 @@ function emitGeneratedSdk(endpoints) {
     `  methodName: string;`,
     `  httpMethod: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";`,
     `  path: string;`,
-    `  authMode: "public" | "optional" | "authenticated" | "organization";`,
+    `  authMode: "public" | "optional" | "authenticated" | "organization" | "customer";`,
     `  permissions?: Record<string, string[]>;`,
     `  controller: string;`,
     `  sourceFile: string;`,

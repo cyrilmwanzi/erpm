@@ -651,6 +651,8 @@ const NAMESPACE_LABELS = {
   carrierWebhooks: { title: "Carrier Webhooks", category: "Delivery & Logistics" },
   pricing: { title: "Pricing Engine", category: "Sales & Commerce" },
   customers: { title: "Customers", category: "Sales & Commerce" },
+  customerAuth: { title: "Customer Authentication", category: "Customer Portal" },
+  customerPortal: { title: "Customer Self-Service Portal", category: "Customer Portal" },
   crm: { title: "CRM Connections", category: "Sales & Commerce" },
   items: { title: "Catalog Items", category: "Catalog & Inventory" },
   variants: { title: "Product Variants", category: "Catalog & Inventory" },
@@ -752,6 +754,8 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     ProductionExecutionController: ["production"],
     PricingController: ["pricing"],
     CustomersController: ["customers"],
+    CustomerAuthController: ["customerAuth"],
+    CustomerPortalController: ["customerPortal"],
     CrmController: ["crm"],
     OrdersController: ["orders"],
     InvoicesController: ["invoices"],
@@ -828,6 +832,7 @@ function main() {
       let classAllowAnonymous = false;
       let classOptionalAuth = false;
       let classRequireSystemAdmin = false;
+      let classRequireCustomerAuth = false;
       let classBillingExempt = false;
       let classBillingFeature = undefined;
       let classPermissions = undefined;
@@ -837,9 +842,10 @@ function main() {
         if (!info) continue;
         if (info.name === "Controller") controllerPrefix = getStringLiteralValue(info.args[0]) ?? "";
         else if (info.name === "RequireActiveOrganization") classRequiresOrganization = true;
-        else if (info.name === "AllowAnonymous") classAllowAnonymous = true;
-        else if (info.name === "OptionalAuth") classOptionalAuth = true;
+        else if (info.name === "AllowAnonymous" || info.name === "CustomerPublicRoute") classAllowAnonymous = true;
+        else if (info.name === "OptionalAuth" || info.name === "CustomerOptionalCookieRoute") classOptionalAuth = true;
         else if (info.name === "RequireSystemAdmin") classRequireSystemAdmin = true;
+        else if (info.name === "RequireCustomerAuth") classRequireCustomerAuth = true;
         else if (info.name === "AllowWhenBillingLocked") classBillingExempt = true;
         else if (info.name === "RequiredBillingFeature") {
           classBillingFeature = getStringLiteralValue(info.args[0]);
@@ -860,6 +866,7 @@ function main() {
         let methodAllowAnonymous = classAllowAnonymous;
         let methodOptionalAuth = classOptionalAuth;
         let methodRequireSystemAdmin = classRequireSystemAdmin;
+        let methodRequireCustomerAuth = classRequireCustomerAuth;
         let methodBillingExempt = classBillingExempt;
         let methodBillingFeature = classBillingFeature;
         let methodPermissions = classPermissions;
@@ -871,9 +878,10 @@ function main() {
             httpMethod = HTTP_METHOD_DECORATORS.get(info.name);
             methodRoutePath = getStringLiteralValue(info.args[0]) ?? "";
           } else if (info.name === "RequireActiveOrganization") methodRequiresOrganization = true;
-          else if (info.name === "AllowAnonymous") methodAllowAnonymous = true;
-          else if (info.name === "OptionalAuth") methodOptionalAuth = true;
+          else if (info.name === "AllowAnonymous" || info.name === "CustomerPublicRoute") methodAllowAnonymous = true;
+          else if (info.name === "OptionalAuth" || info.name === "CustomerOptionalCookieRoute") methodOptionalAuth = true;
           else if (info.name === "RequireSystemAdmin") methodRequireSystemAdmin = true;
+          else if (info.name === "RequireCustomerAuth") methodRequireCustomerAuth = true;
           else if (info.name === "AllowWhenBillingLocked") methodBillingExempt = true;
           else if (info.name === "RequiredBillingFeature") {
             methodBillingFeature = getStringLiteralValue(info.args[0]);
@@ -1035,15 +1043,17 @@ function main() {
         }
         usedIds.add(id);
 
-        const authMode = methodRequireSystemAdmin
-          ? "systemAdmin"
-          : methodAllowAnonymous
-            ? "public"
-            : methodOptionalAuth
-              ? "optional"
-              : methodRequiresOrganization
-                ? "organization"
-                : "authenticated";
+        const authMode = methodRequireCustomerAuth
+          ? "customer"
+          : methodRequireSystemAdmin
+            ? "systemAdmin"
+            : methodAllowAnonymous
+              ? "public"
+              : methodOptionalAuth
+                ? "optional"
+                : methodRequiresOrganization
+                  ? "organization"
+                  : "authenticated";
 
         const queryFields = queryTypeStr ? parseObjectFields(queryTypeStr) : [];
         const bodyFields = bodyTypeStr ? parseObjectFields(bodyTypeStr) : [];
@@ -1121,6 +1131,7 @@ function main() {
   | "optional"
   | "authenticated"
   | "organization"
+  | "customer"
   | "systemAdmin";
 
 export interface SchemaFieldDoc {

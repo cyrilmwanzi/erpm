@@ -28,6 +28,7 @@ export interface HttpRequestSpec {
   responseKind?: ResponseKind;
   options?: SdkRequestOptions;
   skipAuth?: boolean;
+  _retriedAfterRefresh?: boolean;
 }
 
 function createUuid(): string {
@@ -106,6 +107,7 @@ export class ScaceHttpClient {
     expiresAtMs: number;
   } | null = null;
   private inFlightOAuthPromise: Promise<string> | null = null;
+  private inFlightCustomerRefreshPromise: Promise<string | null> | null = null;
 
   constructor(config: ScaceClientConfig) {
     if (!config?.baseUrl || config.baseUrl.trim().length === 0) {
@@ -144,10 +146,33 @@ export class ScaceHttpClient {
     this.authConfig = auth;
     this.cachedOAuthToken = null;
     this.inFlightOAuthPromise = null;
+    this.inFlightCustomerRefreshPromise = null;
   }
 
   setBearerToken(token: string): void {
     this.setAuth({ type: "bearer", token });
+  }
+
+  setCustomerToken(
+    token: string,
+    options?: {
+      refreshToken?: string;
+      useCookieRefresh?: boolean;
+      onTokenRefreshed?: (tokens: {
+        accessToken: string;
+        refreshToken: string;
+        expiresAt: string;
+        refreshExpiresAt: string;
+      }) => void | Promise<void>;
+    },
+  ): void {
+    this.setAuth({
+      type: "customerBearer",
+      token,
+      refreshToken: options?.refreshToken,
+      useCookieRefresh: options?.useCookieRefresh,
+      onTokenRefreshed: options?.onTokenRefreshed,
+    });
   }
 
   setPat(token: string): void {
@@ -235,6 +260,14 @@ export class ScaceHttpClient {
       case "bearer":
         result = {
           headers: { Authorization: `Bearer ${this.authConfig.token}` },
+        };
+        break;
+      case "customerBearer":
+        result = {
+          headers: { Authorization: `Bearer ${this.authConfig.token}` },
+          ...(this.authConfig.useCookieRefresh
+            ? { credentials: "include" as RequestCredentials }
+            : {}),
         };
         break;
       case "apiKey":
@@ -327,6 +360,63 @@ export class ScaceHttpClient {
       return await this.inFlightOAuthPromise;
     } finally {
       this.inFlightOAuthPromise = null;
+    }
+  }
+
+  private async tryRefreshCustomerSession(): Promise<string | null> {
+    if (this.authConfig.type !== "customerBearer") {
+      return null;
+    }
+    const current = this.authConfig;
+    if (!current.refreshToken && !current.useCookieRefresh) {
+      return null;
+    }
+
+    if (this.inFlightCustomerRefreshPromise) {
+      return this.inFlightCustomerRefreshPromise;
+    }
+
+    this.inFlightCustomerRefreshPromise = (async () => {
+      try {
+        const refreshed = await this.request<{
+          accessToken: string;
+          refreshToken: string;
+          expiresAt: string;
+          refreshExpiresAt: string;
+        }>({
+          method: "POST",
+          path: "/api/v1/customer-auth/refresh",
+          skipAuth: true,
+          _retriedAfterRefresh: true,
+          body: current.refreshToken ? { refreshToken: current.refreshToken } : {},
+          options: {
+            credentials: current.useCookieRefresh ? "include" : undefined,
+            headers: current.useCookieRefresh
+              ? { "X-Requested-With": "ScaceSdk" }
+              : undefined,
+          },
+        });
+
+        if (this.authConfig.type === "customerBearer") {
+          this.authConfig = {
+            ...this.authConfig,
+            token: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken ?? this.authConfig.refreshToken,
+          };
+          if (this.authConfig.onTokenRefreshed) {
+            await this.authConfig.onTokenRefreshed(refreshed);
+          }
+        }
+        return refreshed.accessToken;
+      } catch {
+        return null;
+      }
+    })();
+
+    try {
+      return await this.inFlightCustomerRefreshPromise;
+    } finally {
+      this.inFlightCustomerRefreshPromise = null;
     }
   }
 
@@ -554,6 +644,22 @@ export class ScaceHttpClient {
     }
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        !spec.skipAuth &&
+        !spec._retriedAfterRefresh &&
+        this.authConfig.type === "customerBearer" &&
+        !spec.path.startsWith("/api/v1/customer-auth/")
+      ) {
+        const refreshedToken = await this.tryRefreshCustomerSession();
+        if (refreshedToken) {
+          return this.request<T>({
+            ...spec,
+            _retriedAfterRefresh: true,
+          });
+        }
+      }
+
       const apiError = await this.parseErrorResponse(
         response,
         parsedUrl.pathname,

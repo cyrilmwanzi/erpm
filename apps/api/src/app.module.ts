@@ -10,6 +10,7 @@ import { BillingModule } from "./billing/billing.module.js";
 import { CommunicationsModule } from "./communications/communications.module.js";
 import { CrmModule } from "./crm/crm.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
+import { CustomerAuthModule } from "./customer-auth/customer-auth.module.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { DevicesModule } from "./devices/devices.module.js";
 import { EmailModule } from "./email/email.module.js";
@@ -59,6 +60,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     }),
     DevicesModule,
     EnterpriseAuthModule,
+    CustomerAuthModule,
     HealthModule,
     OrganizationsModule,
     ItemsModule,

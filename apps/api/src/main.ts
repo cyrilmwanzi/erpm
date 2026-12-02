@@ -59,6 +59,7 @@ async function bootstrap() {
       "X-Requested-With",
       "X-API-Key",
       "X-Organization-Id",
+      "X-Organization-Slug",
       "X-Request-Id",
     ],
     exposedHeaders: [

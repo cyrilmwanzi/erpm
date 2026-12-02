@@ -31,6 +31,18 @@ export type ScaceAuthConfig =
   | { type: "pat"; token: string }
   | { type: "bearer"; token: string }
   | { type: "apiKey"; token: string }
+  | {
+      type: "customerBearer";
+      token: string;
+      refreshToken?: string;
+      useCookieRefresh?: boolean;
+      onTokenRefreshed?: (tokens: {
+        accessToken: string;
+        refreshToken: string;
+        expiresAt: string;
+        refreshExpiresAt: string;
+      }) => void | Promise<void>;
+    }
   | { type: "deviceCredential"; credential: string; checkInToken?: string }
   | { type: "cookie"; credentials?: RequestCredentials }
   | {

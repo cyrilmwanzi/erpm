@@ -24,6 +24,20 @@ export type ScaceSdk = Omit<GeneratedSdkNamespaces, "auth"> & {
   setAuth(auth: ScaceAuthConfig): void;
   /** Convenience helper to configure Bearer JWT or Better Auth session token. */
   setBearerToken(token: string): void;
+  /** Convenience helper to configure a customer portal JWT with optional automatic refresh. */
+  setCustomerToken(
+    token: string,
+    options?: {
+      refreshToken?: string;
+      useCookieRefresh?: boolean;
+      onTokenRefreshed?: (tokens: {
+        accessToken: string;
+        refreshToken: string;
+        expiresAt: string;
+        refreshExpiresAt: string;
+      }) => void | Promise<void>;
+    },
+  ): void;
   /** Convenience helper to configure a Personal Access Token (`scace_pat_*`). */
   setPat(token: string): void;
   /** Convenience helper to configure an initialized device credential (`scace_dev_*`) and optional check-in session token. */
@@ -55,6 +69,7 @@ export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
     safe: toScaceResult,
     setAuth: (nextAuth) => http.setAuth(nextAuth),
     setBearerToken: (token) => http.setBearerToken(token),
+    setCustomerToken: (token, options) => http.setCustomerToken(token, options),
     setPat: (token) => http.setPat(token),
     setDeviceCredential: (credential, checkInToken) =>
       http.setDeviceCredential(credential, checkInToken),

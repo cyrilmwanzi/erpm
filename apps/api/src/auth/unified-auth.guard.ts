@@ -12,6 +12,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
 import { DevicesService } from "../devices/devices.service.js";
+import { CUSTOMER_ROUTE_KEY } from "../customer-auth/customer-auth.decorators.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
 import { auth } from "./auth.config.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
@@ -85,6 +86,14 @@ export class UnifiedAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const isCustomerRoute = this.reflector.getAllAndOverride<boolean>(CUSTOMER_ROUTE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isCustomerRoute) {
+      return true;
+    }
+
     const request = context.switchToHttp().getRequest<OrganizationScopedRequest>();
     const isPublic = this.reflector.getAllAndOverride<boolean>("PUBLIC", [
       context.getHandler(),

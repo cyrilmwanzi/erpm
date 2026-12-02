@@ -84,6 +84,25 @@ const envSchema = z.object({
     .min(300)
     .max(31536000)
     .default(2592000),
+  CUSTOMER_AUTH_JWT_SECRET: z.string().optional(),
+  CUSTOMER_ACCESS_TOKEN_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(60)
+    .max(3600)
+    .default(900),
+  CUSTOMER_REFRESH_TOKEN_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(300)
+    .max(31536000)
+    .default(2592000),
+  CUSTOMER_OTP_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(120)
+    .max(1800)
+    .default(600),
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
   MICROSOFT_OAUTH_CLIENT_ID: z.string().optional(),
@@ -190,6 +209,7 @@ export type AppEnv = Omit<
   | "BILLING_AUTO_PROVISION_TRIAL"
   | "BILLING_ENFORCEMENT_ENABLED"
   | "BILLING_ENCRYPTION_KEY"
+  | "CUSTOMER_AUTH_JWT_SECRET"
 > & {
   BETTER_AUTH_SECRET: string;
   CORS_ALLOWED_ORIGINS: string[];
@@ -225,6 +245,7 @@ export type AppEnv = Omit<
   BILLING_AUTO_PROVISION_TRIAL: boolean;
   BILLING_ENFORCEMENT_ENABLED: boolean;
   BILLING_ENCRYPTION_KEY: string | null;
+  CUSTOMER_AUTH_JWT_SECRET: string | null;
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -329,6 +350,7 @@ export function getEnv(): AppEnv {
     BILLING_AUTO_PROVISION_TRIAL: parsed.BILLING_AUTO_PROVISION_TRIAL ?? true,
     BILLING_ENFORCEMENT_ENABLED: parsed.BILLING_ENFORCEMENT_ENABLED ?? true,
     BILLING_ENCRYPTION_KEY: trimOptional(parsed.BILLING_ENCRYPTION_KEY),
+    CUSTOMER_AUTH_JWT_SECRET: trimOptional(parsed.CUSTOMER_AUTH_JWT_SECRET),
   };
 
   return cachedEnv;

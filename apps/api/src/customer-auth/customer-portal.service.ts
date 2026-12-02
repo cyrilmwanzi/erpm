@@ -1,0 +1,1484 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from "@nestjs/common";
+import {
+  CustomerAccountStatus,
+  CustomerOtpChannel,
+  CustomerOtpPurpose,
+  CustomerPoStatus,
+  CustomerStatus,
+  DeliveryStage,
+  FulfillmentStatus,
+  ItemStatus,
+  ItemVariantKind,
+  OrderStatus,
+  Prisma,
+  SalesInvoiceStatus,
+} from "@scace/db";
+import { getEnv } from "../config/env.js";
+import { PrismaService } from "../database/prisma.service.js";
+import { AnalyticsService } from "../observability/analytics.service.js";
+import type {
+  PrintableInvoiceDocument,
+  PrintableParty,
+} from "../orders/document-renderer.utils.js";
+import type { AuthenticatedCustomer } from "./customer-auth.decorators.js";
+import { CustomerAuthService } from "./customer-auth.service.js";
+import {
+  hashCustomerPassword,
+  maskDestination,
+  normalizeCustomerEmail,
+  normalizeCustomerPhone,
+  signCustomerAccessJwt,
+  verifyCustomerPassword,
+} from "./customer-auth.utils.js";
+
+export interface UpdateCustomerPortalProfileInput {
+  name?: string;
+  companyName?: string | null;
+  taxId?: string | null;
+  billingAddressLine1?: string | null;
+  billingAddressLine2?: string | null;
+  billingCity?: string | null;
+  billingState?: string | null;
+  billingPostalCode?: string | null;
+  billingCountry?: string | null;
+  shippingAddressLine1?: string | null;
+  shippingAddressLine2?: string | null;
+  shippingCity?: string | null;
+  shippingState?: string | null;
+  shippingPostalCode?: string | null;
+  shippingCountry?: string | null;
+}
+
+export interface ChangeCustomerPasswordInput {
+  currentPassword?: string;
+  newPassword: string;
+}
+
+export interface RequestContactOtpInput {
+  channel: CustomerOtpChannel;
+  identifier: string;
+}
+
+export interface VerifyContactOtpInput {
+  channel: CustomerOtpChannel;
+  identifier: string;
+  code: string;
+}
+
+export interface PortalListOrdersQuery {
+  status?: OrderStatus;
+  search?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface PortalListInvoicesQuery {
+  status?: SalesInvoiceStatus;
+  search?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface PortalListDeliveriesQuery {
+  status?: FulfillmentStatus;
+  deliveryStage?: DeliveryStage;
+  limit: number;
+  cursor?: string;
+}
+
+export interface PortalListPosQuery {
+  status?: CustomerPoStatus;
+  search?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface SubmitPortalPoLineInput {
+  itemId: string;
+  quantity: number;
+  description?: string | null;
+  unitOfMeasure?: string | null;
+}
+
+export interface SubmitPortalPoInput {
+  poNumber: string;
+  issueDate?: string | null;
+  expiryDate?: string | null;
+  notes?: string | null;
+  lines: SubmitPortalPoLineInput[];
+}
+
+function generateDocNumber(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random()
+    .toString(36)
+    .slice(2, 6)
+    .toUpperCase()}`;
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+@Injectable()
+export class CustomerPortalService {
+  constructor(
+    @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Inject(CustomerAuthService)
+    private readonly customerAuthService: CustomerAuthService,
+    @Inject(AnalyticsService)
+    private readonly analyticsService: AnalyticsService,
+  ) {}
+
+  async getProfile(auth: AuthenticatedCustomer) {
+    const [account, customer] = await Promise.all([
+      this.prismaService.raw.customerAccount.findFirst({
+        where: {
+          id: auth.customerAccountId,
+          organizationId: auth.organizationId,
+        },
+        select: {
+          id: true,
+          status: true,
+          email: true,
+          phone: true,
+          emailVerified: true,
+          phoneVerified: true,
+          passwordHash: true,
+          lastLoginAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prismaService.raw.customer.findFirst({
+        where: {
+          id: auth.customerId,
+          organizationId: auth.organizationId,
+        },
+        select: {
+          id: true,
+          code: true,
+          type: true,
+          status: true,
+          name: true,
+          companyName: true,
+          email: true,
+          phone: true,
+          taxId: true,
+          currency: true,
+          paymentTermsDays: true,
+          billingAddressLine1: true,
+          billingAddressLine2: true,
+          billingCity: true,
+          billingState: true,
+          billingPostalCode: true,
+          billingCountry: true,
+          shippingAddressLine1: true,
+          shippingAddressLine2: true,
+          shippingCity: true,
+          shippingState: true,
+          shippingPostalCode: true,
+          shippingCountry: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+    ]);
+
+    if (!account || !customer) {
+      throw new NotFoundException("Customer profile was not found.");
+    }
+
+    return {
+      organization: {
+        id: auth.organizationId,
+        slug: auth.organizationSlug,
+        name: auth.organizationName,
+      },
+      account: {
+        id: account.id,
+        status: account.status,
+        email: account.email,
+        phone: account.phone,
+        emailVerified: account.emailVerified,
+        phoneVerified: account.phoneVerified,
+        hasPassword: Boolean(account.passwordHash),
+        lastLoginAt: account.lastLoginAt,
+        createdAt: account.createdAt,
+        updatedAt: account.updatedAt,
+      },
+      customer,
+    };
+  }
+
+  async updateProfile(
+    auth: AuthenticatedCustomer,
+    input: UpdateCustomerPortalProfileInput,
+    ipAddress?: string,
+  ) {
+    await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.customer.findFirst({
+        where: {
+          id: auth.customerId,
+          organizationId: auth.organizationId,
+          status: CustomerStatus.ACTIVE,
+        },
+        select: { id: true },
+      });
+      if (!existing) {
+        throw new NotFoundException("Active customer profile was not found.");
+      }
+
+      await tx.customer.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.companyName !== undefined
+            ? { companyName: input.companyName?.trim() || null }
+            : {}),
+          ...(input.taxId !== undefined
+            ? { taxId: input.taxId?.trim() || null }
+            : {}),
+          ...(input.billingAddressLine1 !== undefined
+            ? { billingAddressLine1: input.billingAddressLine1?.trim() || null }
+            : {}),
+          ...(input.billingAddressLine2 !== undefined
+            ? { billingAddressLine2: input.billingAddressLine2?.trim() || null }
+            : {}),
+          ...(input.billingCity !== undefined
+            ? { billingCity: input.billingCity?.trim() || null }
+            : {}),
+          ...(input.billingState !== undefined
+            ? { billingState: input.billingState?.trim() || null }
+            : {}),
+          ...(input.billingPostalCode !== undefined
+            ? { billingPostalCode: input.billingPostalCode?.trim() || null }
+            : {}),
+          ...(input.billingCountry !== undefined
+            ? { billingCountry: input.billingCountry?.trim() || null }
+            : {}),
+          ...(input.shippingAddressLine1 !== undefined
+            ? {
+                shippingAddressLine1:
+                  input.shippingAddressLine1?.trim() || null,
+              }
+            : {}),
+          ...(input.shippingAddressLine2 !== undefined
+            ? {
+                shippingAddressLine2:
+                  input.shippingAddressLine2?.trim() || null,
+              }
+            : {}),
+          ...(input.shippingCity !== undefined
+            ? { shippingCity: input.shippingCity?.trim() || null }
+            : {}),
+          ...(input.shippingState !== undefined
+            ? { shippingState: input.shippingState?.trim() || null }
+            : {}),
+          ...(input.shippingPostalCode !== undefined
+            ? { shippingPostalCode: input.shippingPostalCode?.trim() || null }
+            : {}),
+          ...(input.shippingCountry !== undefined
+            ? { shippingCountry: input.shippingCountry?.trim() || null }
+            : {}),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: auth.organizationId,
+          action: "customer_portal.profile_updated",
+          resourceType: "Customer",
+          resourceId: existing.id,
+          metadata: {
+            customerAccountId: auth.customerAccountId,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    return this.getProfile(auth);
+  }
+
+  async changePassword(
+    auth: AuthenticatedCustomer,
+    input: ChangeCustomerPasswordInput,
+    ipAddress?: string,
+  ) {
+    const account = await this.prismaService.raw.customerAccount.findFirst({
+      where: {
+        id: auth.customerAccountId,
+        organizationId: auth.organizationId,
+      },
+      select: {
+        id: true,
+        passwordHash: true,
+        tokenVersion: true,
+      },
+    });
+    if (!account) {
+      throw new NotFoundException("Customer account was not found.");
+    }
+
+    if (account.passwordHash) {
+      if (
+        !input.currentPassword ||
+        !verifyCustomerPassword(input.currentPassword, account.passwordHash)
+      ) {
+        throw new UnauthorizedException("Current password is incorrect.");
+      }
+    }
+
+    const newPasswordHash = hashCustomerPassword(input.newPassword);
+    const now = new Date();
+
+    const { updatedAccount, revokedOtherSessions } =
+      await this.prismaService.raw.$transaction(async (tx) => {
+        const upd = await tx.customerAccount.update({
+          where: { id: account.id },
+          data: {
+            passwordHash: newPasswordHash,
+            tokenVersion: { increment: 1 },
+          },
+          select: { id: true, tokenVersion: true },
+        });
+
+        const revoked = await tx.customerSession.updateMany({
+          where: {
+            organizationId: auth.organizationId,
+            customerAccountId: account.id,
+            id: { not: auth.sessionId },
+            revokedAt: null,
+          },
+          data: {
+            revokedAt: now,
+            revokedReason: "password_changed",
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId: auth.organizationId,
+            action: "customer_portal.password_changed",
+            resourceType: "CustomerAccount",
+            resourceId: account.id,
+            metadata: {
+              revokedOtherSessions: revoked.count,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return { updatedAccount: upd, revokedOtherSessions: revoked.count };
+      });
+
+    const jwt = signCustomerAccessJwt({
+      customerAccountId: auth.customerAccountId,
+      customerId: auth.customerId,
+      organizationId: auth.organizationId,
+      sessionId: auth.sessionId,
+      tokenVersion: updatedAccount.tokenVersion,
+    });
+
+    return {
+      changed: true,
+      revokedOtherSessions,
+      tokenType: "Bearer",
+      accessToken: jwt.token,
+      expiresIn: jwt.expiresIn,
+      expiresAt: jwt.expiresAt.toISOString(),
+    };
+  }
+
+  async requestContactOtp(
+    auth: AuthenticatedCustomer,
+    input: RequestContactOtpInput,
+    ipAddress?: string,
+  ) {
+    const normalized =
+      input.channel === CustomerOtpChannel.EMAIL
+        ? normalizeCustomerEmail(input.identifier)
+        : normalizeCustomerPhone(input.identifier);
+
+    const conflict = await this.prismaService.raw.customerAccount.findFirst({
+      where: {
+        organizationId: auth.organizationId,
+        id: { not: auth.customerAccountId },
+        ...(input.channel === CustomerOtpChannel.EMAIL
+          ? { email: normalized }
+          : { phone: normalized }),
+      },
+      select: { id: true },
+    });
+
+    if (conflict) {
+      throw new ConflictException(
+        `That ${input.channel.toLowerCase()} is already registered to another customer account in this organization.`,
+      );
+    }
+
+    const challenge = await this.customerAuthService.createAndSendOtpChallenge({
+      organizationId: auth.organizationId,
+      organizationName: auth.organizationName,
+      customerAccountId: auth.customerAccountId,
+      channel: input.channel,
+      identifier: normalized,
+      purpose: CustomerOtpPurpose.CONTACT_VERIFY,
+      ipAddress,
+    });
+
+    const env = getEnv();
+    return {
+      sent: true,
+      channel: input.channel,
+      destinationMasked: maskDestination(input.channel, normalized),
+      expiresAt: challenge.expiresAt.toISOString(),
+      expiresInSeconds: env.CUSTOMER_OTP_TTL_SECONDS,
+    };
+  }
+
+  async verifyContactOtp(
+    auth: AuthenticatedCustomer,
+    input: VerifyContactOtpInput,
+    ipAddress?: string,
+  ) {
+    const normalized =
+      input.channel === CustomerOtpChannel.EMAIL
+        ? normalizeCustomerEmail(input.identifier)
+        : normalizeCustomerPhone(input.identifier);
+
+    await this.customerAuthService.consumeOtpChallenge({
+      organizationId: auth.organizationId,
+      channel: input.channel,
+      identifier: normalized,
+      purposes: [CustomerOtpPurpose.CONTACT_VERIFY],
+      code: input.code,
+    });
+
+    try {
+      await this.prismaService.raw.$transaction(async (tx) => {
+        await tx.customerAccount.update({
+          where: { id: auth.customerAccountId },
+          data:
+            input.channel === CustomerOtpChannel.EMAIL
+              ? { email: normalized, emailVerified: true }
+              : { phone: normalized, phoneVerified: true },
+        });
+
+        await tx.customer.update({
+          where: { id: auth.customerId },
+          data:
+            input.channel === CustomerOtpChannel.EMAIL
+              ? { email: normalized }
+              : { phone: normalized },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId: auth.organizationId,
+            action: "customer_portal.contact_verified",
+            resourceType: "CustomerAccount",
+            resourceId: auth.customerAccountId,
+            metadata: {
+              channel: input.channel,
+              destinationMasked: maskDestination(input.channel, normalized),
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          `That ${input.channel.toLowerCase()} is already linked to another customer account.`,
+        );
+      }
+      throw error;
+    }
+
+    return this.getProfile(auth);
+  }
+
+  async listOrders(auth: AuthenticatedCustomer, query: PortalListOrdersQuery) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.raw.order.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+        ...(query.status ? { status: query.status } : {}),
+        ...(search
+          ? {
+              OR: [
+                { orderNumber: { contains: search, mode: "insensitive" } },
+                { customerPoNumber: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        orderNumber: true,
+        channel: true,
+        status: true,
+        customerPoNumber: true,
+        currency: true,
+        subtotalCents: true,
+        discountTotalCents: true,
+        taxCents: true,
+        totalCents: true,
+        paidAmountCents: true,
+        notes: true,
+        confirmedAt: true,
+        fulfilledAt: true,
+        completedAt: true,
+        cancelledAt: true,
+        cancelReason: true,
+        createdAt: true,
+        updatedAt: true,
+        location: {
+          select: { id: true, name: true, code: true },
+        },
+        _count: {
+          select: { lines: true, invoices: true },
+        },
+      },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      customerId: auth.customerId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getOrder(auth: AuthenticatedCustomer, orderId: string) {
+    const order = await this.prismaService.raw.order.findFirst({
+      where: {
+        id: orderId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      select: {
+        id: true,
+        orderNumber: true,
+        channel: true,
+        status: true,
+        customerPoNumber: true,
+        customerPurchaseOrderId: true,
+        currency: true,
+        subtotalCents: true,
+        discountTotalCents: true,
+        taxCents: true,
+        totalCents: true,
+        paidAmountCents: true,
+        notes: true,
+        confirmedAt: true,
+        fulfilledAt: true,
+        completedAt: true,
+        cancelledAt: true,
+        cancelReason: true,
+        createdAt: true,
+        updatedAt: true,
+        location: {
+          select: { id: true, name: true, code: true },
+        },
+        lines: {
+          select: {
+            id: true,
+            itemId: true,
+            sku: true,
+            name: true,
+            description: true,
+            unitOfMeasure: true,
+            unitsPerPack: true,
+            quantity: true,
+            fulfilledQty: true,
+            unitPriceCents: true,
+            discountCents: true,
+            lineTotalCents: true,
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        invoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            currency: true,
+            totalCents: true,
+            paidAmountCents: true,
+            issuedAt: true,
+            dueAt: true,
+            paidAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+        fulfillment: {
+          select: {
+            id: true,
+            fulfillmentNumber: true,
+            type: true,
+            status: true,
+            deliveryMode: true,
+            deliveryStage: true,
+            trackingCode: true,
+            scheduledFulfillmentAt: true,
+            deliveryWindowStart: true,
+            deliveryWindowEnd: true,
+            outForDeliveryAt: true,
+            deliveredAt: true,
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException("Customer order was not found.");
+    }
+
+    return order;
+  }
+
+  async listInvoices(
+    auth: AuthenticatedCustomer,
+    query: PortalListInvoicesQuery,
+  ) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.raw.salesInvoice.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+        ...(query.status ? { status: query.status } : {}),
+        ...(search
+          ? {
+              OR: [
+                { invoiceNumber: { contains: search, mode: "insensitive" } },
+                { customerPoNumber: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        orderId: true,
+        customerPurchaseOrderId: true,
+        customerPoNumber: true,
+        status: true,
+        currency: true,
+        paymentTermsDays: true,
+        subtotalCents: true,
+        discountTotalCents: true,
+        taxCents: true,
+        totalCents: true,
+        paidAmountCents: true,
+        issuedAt: true,
+        dueAt: true,
+        paidAt: true,
+        voidedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        order: {
+          select: { id: true, orderNumber: true },
+        },
+      },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+
+    const hasMore = records.length > take;
+    const sliced = hasMore ? records.slice(0, take) : records;
+    const items = sliced.map((inv) => ({
+      ...inv,
+      balanceDueCents: Math.max(0, inv.totalCents - inv.paidAmountCents),
+    }));
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      customerId: auth.customerId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getInvoice(auth: AuthenticatedCustomer, invoiceId: string) {
+    const invoice = await this.prismaService.raw.salesInvoice.findFirst({
+      where: {
+        id: invoiceId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        orderId: true,
+        customerPurchaseOrderId: true,
+        customerPoNumber: true,
+        status: true,
+        currency: true,
+        paymentTermsDays: true,
+        subtotalCents: true,
+        discountTotalCents: true,
+        taxCents: true,
+        totalCents: true,
+        paidAmountCents: true,
+        issuedAt: true,
+        dueAt: true,
+        paidAt: true,
+        voidedAt: true,
+        voidReason: true,
+        notes: true,
+        customerSnapshot: true,
+        organizationSnapshot: true,
+        createdAt: true,
+        updatedAt: true,
+        order: {
+          select: { id: true, orderNumber: true, status: true },
+        },
+        customer: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            companyName: true,
+            email: true,
+            phone: true,
+            taxId: true,
+            billingAddressLine1: true,
+            billingAddressLine2: true,
+            billingCity: true,
+            billingState: true,
+            billingPostalCode: true,
+            billingCountry: true,
+          },
+        },
+        lines: {
+          select: {
+            id: true,
+            sku: true,
+            description: true,
+            unitOfMeasure: true,
+            quantity: true,
+            unitPriceCents: true,
+            discountCents: true,
+            lineTotalCents: true,
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        payments: {
+          select: {
+            id: true,
+            paymentNumber: true,
+            method: true,
+            status: true,
+            currency: true,
+            amountAppliedCents: true,
+            receivedAt: true,
+            receipt: {
+              select: {
+                id: true,
+                receiptNumber: true,
+                issuedAt: true,
+              },
+            },
+          },
+          orderBy: { receivedAt: "desc" },
+        },
+      },
+    });
+
+    if (!invoice) {
+      throw new NotFoundException("Customer invoice was not found.");
+    }
+
+    return {
+      ...invoice,
+      balanceDueCents: Math.max(0, invoice.totalCents - invoice.paidAmountCents),
+    };
+  }
+
+  async buildInvoicePrintableDocument(
+    auth: AuthenticatedCustomer,
+    invoiceId: string,
+  ): Promise<PrintableInvoiceDocument> {
+    const invoice = await this.getInvoice(auth, invoiceId);
+    const orgSnap = invoice.organizationSnapshot as {
+      name?: string;
+      companyLegalName?: string;
+    } | null;
+
+    const custSnap = invoice.customerSnapshot as {
+      name?: string;
+      companyName?: string | null;
+      code?: string | null;
+      email?: string | null;
+      phone?: string | null;
+      taxId?: string | null;
+      billingAddressLine1?: string | null;
+      billingAddressLine2?: string | null;
+      billingCity?: string | null;
+      billingState?: string | null;
+      billingPostalCode?: string | null;
+      billingCountry?: string | null;
+    } | null;
+
+    let customerParty: PrintableParty | null = null;
+    if (custSnap?.name) {
+      const cityStateZip = [
+        custSnap.billingCity,
+        custSnap.billingState,
+        custSnap.billingPostalCode,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      customerParty = {
+        name: custSnap.name,
+        companyName: custSnap.companyName ?? null,
+        code: custSnap.code ?? null,
+        email: custSnap.email ?? null,
+        phone: custSnap.phone ?? null,
+        taxId: custSnap.taxId ?? null,
+        addressLines: [
+          custSnap.billingAddressLine1,
+          custSnap.billingAddressLine2,
+          cityStateZip || null,
+          custSnap.billingCountry,
+        ].filter((v): v is string => Boolean(v && v.trim().length > 0)),
+      };
+    } else if (invoice.customer) {
+      const cityStateZip = [
+        invoice.customer.billingCity,
+        invoice.customer.billingState,
+        invoice.customer.billingPostalCode,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      customerParty = {
+        name: invoice.customer.name,
+        companyName: invoice.customer.companyName,
+        code: invoice.customer.code,
+        email: invoice.customer.email,
+        phone: invoice.customer.phone,
+        taxId: invoice.customer.taxId,
+        addressLines: [
+          invoice.customer.billingAddressLine1,
+          invoice.customer.billingAddressLine2,
+          cityStateZip || null,
+          invoice.customer.billingCountry,
+        ].filter((v): v is string => Boolean(v && v.trim().length > 0)),
+      };
+    }
+
+    return {
+      invoiceNumber: invoice.invoiceNumber,
+      orderNumber: invoice.order?.orderNumber ?? null,
+      customerPoNumber: invoice.customerPoNumber ?? null,
+      paymentTermsDays: invoice.paymentTermsDays,
+      status: invoice.status,
+      currency: invoice.currency,
+      issuedAt: invoice.issuedAt ? invoice.issuedAt.toISOString() : null,
+      dueAt: invoice.dueAt ? invoice.dueAt.toISOString() : null,
+      paidAt: invoice.paidAt ? invoice.paidAt.toISOString() : null,
+      subtotalCents: invoice.subtotalCents,
+      discountTotalCents: invoice.discountTotalCents,
+      taxCents: invoice.taxCents,
+      totalCents: invoice.totalCents,
+      paidAmountCents: invoice.paidAmountCents,
+      balanceDueCents: invoice.balanceDueCents,
+      notes: invoice.notes,
+      organization: {
+        name: orgSnap?.name ?? auth.organizationName,
+        companyName:
+          orgSnap?.companyLegalName ?? orgSnap?.name ?? auth.organizationName,
+      },
+      customer: customerParty,
+      lines: invoice.lines.map((l) => ({
+        sku: l.sku,
+        description: l.description,
+        unitOfMeasure: l.unitOfMeasure,
+        quantity: l.quantity,
+        unitPriceCents: l.unitPriceCents,
+        discountCents: l.discountCents,
+        lineTotalCents: l.lineTotalCents,
+      })),
+    };
+  }
+
+  async listDeliveries(
+    auth: AuthenticatedCustomer,
+    query: PortalListDeliveriesQuery,
+  ) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+
+    const records = await this.prismaService.raw.orderFulfillment.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.deliveryStage ? { deliveryStage: query.deliveryStage } : {}),
+      },
+      select: {
+        id: true,
+        fulfillmentNumber: true,
+        orderId: true,
+        type: true,
+        status: true,
+        deliveryMode: true,
+        deliveryStage: true,
+        trackingCode: true,
+        parcelCount: true,
+        attemptCount: true,
+        maxAttempts: true,
+        lastAttemptAt: true,
+        nextRetryAt: true,
+        scheduledFulfillmentAt: true,
+        pickupWindowStart: true,
+        pickupWindowEnd: true,
+        deliveryWindowStart: true,
+        deliveryWindowEnd: true,
+        deliveryCity: true,
+        deliveryState: true,
+        deliveryCountry: true,
+        courierName: true,
+        outForDeliveryAt: true,
+        readyAt: true,
+        deliveredAt: true,
+        completedAt: true,
+        cancelledAt: true,
+        createdAt: true,
+        updatedAt: true,
+        order: {
+          select: { id: true, orderNumber: true, status: true },
+        },
+        location: {
+          select: { id: true, name: true, code: true },
+        },
+      },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      customerId: auth.customerId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getDelivery(auth: AuthenticatedCustomer, fulfillmentId: string) {
+    const fulfillment = await this.prismaService.raw.orderFulfillment.findFirst({
+      where: {
+        id: fulfillmentId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      select: {
+        id: true,
+        fulfillmentNumber: true,
+        orderId: true,
+        type: true,
+        status: true,
+        deliveryMode: true,
+        deliveryStage: true,
+        trackingCode: true,
+        parcelCount: true,
+        totalWeightGrams: true,
+        codExpectedCents: true,
+        codCollectedCents: true,
+        codStatus: true,
+        requiredPodMethod: true,
+        podOtpVerifiedAt: true,
+        attemptCount: true,
+        maxAttempts: true,
+        lastAttemptAt: true,
+        nextRetryAt: true,
+        returnedAt: true,
+        returnReason: true,
+        scheduledFulfillmentAt: true,
+        pickupWindowStart: true,
+        pickupWindowEnd: true,
+        pickupInstructions: true,
+        handoffConfirmedAt: true,
+        deliveryAddressLine1: true,
+        deliveryAddressLine2: true,
+        deliveryCity: true,
+        deliveryState: true,
+        deliveryPostalCode: true,
+        deliveryCountry: true,
+        deliveryInstructions: true,
+        deliveryWindowStart: true,
+        deliveryWindowEnd: true,
+        courierName: true,
+        outForDeliveryAt: true,
+        readyAt: true,
+        deliveredAt: true,
+        completedAt: true,
+        cancelledAt: true,
+        cancelReason: true,
+        createdAt: true,
+        updatedAt: true,
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            currency: true,
+            totalCents: true,
+          },
+        },
+        location: {
+          select: { id: true, name: true, code: true },
+        },
+        deliveryAttempts: {
+          select: {
+            id: true,
+            attemptNumber: true,
+            outcome: true,
+            failureReason: true,
+            attemptedAt: true,
+            nextRetryAt: true,
+          },
+          orderBy: { attemptNumber: "asc" },
+        },
+        deliveryProofs: {
+          select: {
+            id: true,
+            method: true,
+            recipientName: true,
+            recipientRelation: true,
+            otpVerified: true,
+            capturedAt: true,
+          },
+          orderBy: { capturedAt: "desc" },
+        },
+        thirdPartyShipments: {
+          select: {
+            id: true,
+            shipmentNumber: true,
+            carrierNameSnapshot: true,
+            status: true,
+            serviceLevel: true,
+            trackingNumber: true,
+            waybillNumber: true,
+            trackingUrl: true,
+            dispatchedAt: true,
+            deliveredAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+        runStops: {
+          select: {
+            id: true,
+            sequence: true,
+            status: true,
+            etaAt: true,
+            arrivedAt: true,
+            completedAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    if (!fulfillment) {
+      throw new NotFoundException("Customer delivery was not found.");
+    }
+
+    return fulfillment;
+  }
+
+  async listPurchaseOrders(
+    auth: AuthenticatedCustomer,
+    query: PortalListPosQuery,
+  ) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.raw.customerPurchaseOrder.findMany(
+      {
+        where: {
+          organizationId: auth.organizationId,
+          customerId: auth.customerId,
+          ...(query.status ? { status: query.status } : {}),
+          ...(search
+            ? {
+                OR: [
+                  { poNumber: { contains: search, mode: "insensitive" } },
+                  { internalRef: { contains: search, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          internalRef: true,
+          poNumber: true,
+          status: true,
+          currency: true,
+          paymentTermsDays: true,
+          subtotalCents: true,
+          discountTotalCents: true,
+          taxCents: true,
+          totalCents: true,
+          invoicedAmountCents: true,
+          issueDate: true,
+          expiryDate: true,
+          confirmedAt: true,
+          cancelledAt: true,
+          cancelReason: true,
+          createdAt: true,
+          updatedAt: true,
+          _count: {
+            select: { lines: true, orders: true, invoices: true },
+          },
+        },
+        take: take + 1,
+        ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      },
+    );
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      customerId: auth.customerId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getPurchaseOrder(auth: AuthenticatedCustomer, poId: string) {
+    const po = await this.prismaService.raw.customerPurchaseOrder.findFirst({
+      where: {
+        id: poId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      select: {
+        id: true,
+        internalRef: true,
+        poNumber: true,
+        status: true,
+        currency: true,
+        paymentTermsDays: true,
+        subtotalCents: true,
+        discountTotalCents: true,
+        taxCents: true,
+        totalCents: true,
+        invoicedAmountCents: true,
+        issueDate: true,
+        effectiveDate: true,
+        expiryDate: true,
+        notes: true,
+        confirmedAt: true,
+        cancelledAt: true,
+        cancelReason: true,
+        createdAt: true,
+        updatedAt: true,
+        lines: {
+          select: {
+            id: true,
+            itemId: true,
+            sku: true,
+            name: true,
+            description: true,
+            unitOfMeasure: true,
+            quantity: true,
+            invoicedQuantity: true,
+            unitPriceCents: true,
+            discountCents: true,
+            lineTotalCents: true,
+            notes: true,
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        orders: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            totalCents: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+        invoices: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            totalCents: true,
+            paidAmountCents: true,
+            issuedAt: true,
+            dueAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    if (!po) {
+      throw new NotFoundException("Customer purchase order was not found.");
+    }
+
+    return po;
+  }
+
+  async submitPurchaseOrder(
+    auth: AuthenticatedCustomer,
+    input: SubmitPortalPoInput,
+    ipAddress?: string,
+  ) {
+    if (!input.lines || input.lines.length === 0) {
+      throw new BadRequestException(
+        "A purchase order must contain at least one line item.",
+      );
+    }
+
+    const customer = await this.prismaService.raw.customer.findFirst({
+      where: {
+        id: auth.customerId,
+        organizationId: auth.organizationId,
+        status: CustomerStatus.ACTIVE,
+      },
+      select: {
+        id: true,
+        currency: true,
+        paymentTermsDays: true,
+      },
+    });
+
+    if (!customer) {
+      throw new NotFoundException("Active customer profile was not found.");
+    }
+
+    const itemIds = [...new Set(input.lines.map((l) => l.itemId))];
+    const items = await this.prismaService.raw.item.findMany({
+      where: {
+        id: { in: itemIds },
+        organizationId: auth.organizationId,
+        status: ItemStatus.ACTIVE,
+      },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        description: true,
+        unitOfMeasure: true,
+        salePriceCents: true,
+        variantKind: true,
+      },
+    });
+    const itemMap = new Map(items.map((it) => [it.id, it]));
+
+    for (const line of input.lines) {
+      const it = itemMap.get(line.itemId);
+      if (!it) {
+        throw new BadRequestException(
+          `Item "${line.itemId}" is unavailable in this organization.`,
+        );
+      }
+      if (it.variantKind === ItemVariantKind.TEMPLATE) {
+        throw new BadRequestException(
+          `Item "${it.sku}" is a template item. Select a concrete SKU.`,
+        );
+      }
+    }
+
+    let subtotalCents = 0;
+    const calculatedLines = input.lines.map((l) => {
+      const it = itemMap.get(l.itemId)!;
+      const unitPriceCents = Math.max(0, it.salePriceCents);
+      const lineTotalCents = l.quantity * unitPriceCents;
+      subtotalCents += lineTotalCents;
+
+      return {
+        itemId: it.id,
+        sku: it.sku,
+        name: it.name,
+        description: l.description?.trim() || it.description || it.name,
+        unitOfMeasure: l.unitOfMeasure?.trim() || it.unitOfMeasure || "unit",
+        quantity: l.quantity,
+        unitPriceCents,
+        discountCents: 0,
+        lineTotalCents,
+      };
+    });
+
+    const internalRef = generateDocNumber("CPO");
+    const created = await this.prismaService.raw.$transaction(async (tx) => {
+      const po = await tx.customerPurchaseOrder.create({
+        data: {
+          organizationId: auth.organizationId,
+          internalRef,
+          poNumber: input.poNumber.trim(),
+          status: CustomerPoStatus.RECEIVED,
+          customerId: customer.id,
+          currency: customer.currency,
+          paymentTermsDays: customer.paymentTermsDays,
+          issueDate: input.issueDate ? new Date(input.issueDate) : new Date(),
+          expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
+          subtotalCents,
+          discountTotalCents: 0,
+          taxCents: 0,
+          totalCents: subtotalCents,
+          notes: input.notes?.trim() || null,
+          metadata: {
+            submittedVia: "customer_portal",
+            customerAccountId: auth.customerAccountId,
+          } as Prisma.InputJsonValue,
+          lines: {
+            create: calculatedLines.map((cl) => ({
+              organizationId: auth.organizationId,
+              itemId: cl.itemId,
+              sku: cl.sku,
+              name: cl.name,
+              description: cl.description,
+              unitOfMeasure: cl.unitOfMeasure,
+              quantity: cl.quantity,
+              unitPriceCents: cl.unitPriceCents,
+              discountCents: cl.discountCents,
+              lineTotalCents: cl.lineTotalCents,
+            })),
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: auth.organizationId,
+          action: "customer_portal.purchase_order_submitted",
+          resourceType: "CustomerPurchaseOrder",
+          resourceId: po.id,
+          metadata: {
+            customerId: auth.customerId,
+            customerAccountId: auth.customerAccountId,
+            poNumber: input.poNumber.trim(),
+            totalCents: subtotalCents,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return po;
+    });
+
+    this.analyticsService.captureDomainEvent({
+      event: "customer_portal.purchase_order_submitted",
+      distinctId: `customer:${auth.customerId}`,
+      organizationId: auth.organizationId,
+      properties: {
+        customerAccountId: auth.customerAccountId,
+        customerId: auth.customerId,
+        poId: created.id,
+        totalCents: subtotalCents,
+      },
+    });
+
+    return this.getPurchaseOrder(auth, created.id);
+  }
+
+  async cancelPurchaseOrder(
+    auth: AuthenticatedCustomer,
+    poId: string,
+    reason?: string,
+    ipAddress?: string,
+  ) {
+    const existing =
+      await this.prismaService.raw.customerPurchaseOrder.findFirst({
+        where: {
+          id: poId,
+          organizationId: auth.organizationId,
+          customerId: auth.customerId,
+        },
+        include: {
+          orders: {
+            where: { status: { not: OrderStatus.CANCELLED } },
+            select: { id: true },
+          },
+        },
+      });
+
+    if (!existing) {
+      throw new NotFoundException("Customer purchase order was not found.");
+    }
+
+    if (existing.status !== CustomerPoStatus.RECEIVED) {
+      throw new BadRequestException(
+        `Only unconfirmed RECEIVED purchase orders can be cancelled by the customer (current status: ${existing.status}).`,
+      );
+    }
+
+    if (existing.invoicedAmountCents > 0 || existing.orders.length > 0) {
+      throw new BadRequestException(
+        "Purchase orders with linked orders or invoices cannot be cancelled via self-service.",
+      );
+    }
+
+    await this.prismaService.raw.$transaction(async (tx) => {
+      await tx.customerPurchaseOrder.update({
+        where: { id: existing.id },
+        data: {
+          status: CustomerPoStatus.CANCELLED,
+          cancelledAt: new Date(),
+          cancelReason: reason?.trim() || "Cancelled by customer in portal",
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: auth.organizationId,
+          action: "customer_portal.purchase_order_cancelled",
+          resourceType: "CustomerPurchaseOrder",
+          resourceId: existing.id,
+          metadata: {
+            customerId: auth.customerId,
+            customerAccountId: auth.customerAccountId,
+            reason: reason?.trim() || null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    return this.getPurchaseOrder(auth, existing.id);
+  }
+}
