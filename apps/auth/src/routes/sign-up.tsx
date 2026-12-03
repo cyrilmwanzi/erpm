@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import {
   AuthErrorAlert,
@@ -8,6 +8,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
+  sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
   slugifyOrganizationName,
@@ -15,16 +16,37 @@ import {
   type FormattedAuthError,
   type SuiteSelection,
 } from "../lib/api.js";
+import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
 export const Route = createFileRoute("/sign-up")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { redirectTo?: string } => ({
+  ): { redirectTo?: string; state?: string } => ({
     redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
+      typeof search.redirectTo === "string" &&
+      search.redirectTo.trim().length > 0 &&
+      search.redirectTo.trim().length <= 2048
+        ? search.redirectTo.trim()
+        : undefined,
+    state:
+      typeof search.state === "string" && search.state.trim().length > 0
+        ? search.state.trim().slice(0, 512)
         : undefined,
   }),
+  beforeLoad: async ({ search }) => {
+    const hostSlug = await resolveHostCustomerPortalSlug();
+    if (hostSlug) {
+      const ecommerceRedirect = sanitizeEcommerceRedirectUrl(search.redirectTo);
+      throw redirect({
+        to: "/",
+        search: {
+          mode: "sign-up",
+          ...(ecommerceRedirect ? { redirectTo: ecommerceRedirect } : {}),
+          ...(search.state ? { state: search.state } : {}),
+        },
+      });
+    }
+  },
   head: () => ({
     meta: [{ title: "Sign Up — Scace Auth" }],
   }),
@@ -33,6 +55,7 @@ export const Route = createFileRoute("/sign-up")({
 
 function SignUpPage() {
   const search = Route.useSearch();
+  const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState("");
@@ -96,8 +119,8 @@ function SignUpPage() {
             // Non-fatal
           }
         }
-        if (search.redirectTo) {
-          window.location.assign(search.redirectTo);
+        if (safeRedirectTo) {
+          window.location.assign(safeRedirectTo);
           return;
         }
         await navigate({ to: "/workspaces", search: {} });
@@ -107,7 +130,7 @@ function SignUpPage() {
       savePendingAuthFlow({
         email: cleanEmail,
         mode: "email-verification",
-        redirectTo: search.redirectTo,
+        redirectTo: safeRedirectTo,
         pendingOrganization: {
           name: cleanOrgName,
           slug: derivedSlug,
@@ -125,7 +148,7 @@ function SignUpPage() {
         search: {
           email: cleanEmail,
           mode: "email-verification",
-          redirectTo: search.redirectTo,
+          redirectTo: safeRedirectTo,
         },
       });
     } catch (err) {
@@ -202,7 +225,7 @@ function SignUpPage() {
           </span>
           <Link
             to="/sign-in"
-            search={search.redirectTo ? { redirectTo: search.redirectTo } : {}}
+            search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
             className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
           >
             <span className="font-label text-label-md">Sign In</span>

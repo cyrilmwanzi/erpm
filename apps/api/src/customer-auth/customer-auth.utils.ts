@@ -14,6 +14,148 @@ import { generateRandomToken, safeEqualStrings, sha256Hex } from "../auth/crypto
 export const CUSTOMER_REFRESH_COOKIE_NAME = "scace_cust_rt";
 export const CUSTOMER_REFRESH_COOKIE_PATH = "/api/v1/customer-auth";
 export const CUSTOMER_ACCESS_TOKEN_TYP = "scace-customer-at";
+export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
+export const TENANT_APP_DOMAIN = "app.scace.io";
+export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
+export const RESERVED_TENANT_SLUGS = new Set<string>([
+  "www",
+  "api",
+  "auth",
+  "app",
+  "docs",
+  "admin",
+  "mcp",
+  "oauth",
+  "mail",
+  "cdn",
+  "status",
+  "support",
+  "billing",
+  "help",
+  "assets",
+  "static",
+  "staging",
+  "dev",
+  "test",
+  "localhost",
+  "scace",
+  "root",
+  "system",
+  "customers",
+]);
+
+export function isValidTenantSlug(rawSlug: string): boolean {
+  const clean = rawSlug.trim().toLowerCase();
+  return TENANT_SLUG_REGEX.test(clean) && !RESERVED_TENANT_SLUGS.has(clean);
+}
+
+export function extractCustomerPortalSlugFromHost(
+  rawHostOrUrl: string | string[] | undefined,
+): string | null {
+  const raw = Array.isArray(rawHostOrUrl) ? rawHostOrUrl[0] : rawHostOrUrl;
+  if (!raw || typeof raw !== "string") {
+    return null;
+  }
+  const firstSegment = raw.split(",")[0]?.trim();
+  if (!firstSegment || firstSegment === "null") {
+    return null;
+  }
+  let hostname = firstSegment;
+  if (/^https?:\/\//i.test(firstSegment)) {
+    try {
+      hostname = new URL(firstSegment).hostname;
+    } catch {
+      return null;
+    }
+  } else {
+    hostname = firstSegment.split(":")[0] ?? "";
+  }
+  const lower = hostname.trim().toLowerCase();
+  const suffix = `.${CUSTOMER_AUTH_DOMAIN}`;
+  if (!lower.endsWith(suffix)) {
+    return null;
+  }
+  const label = lower.slice(0, -suffix.length);
+  if (!label || label.includes(".")) {
+    return null;
+  }
+  return isValidTenantSlug(label) ? label : null;
+}
+
+export function isAllowedCustomerAuthOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    return extractCustomerPortalSlugFromHost(parsed.hostname) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedTenantAppOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password || parsed.port) return false;
+    const host = parsed.hostname.toLowerCase();
+    const suffix = `.${TENANT_APP_DOMAIN}`;
+    if (!host.endsWith(suffix)) return false;
+    const label = host.slice(0, -suffix.length);
+    return !label.includes(".") && isValidTenantSlug(label);
+  } catch {
+    return false;
+  }
+}
+
+export function generateCustomerExchangeCode(): string {
+  return `scace_ce_${generateRandomToken(32)}`;
+}
+
+export function validateCustomerRedirectUrl(
+  rawUrl: string,
+  extraAllowedOrigins: string[] = [],
+): { url: URL; normalizedUrl: string; origin: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    const protocol = parsed.protocol.toLowerCase();
+    const hostname = parsed.hostname.toLowerCase();
+
+    if (protocol !== "https:" && protocol !== "http:") {
+      return null;
+    }
+
+    const isLocalhost =
+      hostname === "localhost" || hostname === "127.0.0.1";
+    const isScaceHttpsDomain =
+      protocol === "https:" &&
+      (hostname === "scace.io" || hostname.endsWith(".scace.io"));
+    const isExplicitlyAllowed = extraAllowedOrigins.includes(parsed.origin);
+
+    if (protocol === "http:" && !isLocalhost && !isExplicitlyAllowed) {
+      return null;
+    }
+
+    if (!isLocalhost && !isScaceHttpsDomain && !isExplicitlyAllowed) {
+      return null;
+    }
+
+    return {
+      url: parsed,
+      normalizedUrl: parsed.toString(),
+      origin: parsed.origin,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export interface CustomerAccessTokenClaims {
   typ: typeof CUSTOMER_ACCESS_TOKEN_TYP;
@@ -323,7 +465,12 @@ export function assertCookieMutationCsrf(req: FastifyRequest): void {
   }
 
   const env = getEnv();
-  if (env.CORS_ALLOWED_ORIGINS.includes(requestOrigin)) {
+  if (
+    env.CORS_ALLOWED_ORIGINS.includes(requestOrigin) ||
+    requestOrigin === "https://app.scace.io" ||
+    isAllowedCustomerAuthOrigin(requestOrigin) ||
+    isAllowedTenantAppOrigin(requestOrigin)
+  ) {
     return;
   }
 

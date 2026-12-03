@@ -243,6 +243,40 @@ export interface BetterAuthClientNamespace {
     options?: SdkRequestOptions,
   ): Promise<BetterAuthOrganization | null>;
 
+  /** Generate WebAuthn registration options via Better Auth (`/api/auth/passkey/generate-register-options`). */
+  generatePasskeyRegistrationOptions(
+    query?: {
+      authenticatorAttachment?: "platform" | "cross-platform";
+      name?: string;
+      context?: string;
+    },
+    options?: SdkRequestOptions,
+  ): Promise<Record<string, unknown>>;
+
+  /** Verify and store a newly created Better Auth passkey (`/api/auth/passkey/verify-registration`). */
+  verifyPasskeyRegistration(
+    input: {
+      response: Record<string, unknown>;
+      name?: string;
+      createSession?: boolean;
+    },
+    options?: SdkRequestOptions & { autoApplyToken?: boolean },
+  ): Promise<Record<string, unknown>>;
+
+  /** Generate WebAuthn authentication options via Better Auth (`/api/auth/passkey/generate-authenticate-options`). */
+  generatePasskeyAuthenticationOptions(
+    options?: SdkRequestOptions,
+  ): Promise<Record<string, unknown>>;
+
+  /** Verify a Better Auth passkey sign-in assertion (`/api/auth/passkey/verify-authentication`). */
+  verifyPasskeyAuthentication(
+    input: { response: Record<string, unknown> },
+    options?: SdkRequestOptions & { autoApplyToken?: boolean },
+  ): Promise<{
+    session: BetterAuthSessionRecord;
+    user: BetterAuthUser;
+  }>;
+
   /** Apply a bearer session token, PAT (`scace_pat_*`), or OAuth2 access token to future SDK calls. */
   useToken(token: string): void;
 
@@ -483,6 +517,54 @@ export function createBetterAuthNamespace(
         body: input,
         options,
       }),
+
+    generatePasskeyRegistrationOptions: (query, options) =>
+      http.request({
+        method: "GET",
+        path: "/api/auth/passkey/generate-register-options",
+        query,
+        options,
+      }),
+
+    verifyPasskeyRegistration: async (input, options) => {
+      const result = await http.request<
+        Record<string, unknown> & { session?: { token?: string } }
+      >({
+        method: "POST",
+        path: "/api/auth/passkey/verify-registration",
+        body: input,
+        options,
+      });
+      if (options?.autoApplyToken && result?.session?.token) {
+        http.setBearerToken(result.session.token);
+      }
+      return result;
+    },
+
+    generatePasskeyAuthenticationOptions: (options) =>
+      http.request({
+        method: "GET",
+        path: "/api/auth/passkey/generate-authenticate-options",
+        skipAuth: true,
+        options,
+      }),
+
+    verifyPasskeyAuthentication: async (input, options) => {
+      const result = await http.request<{
+        session: BetterAuthSessionRecord;
+        user: BetterAuthUser;
+      }>({
+        method: "POST",
+        path: "/api/auth/passkey/verify-authentication",
+        body: input,
+        skipAuth: true,
+        options,
+      });
+      if (options?.autoApplyToken && result?.session?.token) {
+        http.setBearerToken(result.session.token);
+      }
+      return result;
+    },
 
     useToken: (token) => {
       if (token.startsWith("scace_pat_")) {

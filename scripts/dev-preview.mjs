@@ -32,37 +32,81 @@ const corsAllowedOrigins = process.env.CORS_ALLOWED_ORIGINS
   ? `${process.env.CORS_ALLOWED_ORIGINS},${authPortalUrl},http://localhost:${authPort}`
   : defaultCorsOrigins;
 
-if (!fs.existsSync(path.join(rootDir, "apps/docs/src/generated/api-catalog.json"))) {
-  const gen = spawn(pnpmBin, ["--filter", "@scace/docs", "docs:generate"], {
-    cwd: rootDir,
-    stdio: "inherit",
-    env: process.env,
-  });
-  await new Promise((resolve, reject) => {
-    gen.on("exit", (code) => {
+function runSyncCommand(bin, args, cwd, label) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, {
+      cwd,
+      stdio: "inherit",
+      env: process.env,
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`docs:generate exited with code ${code}`));
+      else reject(new Error(`${label} exited with code ${code}`));
     });
   });
 }
 
-const apiProc = spawn(pnpmBin, ["--filter", "@scace/api", "dev"], {
-  cwd: rootDir,
-  stdio: "inherit",
-  env: {
-    ...process.env,
-    PORT: apiPort,
-    HOST: apiHost,
-    AUTH_PORTAL_URL: process.env.AUTH_PORTAL_URL || authPortalUrl,
-    CORS_ALLOWED_ORIGINS: corsAllowedOrigins,
+if (
+  !fs.existsSync(path.join(rootDir, "packages/db/dist/index.js")) ||
+  !fs.existsSync(path.join(rootDir, "packages/db/src/generated/prisma/client.ts"))
+) {
+  await runSyncCommand(
+    pnpmBin,
+    ["--filter", "@scace/db", "build"],
+    rootDir,
+    "@scace/db build",
+  );
+}
+
+if (
+  !fs.existsSync(path.join(rootDir, "packages/sdk/dist/esm/index.js")) ||
+  !fs.existsSync(path.join(rootDir, "packages/sdk/dist/cjs/index.js"))
+) {
+  await runSyncCommand(
+    pnpmBin,
+    ["--filter", "@scace/sdk", "build"],
+    rootDir,
+    "@scace/sdk build",
+  );
+}
+
+if (!fs.existsSync(path.join(rootDir, "apps/docs/src/generated/api-catalog.json"))) {
+  await runSyncCommand(
+    process.execPath,
+    ["scripts/generate-docs.mjs"],
+    path.join(rootDir, "apps/docs"),
+    "docs:generate",
+  );
+}
+
+const tsxBin = path.join(rootDir, "apps/api/node_modules/.bin/tsx");
+const authViteBin = path.join(rootDir, "apps/auth/node_modules/.bin/vite");
+const docsViteBin = path.join(rootDir, "apps/docs/node_modules/.bin/vite");
+
+const apiProc = spawn(
+  fs.existsSync(tsxBin) ? tsxBin : pnpmBin,
+  fs.existsSync(tsxBin) ? ["watch", "src/main.ts"] : ["--filter", "@scace/api", "dev"],
+  {
+    cwd: fs.existsSync(tsxBin) ? path.join(rootDir, "apps/api") : rootDir,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      PORT: apiPort,
+      HOST: apiHost,
+      AUTH_PORTAL_URL: process.env.AUTH_PORTAL_URL || authPortalUrl,
+      CORS_ALLOWED_ORIGINS: corsAllowedOrigins,
+    },
   },
-});
+);
 
 const authProc = spawn(
-  pnpmBin,
-  ["--filter", "@scace/auth", "exec", "vite", "dev", "--port", authPort, "--host", "0.0.0.0"],
+  fs.existsSync(authViteBin) ? authViteBin : pnpmBin,
+  fs.existsSync(authViteBin)
+    ? ["dev", "--port", authPort, "--host", "0.0.0.0"]
+    : ["--filter", "@scace/auth", "exec", "vite", "dev", "--port", authPort, "--host", "0.0.0.0"],
   {
-    cwd: rootDir,
+    cwd: fs.existsSync(authViteBin) ? path.join(rootDir, "apps/auth") : rootDir,
     stdio: "inherit",
     env: {
       ...process.env,
@@ -75,10 +119,12 @@ const authProc = spawn(
 );
 
 const docsProc = spawn(
-  pnpmBin,
-  ["--filter", "@scace/docs", "exec", "vite", "dev", "--port", docsPort, "--host", "0.0.0.0"],
+  fs.existsSync(docsViteBin) ? docsViteBin : pnpmBin,
+  fs.existsSync(docsViteBin)
+    ? ["dev", "--port", docsPort, "--host", "0.0.0.0"]
+    : ["--filter", "@scace/docs", "exec", "vite", "dev", "--port", docsPort, "--host", "0.0.0.0"],
   {
-    cwd: rootDir,
+    cwd: fs.existsSync(docsViteBin) ? path.join(rootDir, "apps/docs") : rootDir,
     stdio: "inherit",
     env: {
       ...process.env,

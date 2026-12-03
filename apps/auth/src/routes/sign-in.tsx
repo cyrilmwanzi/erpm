@@ -1,4 +1,9 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   AuthErrorAlert,
@@ -12,10 +17,12 @@ import {
   formatAuthError,
   getBrowserSdk,
   loadPendingAuthFlow,
+  sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
   type FormattedAuthError,
 } from "../lib/api.js";
+import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
 interface PublicSsoProvider {
   providerKey: string;
@@ -32,18 +39,39 @@ export const Route = createFileRoute("/sign-in")({
     search: Record<string, unknown>,
   ): {
     redirectTo?: string;
+    state?: string;
     reset?: "success";
     verified?: "success";
     email?: string;
   } => ({
     redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
+      typeof search.redirectTo === "string" &&
+      search.redirectTo.trim().length > 0 &&
+      search.redirectTo.trim().length <= 2048
+        ? search.redirectTo.trim()
+        : undefined,
+    state:
+      typeof search.state === "string" && search.state.trim().length > 0
+        ? search.state.trim().slice(0, 512)
         : undefined,
     reset: search.reset === "success" ? "success" : undefined,
     verified: search.verified === "success" ? "success" : undefined,
     email: typeof search.email === "string" ? search.email : undefined,
   }),
+  beforeLoad: async ({ search }) => {
+    const hostSlug = await resolveHostCustomerPortalSlug();
+    if (hostSlug) {
+      const ecommerceRedirect = sanitizeEcommerceRedirectUrl(search.redirectTo);
+      throw redirect({
+        to: "/",
+        search: {
+          mode: "sign-in",
+          ...(ecommerceRedirect ? { redirectTo: ecommerceRedirect } : {}),
+          ...(search.state ? { state: search.state } : {}),
+        },
+      });
+    }
+  },
   head: () => ({
     meta: [{ title: "Sign In — Scace Auth" }],
   }),
@@ -52,6 +80,7 @@ export const Route = createFileRoute("/sign-in")({
 
 function SignInPage() {
   const search = Route.useSearch();
+  const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
   const navigate = useNavigate();
 
   const [email, setEmail] = useState(search.email ?? "");
@@ -59,6 +88,7 @@ function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [passkeySigningIn, setPasskeySigningIn] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
 
@@ -86,8 +116,8 @@ function SignInPage() {
           }
         }
         if (cancelled) return;
-        if (search.redirectTo) {
-          window.location.assign(search.redirectTo);
+        if (safeRedirectTo) {
+          window.location.assign(safeRedirectTo);
         } else {
           void navigate({ to: "/workspaces", search: {} });
         }
@@ -98,7 +128,7 @@ function SignInPage() {
     return () => {
       cancelled = true;
     };
-  }, [navigate, search.redirectTo]);
+  }, [navigate, safeRedirectTo]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -112,13 +142,13 @@ function SignInPage() {
           email: email.trim(),
           password,
           rememberMe,
-          callbackURL: search.redirectTo,
+          callbackURL: safeRedirectTo,
         },
         { autoApplyToken: true },
       );
 
       const pendingFlow = loadPendingAuthFlow();
-      const effectiveRedirect = search.redirectTo ?? pendingFlow?.redirectTo;
+      const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
 
       if (pendingFlow) {
         try {
@@ -171,7 +201,7 @@ function SignInPage() {
       savePendingAuthFlow({
         email: cleanEmail,
         mode: type,
-        redirectTo: search.redirectTo,
+        redirectTo: safeRedirectTo,
         rememberMe,
       });
       await navigate({
@@ -179,13 +209,77 @@ function SignInPage() {
         search: {
           email: cleanEmail,
           mode: type,
-          redirectTo: search.redirectTo,
+          redirectTo: safeRedirectTo,
         },
       });
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
       setSendingOtp(false);
+    }
+  }
+
+  async function handlePasskeySignIn() {
+    setError(null);
+    if (!browserSupportsWebAuthn()) {
+      setError({
+        message:
+          "Passkeys are not supported in this browser. Sign in with your email password or 6-digit Email OTP instead.",
+        needsEmailVerification: false,
+      });
+      return;
+    }
+
+    setPasskeySigningIn(true);
+    try {
+      const sdk = getBrowserSdk();
+      const authOptions = await sdk.auth.generatePasskeyAuthenticationOptions();
+      const credential = await startAuthentication({
+        optionsJSON: authOptions as unknown as PublicKeyCredentialRequestOptionsJSON,
+      });
+      await sdk.auth.verifyPasskeyAuthentication(
+        {
+          response: credential as unknown as Record<string, unknown>,
+        },
+        { autoApplyToken: true },
+      );
+
+      const pendingFlow = loadPendingAuthFlow();
+      const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
+
+      if (pendingFlow) {
+        try {
+          await completePendingOnboarding(sdk, pendingFlow);
+          clearPendingAuthFlow();
+        } catch {
+          // Non-fatal if invite was already accepted or invalid; workspaces handles pending invites
+        }
+      }
+
+      if (effectiveRedirect) {
+        window.location.assign(effectiveRedirect);
+        return;
+      }
+
+      await navigate({
+        to: "/workspaces",
+        search: {},
+      });
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.name === "NotAllowedError" || err.name === "AbortError")
+      ) {
+        setError({
+          message:
+            "Passkey sign-in was cancelled or timed out. Try again or sign in with Email / OTP.",
+          needsEmailVerification: false,
+        });
+      } else {
+        setError(formatAuthError(err));
+      }
+    } finally {
+      setPasskeySigningIn(false);
     }
   }
 
@@ -220,7 +314,7 @@ function SignInPage() {
       const res = await sdk.auth.sso.getAuthorizationUrl(provider.providerKey, {
         ...(provider.organizationId ? { organizationId: provider.organizationId } : {}),
         mode: "redirect",
-        redirectAfter: search.redirectTo || "/workspaces",
+        redirectAfter: safeRedirectTo || "/workspaces",
       });
       if (res.url) {
         window.location.assign(res.url);
@@ -235,7 +329,7 @@ function SignInPage() {
     try {
       const sdk = getBrowserSdk();
       const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const callbackURL = search.redirectTo || `${origin}/workspaces`;
+      const callbackURL = safeRedirectTo || `${origin}/workspaces`;
       const res = await sdk.auth.signInSocial({
         provider,
         callbackURL,
@@ -314,7 +408,7 @@ function SignInPage() {
           </span>
           <Link
             to="/sign-up"
-            search={search.redirectTo ? { redirectTo: search.redirectTo } : {}}
+            search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
             className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
           >
             <span className="font-label text-label-md">Create Workspace</span>
@@ -479,17 +573,12 @@ function SignInPage() {
         <div className="h-px flex-1 bg-light-outline-variant" />
       </div>
 
-      <div className="grid grid-cols-2 gap-gutter-sm">
+      <div className="flex flex-col gap-gutter-sm">
         <button
           type="button"
-          onClick={() => {
-            const next = !ssoOpen;
-            setSsoOpen(next);
-            if (next && !ssoFetched) {
-              void handleDiscoverSso();
-            }
-          }}
-          className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+          disabled={passkeySigningIn}
+          onClick={() => void handlePasskeySignIn()}
+          className="w-full py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
         >
           <span
             className="material-symbols-outlined text-[18px]"
@@ -497,20 +586,44 @@ function SignInPage() {
           >
             passkey
           </span>
-          <span className="font-label text-label-md">Passkey / SSO</span>
-        </button>
-        <Link
-          to="/oauth/device"
-          className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100"
-        >
-          <span
-            className="material-symbols-outlined text-[18px]"
-            aria-hidden="true"
-          >
-            dialpad
+          <span className="font-label text-label-md">
+            {passkeySigningIn ? "Waiting for Passkey..." : "Sign in with Passkey"}
           </span>
-          <span className="font-label text-label-md">POS Terminal PIN</span>
-        </Link>
+        </button>
+
+        <div className="grid grid-cols-2 gap-gutter-sm">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !ssoOpen;
+              setSsoOpen(next);
+              if (next && !ssoFetched) {
+                void handleDiscoverSso();
+              }
+            }}
+            className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+          >
+            <span
+              className="material-symbols-outlined text-[18px]"
+              aria-hidden="true"
+            >
+              domain
+            </span>
+            <span className="font-label text-label-md">Enterprise SSO</span>
+          </button>
+          <Link
+            to="/oauth/device"
+            className="py-2 px-3 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container flex items-center justify-center gap-2 transition-colors duration-100"
+          >
+            <span
+              className="material-symbols-outlined text-[18px]"
+              aria-hidden="true"
+            >
+              dialpad
+            </span>
+            <span className="font-label text-label-md">POS Terminal PIN</span>
+          </Link>
+        </div>
       </div>
 
       {ssoOpen ? (

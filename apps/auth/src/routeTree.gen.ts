@@ -10,7 +10,9 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CreateOrganizationRouteImport } from './routes/create-organization'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
+import { Route as McpRouteImport } from './routes/mcp'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
@@ -18,6 +20,7 @@ import { Route as VerifyOtpRouteImport } from './routes/verify-otp'
 import { Route as WorkspacesRouteImport } from './routes/workspaces'
 import { Route as AcceptInviteIndexRouteImport } from './routes/accept-invite.index'
 import { Route as AcceptInviteInvitationIdRouteImport } from './routes/accept-invite.$invitationId'
+import { Route as COrgSlugRouteImport } from './routes/c.$orgSlug'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as OauthDeviceRouteImport } from './routes/oauth.device'
 
@@ -26,9 +29,19 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CreateOrganizationRoute = CreateOrganizationRouteImport.update({
+  id: '/create-organization',
+  path: '/create-organization',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -67,6 +80,11 @@ const AcceptInviteInvitationIdRoute =
     path: '/accept-invite/$invitationId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const COrgSlugRoute = COrgSlugRouteImport.update({
+  id: '/c/$orgSlug',
+  path: '/c/$orgSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OauthConsentRoute = OauthConsentRouteImport.update({
   id: '/oauth/consent',
   path: '/oauth/consent',
@@ -80,26 +98,32 @@ const OauthDeviceRoute = OauthDeviceRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
   '/accept-invite/': typeof AcceptInviteIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
   '/accept-invite': typeof AcceptInviteIndexRoute
@@ -107,13 +131,16 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
   '/accept-invite/': typeof AcceptInviteIndexRoute
@@ -122,39 +149,48 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/create-organization'
     | '/forgot-password'
+    | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
     | '/accept-invite/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/create-organization'
     | '/forgot-password'
+    | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
     | '/accept-invite'
   id:
     | '__root__'
     | '/'
+    | '/create-organization'
     | '/forgot-password'
+    | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
     | '/accept-invite/'
@@ -162,13 +198,16 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CreateOrganizationRoute: typeof CreateOrganizationRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
+  McpRoute: typeof McpRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
   VerifyOtpRoute: typeof VerifyOtpRoute
   WorkspacesRoute: typeof WorkspacesRoute
   AcceptInviteInvitationIdRoute: typeof AcceptInviteInvitationIdRoute
+  COrgSlugRoute: typeof COrgSlugRoute
   OauthConsentRoute: typeof OauthConsentRoute
   OauthDeviceRoute: typeof OauthDeviceRoute
   AcceptInviteIndexRoute: typeof AcceptInviteIndexRoute
@@ -183,11 +222,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/create-organization': {
+      id: '/create-organization'
+      path: '/create-organization'
+      fullPath: '/create-organization'
+      preLoaderRoute: typeof CreateOrganizationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/forgot-password': {
       id: '/forgot-password'
       path: '/forgot-password'
       fullPath: '/forgot-password'
       preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp': {
+      id: '/mcp'
+      path: '/mcp'
+      fullPath: '/mcp'
+      preLoaderRoute: typeof McpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -239,6 +292,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcceptInviteInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/c/$orgSlug': {
+      id: '/c/$orgSlug'
+      path: '/c/$orgSlug'
+      fullPath: '/c/$orgSlug'
+      preLoaderRoute: typeof COrgSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/oauth/consent': {
       id: '/oauth/consent'
       path: '/oauth/consent'
@@ -258,13 +318,16 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CreateOrganizationRoute: CreateOrganizationRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
+  McpRoute: McpRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
   VerifyOtpRoute: VerifyOtpRoute,
   WorkspacesRoute: WorkspacesRoute,
   AcceptInviteInvitationIdRoute: AcceptInviteInvitationIdRoute,
+  COrgSlugRoute: COrgSlugRoute,
   OauthConsentRoute: OauthConsentRoute,
   OauthDeviceRoute: OauthDeviceRoute,
   AcceptInviteIndexRoute: AcceptInviteIndexRoute,

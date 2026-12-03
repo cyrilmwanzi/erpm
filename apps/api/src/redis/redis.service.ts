@@ -55,6 +55,26 @@ export class RedisService implements OnModuleDestroy {
     return JSON.parse(raw) as T;
   }
 
+  async consumeJson<T>(key: string): Promise<T | null> {
+    await this.ensureConnected();
+    const clientWithGetDel = this.client as unknown as {
+      getdel?: (k: string) => Promise<string | null>;
+    };
+    if (typeof clientWithGetDel.getdel === "function") {
+      const raw = await clientWithGetDel.getdel(key);
+      if (!raw) {
+        return null;
+      }
+      return JSON.parse(raw) as T;
+    }
+    const raw = await this.client.get(key);
+    if (!raw) {
+      return null;
+    }
+    await this.client.del(key);
+    return JSON.parse(raw) as T;
+  }
+
   async setJson<T>(key: string, value: T, ttlSeconds = 300): Promise<void> {
     await this.ensureConnected();
     const serialized = JSON.stringify(value);

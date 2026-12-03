@@ -208,6 +208,7 @@ export function formatAuthError(error: unknown): FormattedAuthError {
 }
 
 export const TENANT_APP_DOMAIN = "app.scace.io";
+export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
 
 export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
@@ -235,6 +236,7 @@ export const RESERVED_TENANT_SLUGS = new Set<string>([
   "scace",
   "root",
   "system",
+  "customers",
 ]);
 
 export type OrganizationModuleSelection = {
@@ -389,6 +391,71 @@ export function buildTenantAppUrl(slug: string): string {
     return `https://${TENANT_APP_DOMAIN}`;
   }
   return `https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`;
+}
+
+export function buildCustomerPortalUrl(slug: string, path = ""): string {
+  const validation = validateTenantSlug(slug);
+  const cleanPath = path.startsWith("/") ? path : path ? `/${path}` : "";
+  if (!validation.valid) {
+    return `https://${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
+  }
+  return `https://${validation.cleanSlug}.${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
+}
+
+export function extractCustomerPortalSlugFromHost(
+  hostOrUrl?: string | null,
+): string | null {
+  if (!hostOrUrl || typeof hostOrUrl !== "string") return null;
+  const first = hostOrUrl.split(",")[0]?.trim();
+  if (!first) return null;
+
+  let hostname = first;
+  if (/^https?:\/\//i.test(first)) {
+    try {
+      hostname = new URL(first).hostname;
+    } catch {
+      return null;
+    }
+  } else {
+    hostname = first.split(":")[0] ?? "";
+  }
+
+  const lower = hostname.trim().toLowerCase();
+  const suffix = `.${CUSTOMER_AUTH_DOMAIN}`;
+  if (!lower.endsWith(suffix)) {
+    return null;
+  }
+  const label = lower.slice(0, -suffix.length);
+  if (!label || label.includes(".")) {
+    return null;
+  }
+  return validateTenantSlug(label).valid ? label : null;
+}
+
+export function sanitizeEcommerceRedirectUrl(
+  raw?: string | null,
+): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) {
+      return undefined;
+    }
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    const isLocalhost = host === "localhost" || host === "127.0.0.1";
+    if (protocol === "https:") {
+      return parsed.toString();
+    }
+    if (protocol === "http:" && isLocalhost) {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function isAllowedTenantOrigin(origin: string): boolean {

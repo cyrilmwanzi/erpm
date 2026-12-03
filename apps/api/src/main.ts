@@ -13,6 +13,10 @@ import { Readable } from "node:stream";
 import { AppModule } from "./app.module.js";
 import { authRedisClient } from "./auth/auth.config.js";
 import { getEnv } from "./config/env.js";
+import {
+  isAllowedCustomerAuthOrigin,
+  isAllowedTenantAppOrigin,
+} from "./customer-auth/customer-auth.utils.js";
 import { sanitizeRequestId } from "./observability/scrubbing.utils.js";
 
 async function bootstrap() {
@@ -32,8 +36,6 @@ async function bootstrap() {
   );
 
   const allowedOriginSet = new Set(env.CORS_ALLOWED_ORIGINS);
-  const tenantAppOriginRegex =
-    /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?\.app\.scace\.io$/;
 
   await app.register(cors, {
     origin: (origin, callback) => {
@@ -44,7 +46,8 @@ async function bootstrap() {
       if (
         allowedOriginSet.has(origin) ||
         origin === "https://app.scace.io" ||
-        tenantAppOriginRegex.test(origin)
+        isAllowedTenantAppOrigin(origin) ||
+        isAllowedCustomerAuthOrigin(origin)
       ) {
         callback(null, true);
         return;

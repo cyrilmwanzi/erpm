@@ -34,6 +34,7 @@ model User {
   oauthRefreshTokens      OAuthRefreshToken[]
   registeredDevices       RegisteredDevice[]
   platformBillingAudits   PlatformBillingAuditLog[]
+  passkeys                Passkey[]
 
   @@map("user")
 }
@@ -84,6 +85,24 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+model Passkey {
+  id           String    @id @default(cuid())
+  name         String?
+  publicKey    String
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialID String    @unique
+  counter      Int       @default(0)
+  deviceType   String
+  backedUp     Boolean   @default(false)
+  transports   String?
+  createdAt    DateTime? @default(now())
+  aaguid       String?
+
+  @@index([userId])
+  @@map("passkey")
 }
 
 model Organization {

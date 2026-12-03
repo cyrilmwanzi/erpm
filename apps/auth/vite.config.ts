@@ -27,6 +27,7 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: devPort,
+    allowedHosts: true,
     hmr: false,
     proxy: {
       "/api/v1": {
@@ -46,6 +47,7 @@ export default defineConfig({
   preview: {
     host: "0.0.0.0",
     port: devPort,
+    allowedHosts: true,
     proxy: {
       "/api/v1": {
         target: apiTarget,

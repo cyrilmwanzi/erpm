@@ -773,6 +773,15 @@ function createInMemoryCustomerAuthStore() {
     const needRel = (rel: string) =>
       Boolean(args.include?.[rel] || args.select?.[rel]);
 
+    if (table === "organization") {
+      if (needRel("organizationSettings")) {
+        enriched.organizationSettings =
+          Array.from(organizationSettings.values()).find(
+            (s) => s.organizationId === row.id,
+          ) ?? null;
+      }
+    }
+
     if (table === "customerAccount") {
       if (needRel("customer")) {
         enriched.customer = projectRow(
@@ -1339,6 +1348,12 @@ function extractCookieValue(
         getJson: async <T>(key: string): Promise<T | null> => {
           const val = activeRedisMap.get(key);
           return val ? (JSON.parse(val) as T) : null;
+        },
+        consumeJson: async <T>(key: string): Promise<T | null> => {
+          const val = activeRedisMap.get(key);
+          if (!val) return null;
+          activeRedisMap.delete(key);
+          return JSON.parse(val) as T;
         },
         setJson: async (key: string, value: unknown) => {
           activeRedisMap.set(key, JSON.stringify(value));
@@ -2071,5 +2086,172 @@ describe("Customer Authentication & Customer Portal API", () => {
     });
     assert.equal(adminRevokeRes.statusCode, 201);
     assert.equal(adminRevokeRes.json().revoked, true);
+  });
+
+  it("supports <org-slug>.customers.auth.scace.io tenant lookup, host org resolution, CSRF origin check, and single-use ecommerce exchange handoff", async () => {
+    // 1. Public tenant discovery via subdomain Host header
+    const tenantHostRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/customer-auth/tenant",
+      headers: {
+        host: "roastery-co.customers.auth.scace.io",
+      },
+    });
+    assert.equal(tenantHostRes.statusCode, 200);
+    assert.equal(tenantHostRes.json().slug, "roastery-co");
+    assert.equal(tenantHostRes.json().name, "Roastery Co");
+    assert.equal(tenantHostRes.json().defaultCurrency, "USD");
+
+    // 2. Public tenant discovery via explicit query slug + 404 on unknown slug
+    const tenantQueryRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/customer-auth/tenant?slug=bakery-ltd",
+    });
+    assert.equal(tenantQueryRes.statusCode, 200);
+    assert.equal(tenantQueryRes.json().slug, "bakery-ltd");
+
+    const tenantMissingRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/customer-auth/tenant?slug=nonexistent-store",
+    });
+    assert.equal(tenantMissingRes.statusCode, 404);
+
+    // 3. Reject conflicting explicit slug vs customer subdomain host
+    const conflictLogin = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/login",
+      headers: {
+        host: "roastery-co.customers.auth.scace.io",
+      },
+      payload: {
+        organizationSlug: "bakery-ltd",
+        identifier: "preexisting@cafe.test",
+        password: "NewCafePassword2!",
+      },
+    });
+    assert.equal(conflictLogin.statusCode, 400);
+
+    // 4. Register & verify a fresh shopper using only x-forwarded-host subdomain
+    const shopEmail = "shopper@storefront.test";
+    const subReg = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/register",
+      headers: {
+        "x-forwarded-host": "roastery-co.customers.auth.scace.io",
+      },
+      payload: {
+        name: "Storefront Shopper",
+        email: shopEmail,
+        password: "ShopperPass123!",
+      },
+    });
+    assert.equal(subReg.statusCode, 201);
+    assert.equal(subReg.json().organizationSlug, "roastery-co");
+
+    const regOtp = getLatestOtp("EMAIL", shopEmail);
+    const subVerify = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/verify",
+      headers: {
+        "x-forwarded-host": "roastery-co.customers.auth.scace.io",
+      },
+      payload: {
+        channel: CustomerOtpChannel.EMAIL,
+        identifier: shopEmail,
+        code: regOtp,
+      },
+    });
+    assert.equal(subVerify.statusCode, 200);
+    const shopperToken = subVerify.json().accessToken;
+    const shopperCookie = extractCookieValue(
+      subVerify.headers["set-cookie"],
+      "scace_cust_rt",
+    ).value;
+
+    // 5. Cookie refresh succeeds when Origin matches *.customers.auth.scace.io and blocks untrusted Origin
+    const untrustedRefresh = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/refresh",
+      headers: {
+        cookie: `scace_cust_rt=${encodeURIComponent(shopperCookie)}`,
+        origin: "https://evil.example",
+      },
+      payload: {},
+    });
+    assert.equal(untrustedRefresh.statusCode, 403);
+
+    const trustedSubdomainRefresh = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/refresh",
+      headers: {
+        cookie: `scace_cust_rt=${encodeURIComponent(shopperCookie)}`,
+        origin: "https://roastery-co.customers.auth.scace.io",
+      },
+      payload: {},
+    });
+    assert.equal(trustedSubdomainRefresh.statusCode, 200);
+    const refreshedToken = trustedSubdomainRefresh.json().accessToken;
+
+    // 6. Ecommerce exchange issue rejects untrusted redirect URLs
+    const badRedirect = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/exchange/issue",
+      headers: {
+        authorization: `Bearer ${refreshedToken}`,
+      },
+      payload: {
+        redirectTo: "https://evil.example/steal",
+      },
+    });
+    assert.equal(badRedirect.statusCode, 400);
+
+    // 7. Issue single-use exchange code for a valid storefront callback and redeem it once
+    const goodIssue = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/exchange/issue",
+      headers: {
+        authorization: `Bearer ${refreshedToken}`,
+      },
+      payload: {
+        redirectTo: "https://shop.scace.io/auth/callback?cart=42",
+        state: "csrf_state_99",
+      },
+    });
+    assert.equal(goodIssue.statusCode, 200);
+    const issuedBody = goodIssue.json();
+    assert.ok(issuedBody.code.startsWith("scace_ce_"));
+    const redirectParsed = new URL(issuedBody.redirectUrl);
+    assert.equal(redirectParsed.origin, "https://shop.scace.io");
+    assert.equal(redirectParsed.searchParams.get("cart"), "42");
+    assert.equal(redirectParsed.searchParams.get("code"), issuedBody.code);
+    assert.equal(redirectParsed.searchParams.get("org"), "roastery-co");
+    assert.equal(redirectParsed.searchParams.get("state"), "csrf_state_99");
+
+    // Wrong organization fails redemption, or wait: wrong org consumes code so let's test wrong org before replay?
+    // First redeem on matching org succeeds
+    const redeemRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/exchange/redeem",
+      payload: {
+        code: issuedBody.code,
+        organizationSlug: "roastery-co",
+      },
+    });
+    assert.equal(redeemRes.statusCode, 200);
+    assert.ok(redeemRes.json().accessToken);
+    assert.equal(redeemRes.json().account.email, shopEmail);
+    assert.equal(redeemRes.json().organization.slug, "roastery-co");
+
+    // Replay with the same single-use code is rejected with 401
+    const replayRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/customer-auth/exchange/redeem",
+      payload: {
+        code: issuedBody.code,
+        organizationSlug: "roastery-co",
+      },
+    });
+    assert.equal(replayRes.statusCode, 401);
+    assert.ok(shopperToken.length > 0);
   });
 });

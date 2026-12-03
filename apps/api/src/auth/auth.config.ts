@@ -1,5 +1,6 @@
 import { prisma, PlatformRole, type Prisma } from "@scace/db";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
+import { passkey } from "@better-auth/passkey";
 import { redisStorage } from "@better-auth/redis-storage";
 import { betterAuth } from "better-auth";
 import { bearer, emailOTP, genericOAuth, organization } from "better-auth/plugins";
@@ -9,9 +10,15 @@ import { getEnv } from "../config/env.js";
 import { emailDelivery } from "../email/email.service.js";
 import { createRedisClientWithFallback, MockRedis } from "../redis/redis-mock.js";
 import { deriveOrganizationBucketName } from "../storage/storage.utils.js";
+import {
+  resolvePasskeyOrigins,
+  resolvePasskeyRpId,
+} from "./android-assetlinks.utils.js";
 import { ac, organizationRoles } from "./permissions.js";
 
 const env = getEnv();
+const passkeyRpId = resolvePasskeyRpId(env);
+const passkeyOrigins = resolvePasskeyOrigins(env);
 
 function createAuthRedisClient(): Redis {
   if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
@@ -288,6 +295,7 @@ export const auth = betterAuth({
   trustedOrigins: Array.from(
     new Set([
       ...env.CORS_ALLOWED_ORIGINS,
+      ...passkeyOrigins,
       env.APP_URL,
       env.AUTH_PORTAL_URL,
       env.BETTER_AUTH_URL,
@@ -378,6 +386,15 @@ export const auth = betterAuth({
   },
   plugins: [
     bearer(),
+    passkey({
+      rpID: passkeyRpId,
+      rpName: env.PASSKEY_RP_NAME,
+      origin: passkeyOrigins,
+      authenticatorSelection: {
+        residentKey: "preferred",
+        userVerification: "preferred",
+      },
+    }),
     emailOTP({
       otpLength: 6,
       expiresIn: 600,

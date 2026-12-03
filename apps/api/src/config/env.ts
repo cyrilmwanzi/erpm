@@ -2,6 +2,12 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
+import {
+  DEFAULT_ANDROID_PACKAGE_NAME,
+  parseAndroidAdditionalAssetLinks,
+  parseFingerprintList,
+  type AdditionalAndroidAssetLinkEntry,
+} from "../auth/android-assetlinks.utils.js";
 
 dotenv.config({ path: resolve(process.cwd(), "../../.env") });
 dotenv.config();
@@ -103,6 +109,7 @@ const envSchema = z.object({
     .min(120)
     .max(1800)
     .default(600),
+  CUSTOMER_ALLOWED_REDIRECT_ORIGINS: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
   MICROSOFT_OAUTH_CLIENT_ID: z.string().optional(),
@@ -171,6 +178,16 @@ const envSchema = z.object({
     .transform((v) => v === "true")
     .optional(),
   BILLING_ENCRYPTION_KEY: z.string().optional(),
+  ANDROID_APP_PACKAGE_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .default(DEFAULT_ANDROID_PACKAGE_NAME),
+  ANDROID_APP_SHA256_FINGERPRINTS: z.string().optional(),
+  ANDROID_ADDITIONAL_ASSET_LINKS: z.string().optional(),
+  PASSKEY_RP_ID: z.string().optional(),
+  PASSKEY_RP_NAME: z.string().trim().min(1).default("Scace"),
+  PASSKEY_ALLOWED_ORIGINS: z.string().optional(),
 });
 
 export type AppEnv = Omit<
@@ -210,6 +227,11 @@ export type AppEnv = Omit<
   | "BILLING_ENFORCEMENT_ENABLED"
   | "BILLING_ENCRYPTION_KEY"
   | "CUSTOMER_AUTH_JWT_SECRET"
+  | "CUSTOMER_ALLOWED_REDIRECT_ORIGINS"
+  | "ANDROID_APP_SHA256_FINGERPRINTS"
+  | "ANDROID_ADDITIONAL_ASSET_LINKS"
+  | "PASSKEY_RP_ID"
+  | "PASSKEY_ALLOWED_ORIGINS"
 > & {
   BETTER_AUTH_SECRET: string;
   CORS_ALLOWED_ORIGINS: string[];
@@ -246,6 +268,13 @@ export type AppEnv = Omit<
   BILLING_ENFORCEMENT_ENABLED: boolean;
   BILLING_ENCRYPTION_KEY: string | null;
   CUSTOMER_AUTH_JWT_SECRET: string | null;
+  CUSTOMER_ALLOWED_REDIRECT_ORIGINS: string[];
+  ANDROID_APP_PACKAGE_NAME: string;
+  ANDROID_APP_SHA256_FINGERPRINTS: string[];
+  ANDROID_ADDITIONAL_ASSET_LINKS: AdditionalAndroidAssetLinkEntry[];
+  PASSKEY_RP_ID: string | null;
+  PASSKEY_RP_NAME: string;
+  PASSKEY_ALLOWED_ORIGINS: string[];
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -351,6 +380,25 @@ export function getEnv(): AppEnv {
     BILLING_ENFORCEMENT_ENABLED: parsed.BILLING_ENFORCEMENT_ENABLED ?? true,
     BILLING_ENCRYPTION_KEY: trimOptional(parsed.BILLING_ENCRYPTION_KEY),
     CUSTOMER_AUTH_JWT_SECRET: trimOptional(parsed.CUSTOMER_AUTH_JWT_SECRET),
+    CUSTOMER_ALLOWED_REDIRECT_ORIGINS: (
+      parsed.CUSTOMER_ALLOWED_REDIRECT_ORIGINS ?? ""
+    )
+      .split(",")
+      .map((origin) => origin.trim().replace(/\/+$/, ""))
+      .filter((origin) => origin.length > 0 && origin !== "*"),
+    ANDROID_APP_PACKAGE_NAME: parsed.ANDROID_APP_PACKAGE_NAME,
+    ANDROID_APP_SHA256_FINGERPRINTS: parseFingerprintList(
+      parsed.ANDROID_APP_SHA256_FINGERPRINTS,
+    ),
+    ANDROID_ADDITIONAL_ASSET_LINKS: parseAndroidAdditionalAssetLinks(
+      parsed.ANDROID_ADDITIONAL_ASSET_LINKS,
+    ),
+    PASSKEY_RP_ID: trimOptional(parsed.PASSKEY_RP_ID),
+    PASSKEY_RP_NAME: parsed.PASSKEY_RP_NAME,
+    PASSKEY_ALLOWED_ORIGINS: (parsed.PASSKEY_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((origin) => origin.trim().replace(/\/+$/, ""))
+      .filter((origin) => origin.length > 0 && origin !== "*"),
   };
 
   return cachedEnv;

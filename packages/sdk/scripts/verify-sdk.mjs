@@ -498,6 +498,14 @@ assert.equal(
 assert.equal(requests.at(-1).method, "POST");
 assert.equal(requests.at(-1).body, JSON.stringify({ slug: "vektor-ke" }));
 
+await sdk.auth.checkOrganizationSlug({ slug: "vektor-ke" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/auth/organization/check-slug",
+);
+assert.equal(requests.at(-1).method, "POST");
+assert.equal(requests.at(-1).body, JSON.stringify({ slug: "vektor-ke" }));
+
 // Test CJS bundle parity
 const cjsSdk = cjs.createScaceClient({
   baseUrl: "https://api.scace.test",

@@ -9,7 +9,7 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
-    "predev": "node -e \"import('node:fs').then(fs => { if (!fs.existsSync('packages/db/dist/index.js') || !fs.existsSync('packages/db/src/generated/prisma/client.ts')) process.exit(1); })\" || ./node_modules/.bin/pnpm --filter @scace/db build",
+    "predev": "node -e \"import('node:fs').then(fs => { const ok = fs.existsSync('packages/db/dist/index.js') && fs.existsSync('packages/db/src/generated/prisma/client.ts') && fs.existsSync('packages/sdk/dist/esm/index.js') && fs.existsSync('packages/sdk/dist/cjs/index.js'); if (!ok) process.exit(1); })\" || (./node_modules/.bin/pnpm --filter @scace/db build && ./node_modules/.bin/pnpm --filter @scace/sdk build)",
     "dev": "node scripts/dev-preview.mjs",
     "dev:auth": "pnpm --filter @scace/auth dev",
     "build": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter @scace/api build && pnpm --filter @scace/docs build && pnpm --filter @scace/auth build",

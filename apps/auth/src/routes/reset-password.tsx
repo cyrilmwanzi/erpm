@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import {
   AuthErrorAlert,
@@ -11,6 +11,7 @@ import {
   getBrowserSdk,
   type FormattedAuthError,
 } from "../lib/api.js";
+import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: (
@@ -20,6 +21,15 @@ export const Route = createFileRoute("/reset-password")({
     mode: search.mode === "otp" ? "otp" : "token",
     email: typeof search.email === "string" ? search.email : undefined,
   }),
+  beforeLoad: async () => {
+    const hostSlug = await resolveHostCustomerPortalSlug();
+    if (hostSlug) {
+      throw redirect({
+        to: "/",
+        search: { mode: "reset-password" },
+      });
+    }
+  },
   head: () => ({
     meta: [{ title: "Set New Password — Scace Auth" }],
   }),

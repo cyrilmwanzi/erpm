@@ -1041,7 +1041,27 @@ function main() {
                 queryParamTypeNode = param.type ?? null;
               }
             } else if (pInfo.name === "Res") {
-              hasResDecorator = true;
+              const resArg = pInfo.args[0];
+              let isPassthrough = false;
+              if (resArg && isObjectLiteralExpression(resArg)) {
+                for (const prop of resArg.properties) {
+                  if (isPropertyAssignment(prop)) {
+                    const key =
+                      isIdentifier(prop.name) || isStringLiteral(prop.name)
+                        ? prop.name.text
+                        : undefined;
+                    if (key === "passthrough") {
+                      const valType = checker.getTypeAtLocation(prop.initializer);
+                      if (checker.typeToString(valType) === "true") {
+                        isPassthrough = true;
+                      }
+                    }
+                  }
+                }
+              }
+              if (!isPassthrough) {
+                hasResDecorator = true;
+              }
             }
           }
         }

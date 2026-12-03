@@ -1,8 +1,18 @@
-import { Controller, Get } from "@nestjs/common";
+import { Controller, Get, Header } from "@nestjs/common";
 import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+import { buildDigitalAssetLinksStatements } from "../auth/android-assetlinks.utils.js";
+import { getEnv } from "../config/env.js";
 
 @Controller()
 export class RootController {
+  @Get(".well-known/assetlinks.json")
+  @AllowAnonymous()
+  @Header("Content-Type", "application/json; charset=utf-8")
+  @Header("Cache-Control", "public, max-age=300")
+  getAssetLinks() {
+    return buildDigitalAssetLinksStatements(getEnv());
+  }
+
   @Get()
   @AllowAnonymous()
   getServiceInfo() {
@@ -49,6 +59,7 @@ export class RootController {
         oauthAuthorizationServer: "/.well-known/oauth-authorization-server",
         oauthProtectedResource: "/.well-known/oauth-protected-resource",
         jwks: "/.well-known/jwks.json",
+        assetLinks: "/.well-known/assetlinks.json",
         oauthAuthorize: "/api/v1/oauth/authorize",
         oauthToken: "/api/v1/oauth/token",
         oauthDeviceCode: "/api/v1/oauth/device/code",
@@ -58,6 +69,7 @@ export class RootController {
         pats: "/api/v1/auth/pats",
         oauthClients: "/api/v1/auth/oauth-clients",
         devices: "/api/v1/auth/devices",
+        passkeys: "/api/v1/auth/passkeys",
         ssoProviders: "/api/v1/auth/sso/providers",
         ssoConfig: "/api/v1/auth/sso/config",
       },

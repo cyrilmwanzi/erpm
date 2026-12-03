@@ -9,6 +9,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Req,
   Res,
 } from "@nestjs/common";
@@ -28,6 +29,7 @@ import {
   buildClearCustomerRefreshCookie,
   buildCustomerRefreshCookie,
   CUSTOMER_REFRESH_COOKIE_NAME,
+  extractCustomerPortalSlugFromHost,
   parseCookieHeader,
 } from "./customer-auth.utils.js";
 
@@ -108,12 +110,33 @@ const logoutBodySchema = z.object({
   refreshToken: z.string().trim().min(10).max(512).optional(),
 });
 
+const tenantLookupQuerySchema = z.object({
+  slug: z.string().trim().min(1).max(120).optional(),
+  organizationSlug: z.string().trim().min(1).max(120).optional(),
+  organizationId: z.string().trim().min(1).max(120).optional(),
+});
+
+const exchangeIssueSchema = z.object({
+  redirectTo: z.string().trim().min(1).max(2048),
+  state: z.string().trim().max(512).optional(),
+});
+
+const exchangeRedeemSchema = z.object({
+  ...orgContextSchema,
+  code: z.string().trim().min(10).max(512),
+});
+
 function readOrgHeaders(req: FastifyRequest) {
   const id = req.headers["x-organization-id"];
   const slug = req.headers["x-organization-slug"];
+  const hostSlug =
+    extractCustomerPortalSlugFromHost(req.headers["x-forwarded-host"]) ??
+    extractCustomerPortalSlugFromHost(req.headers.host) ??
+    extractCustomerPortalSlugFromHost(req.headers.origin);
   return {
     headerOrganizationId: typeof id === "string" ? id : undefined,
     headerOrganizationSlug: typeof slug === "string" ? slug : undefined,
+    hostOrganizationSlug: hostSlug ?? undefined,
   };
 }
 
@@ -137,6 +160,28 @@ export class CustomerAuthController {
     @Inject(CustomerAuthService)
     private readonly customerAuthService: CustomerAuthService,
   ) {}
+
+  @Get("tenant")
+  @CustomerPublicRoute()
+  async getTenantContext(
+    @Query() query: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = tenantLookupQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid customer tenant lookup query.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    const headers = readOrgHeaders(req);
+    return this.customerAuthService.getPublicTenantContext({
+      ...headers,
+      organizationId: parsed.data.organizationId,
+      organizationSlug: parsed.data.organizationSlug ?? parsed.data.slug,
+    });
+  }
 
   @Post("register")
   @CustomerPublicRoute()
@@ -423,5 +468,67 @@ export class CustomerAuthController {
       customer.organizationId,
       sessionId,
     );
+  }
+
+  @Post("exchange/issue")
+  @HttpCode(HttpStatus.OK)
+  @RequireCustomerAuth()
+  async issueExchangeCode(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = exchangeIssueSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid customer exchange issue payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customerAuthService.issueExchangeCode({
+      organizationId: customer.organizationId,
+      organizationSlug: customer.organizationSlug,
+      customerAccountId: customer.customerAccountId,
+      customerId: customer.customerId,
+      sessionId: customer.sessionId,
+      redirectTo: parsed.data.redirectTo,
+      state: parsed.data.state,
+      ipAddress: req.ip,
+    });
+  }
+
+  @Post("exchange/redeem")
+  @HttpCode(HttpStatus.OK)
+  @CustomerPublicRoute()
+  async redeemExchangeCode(
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const parsed = exchangeRedeemSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid customer exchange redeem payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    const result = await this.customerAuthService.redeemExchangeCode({
+      code: parsed.data.code,
+      lookup: {
+        ...readOrgHeaders(req),
+        organizationId: parsed.data.organizationId,
+        organizationSlug: parsed.data.organizationSlug,
+      },
+      userAgent: extractUserAgent(req),
+      ipAddress: req.ip,
+    });
+
+    reply.header(
+      "Set-Cookie",
+      buildCustomerRefreshCookie(result.refreshToken, result.refreshMaxAgeSeconds),
+    );
+    return result;
   }
 }

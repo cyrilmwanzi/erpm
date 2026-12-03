@@ -20,12 +20,15 @@ import {
   Prisma,
 } from "@scace/db";
 import { getEnv } from "../config/env.js";
+import { sha256Hex } from "../auth/crypto.utils.js";
 import { CrmConnectionService } from "../crm/crm-connection.service.js";
 import { CustomerMatesClient } from "../crm/customermates.client.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
+import { RedisService } from "../redis/redis.service.js";
 import {
+  generateCustomerExchangeCode,
   generateCustomerRefreshToken,
   generateNumericOtpCode,
   hashCustomerOtp,
@@ -35,6 +38,7 @@ import {
   normalizeCustomerEmail,
   normalizeCustomerPhone,
   signCustomerAccessJwt,
+  validateCustomerRedirectUrl,
   verifyCustomerAccessJwt,
   verifyCustomerOtpHash,
   verifyCustomerPassword,
@@ -43,12 +47,14 @@ import {
 const OTP_COOLDOWN_MS = 30_000;
 const MAX_FAILED_LOGINS = 5;
 const LOGIN_LOCK_DURATION_MS = 15 * 60_000;
+const CUSTOMER_EXCHANGE_TTL_SECONDS = 60;
 
 export interface OrganizationLookupInput {
   organizationId?: string;
   organizationSlug?: string;
   headerOrganizationId?: string;
   headerOrganizationSlug?: string;
+  hostOrganizationSlug?: string;
 }
 
 export interface RegisterCustomerInput extends OrganizationLookupInput {
@@ -202,17 +208,16 @@ export class CustomerAuthService {
     private readonly customerMatesClient: CustomerMatesClient,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Inject(RedisService)
+    private readonly redisService: RedisService,
   ) {}
 
   async resolveOrganization(lookup: OrganizationLookupInput) {
     const orgId = lookup.organizationId?.trim() || lookup.headerOrganizationId?.trim();
-    const orgSlug = lookup.organizationSlug?.trim() || lookup.headerOrganizationSlug?.trim();
-
-    if (!orgId && !orgSlug) {
-      throw new BadRequestException(
-        "Organization context is required (provide organizationId, organizationSlug, X-Organization-Id, or X-Organization-Slug).",
-      );
-    }
+    const explicitOrgSlug =
+      lookup.organizationSlug?.trim().toLowerCase() ||
+      lookup.headerOrganizationSlug?.trim().toLowerCase();
+    const hostOrgSlug = lookup.hostOrganizationSlug?.trim().toLowerCase() || undefined;
 
     if (
       lookup.organizationId &&
@@ -227,10 +232,25 @@ export class CustomerAuthService {
     if (
       lookup.organizationSlug &&
       lookup.headerOrganizationSlug &&
-      lookup.organizationSlug.trim() !== lookup.headerOrganizationSlug.trim()
+      lookup.organizationSlug.trim().toLowerCase() !==
+        lookup.headerOrganizationSlug.trim().toLowerCase()
     ) {
       throw new BadRequestException(
         "Organization slug in request body conflicts with X-Organization-Slug header.",
+      );
+    }
+
+    if (explicitOrgSlug && hostOrgSlug && explicitOrgSlug !== hostOrgSlug) {
+      throw new BadRequestException(
+        "Organization slug conflicts with the customer portal domain slug.",
+      );
+    }
+
+    const orgSlug = explicitOrgSlug || hostOrgSlug;
+
+    if (!orgId && !orgSlug) {
+      throw new BadRequestException(
+        "Organization context is required (provide organizationId, organizationSlug, X-Organization-Id, X-Organization-Slug, or a <slug>.customers.auth.scace.io host).",
       );
     }
 
@@ -251,6 +271,40 @@ export class CustomerAuthService {
     }
 
     return org;
+  }
+
+  async getPublicTenantContext(lookup: OrganizationLookupInput) {
+    const org = await this.resolveOrganization(lookup);
+    const details = await this.prismaService.raw.organization.findFirst({
+      where: { id: org.id },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        logo: true,
+        organizationSettings: {
+          select: {
+            companyLegalName: true,
+            defaultCurrency: true,
+          },
+        },
+      },
+    });
+
+    if (!details) {
+      throw new NotFoundException("Target organization was not found.");
+    }
+
+    return {
+      id: details.id,
+      slug: details.slug,
+      name: details.name,
+      logo: details.logo ?? null,
+      companyLegalName: details.organizationSettings?.companyLegalName ?? null,
+      defaultCurrency: (
+        details.organizationSettings?.defaultCurrency ?? "USD"
+      ).toUpperCase(),
+    };
   }
 
   async register(input: RegisterCustomerInput) {
@@ -1106,6 +1160,246 @@ export class CustomerAuthService {
       revoked: true,
       sessionId: target.id,
     };
+  }
+
+  async issueExchangeCode(params: {
+    organizationId: string;
+    organizationSlug: string;
+    customerAccountId: string;
+    customerId: string;
+    sessionId: string;
+    redirectTo: string;
+    state?: string;
+    ipAddress?: string;
+  }): Promise<{
+    code: string;
+    expiresIn: number;
+    redirectUrl: string;
+    redirectOrigin: string;
+  }> {
+    const env = getEnv();
+    const settings = await this.prismaService.raw.organizationSettings.findUnique({
+      where: { organizationId: params.organizationId },
+      select: { features: true },
+    });
+
+    const orgAllowedOrigins: string[] = [];
+    const features =
+      settings?.features && typeof settings.features === "object"
+        ? (settings.features as Record<string, unknown>)
+        : null;
+    if (features) {
+      const candidateArrays = [
+        features.allowedStorefrontOrigins,
+        features.ecommerceOrigins,
+      ];
+      for (const arr of candidateArrays) {
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (typeof item === "string") {
+              try {
+                orgAllowedOrigins.push(new URL(item.trim()).origin);
+              } catch {
+                // ignore malformed entry
+              }
+            }
+          }
+        }
+      }
+      if (typeof features.storefrontUrl === "string") {
+        try {
+          orgAllowedOrigins.push(new URL(features.storefrontUrl.trim()).origin);
+        } catch {
+          // ignore malformed entry
+        }
+      }
+    }
+
+    const extraAllowedOrigins = Array.from(
+      new Set([
+        ...env.CORS_ALLOWED_ORIGINS,
+        ...env.CUSTOMER_ALLOWED_REDIRECT_ORIGINS,
+        ...orgAllowedOrigins,
+      ]),
+    );
+
+    const validated = validateCustomerRedirectUrl(
+      params.redirectTo,
+      extraAllowedOrigins,
+    );
+    if (!validated) {
+      throw new BadRequestException(
+        "Untrusted or invalid redirectTo URL for customer handoff.",
+      );
+    }
+
+    const code = generateCustomerExchangeCode();
+    const redisKey = `customer_exchange:${sha256Hex(code)}`;
+    await this.redisService.setJson(
+      redisKey,
+      {
+        customerAccountId: params.customerAccountId,
+        customerId: params.customerId,
+        organizationId: params.organizationId,
+        organizationSlug: params.organizationSlug,
+        sessionId: params.sessionId,
+        redirectOrigin: validated.origin,
+      },
+      CUSTOMER_EXCHANGE_TTL_SECONDS,
+    );
+
+    const targetUrl = new URL(validated.normalizedUrl);
+    targetUrl.searchParams.set("code", code);
+    targetUrl.searchParams.set("org", params.organizationSlug);
+    if (params.state && params.state.trim().length > 0) {
+      targetUrl.searchParams.set("state", params.state.trim());
+    }
+
+    await this.prismaService.raw.auditLog.create({
+      data: {
+        organizationId: params.organizationId,
+        action: "customer_auth.exchange_issued",
+        resourceType: "CustomerAccount",
+        resourceId: params.customerAccountId,
+        metadata: {
+          redirectOrigin: validated.origin,
+          sessionId: params.sessionId,
+        } as Prisma.InputJsonValue,
+        ipAddress: params.ipAddress ?? null,
+      },
+    });
+
+    return {
+      code,
+      expiresIn: CUSTOMER_EXCHANGE_TTL_SECONDS,
+      redirectUrl: targetUrl.toString(),
+      redirectOrigin: validated.origin,
+    };
+  }
+
+  async redeemExchangeCode(params: {
+    code: string;
+    lookup: OrganizationLookupInput;
+    userAgent?: string;
+    ipAddress?: string;
+  }): Promise<CustomerAuthSessionResult> {
+    const cleanCode = params.code.trim();
+    if (!cleanCode) {
+      throw new UnauthorizedException("Customer exchange code is required.");
+    }
+
+    const redisKey = `customer_exchange:${sha256Hex(cleanCode)}`;
+    const redisWithConsume = this.redisService as unknown as {
+      consumeJson?: <T>(k: string) => Promise<T | null>;
+      getJson: <T>(k: string) => Promise<T | null>;
+      del: (k: string) => Promise<void>;
+    };
+
+    interface StoredExchangePayload {
+      customerAccountId: string;
+      customerId: string;
+      organizationId: string;
+      organizationSlug: string;
+      sessionId: string;
+      redirectOrigin: string;
+    }
+
+    let payload: StoredExchangePayload | null = null;
+    if (typeof redisWithConsume.consumeJson === "function") {
+      payload = await redisWithConsume.consumeJson<StoredExchangePayload>(redisKey);
+    } else {
+      payload = await redisWithConsume.getJson<StoredExchangePayload>(redisKey);
+      if (payload) {
+        await redisWithConsume.del(redisKey);
+      }
+    }
+
+    if (!payload) {
+      throw new UnauthorizedException("Invalid or expired customer exchange code.");
+    }
+
+    const hasExplicitLookup = Boolean(
+      params.lookup.organizationId ||
+        params.lookup.organizationSlug ||
+        params.lookup.headerOrganizationId ||
+        params.lookup.headerOrganizationSlug ||
+        params.lookup.hostOrganizationSlug,
+    );
+
+    const org = hasExplicitLookup
+      ? await this.resolveOrganization(params.lookup)
+      : await this.prismaService.raw.organization.findFirst({
+          where: { id: payload.organizationId },
+          select: { id: true, slug: true, name: true },
+        });
+
+    if (!org) {
+      throw new NotFoundException("Target organization was not found.");
+    }
+
+    if (org.id !== payload.organizationId) {
+      throw new ForbiddenException(
+        "Customer exchange code does not belong to the requested organization.",
+      );
+    }
+
+    const now = new Date();
+    const sourceSession = await this.prismaService.raw.customerSession.findFirst({
+      where: {
+        id: payload.sessionId,
+        organizationId: payload.organizationId,
+        customerAccountId: payload.customerAccountId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      select: { id: true },
+    });
+
+    if (!sourceSession) {
+      throw new UnauthorizedException("Customer source session is no longer active.");
+    }
+
+    const account = await this.prismaService.raw.customerAccount.findFirst({
+      where: {
+        id: payload.customerAccountId,
+        organizationId: payload.organizationId,
+      },
+      include: {
+        customer: {
+          select: {
+            id: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!account || account.customer.id !== payload.customerId) {
+      throw new UnauthorizedException("Customer portal account was not found.");
+    }
+
+    if (account.status !== CustomerAccountStatus.ACTIVE) {
+      throw new ForbiddenException(
+        `Customer portal account is ${account.status.toLowerCase()}.`,
+      );
+    }
+
+    if (account.lockedUntil && account.lockedUntil > now) {
+      throw new ForbiddenException("Customer portal account is temporarily locked.");
+    }
+
+    if (account.customer.status !== CustomerStatus.ACTIVE) {
+      throw new ForbiddenException("Linked customer profile is not active.");
+    }
+
+    return this.finalizeVerifiedSignIn({
+      org,
+      accountId: account.id,
+      verifiedChannel: null,
+      userAgent: params.userAgent,
+      ipAddress: params.ipAddress,
+      auditAction: "customer_auth.exchange_redeemed",
+    });
   }
 
   async createAndSendOtpChallenge(params: {

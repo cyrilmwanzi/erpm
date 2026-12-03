@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import {
   useEffect,
   useRef,
@@ -19,10 +19,12 @@ import {
   formatAuthError,
   getBrowserSdk,
   loadPendingAuthFlow,
+  sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   type FormattedAuthError,
   type PendingAuthFlow,
 } from "../lib/api.js";
+import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
 export const Route = createFileRoute("/verify-otp")({
   validateSearch: (
@@ -40,10 +42,25 @@ export const Route = createFileRoute("/verify-otp")({
         ? search.mode
         : undefined,
     redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
+      typeof search.redirectTo === "string" &&
+      search.redirectTo.trim().length > 0 &&
+      search.redirectTo.trim().length <= 2048
+        ? search.redirectTo.trim()
         : undefined,
   }),
+  beforeLoad: async ({ search }) => {
+    const hostSlug = await resolveHostCustomerPortalSlug();
+    if (hostSlug) {
+      const ecommerceRedirect = sanitizeEcommerceRedirectUrl(search.redirectTo);
+      throw redirect({
+        to: "/",
+        search: {
+          mode: "otp-verify",
+          ...(ecommerceRedirect ? { redirectTo: ecommerceRedirect } : {}),
+        },
+      });
+    }
+  },
   head: () => ({
     meta: [{ title: "Two-Factor Verification — Scace Auth" }],
   }),
@@ -52,6 +69,7 @@ export const Route = createFileRoute("/verify-otp")({
 
 function VerifyOtpPage() {
   const search = Route.useSearch();
+  const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
   const navigate = useNavigate();
 
   const [pendingFlow, setPendingFlow] = useState<PendingAuthFlow | null>(null);
@@ -95,7 +113,7 @@ function VerifyOtpPage() {
 
   const code = digits.join("");
   const targetEmail = email.trim().toLowerCase();
-  const redirectTarget = search.redirectTo ?? pendingFlow?.redirectTo;
+  const redirectTarget = safeRedirectTo ?? pendingFlow?.redirectTo;
 
   function handleDigitChange(index: number, raw: string) {
     const cleaned = raw.replace(/\D/g, "");

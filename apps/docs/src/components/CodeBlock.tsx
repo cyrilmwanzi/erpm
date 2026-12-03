@@ -3,7 +3,7 @@ import { useState } from "react";
 
 interface CodeBlockProps {
   code: string;
-  language?: "json" | "typescript" | "bash" | "text" | "sdk" | "curl";
+  language?: "json" | "typescript" | "bash" | "text" | "sdk" | "curl" | "kotlin" | "xml";
   label?: string;
   headerRight?: React.ReactNode;
 }
@@ -53,13 +53,18 @@ function tokenizeTsOrBashLine(
   language: CodeBlockProps["language"],
 ): TokenPart[] {
   const trimmed = line.trimStart();
-  if (trimmed.startsWith("//") || (language === "bash" && trimmed.startsWith("#")) || (language === "curl" && trimmed.startsWith("#"))) {
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("<!--") ||
+    (language === "bash" && trimmed.startsWith("#")) ||
+    (language === "curl" && trimmed.startsWith("#"))
+  ) {
     return [{ text: line, className: "text-slate-400 italic" }];
   }
 
   const parts: TokenPart[] = [];
   const regex =
-    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(import|from|export|const|let|await|async|function|return|if|else|true|false|null|undefined|new|curl)\b|-X\s+(?:GET|POST|PATCH|PUT|DELETE)|-[HFd]\b)/g;
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(import|from|export|const|let|await|async|function|return|if|else|true|false|null|undefined|new|curl|suspend|fun|val|var|as|implementation|dependencies)\b|-X\s+(?:GET|POST|PATCH|PUT|DELETE)|-[HFd]\b)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -111,9 +116,13 @@ export function CodeBlock({
       ? "JSON"
       : language === "typescript" || language === "sdk"
         ? "TYPESCRIPT"
-        : language === "bash" || language === "curl"
-          ? "cURL"
-          : "TEXT");
+        : language === "kotlin"
+          ? "KOTLIN"
+          : language === "xml"
+            ? "XML"
+            : language === "bash" || language === "curl"
+              ? "cURL"
+              : "TEXT");
 
   const lines = code.split("\n");
 

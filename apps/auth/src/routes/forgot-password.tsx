@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import {
   AuthErrorAlert,
@@ -10,11 +10,21 @@ import {
   getBrowserSdk,
   type FormattedAuthError,
 } from "../lib/api.js";
+import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
 export const Route = createFileRoute("/forgot-password")({
   validateSearch: (search: Record<string, unknown>): { email?: string } => ({
     email: typeof search.email === "string" ? search.email : undefined,
   }),
+  beforeLoad: async () => {
+    const hostSlug = await resolveHostCustomerPortalSlug();
+    if (hostSlug) {
+      throw redirect({
+        to: "/",
+        search: { mode: "forgot-password" },
+      });
+    }
+  },
   head: () => ({
     meta: [{ title: "Forgot Password — Scace Auth" }],
   }),
