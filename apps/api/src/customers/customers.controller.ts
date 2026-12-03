@@ -122,22 +122,6 @@ const updatePortalAccountStatusSchema = z.object({
   reason: z.string().trim().max(500).nullable().optional(),
 });
 
-const provisionPortalAccountSchema = z.object({
-  email: z.string().trim().email().max(200).nullable().optional(),
-  phone: z.string().trim().min(7).max(32).nullable().optional(),
-  password: z.string().min(8).max(128).optional(),
-  preVerified: z.boolean().optional(),
-  sendOtp: z.boolean().optional(),
-  channel: z
-    .enum([CustomerOtpChannel.EMAIL, CustomerOtpChannel.PHONE])
-    .optional(),
-});
-
-const updatePortalAccountStatusSchema = z.object({
-  status: z.enum(["ACTIVE", "SUSPENDED"]),
-  reason: z.string().trim().max(500).nullable().optional(),
-});
-
 @Controller("api/v1/customers")
 @RequireActiveOrganization()
 export class CustomersController {

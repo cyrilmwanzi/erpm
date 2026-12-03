@@ -683,6 +683,8 @@ const NAMESPACE_LABELS = {
   health: { title: "Health Probes", category: "Platform & Observability" },
   observability: { title: "Observability", category: "Platform & Observability" },
   system: { title: "Service Discovery", category: "Platform & Observability" },
+  mcp: { title: "MCP Security, Drafts & Undo", category: "Organization & Governance" },
+  mcpProtocol: { title: "MCP Streamable HTTP (JSON-RPC 2.0)", category: "Organization & Governance" },
 };
 
 function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
@@ -782,6 +784,8 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     CommunicationsController: ["communications"],
     SystemBillingController: ["systemBilling"],
     OrgBillingController: ["billing"],
+    McpController: ["mcp"],
+    McpProtocolController: ["mcpProtocol"],
   };
 
   const namespacePath = directMap[controllerName] ?? [
@@ -932,7 +936,21 @@ function main() {
                 queryParamTypeNode = param.type ?? null;
               }
             } else if (pInfo.name === "Res") {
-              hasResDecorator = true;
+              const arg0 = pInfo.args[0];
+              const isPassthrough =
+                arg0 &&
+                isObjectLiteralExpression(arg0) &&
+                arg0.properties.some(
+                  (prop) =>
+                    isPropertyAssignment(prop) &&
+                    ((isIdentifier(prop.name) && prop.name.text === "passthrough") ||
+                      (isStringLiteral(prop.name) && prop.name.text === "passthrough")) &&
+                    typeof prop.initializer?.getText === "function" &&
+                    prop.initializer.getText().trim() === "true",
+                );
+              if (!isPassthrough) {
+                hasResDecorator = true;
+              }
             }
           }
         }

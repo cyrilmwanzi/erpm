@@ -48,6 +48,7 @@ export const erpStatements = {
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 } as const;
 
 export type ErpStatements = typeof erpStatements;
@@ -100,6 +101,7 @@ export const owner = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
 export const admin = ac.newRole({
@@ -144,6 +146,7 @@ export const admin = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
 export const manager = ac.newRole({
@@ -191,6 +194,7 @@ export const manager = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo"],
 });
 
 export const member = ac.newRole({
@@ -234,6 +238,7 @@ export const member = ac.newRole({
   report: ["read", "export"],
   communication: ["read"],
   billing: ["read"],
+  mcp: ["read", "execute", "stageDraft"],
 });
 
 export const viewer = ac.newRole({
@@ -280,6 +285,7 @@ export const viewer = ac.newRole({
   report: ["read"],
   communication: [],
   billing: [],
+  mcp: ["read"],
 });
 
 export const organizationRoles = {
@@ -403,6 +409,7 @@ export function getResolvedPermissionsForRole(
     report: new Set(),
     communication: new Set(),
     billing: new Set(),
+    mcp: new Set(),
   };
 
   for (const roleName of parseRoleNames(roleNameList(roleValue))) {
@@ -463,6 +470,7 @@ export function getResolvedPermissionsForRole(
     report: Array.from(resolved.report),
     communication: Array.from(resolved.communication),
     billing: Array.from(resolved.billing),
+    mcp: Array.from(resolved.mcp),
   };
 }
 

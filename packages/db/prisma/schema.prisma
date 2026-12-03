@@ -236,6 +236,9 @@ model Organization {
   customerOtpChallenges         CustomerOtpChallenge[]
   capacityPolicies              CapacityPolicy[]
   orderCapacityReservations     OrderCapacityReservation[]
+  mcpSecurityPolicy             McpSecurityPolicy?
+  mcpClientRules                McpClientRule[]
+  mcpActionRecords              McpActionRecord[]
 
   @@map("organization")
 }
@@ -3171,6 +3174,7 @@ model OAuthClient {
   deviceCodes            OAuthDeviceCode[]
   refreshTokens          OAuthRefreshToken[]
   registeredDevices      RegisteredDevice[]
+  mcpRules               McpClientRule[]
 
   @@index([organizationId, status])
   @@index([organizationId, appCategory])
@@ -3297,8 +3301,9 @@ model PersonalAccessToken {
   expiresAt       DateTime?
   revokedAt       DateTime?
   revokedByUserId String?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  mcpRules        McpClientRule[]
 
   @@index([organizationId, userId])
   @@index([organizationId, revokedAt])
@@ -5427,6 +5432,135 @@ model CustomerOtpChallenge {
   @@index([expiresAt])
   @@map("customer_otp_challenge")
 }
+
+// ==========================================
+// MCP Security, Draft Staging & Undo Journal
+// ==========================================
+
+enum McpExecutionMode {
+  READ_ONLY
+  DRAFT_ONLY
+  APPROVAL_REQUIRED
+  DIRECT_ALLOWED
+}
+
+enum McpActionStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  EXECUTED
+  PUBLISHED
+  REJECTED
+  UNDONE
+  FAILED
+}
+
+enum McpPrincipalType {
+  OAUTH_CLIENT
+  PAT
+}
+
+model McpSecurityPolicy {
+  id                                String           @id @default(cuid())
+  organizationId                    String           @unique
+  organization                      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mcpEnabled                        Boolean          @default(true)
+  defaultExecutionMode              McpExecutionMode @default(APPROVAL_REQUIRED)
+  requireHumanApprovalForPublish    Boolean          @default(true)
+  requireHumanApprovalForUndo       Boolean          @default(false)
+  allowServicePrincipalDirectExecute Boolean         @default(false)
+  allowDraftStagedActions           Boolean          @default(true)
+  deniedTools                       String[]         @default([])
+  highRiskTools                     String[]         @default(["shift_publish_shifts", "shift_cancel_shift", "shift_review_swap", "mcp_undo_action"])
+  maxBatchSize                      Int              @default(50)
+  draftTtlHours                     Int              @default(72)
+  logReadTools                      Boolean          @default(true)
+  updatedByUserId                   String?
+  createdAt                         DateTime         @default(now())
+  updatedAt                         DateTime         @updatedAt
+
+  @@map("mcp_security_policy")
+}
+
+model McpClientRule {
+  id                     String               @id @default(cuid())
+  organizationId         String
+  organization           Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  principalType          McpPrincipalType
+  oauthClientId          String?
+  oauthClient            OAuthClient?         @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
+  patId                  String?
+  pat                    PersonalAccessToken? @relation(fields: [patId], references: [id], onDelete: Cascade)
+  isActive               Boolean              @default(true)
+  executionMode          McpExecutionMode     @default(DRAFT_ONLY)
+  draftOnly              Boolean              @default(false)
+  allowedTools           String[]             @default([])
+  deniedTools            String[]             @default([])
+  requireApprovalForTools String[]            @default([])
+  maxBatchSize           Int?
+  notes                  String?
+  createdByUserId        String?
+  updatedByUserId        String?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  @@unique([organizationId, oauthClientId])
+  @@unique([organizationId, patId])
+  @@index([organizationId, principalType, isActive])
+  @@map("mcp_client_rule")
+}
+
+model McpActionRecord {
+  id                 String           @id @default(cuid())
+  organizationId     String
+  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionNumber       String
+  toolName           String
+  category           String
+  isMutation         Boolean          @default(true)
+  status             McpActionStatus  @default(DRAFT)
+  executionMode      McpExecutionMode @default(DRAFT_ONLY)
+  authMethod         String
+  actorUserId        String?
+  oauthClientId      String?
+  clientId           String?
+  patId              String?
+  isServicePrincipal Boolean          @default(false)
+  inputArgs          Json
+  previewSummary     Json?
+  resultSummary      Json?
+  targetEntityType   String?
+  targetEntityId     String?
+  targetEntityIds    String[]         @default([])
+  beforeSnapshot     Json?
+  afterSnapshot      Json?
+  rollbackStrategy   String?
+  errorMessage       String?
+  parentActionId     String?
+  undoneByActionId   String?
+  reviewedByUserId   String?
+  reviewedAt         DateTime?
+  reviewNote         String?
+  publishedByUserId  String?
+  publishedAt        DateTime?
+  undoneByUserId     String?
+  undoneAt           DateTime?
+  undoReason         String?
+  expiresAt          DateTime?
+  ipAddress          String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([organizationId, actionNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, toolName, createdAt])
+  @@index([organizationId, oauthClientId])
+  @@index([organizationId, patId])
+  @@index([organizationId, parentActionId])
+  @@index([organizationId, undoneByActionId])
+  @@map("mcp_action_record")
+}
+
 
 
 

@@ -108,7 +108,6 @@ export class ScaceHttpClient {
   } | null = null;
   private inFlightOAuthPromise: Promise<string> | null = null;
   private inFlightCustomerRefreshPromise: Promise<string | null> | null = null;
-  private inFlightCustomerRefreshPromise: Promise<string | null> | null = null;
 
   constructor(config: ScaceClientConfig) {
     if (!config?.baseUrl || config.baseUrl.trim().length === 0) {
@@ -369,63 +368,6 @@ export class ScaceHttpClient {
       return await this.inFlightOAuthPromise;
     } finally {
       this.inFlightOAuthPromise = null;
-    }
-  }
-
-  private async tryRefreshCustomerSession(): Promise<string | null> {
-    if (this.authConfig.type !== "customerBearer") {
-      return null;
-    }
-    const current = this.authConfig;
-    if (!current.refreshToken && !current.useCookieRefresh) {
-      return null;
-    }
-
-    if (this.inFlightCustomerRefreshPromise) {
-      return this.inFlightCustomerRefreshPromise;
-    }
-
-    this.inFlightCustomerRefreshPromise = (async () => {
-      try {
-        const refreshed = await this.request<{
-          accessToken: string;
-          refreshToken: string;
-          expiresAt: string;
-          refreshExpiresAt: string;
-        }>({
-          method: "POST",
-          path: "/api/v1/customer-auth/refresh",
-          skipAuth: true,
-          _retriedAfterRefresh: true,
-          body: current.refreshToken ? { refreshToken: current.refreshToken } : {},
-          options: {
-            credentials: current.useCookieRefresh ? "include" : undefined,
-            headers: current.useCookieRefresh
-              ? { "X-Requested-With": "ScaceSdk" }
-              : undefined,
-          },
-        });
-
-        if (this.authConfig.type === "customerBearer") {
-          this.authConfig = {
-            ...this.authConfig,
-            token: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken ?? this.authConfig.refreshToken,
-          };
-          if (this.authConfig.onTokenRefreshed) {
-            await this.authConfig.onTokenRefreshed(refreshed);
-          }
-        }
-        return refreshed.accessToken;
-      } catch {
-        return null;
-      }
-    })();
-
-    try {
-      return await this.inFlightCustomerRefreshPromise;
-    } finally {
-      this.inFlightCustomerRefreshPromise = null;
     }
   }
 

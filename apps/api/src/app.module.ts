@@ -19,6 +19,7 @@ import { FulfillmentsModule } from "./fulfillments/fulfillments.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { ItemsModule } from "./items/items.module.js";
 import { LocationsModule } from "./locations/locations.module.js";
+import { McpModule } from "./mcp/mcp.module.js";
 import { EnterpriseExceptionFilter } from "./observability/enterprise-exception.filter.js";
 import { ObservabilityInterceptor } from "./observability/observability.interceptor.js";
 import { ObservabilityModule } from "./observability/observability.module.js";
@@ -82,6 +83,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     CommunicationsModule,
     ExpiryModule,
     ReportsModule,
+    McpModule,
   ],
   controllers: [MeController],
   providers: [

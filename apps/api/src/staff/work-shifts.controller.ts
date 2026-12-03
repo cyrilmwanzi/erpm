@@ -255,6 +255,43 @@ const listAttendanceQuerySchema = z.object({
   cursor: z.string().trim().min(1).optional(),
 });
 
+const checkConflictsSchema = z.object({
+  startAt: z.string().datetime(),
+  endAt: z.string().datetime(),
+  staffId: z.string().trim().min(1).nullable().optional(),
+  staffIds: z.array(z.string().trim().min(1)).max(200).optional(),
+  locationId: z.string().trim().min(1).nullable().optional(),
+  workCenterId: z.string().trim().min(1).nullable().optional(),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+  requiredSkills: z.array(z.string().trim().min(1)).max(30).optional(),
+  excludeShiftId: z.string().trim().min(1).optional(),
+  maxUtilizationPct: z.number().int().min(10).max(200).optional(),
+});
+
+const reassignShiftSchema = z.object({
+  targetStaffId: z.string().trim().min(1).nullable(),
+  workCenterId: z.string().trim().min(1).nullable().optional(),
+  locationId: z.string().trim().min(1).nullable().optional(),
+  reason: z.string().trim().max(500).nullable().optional(),
+  allowTimeOffOverride: z.boolean().optional(),
+  allowHolidayOverride: z.boolean().optional(),
+  allowSkillOverride: z.boolean().optional(),
+  allowCapacityOverride: z.boolean().optional(),
+  maxUtilizationPct: z.number().int().min(10).max(200).optional(),
+});
+
+const attendanceExceptionsQuerySchema = z.object({
+  from: dateStringSchema.optional(),
+  to: dateStringSchema.optional(),
+  locationId: z.string().trim().min(1).optional(),
+  departmentId: z.string().trim().min(1).optional(),
+  workCenterId: z.string().trim().min(1).optional(),
+  staffId: z.string().trim().min(1).optional(),
+  lateThresholdMinutes: z.coerce.number().int().min(1).max(480).optional(),
+  overtimeThresholdMinutes: z.coerce.number().int().min(1).max(1440).optional(),
+  unclosedGraceMinutes: z.coerce.number().int().min(0).max(480).optional(),
+});
+
 @Controller("api/v1/work-shifts")
 @RequireActiveOrganization()
 export class WorkShiftsController {
@@ -388,6 +425,22 @@ export class WorkShiftsController {
       parsed.data,
       req.ip,
     );
+  }
+
+  @Post("check-conflicts")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async checkShiftConflicts(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+  ) {
+    const parsed = checkConflictsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift conflict check payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.checkShiftConflicts(tenant, parsed.data);
   }
 
   // ==========================================
@@ -558,6 +611,22 @@ export class WorkShiftsController {
     return this.shiftSchedulingService.listAttendanceLogs(tenant, parsed.data);
   }
 
+  @Get("attendance/exceptions")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async getAttendanceExceptions(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = attendanceExceptionsQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid attendance exceptions query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.getAttendanceExceptions(tenant, parsed.data);
+  }
+
   // ==========================================
   // Individual Shift Operations
   // ==========================================
@@ -626,6 +695,29 @@ export class WorkShiftsController {
       });
     }
     return this.shiftSchedulingService.claimOpenShift(
+      tenant,
+      shiftId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":shiftId/reassign")
+  @RequiredOrgPermissions({ workShift: ["update"] })
+  async reassignShift(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("shiftId") shiftId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = reassignShiftSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift reassignment payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.reassignShift(
       tenant,
       shiftId,
       parsed.data,

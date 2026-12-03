@@ -2970,7 +2970,13 @@ export class OrderPlanningService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId:
+            tenant.isServicePrincipal ||
+            !tenant.userId ||
+            tenant.userId.startsWith("service:") ||
+            tenant.userId.startsWith("device:")
+              ? null
+              : tenant.userId,
           action: "order_planning.workload_assigned",
           resourceType: "Order",
           resourceId: input.orderId ?? "WORKLOAD_BALANCE",

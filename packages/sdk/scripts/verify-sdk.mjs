@@ -142,6 +142,8 @@ for (const key of [
   "workShifts",
   "workItems",
   "performance",
+  "mcp",
+  "mcpProtocol",
   "storage",
   "observability",
   "health",
@@ -150,6 +152,25 @@ for (const key of [
   "systemBilling",
 ]) {
   assert.ok(key in sdk, `Missing namespace sdk.${key}`);
+}
+for (const m of [
+  "getPolicy",
+  "upsertPolicy",
+  "listClientRules",
+  "upsertClientRule",
+  "deleteClientRule",
+  "listTools",
+  "listActions",
+  "getAction",
+  "callTool",
+  "reviewDraftAction",
+  "publishDraftAction",
+  "undoAction",
+]) {
+  assert.equal(typeof sdk.mcp[m], "function", `Missing sdk.mcp.${m}`);
+}
+for (const m of ["getServerSummary", "handleJsonRpc"]) {
+  assert.equal(typeof sdk.mcpProtocol[m], "function", `Missing sdk.mcpProtocol.${m}`);
 }
 for (const m of ["createVehicle", "listVehicles", "listRiders"]) {
   assert.equal(typeof sdk.deliveryFleet[m], "function", `Missing sdk.deliveryFleet.${m}`);
@@ -178,6 +199,9 @@ for (const m of [
   "toggleBreak",
   "clockOut",
   "adjustAttendance",
+  "checkShiftConflicts",
+  "reassignShift",
+  "getAttendanceExceptions",
 ]) {
   assert.equal(typeof sdk.workShifts[m], "function", `Missing sdk.workShifts.${m}`);
 }
@@ -424,6 +448,67 @@ assert.equal(
   requests.at(-1).url,
   "https://api.scace.test/api/v1/production/schedule?workCenterId=wc_1",
 );
+
+await sdk.workShifts.checkShiftConflicts({
+  staffId: "staff_1",
+  startAt: "2026-12-10T08:00:00.000Z",
+  endAt: "2026-12-10T16:00:00.000Z",
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-shifts/check-conflicts",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.workShifts.reassignShift("shift_1", { newStaffId: "staff_2" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-shifts/shift_1/reassign",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.workShifts.getAttendanceExceptions({
+  from: "2026-12-01",
+  to: "2026-12-07",
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-shifts/attendance/exceptions?from=2026-12-01&to=2026-12-07",
+);
+
+await sdk.mcp.callTool("shift_generate_roster", {
+  mode: "DRAFT",
+  arguments: {
+    from: "2026-12-08",
+    to: "2026-12-14",
+    shiftTemplateId: "tpl_1",
+  },
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/mcp/tools/shift_generate_roster/call",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.mcp.publishDraftAction("mcp_act_1", { note: "Approved by shift lead" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/mcp/actions/mcp_act_1/publish",
+);
+
+await sdk.mcp.undoAction("mcp_act_1", { reason: "Revert trial roster" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/mcp/actions/mcp_act_1/undo",
+);
+
+await sdk.mcpProtocol.handleJsonRpc({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "tools/list",
+});
+assert.equal(requests.at(-1).url, "https://api.scace.test/mcp");
+assert.equal(requests.at(-1).method, "POST");
 
 // Test ScaceApiError + sdk.safe() result wrapper
 await assert.rejects(
