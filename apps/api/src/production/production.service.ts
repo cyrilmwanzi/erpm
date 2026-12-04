@@ -12,6 +12,7 @@ import {
   ItemStatus,
   LocationStatus,
   LotAllocationStrategy,
+  NotificationEventType,
   Prisma,
   ProductionBatchStatus,
   ProductionOperationStatus,
@@ -42,6 +43,12 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
+import {
+  allocateProducedStockToLinkedOrderInTx,
+  markOrderLinkedBatchAttentionInTx,
+  type LinkedOrderCompletionSyncResult,
+} from "../orders/order-stock.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
 import {
@@ -141,6 +148,9 @@ export class ProductionService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(FulfillmentNotificationsService)
+    private readonly notificationsService?: FulfillmentNotificationsService,
   ) {}
 
   async createBatch(
@@ -1013,7 +1023,7 @@ export class ProductionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    const result = await this.prismaService.raw.$transaction(async (tx) => {
+    const { result, linkedOrderSync } = await this.prismaService.raw.$transaction(async (tx) => {
       const batch = await tx.productionBatch.findFirst({
         where: { id: batchId, organizationId },
         include: {
@@ -1205,6 +1215,15 @@ export class ProductionService {
         include: this.batchInclude(),
       });
 
+      const orderSync: LinkedOrderCompletionSyncResult | null = !holdForQc
+        ? await allocateProducedStockToLinkedOrderInTx(tx, {
+            organizationId,
+            batchId: completed.id,
+            actorUserId: tenant.userId,
+            now,
+          })
+        : null;
+
       await tx.auditLog.create({
         data: {
           organizationId,
@@ -1226,8 +1245,28 @@ export class ProductionService {
         },
       });
 
-      return this.formatBatchResponse(completed);
+      return {
+        result: this.formatBatchResponse(completed),
+        linkedOrderSync: orderSync,
+      };
     });
+
+    if (
+      linkedOrderSync?.shouldNotifyPreorderReady &&
+      linkedOrderSync.fulfillmentId
+    ) {
+      await this.notificationsService
+        ?.dispatchFulfillmentNotification(
+          tenant,
+          {
+            fulfillmentId: linkedOrderSync.fulfillmentId,
+            eventType: NotificationEventType.PREORDER_READY,
+            triggerSource: "AUTO",
+          },
+          ipAddress,
+        )
+        .catch(() => undefined);
+    }
 
     this.analyticsService.captureDomainEvent({
       event: "production_batch.completed",
@@ -1309,6 +1348,12 @@ export class ProductionService {
       const cancelled = await tx.productionBatch.findFirstOrThrow({
         where: { id: batchId, organizationId },
         include: this.batchInclude(),
+      });
+
+      await markOrderLinkedBatchAttentionInTx(tx, {
+        organizationId,
+        batchId: cancelled.id,
+        actorUserId: tenant.userId,
       });
 
       await tx.auditLog.create({

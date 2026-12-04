@@ -49,6 +49,7 @@ export const erpStatements = {
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 } as const;
 
 export type ErpStatements = typeof erpStatements;
@@ -102,6 +103,7 @@ export const owner = ac.newRole({
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
 export const admin = ac.newRole({
@@ -147,6 +149,7 @@ export const admin = ac.newRole({
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
 export const manager = ac.newRole({
@@ -195,6 +198,7 @@ export const manager = ac.newRole({
   communication: ["read", "manage", "dispatch"],
   billing: ["read"],
   workflow: ["read", "trigger", "schedule"],
+  mcp: ["read", "execute", "stageDraft", "publish", "undo"],
 });
 
 export const member = ac.newRole({
@@ -239,6 +243,7 @@ export const member = ac.newRole({
   communication: ["read"],
   billing: ["read"],
   workflow: ["read", "trigger"],
+  mcp: ["read", "execute", "stageDraft"],
 });
 
 export const viewer = ac.newRole({
@@ -286,6 +291,7 @@ export const viewer = ac.newRole({
   communication: [],
   billing: [],
   workflow: ["read"],
+  mcp: ["read"],
 });
 
 export const organizationRoles = {
@@ -410,6 +416,7 @@ export function getResolvedPermissionsForRole(
     communication: new Set(),
     billing: new Set(),
     workflow: new Set(),
+    mcp: new Set(),
   };
 
   for (const roleName of parseRoleNames(roleNameList(roleValue))) {
@@ -471,6 +478,7 @@ export function getResolvedPermissionsForRole(
     communication: Array.from(resolved.communication),
     billing: Array.from(resolved.billing),
     workflow: Array.from(resolved.workflow),
+    mcp: Array.from(resolved.mcp),
   };
 }
 

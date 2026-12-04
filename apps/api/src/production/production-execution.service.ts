@@ -15,6 +15,7 @@ import {
   ItemType,
   LocationStatus,
   LotAllocationStrategy,
+  NotificationEventType,
   Prisma,
   ProductionBatchStatus,
   ProductionCostCategory,
@@ -45,6 +46,12 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
+import {
+  allocateProducedStockToLinkedOrderInTx,
+  markOrderLinkedBatchAttentionInTx,
+  type LinkedOrderCompletionSyncResult,
+} from "../orders/order-stock.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeTimeLogCosts,
@@ -152,6 +159,9 @@ export class ProductionExecutionService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(FulfillmentNotificationsService)
+    private readonly notificationsService?: FulfillmentNotificationsService,
   ) {}
 
   // ==========================================
@@ -2174,7 +2184,7 @@ export class ProductionExecutionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    const result = await this.prismaService.raw.$transaction(async (tx) => {
+    const { result, linkedOrderSync } = await this.prismaService.raw.$transaction(async (tx) => {
       const batch = await tx.productionBatch.findFirst({
         where: { id: batchId, organizationId },
         include: {
@@ -2346,6 +2356,22 @@ export class ProductionExecutionService {
         },
       });
 
+      let orderSync: LinkedOrderCompletionSyncResult | null = null;
+      if (input.disposition === "RELEASE") {
+        orderSync = await allocateProducedStockToLinkedOrderInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+          now,
+        });
+      } else {
+        await markOrderLinkedBatchAttentionInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           organizationId,
@@ -2364,19 +2390,39 @@ export class ProductionExecutionService {
       });
 
       return {
-        id: refreshed.id,
-        batchNumber: refreshed.batchNumber,
-        status: refreshed.status,
-        qcStatus: refreshed.qcStatus,
-        qcReleasedAt: refreshed.qcReleasedAt,
-        qcReleasedByUserId: refreshed.qcReleasedByUserId,
-        outputLot: refreshed.outputLot,
-        qcCheckpoints: refreshed.qcCheckpoints.map((c) =>
-          this.formatQcCheckpoint(c),
-        ),
-        costing,
+        result: {
+          id: refreshed.id,
+          batchNumber: refreshed.batchNumber,
+          status: refreshed.status,
+          qcStatus: refreshed.qcStatus,
+          qcReleasedAt: refreshed.qcReleasedAt,
+          qcReleasedByUserId: refreshed.qcReleasedByUserId,
+          outputLot: refreshed.outputLot,
+          qcCheckpoints: refreshed.qcCheckpoints.map((c) =>
+            this.formatQcCheckpoint(c),
+          ),
+          costing,
+        },
+        linkedOrderSync: orderSync,
       };
     });
+
+    if (
+      linkedOrderSync?.shouldNotifyPreorderReady &&
+      linkedOrderSync.fulfillmentId
+    ) {
+      await this.notificationsService
+        ?.dispatchFulfillmentNotification(
+          tenant,
+          {
+            fulfillmentId: linkedOrderSync.fulfillmentId,
+            eventType: NotificationEventType.PREORDER_READY,
+            triggerSource: "AUTO",
+          },
+          ipAddress,
+        )
+        .catch(() => undefined);
+    }
 
     this.analyticsService.captureDomainEvent({
       event: "production_batch.qc_released",

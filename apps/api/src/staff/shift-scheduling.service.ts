@@ -219,6 +219,43 @@ export interface ListAttendanceQuery {
   cursor?: string;
 }
 
+export interface CheckShiftConflictsInput {
+  startAt: string;
+  endAt: string;
+  staffId?: string | null;
+  staffIds?: string[];
+  locationId?: string | null;
+  workCenterId?: string | null;
+  departmentId?: string | null;
+  requiredSkills?: string[];
+  excludeShiftId?: string;
+  maxUtilizationPct?: number;
+}
+
+export interface ReassignShiftInput {
+  targetStaffId: string | null;
+  workCenterId?: string | null;
+  locationId?: string | null;
+  reason?: string | null;
+  allowTimeOffOverride?: boolean;
+  allowHolidayOverride?: boolean;
+  allowSkillOverride?: boolean;
+  allowCapacityOverride?: boolean;
+  maxUtilizationPct?: number;
+}
+
+export interface GetAttendanceExceptionsQuery {
+  from?: string;
+  to?: string;
+  locationId?: string;
+  departmentId?: string;
+  workCenterId?: string;
+  staffId?: string;
+  lateThresholdMinutes?: number;
+  overtimeThresholdMinutes?: number;
+  unclosedGraceMinutes?: number;
+}
+
 function generateShiftCode(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random()
     .toString(36)
@@ -2247,6 +2284,578 @@ export class ShiftSchedulingService {
     return {
       items,
       nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
+    };
+  }
+
+  private auditActorUserId(tenant: AuthenticatedOrganization): string | null {
+    if (
+      tenant.isServicePrincipal ||
+      !tenant.userId ||
+      tenant.userId.startsWith("service:") ||
+      tenant.userId.startsWith("device:")
+    ) {
+      return null;
+    }
+    return tenant.userId;
+  }
+
+  private async evaluateShiftConflictsDb(
+    db: Prisma.TransactionClient | typeof this.prismaService.raw,
+    organizationId: string,
+    input: CheckShiftConflictsInput,
+  ) {
+    const startAt = new Date(input.startAt);
+    const endAt = new Date(input.endAt);
+    if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
+      throw new BadRequestException("Invalid shift startAt or endAt timestamp.");
+    }
+    if (endAt.getTime() <= startAt.getTime()) {
+      throw new BadRequestException("Shift endAt must be after startAt.");
+    }
+
+    const startDay = normalizeUtcDate(startAt);
+    const endDay = normalizeUtcDate(endAt);
+    const spanDates = enumerateUtcDates(startDay, endDay, 31);
+    const proposedMinutes = Math.max(
+      0,
+      Math.round((endAt.getTime() - startAt.getTime()) / 60_000),
+    );
+
+    const requestedStaffIds = input.staffId
+      ? [input.staffId]
+      : input.staffIds && input.staffIds.length > 0
+        ? Array.from(new Set(input.staffIds))
+        : null;
+
+    const candidates = await db.staffProfile.findMany({
+      where: {
+        organizationId,
+        ...(requestedStaffIds
+          ? { id: { in: requestedStaffIds } }
+          : { status: { in: [StaffStatus.ACTIVE] } }),
+        ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+        ...(input.locationId && !requestedStaffIds
+          ? { locationId: input.locationId }
+          : {}),
+      },
+      orderBy: { displayName: "asc" },
+    });
+
+    if (input.staffId && candidates.length === 0) {
+      throw new NotFoundException("Staff profile was not found.");
+    }
+
+    const candidateIds = candidates.map((c) => c.id);
+
+    const [holidays, overlappingShifts, approvedLeaves, schedules, dayShifts] =
+      await Promise.all([
+        db.holiday.findMany({ where: { organizationId } }),
+        candidateIds.length > 0
+          ? db.staffShift.findMany({
+              where: {
+                organizationId,
+                staffId: { in: candidateIds },
+                ...(input.excludeShiftId
+                  ? { id: { not: input.excludeShiftId } }
+                  : {}),
+                status: {
+                  notIn: [StaffShiftStatus.CANCELLED, StaffShiftStatus.NO_SHOW],
+                },
+                startAt: { lt: endAt },
+                endAt: { gt: startAt },
+              },
+            })
+          : Promise.resolve([]),
+        candidateIds.length > 0
+          ? db.timeOffRequest.findMany({
+              where: {
+                organizationId,
+                staffId: { in: candidateIds },
+                status: TimeOffStatus.APPROVED,
+                startDate: { lte: endDay },
+                endDate: { gte: startDay },
+              },
+            })
+          : Promise.resolve([]),
+        input.maxUtilizationPct !== undefined
+          ? db.workSchedule.findMany({
+              where: { organizationId, isActive: true },
+            })
+          : Promise.resolve([]),
+        input.maxUtilizationPct !== undefined && candidateIds.length > 0
+          ? db.staffShift.findMany({
+              where: {
+                organizationId,
+                staffId: { in: candidateIds },
+                ...(input.excludeShiftId
+                  ? { id: { not: input.excludeShiftId } }
+                  : {}),
+                status: {
+                  notIn: [StaffShiftStatus.CANCELLED, StaffShiftStatus.NO_SHOW],
+                },
+                shiftDate: { gte: startDay, lte: endDay },
+              },
+            })
+          : Promise.resolve([]),
+      ]);
+
+    const defaultSchedule = schedules.find((s) => s.isDefault) ?? null;
+    const requiredSkills = (input.requiredSkills ?? []).map((s) => s.trim()).filter(Boolean);
+
+    const results = candidates.map((staff) => {
+      const effectiveLocId = input.locationId ?? staff.locationId ?? null;
+
+      const staffOverlaps = overlappingShifts
+        .filter((s) => s.staffId === staff.id)
+        .map((s) => ({
+          id: s.id,
+          shiftNumber: s.shiftNumber,
+          title: s.title ?? null,
+          startAt: s.startAt,
+          endAt: s.endAt,
+          status: s.status,
+        }));
+
+      const staffLeaves = approvedLeaves
+        .filter((l) => l.staffId === staff.id)
+        .map((l) => ({
+          id: l.id,
+          leaveType: l.leaveType,
+          startDate: l.startDate,
+          endDate: l.endDate,
+          totalMinutes: l.totalMinutes ?? null,
+        }));
+
+      const holidayMap = new Map<string, (typeof holidays)[number]>();
+      for (const day of spanDates) {
+        const dayStr = formatUtcDateString(day);
+        for (const h of holidays) {
+          if (h.locationId && effectiveLocId && h.locationId !== effectiveLocId) {
+            continue;
+          }
+          const matchesDate =
+            formatUtcDateString(h.date) === dayStr ||
+            (h.isRecurringAnnual &&
+              h.date.getUTCMonth() === day.getUTCMonth() &&
+              h.date.getUTCDate() === day.getUTCDate());
+          if (matchesDate) {
+            holidayMap.set(h.id, h);
+          }
+        }
+      }
+      const holidayConflicts = Array.from(holidayMap.values()).map((h) => ({
+        id: h.id,
+        name: h.name,
+        date: h.date,
+        isHalfDay: h.isHalfDay,
+        locationId: h.locationId ?? null,
+      }));
+
+      const staffSkillSet = new Set(
+        (staff.skills ?? []).map((s: string) => s.trim().toLowerCase()),
+      );
+      const missingSkills = requiredSkills.filter(
+        (req) => !staffSkillSet.has(req.toLowerCase()),
+      );
+
+      let capacityExceeded = false;
+      let projectedUtilizationPct: number | null = null;
+      if (input.maxUtilizationPct !== undefined) {
+        const staffSchedule =
+          (staff.workScheduleId
+            ? schedules.find((s) => s.id === staff.workScheduleId)
+            : null) ?? defaultSchedule;
+        const dailyMinutes = Math.max(
+          60,
+          Math.round((staffSchedule?.weeklyCapacityMinutes ?? 2400) / 5),
+        );
+        const existingMinutes = dayShifts
+          .filter((s) => s.staffId === staff.id)
+          .reduce(
+            (sum, s) =>
+              sum +
+              Math.max(
+                0,
+                s.plannedWorkMinutes ??
+                  Math.round((s.endAt.getTime() - s.startAt.getTime()) / 60_000),
+              ),
+            0,
+          );
+        const totalWindowCapacity = Math.max(1, spanDates.length) * dailyMinutes;
+        projectedUtilizationPct = Number(
+          (((existingMinutes + proposedMinutes) / totalWindowCapacity) * 100).toFixed(2),
+        );
+        capacityExceeded = projectedUtilizationPct > input.maxUtilizationPct;
+      }
+
+      const offboardedConflict = staff.status === StaffStatus.OFFBOARDED;
+      const hasConflicts =
+        offboardedConflict ||
+        staffOverlaps.length > 0 ||
+        staffLeaves.length > 0 ||
+        holidayConflicts.some((h) => !h.isHalfDay) ||
+        missingSkills.length > 0 ||
+        capacityExceeded;
+
+      return {
+        staffId: staff.id,
+        employeeCode: staff.employeeCode,
+        displayName: staff.displayName,
+        eligible: !hasConflicts,
+        hasConflicts,
+        overlappingShifts: staffOverlaps,
+        timeOffConflicts: staffLeaves,
+        holidayConflicts,
+        missingSkills,
+        capacityExceeded,
+        ...(projectedUtilizationPct !== null ? { projectedUtilizationPct } : {}),
+      };
+    });
+
+    const eligibleCandidates = results.filter((r) => r.eligible);
+    return {
+      startAt: startAt.toISOString(),
+      endAt: endAt.toISOString(),
+      hasConflicts: results.some((r) => r.hasConflicts),
+      eligibleCount: eligibleCandidates.length,
+      eligibleCandidates,
+      results,
+    };
+  }
+
+  async checkShiftConflicts(
+    tenant: AuthenticatedOrganization,
+    input: CheckShiftConflictsInput,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.evaluateShiftConflictsDb(
+      this.prismaService.raw,
+      organizationId,
+      input,
+    );
+  }
+
+  async reassignShift(
+    tenant: AuthenticatedOrganization,
+    shiftId: string,
+    input: ReassignShiftInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const actorUserId = this.auditActorUserId(tenant);
+
+    const updated = await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.staffShift.findFirst({
+        where: { id: shiftId, organizationId },
+        include: this.shiftInclude(),
+      });
+      if (!existing) {
+        throw new NotFoundException("Staff shift was not found.");
+      }
+      if (
+        existing.status === StaffShiftStatus.COMPLETED ||
+        existing.status === StaffShiftStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          `Cannot reassign a shift in status "${existing.status}".`,
+        );
+      }
+
+      const targetLocationId =
+        input.locationId !== undefined ? input.locationId : existing.locationId;
+      const targetWorkCenterId =
+        input.workCenterId !== undefined
+          ? input.workCenterId
+          : existing.workCenterId;
+
+      await this.validateShiftRelationsTx(tx, organizationId, {
+        staffId: input.targetStaffId ?? undefined,
+        locationId: input.locationId,
+        workCenterId: input.workCenterId,
+      });
+
+      let conflictCheck: Awaited<
+        ReturnType<ShiftSchedulingService["evaluateShiftConflictsDb"]>
+      > | null = null;
+
+      if (input.targetStaffId) {
+        conflictCheck = await this.evaluateShiftConflictsDb(tx, organizationId, {
+          startAt: existing.startAt.toISOString(),
+          endAt: existing.endAt.toISOString(),
+          staffId: input.targetStaffId,
+          locationId: targetLocationId,
+          workCenterId: targetWorkCenterId,
+          requiredSkills: existing.requiredSkills,
+          excludeShiftId: existing.id,
+          maxUtilizationPct: input.maxUtilizationPct,
+        });
+
+        const candidate = conflictCheck.results[0];
+        if (candidate) {
+          if (candidate.overlappingShifts.length > 0) {
+            const first = candidate.overlappingShifts[0]!;
+            throw new ConflictException(
+              `Staff member already has an overlapping shift "${first.shiftNumber}".`,
+            );
+          }
+          if (candidate.timeOffConflicts.length > 0 && !input.allowTimeOffOverride) {
+            throw new ConflictException(
+              "Target staff member has approved time off covering this shift. Pass allowTimeOffOverride=true to override.",
+            );
+          }
+          if (
+            candidate.holidayConflicts.some((h) => !h.isHalfDay) &&
+            !input.allowHolidayOverride
+          ) {
+            throw new ConflictException(
+              `Shift falls on holiday "${candidate.holidayConflicts[0]!.name}". Pass allowHolidayOverride=true to override.`,
+            );
+          }
+          if (candidate.missingSkills.length > 0 && !input.allowSkillOverride) {
+            throw new BadRequestException(
+              `Target staff member is missing required skills: ${candidate.missingSkills.join(", ")}.`,
+            );
+          }
+          if (candidate.capacityExceeded && !input.allowCapacityOverride) {
+            throw new ConflictException(
+              "Target staff member exceeds maxUtilizationPct capacity limit for this window.",
+            );
+          }
+        }
+      }
+
+      let nextStatus = existing.status;
+      if (input.targetStaffId === null) {
+        if (
+          existing.status === StaffShiftStatus.PUBLISHED ||
+          existing.status === StaffShiftStatus.CLAIMED
+        ) {
+          nextStatus = StaffShiftStatus.OPEN;
+        }
+      } else if (existing.status === StaffShiftStatus.OPEN) {
+        nextStatus = StaffShiftStatus.PUBLISHED;
+      }
+
+      const saved = await tx.staffShift.update({
+        where: { id: existing.id },
+        data: {
+          staffId: input.targetStaffId,
+          ...(input.locationId !== undefined
+            ? { locationId: input.locationId }
+            : {}),
+          ...(input.workCenterId !== undefined
+            ? { workCenterId: input.workCenterId }
+            : {}),
+          status: nextStatus,
+          ...(nextStatus === StaffShiftStatus.PUBLISHED && !existing.publishedAt
+            ? {
+                publishedAt: new Date(),
+                publishedByUserId: actorUserId,
+              }
+            : {}),
+          updatedByUserId: actorUserId,
+        },
+        include: this.shiftInclude(),
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId,
+          action: "work_shift.reassigned",
+          resourceType: "StaffShift",
+          resourceId: saved.id,
+          metadata: {
+            shiftNumber: saved.shiftNumber,
+            previousStaffId: existing.staffId,
+            targetStaffId: saved.staffId,
+            reason: input.reason ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        shift: saved,
+        previousStaffId: existing.staffId,
+        targetStaffId: saved.staffId,
+        conflictSummary: conflictCheck?.results[0] ?? null,
+      };
+    });
+
+    return updated;
+  }
+
+  async getAttendanceExceptions(
+    tenant: AuthenticatedOrganization,
+    query: GetAttendanceExceptionsQuery,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const now = new Date();
+    const fromDate = query.from ? new Date(query.from) : null;
+    const toDate = query.to ? new Date(query.to) : null;
+    const lateThreshold = Math.max(1, query.lateThresholdMinutes ?? 1);
+    const overtimeThreshold = Math.max(1, query.overtimeThresholdMinutes ?? 1);
+    const unclosedGraceMs = Math.max(0, query.unclosedGraceMinutes ?? 60) * 60_000;
+
+    const [shifts, logs] = await Promise.all([
+      this.prismaService.raw.staffShift.findMany({
+        where: {
+          organizationId,
+          ...(query.locationId ? { locationId: query.locationId } : {}),
+          ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+          ...(query.workCenterId ? { workCenterId: query.workCenterId } : {}),
+          ...(query.staffId ? { staffId: query.staffId } : {}),
+          status: {
+            notIn: [
+              StaffShiftStatus.CANCELLED,
+              StaffShiftStatus.DRAFT,
+              StaffShiftStatus.OPEN,
+            ],
+          },
+        },
+        include: {
+          staff: { select: { id: true, employeeCode: true, displayName: true } },
+          location: { select: { id: true, code: true, name: true } },
+          workCenter: { select: { id: true, code: true, name: true } },
+          attendanceLogs: true,
+        },
+      }),
+      this.prismaService.raw.staffAttendanceLog.findMany({
+        where: {
+          organizationId,
+          ...(query.staffId ? { staffId: query.staffId } : {}),
+          ...(query.locationId ? { locationId: query.locationId } : {}),
+          ...(query.workCenterId ? { workCenterId: query.workCenterId } : {}),
+        },
+        include: {
+          staff: { select: { id: true, employeeCode: true, displayName: true } },
+          shift: {
+            select: {
+              id: true,
+              shiftNumber: true,
+              departmentId: true,
+              startAt: true,
+              endAt: true,
+            },
+          },
+          location: { select: { id: true, code: true, name: true } },
+          workCenter: { select: { id: true, code: true, name: true } },
+        },
+        orderBy: { clockInAt: "desc" },
+      }),
+    ]);
+
+    const filteredShifts = shifts.filter((s) => {
+      if (fromDate && s.endAt.getTime() < fromDate.getTime()) return false;
+      if (toDate && s.startAt.getTime() > toDate.getTime()) return false;
+      return true;
+    });
+
+    const filteredLogs = logs.filter((l) => {
+      if (query.departmentId) {
+        const shiftDept = l.shift?.departmentId ?? null;
+        if (shiftDept !== query.departmentId) return false;
+      }
+      if (fromDate && l.clockInAt.getTime() < fromDate.getTime()) return false;
+      if (toDate && l.clockInAt.getTime() > toDate.getTime()) return false;
+      return true;
+    });
+
+    const missedShifts = filteredShifts
+      .filter((s) => {
+        if (s.status === StaffShiftStatus.NO_SHOW) return true;
+        if (s.status === StaffShiftStatus.COMPLETED) return false;
+        if (s.endAt.getTime() >= now.getTime()) return false;
+        const validLogs = (s.attendanceLogs ?? []).filter(
+          (l) => l.status !== AttendanceLogStatus.MISSED,
+        );
+        return validLogs.length === 0;
+      })
+      .map((s) => ({
+        shiftId: s.id,
+        shiftNumber: s.shiftNumber,
+        staffId: s.staffId,
+        staff: s.staff ?? null,
+        locationId: s.locationId,
+        workCenterId: s.workCenterId,
+        startAt: s.startAt,
+        endAt: s.endAt,
+        status: s.status,
+      }));
+
+    const unclosedClockIns = filteredLogs
+      .filter((l) => {
+        const isOpen =
+          (l.status === AttendanceLogStatus.CLOCKED_IN ||
+            l.status === AttendanceLogStatus.ON_BREAK) &&
+          !l.clockOutAt;
+        if (!isOpen) return false;
+        if (l.shift?.endAt) {
+          return now.getTime() >= l.shift.endAt.getTime() + unclosedGraceMs;
+        }
+        return now.getTime() - l.clockInAt.getTime() >= unclosedGraceMs;
+      })
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        status: l.status,
+        clockInAt: l.clockInAt,
+        openMinutes: Math.max(
+          0,
+          Math.round((now.getTime() - l.clockInAt.getTime()) / 60_000),
+        ),
+      }));
+
+    const lateArrivals = filteredLogs
+      .filter((l) => (l.lateMinutes ?? 0) >= lateThreshold)
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        clockInAt: l.clockInAt,
+        lateMinutes: l.lateMinutes,
+      }));
+
+    const earlyDepartures = filteredLogs
+      .filter((l) => (l.earlyLeaveMinutes ?? 0) > 0)
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        clockOutAt: l.clockOutAt,
+        earlyLeaveMinutes: l.earlyLeaveMinutes,
+      }));
+
+    const overtimeAnomalies = filteredLogs
+      .filter((l) => (l.overtimeMinutes ?? 0) >= overtimeThreshold)
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        clockInAt: l.clockInAt,
+        clockOutAt: l.clockOutAt,
+        overtimeMinutes: l.overtimeMinutes,
+      }));
+
+    return {
+      summaryCounts: {
+        missedShifts: missedShifts.length,
+        unclosedClockIns: unclosedClockIns.length,
+        lateArrivals: lateArrivals.length,
+        earlyDepartures: earlyDepartures.length,
+        overtimeAnomalies: overtimeAnomalies.length,
+      },
+      missedShifts,
+      unclosedClockIns,
+      lateArrivals,
+      earlyDepartures,
+      overtimeAnomalies,
     };
   }
 }

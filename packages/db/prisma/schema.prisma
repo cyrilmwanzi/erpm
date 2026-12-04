@@ -236,6 +236,11 @@ model Organization {
   customerOtpChallenges         CustomerOtpChallenge[]
   workflowPolicies              OrganizationWorkflowPolicy[]
   workflowRuns                  OrganizationWorkflowRun[]
+  capacityPolicies              CapacityPolicy[]
+  orderCapacityReservations     OrderCapacityReservation[]
+  mcpSecurityPolicy             McpSecurityPolicy?
+  mcpClientRules                McpClientRule[]
+  mcpActionRecords              McpActionRecord[]
 
   @@map("organization")
 }
@@ -537,7 +542,9 @@ model Location {
   staffShifts            StaffShift[]
   staffAttendanceLogs    StaffAttendanceLog[]
   workItems              WorkItem[]
-  deviceCheckInSessions  DeviceCheckInSession[]
+  deviceCheckInSessions     DeviceCheckInSession[]
+  capacityPolicies          CapacityPolicy[]
+  orderCapacityReservations OrderCapacityReservation[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1917,6 +1924,28 @@ enum CustomerPoStatus {
 enum OrderChannel {
   POS
   B2B
+  PORTAL
+}
+
+enum OrderType {
+  STANDARD
+  CUSTOM
+  PREORDER
+}
+
+enum OrderPlanningStatus {
+  UNPLANNED
+  PENDING_REVIEW
+  SCHEDULED
+  IN_PRODUCTION
+  READY
+  CANCELLED
+}
+
+enum CapacityReservationStatus {
+  ACTIVE
+  CONSUMED
+  RELEASED
 }
 
 enum OrderStatus {
@@ -2084,25 +2113,32 @@ model Order {
   organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   orderNumber        String
   channel            OrderChannel
-  status             OrderStatus       @default(DRAFT)
+  orderType          OrderType           @default(STANDARD)
+  planningStatus     OrderPlanningStatus @default(UNPLANNED)
+  status             OrderStatus         @default(DRAFT)
   locationId         String
-  location           Location          @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  location           Location            @relation(fields: [locationId], references: [id], onDelete: Restrict)
   customerId         String?
-  customer           Customer?         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer           Customer?           @relation(fields: [customerId], references: [id], onDelete: Restrict)
   customerPurchaseOrderId String?
   customerPurchaseOrder   CustomerPurchaseOrder? @relation(fields: [customerPurchaseOrderId], references: [id], onDelete: SetNull)
   customerPoNumber   String?
   priceBookId        String?
-  priceBook          PriceBook?        @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
+  priceBook          PriceBook?          @relation(fields: [priceBookId], references: [id], onDelete: SetNull)
   externalDealId     String?
   customerSegment    String?
-  promoCodes         String[]          @default([])
-  currency           String            @default("USD")
-  subtotalCents      Int               @default(0)
-  discountTotalCents Int               @default(0)
-  taxCents           Int               @default(0)
-  totalCents         Int               @default(0)
-  paidAmountCents    Int               @default(0)
+  promoCodes         String[]            @default([])
+  currency           String              @default("USD")
+  subtotalCents      Int                 @default(0)
+  discountTotalCents Int                 @default(0)
+  taxCents           Int                 @default(0)
+  totalCents         Int                 @default(0)
+  paidAmountCents    Int                 @default(0)
+  depositRequiredCents Int               @default(0)
+  scheduledTargetAt  DateTime?
+  slotWindowStart    DateTime?
+  slotWindowEnd      DateTime?
+  autoPlanProduction Boolean             @default(false)
   notes              String?
   metadata           Json?
   confirmedAt        DateTime?
@@ -2114,20 +2150,23 @@ model Order {
   cancelReason       String?
   createdByUserId    String?
   updatedByUserId    String?
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
   lines              OrderLine[]
-  invoices            SalesInvoice[]
-  payments            CustomerPayment[]
+  invoices           SalesInvoice[]
+  payments           CustomerPayment[]
   paymentTransactions PaymentTransaction[]
-  receipts            PaymentReceipt[]
-  fulfillment         OrderFulfillment?
-  staffJobs           StaffJob[]
-  notifications       CustomerNotification[]
-  workItems           WorkItem[]
+  receipts           PaymentReceipt[]
+  fulfillment        OrderFulfillment?
+  staffJobs          StaffJob[]
+  notifications      CustomerNotification[]
+  workItems          WorkItem[]
+  capacityReservations OrderCapacityReservation[]
+  productionBatches  ProductionBatch[]
 
   @@unique([organizationId, orderNumber])
   @@index([organizationId, channel, status])
+  @@index([organizationId, orderType, planningStatus])
   @@index([organizationId, customerId])
   @@index([organizationId, customerPurchaseOrderId])
   @@index([organizationId, locationId])
@@ -2156,15 +2195,25 @@ model OrderLine {
   fulfilledQty     Int                @default(0)
   orderedBaseQty   Int                @default(0)
   reservedBaseQty  Int                @default(0)
-  fulfilledBaseQty Int                @default(0)
-  bonusUnits       Int                @default(0)
-  unitPriceCents   Int
-  discountCents    Int                @default(0)
-  lineTotalCents   Int
-  pricingSnapshot  Json?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  invoiceLines     SalesInvoiceLine[]
+  fulfilledBaseQty           Int                @default(0)
+  productionRequiredBaseQty  Int                @default(0)
+  estimatedProductionMinutes Int                @default(0)
+  bonusUnits                 Int                @default(0)
+  isCustom                   Boolean            @default(false)
+  customizationSpecs         Json?
+  customNotes                String?
+  customBomId                String?
+  customRoutingId            String?
+  requestedDueAt             DateTime?
+  requiredSkills             String[]           @default([])
+  unitPriceCents             Int
+  discountCents              Int                @default(0)
+  lineTotalCents             Int
+  pricingSnapshot            Json?
+  createdAt                  DateTime           @default(now())
+  updatedAt                  DateTime           @updatedAt
+  invoiceLines               SalesInvoiceLine[]
+  productionBatches          ProductionBatch[]
 
   @@index([organizationId, orderId])
   @@index([organizationId, itemId])
@@ -2592,6 +2641,8 @@ model OrderFulfillment {
   deliveryAttempts           DeliveryAttempt[]
   deliveryProofs             DeliveryProof[]
   workItems                  WorkItem[]
+  productionBatches          ProductionBatch[]
+  capacityReservations       OrderCapacityReservation[]
 
   @@unique([organizationId, fulfillmentNumber])
   @@index([organizationId, type, status])
@@ -3056,6 +3107,7 @@ model OAuthClient {
   deviceCodes            OAuthDeviceCode[]
   refreshTokens          OAuthRefreshToken[]
   registeredDevices      RegisteredDevice[]
+  mcpClientRules         McpClientRule[]
 
   @@index([organizationId, status])
   @@index([organizationId, appCategory])
@@ -3182,8 +3234,9 @@ model PersonalAccessToken {
   expiresAt       DateTime?
   revokedAt       DateTime?
   revokedByUserId String?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  mcpClientRules  McpClientRule[]
 
   @@index([organizationId, userId])
   @@index([organizationId, revokedAt])
@@ -3397,8 +3450,10 @@ model WorkCenter {
   shiftTemplates         ShiftTemplate[]
   staffShifts            StaffShift[]
   attendanceLogs         StaffAttendanceLog[]
-  workItems              WorkItem[]
-  registeredDevices      RegisteredDevice[]
+  workItems                 WorkItem[]
+  registeredDevices         RegisteredDevice[]
+  capacityPolicies          CapacityPolicy[]
+  orderCapacityReservations OrderCapacityReservation[]
 
   @@unique([organizationId, code])
   @@index([organizationId, locationId, status])
@@ -3529,6 +3584,12 @@ model ProductionBatch {
   bom                       BillOfMaterial?                 @relation(fields: [bomId], references: [id], onDelete: SetNull)
   routingId                 String?
   routing                   Routing?                        @relation(fields: [routingId], references: [id], onDelete: SetNull)
+  orderId                   String?
+  order                     Order?                          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderLineId               String?
+  orderLine                 OrderLine?                      @relation(fields: [orderLineId], references: [id], onDelete: SetNull)
+  orderFulfillmentId        String?
+  orderFulfillment        OrderFulfillment?               @relation(fields: [orderFulfillmentId], references: [id], onDelete: SetNull)
   parentBatchId             String?
   parentBatch               ProductionBatch?                @relation("SubAssemblyBatches", fields: [parentBatchId], references: [id], onDelete: SetNull)
   childBatches              ProductionBatch[]               @relation("SubAssemblyBatches")
@@ -3582,6 +3643,8 @@ model ProductionBatch {
   @@index([organizationId, status, priority])
   @@index([organizationId, locationId])
   @@index([organizationId, outputItemId])
+  @@index([organizationId, orderId])
+  @@index([organizationId, orderLineId])
   @@map("production_batch")
 }
 
@@ -5380,6 +5443,204 @@ model OrganizationWorkflowRun {
   @@index([organizationId, entityType, entityId])
   @@map("organization_workflow_run")
 }
+
+// ==========================================
+// Order Capacity Planning & Slot Reservations
+// ==========================================
+
+model CapacityPolicy {
+  id                          String                     @id @default(cuid())
+  organizationId              String
+  organization                Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  locationId                  String?
+  location                    Location?                  @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  workCenterId                String?
+  workCenter                  WorkCenter?                @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  code                        String
+  name                        String
+  orderType                   OrderType?
+  slotIntervalMinutes         Int                        @default(60)
+  maxOrdersPerSlot            Int                        @default(10)
+  maxUnitsPerSlot             Int                        @default(50)
+  maxProductionMinutesPerSlot Int                        @default(240)
+  dailyProductionCapMinutes   Int?
+  minLeadTimeMinutes          Int                        @default(120)
+  cutoffLeadMinutes           Int                        @default(60)
+  maxStaffUtilizationPct      Int                        @default(90)
+  operatingHours              Json?
+  isActive                    Boolean                    @default(true)
+  createdByUserId             String?
+  updatedByUserId             String?
+  createdAt                   DateTime                   @default(now())
+  updatedAt                   DateTime                   @updatedAt
+  reservations                OrderCapacityReservation[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@index([organizationId, locationId, workCenterId])
+  @@map("capacity_policy")
+}
+
+model OrderCapacityReservation {
+  id                 String                    @id @default(cuid())
+  organizationId     String
+  organization       Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  capacityPolicyId   String?
+  capacityPolicy     CapacityPolicy?           @relation(fields: [capacityPolicyId], references: [id], onDelete: SetNull)
+  orderId            String
+  order              Order                     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderFulfillmentId String?
+  orderFulfillment   OrderFulfillment?         @relation(fields: [orderFulfillmentId], references: [id], onDelete: SetNull)
+  locationId         String
+  location           Location                  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  workCenterId       String?
+  workCenter         WorkCenter?               @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  slotStart          DateTime
+  slotEnd            DateTime
+  reservedOrders     Int                       @default(1)
+  reservedUnits      Int                       @default(0)
+  reservedMinutes    Int                       @default(0)
+  status             CapacityReservationStatus @default(ACTIVE)
+  overriddenByUserId String?
+  overrideReason     String?
+  createdByUserId    String?
+  releasedAt         DateTime?
+  consumedAt         DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([organizationId, locationId, status, slotStart, slotEnd])
+  @@index([organizationId, orderId, status])
+  @@index([organizationId, capacityPolicyId])
+  @@map("order_capacity_reservation")
+}
+
+// ==========================================
+// MCP Governance, Policies & Action Ledger
+// ==========================================
+
+enum McpExecutionMode {
+  READ_ONLY
+  DRAFT_ONLY
+  APPROVAL_REQUIRED
+  DIRECT_ALLOWED
+}
+
+enum McpPrincipalType {
+  OAUTH_CLIENT
+  PAT
+}
+
+enum McpActionStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  EXECUTED
+  PUBLISHED
+  REJECTED
+  UNDONE
+  FAILED
+}
+
+model McpSecurityPolicy {
+  id                                 String           @id @default(cuid())
+  organizationId                     String           @unique
+  organization                       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mcpEnabled                         Boolean          @default(true)
+  defaultExecutionMode               McpExecutionMode @default(APPROVAL_REQUIRED)
+  requireHumanApprovalForPublish     Boolean          @default(true)
+  requireHumanApprovalForUndo        Boolean          @default(false)
+  allowServicePrincipalDirectExecute Boolean          @default(false)
+  allowDraftStagedActions            Boolean          @default(true)
+  deniedTools                        String[]         @default([])
+  highRiskTools                      String[]         @default([])
+  maxBatchSize                       Int              @default(50)
+  draftTtlHours                      Int              @default(72)
+  logReadTools                       Boolean          @default(true)
+  updatedByUserId                    String?
+  createdAt                          DateTime         @default(now())
+  updatedAt                          DateTime         @updatedAt
+
+  @@map("mcp_security_policy")
+}
+
+model McpClientRule {
+  id                      String               @id @default(cuid())
+  organizationId          String
+  organization            Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  principalType           McpPrincipalType
+  oauthClientId           String?
+  oauthClient             OAuthClient?         @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
+  patId                   String?
+  pat                     PersonalAccessToken? @relation(fields: [patId], references: [id], onDelete: Cascade)
+  isActive                Boolean              @default(true)
+  executionMode           McpExecutionMode     @default(DRAFT_ONLY)
+  draftOnly               Boolean              @default(false)
+  allowedTools            String[]             @default([])
+  deniedTools             String[]             @default([])
+  requireApprovalForTools String[]             @default([])
+  maxBatchSize            Int?
+  notes                   String?
+  createdByUserId         String?
+  updatedByUserId         String?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  @@unique([organizationId, oauthClientId])
+  @@unique([organizationId, patId])
+  @@index([organizationId, principalType, isActive])
+  @@map("mcp_client_rule")
+}
+
+model McpActionRecord {
+  id                 String           @id @default(cuid())
+  organizationId     String
+  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actionNumber       String
+  toolName           String
+  category           String
+  isMutation         Boolean          @default(false)
+  status             McpActionStatus
+  executionMode      McpExecutionMode
+  authMethod         String
+  actorUserId        String?
+  oauthClientId      String?
+  clientId           String?
+  patId              String?
+  isServicePrincipal Boolean          @default(false)
+  inputArgs          Json?
+  previewSummary     Json?
+  resultSummary      Json?
+  targetEntityType   String?
+  targetEntityId     String?
+  targetEntityIds    String[]         @default([])
+  beforeSnapshot     Json?
+  afterSnapshot      Json?
+  rollbackStrategy   String?
+  errorMessage       String?
+  parentActionId     String?
+  undoneByActionId   String?
+  reviewedByUserId   String?
+  reviewedAt         DateTime?
+  reviewNote         String?
+  publishedByUserId  String?
+  publishedAt        DateTime?
+  undoneByUserId     String?
+  undoneAt           DateTime?
+  undoReason         String?
+  expiresAt          DateTime?
+  ipAddress          String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([organizationId, actionNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, toolName])
+  @@index([organizationId, oauthClientId])
+  @@index([organizationId, patId])
+  @@map("mcp_action_record")
+}
+
 
 
 
