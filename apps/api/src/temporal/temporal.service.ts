@@ -28,6 +28,8 @@ import {
   buildOrgWorkflowId,
   TEMPORAL_WORKFLOW_NAMES,
   WORKFLOW_CATALOG,
+  type ApprovalEscalationEntityType,
+  type ApprovalEscalationWorkflowInput,
   type BaseOrgWorkflowInput,
   type BillingLifecycleWorkflowInput,
   type CommunicationOutboxWorkflowInput,
@@ -1215,6 +1217,46 @@ export class TemporalService {
       organizationId,
       buildOrgWorkflowId(organizationId, "WORK_ITEM_SLA", workItemId),
       "workItemCompleted",
+    );
+  }
+
+  startApprovalEscalationWorkflow(input: ApprovalEscalationWorkflowInput) {
+    const entityKey =
+      input.entityType && input.entityId
+        ? `${input.entityType}:${input.entityId}`
+        : input.organizationId;
+    return this.startOrganizationWorkflow<ApprovalEscalationWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "APPROVAL_ESCALATION",
+      entityType: input.entityType ?? "ManagerApproval",
+      entityId: input.entityId ?? input.organizationId,
+      workflowId:
+        input.entityType && input.entityId
+          ? buildOrgWorkflowId(
+              input.organizationId,
+              "APPROVAL_ESCALATION",
+              entityKey,
+            )
+          : undefined,
+      allowDuplicate: !(input.entityType && input.entityId),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalApprovalResolved(
+    organizationId: string,
+    entityType: ApprovalEscalationEntityType,
+    entityId: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(
+        organizationId,
+        "APPROVAL_ESCALATION",
+        `${entityType}:${entityId}`,
+      ),
+      "approvalResolved",
     );
   }
 

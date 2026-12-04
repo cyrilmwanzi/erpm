@@ -116,6 +116,9 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "McpSecurityPolicy",
   "McpClientRule",
   "McpActionRecord",
+  "ShiftAttendancePolicy",
+  "ShiftHandover",
+  "TimesheetPeriod",
 ]);
 
 let sharedPool: Pool | null = null;

@@ -31,6 +31,9 @@ export interface CreateLocationInput {
   postalCode?: string | null;
   country?: string | null;
   timezone?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
   phone?: string | null;
   email?: string | null;
   metadata?: Record<string, unknown> | null;
@@ -49,6 +52,9 @@ export interface UpdateLocationInput {
   postalCode?: string | null;
   country?: string | null;
   timezone?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number | null;
   phone?: string | null;
   email?: string | null;
   metadata?: Record<string, unknown> | null;
@@ -136,6 +142,9 @@ export class LocationsService {
             postalCode: input.postalCode ?? null,
             country: input.country ?? null,
             timezone: input.timezone ?? null,
+            latitude: input.latitude ?? null,
+            longitude: input.longitude ?? null,
+            geofenceRadiusMeters: input.geofenceRadiusMeters ?? null,
             phone: input.phone ?? null,
             email: input.email ?? null,
             metadata: toNullableJsonInput(input.metadata ?? null),
@@ -311,6 +320,15 @@ export class LocationsService {
             ...(input.country !== undefined ? { country: input.country } : {}),
             ...(input.timezone !== undefined
               ? { timezone: input.timezone }
+              : {}),
+            ...(input.latitude !== undefined
+              ? { latitude: input.latitude }
+              : {}),
+            ...(input.longitude !== undefined
+              ? { longitude: input.longitude }
+              : {}),
+            ...(input.geofenceRadiusMeters !== undefined
+              ? { geofenceRadiusMeters: input.geofenceRadiusMeters }
               : {}),
             ...(input.phone !== undefined ? { phone: input.phone } : {}),
             ...(input.email !== undefined ? { email: input.email } : {}),

@@ -9,6 +9,7 @@ export const WORKFLOW_AUTOMATION_TYPES = [
   "ORGANIZATION_ONBOARDING",
   "STAFF_SHIFT_AUTOMATION",
   "WORK_ITEM_SLA",
+  "APPROVAL_ESCALATION",
   "CRM_SYNC",
 ] as const;
 
@@ -29,6 +30,7 @@ export const TEMPORAL_WORKFLOW_NAMES: Record<
   ORGANIZATION_ONBOARDING: "organizationOnboardingWorkflow",
   STAFF_SHIFT_AUTOMATION: "staffShiftAutomationWorkflow",
   WORK_ITEM_SLA: "workItemSlaWorkflow",
+  APPROVAL_ESCALATION: "approvalEscalationWorkflow",
   CRM_SYNC: "crmSyncWorkflow",
 };
 
@@ -203,6 +205,20 @@ export const WORKFLOW_CATALOG: readonly WorkflowCatalogItem[] = [
     queries: ["getWorkItemSlaState"],
   },
   {
+    workflowType: "APPROVAL_ESCALATION",
+    workflowName: TEMPORAL_WORKFLOW_NAMES.APPROVAL_ESCALATION,
+    title: "Enterprise Shift & Work Item Approval Escalation",
+    category: "WORKFORCE_CRM",
+    description:
+      "Monitors pending attendance exceptions, work-item reviews, shift swaps, and handovers, escalating overdue manager approvals until resolved.",
+    supportsSchedule: true,
+    defaultScheduleEnabled: false,
+    defaultIntervalMinutes: 30,
+    defaultCronExpression: null,
+    signals: ["approvalResolved", "cancelApprovalEscalation"],
+    queries: ["getApprovalEscalationState"],
+  },
+  {
     workflowType: "CRM_SYNC",
     workflowName: TEMPORAL_WORKFLOW_NAMES.CRM_SYNC,
     title: "CRM Bridge & Webhook Sync",
@@ -374,6 +390,29 @@ export interface WorkItemSlaState {
   dueAt: string | null;
 }
 
+export type ApprovalEscalationEntityType =
+  | "ATTENDANCE_APPROVAL"
+  | "WORK_ITEM_REVIEW"
+  | "SHIFT_SWAP"
+  | "SHIFT_HANDOVER";
+
+export interface ApprovalEscalationWorkflowInput extends BaseOrgWorkflowInput {
+  entityType?: ApprovalEscalationEntityType | null;
+  entityId?: string | null;
+  title?: string | null;
+  escalateAfterMinutes?: number;
+}
+
+export interface ApprovalEscalationState {
+  organizationId: string;
+  entityType: ApprovalEscalationEntityType | null;
+  entityId: string | null;
+  resolved: boolean;
+  cancelled: boolean;
+  escalated: boolean;
+  overdueCount: number;
+}
+
 export interface CrmSyncWorkflowInput extends BaseOrgWorkflowInput {
   mode?: "WEBHOOK_RETRY" | "CATALOG_SYNC" | "FULL_SYNC";
   webhookEventId?: string | null;
@@ -492,6 +531,25 @@ export interface TemporalActivities {
   }): Promise<{
     overdueCount: number;
     completed: boolean;
+    summary: string;
+  }>;
+
+  checkPendingApprovalStatusActivity(input: {
+    organizationId: string;
+    entityType: ApprovalEscalationEntityType;
+    entityId: string;
+  }): Promise<{
+    exists: boolean;
+    stillPending: boolean;
+    summary: string;
+  }>;
+
+  sweepOverdueApprovalsActivity(input: {
+    organizationId: string;
+    escalateAfterMinutes?: number;
+  }): Promise<{
+    overdueCount: number;
+    byType: Record<string, number>;
     summary: string;
   }>;
 

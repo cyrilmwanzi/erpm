@@ -241,6 +241,9 @@ model Organization {
   mcpSecurityPolicy             McpSecurityPolicy?
   mcpClientRules                McpClientRule[]
   mcpActionRecords              McpActionRecord[]
+  shiftAttendancePolicy         ShiftAttendancePolicy?
+  shiftHandovers                ShiftHandover[]
+  timesheetPeriods              TimesheetPeriod[]
 
   @@map("organization")
 }
@@ -506,6 +509,9 @@ model Location {
   postalCode        String?
   country           String?
   timezone          String?
+  latitude          Float?
+  longitude         Float?
+  geofenceRadiusMeters Int?
   phone             String?
   email             String?
   metadata          Json?
@@ -545,6 +551,8 @@ model Location {
   deviceCheckInSessions     DeviceCheckInSession[]
   capacityPolicies          CapacityPolicy[]
   orderCapacityReservations OrderCapacityReservation[]
+  shiftHandovers            ShiftHandover[]
+  timesheetPeriods          TimesheetPeriod[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -1292,6 +1300,7 @@ model Department {
   staffShifts             StaffShift[]
   workItems               WorkItem[]
   performanceReviewCycles PerformanceReviewCycle[]
+  timesheetPeriods        TimesheetPeriod[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status])
@@ -1383,6 +1392,9 @@ model StaffProfile {
   performanceGoals      PerformanceGoal[]        @relation("PerformanceGoalStaff")
   deviceCredential      StaffDeviceCredential?
   deviceCheckInSessions DeviceCheckInSession[]
+  handoversSubmitted    ShiftHandover[]          @relation("HandoverSubmittedByStaff")
+  handoversAcknowledged ShiftHandover[]          @relation("HandoverAcknowledgedByStaff")
+  submittedWorkItems    WorkItem[]               @relation("WorkItemReviewSubmitter")
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -3285,6 +3297,7 @@ model RegisteredDevice {
   refreshTokens         OAuthRefreshToken[]
   setupTokens           DeviceSetupToken[]
   checkInSessions       DeviceCheckInSession[]
+  attendanceLogs        StaffAttendanceLog[]
 
   @@unique([organizationId, deviceIdentifier, deviceType])
   @@unique([organizationId, deviceCode])
@@ -4766,6 +4779,51 @@ enum PerformanceGoalStatus {
   CANCELLED
 }
 
+enum GeofenceEnforcementMode {
+  OFF
+  WARN
+  STRICT
+}
+
+enum UnclosedTimerBehavior {
+  BLOCK
+  AUTO_STOP_AND_LOG
+}
+
+enum AttendanceApprovalStatus {
+  AUTO_APPROVED
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum ShiftVerificationMethod {
+  SELF
+  KIOSK_PIN
+  KIOSK_BADGE
+  GEO
+  MANUAL
+  MCP
+}
+
+enum ShiftHandoverStatus {
+  SUBMITTED
+  ACKNOWLEDGED
+  FLAGGED
+}
+
+enum TimesheetPeriodStatus {
+  OPEN
+  SUBMITTED
+  APPROVED
+  LOCKED
+}
+
+enum WorkItemReviewDecision {
+  APPROVED
+  REJECTED
+}
+
 model ShiftTemplate {
   id              String       @id @default(cuid())
   organizationId  String
@@ -4841,6 +4899,8 @@ model StaffShift {
   swapRequestsTo     ShiftSwapRequest[]   @relation("SwapTargetShift")
   attendanceLogs     StaffAttendanceLog[]
   workItems          WorkItem[]
+  handoversFrom      ShiftHandover[]      @relation("HandoverFromShift")
+  handoversTo        ShiftHandover[]      @relation("HandoverTargetShift")
 
   @@unique([organizationId, shiftNumber])
   @@index([organizationId, staffId, shiftDate])
@@ -4879,36 +4939,56 @@ model ShiftSwapRequest {
 }
 
 model StaffAttendanceLog {
-  id                 String              @id @default(cuid())
-  organizationId     String
-  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  staffId            String
-  staff              StaffProfile        @relation("AttendanceStaff", fields: [staffId], references: [id], onDelete: Cascade)
-  shiftId            String?
-  shift              StaffShift?         @relation(fields: [shiftId], references: [id], onDelete: SetNull)
-  locationId         String?
-  location           Location?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
-  workCenterId       String?
-  workCenter         WorkCenter?         @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
-  status             AttendanceLogStatus @default(CLOCKED_IN)
-  clockInAt          DateTime            @default(now())
-  clockOutAt         DateTime?
-  breakStartedAt     DateTime?
-  totalBreakMinutes  Int                 @default(0)
-  workedMinutes      Int                 @default(0)
-  lateMinutes        Int                 @default(0)
-  earlyLeaveMinutes  Int                 @default(0)
-  overtimeMinutes    Int                 @default(0)
-  adherencePct       Float?
-  notes              String?
-  adjustedByUserId   String?
-  adjustmentReason   String?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  id                     String                   @id @default(cuid())
+  organizationId         String
+  organization           Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffId                String
+  staff                  StaffProfile             @relation("AttendanceStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  shiftId                String?
+  shift                  StaffShift?              @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  locationId             String?
+  location               Location?                @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  workCenterId           String?
+  workCenter             WorkCenter?              @relation(fields: [workCenterId], references: [id], onDelete: SetNull)
+  status                 AttendanceLogStatus      @default(CLOCKED_IN)
+  verificationMethod     ShiftVerificationMethod  @default(SELF)
+  registeredDeviceId     String?
+  registeredDevice       RegisteredDevice?        @relation(fields: [registeredDeviceId], references: [id], onDelete: SetNull)
+  deviceCheckInSessionId String?
+  checkInLatitude        Float?
+  checkInLongitude       Float?
+  checkInDistanceMeters  Float?
+  checkOutLatitude       Float?
+  checkOutLongitude      Float?
+  checkOutDistanceMeters Float?
+  geofenceStatus         String?
+  clockInAt              DateTime                 @default(now())
+  clockOutAt             DateTime?
+  breakStartedAt         DateTime?
+  totalBreakMinutes      Int                      @default(0)
+  workedMinutes          Int                      @default(0)
+  lateMinutes            Int                      @default(0)
+  earlyLeaveMinutes      Int                      @default(0)
+  overtimeMinutes        Int                      @default(0)
+  adherencePct           Float?
+  notes                  String?
+  approvalStatus         AttendanceApprovalStatus @default(AUTO_APPROVED)
+  approvedOvertimeMinutes Int?
+  reviewedByUserId       String?
+  reviewedAt             DateTime?
+  reviewNote             String?
+  timesheetPeriodId      String?
+  timesheetPeriod        TimesheetPeriod?         @relation(fields: [timesheetPeriodId], references: [id], onDelete: SetNull)
+  adjustedByUserId       String?
+  adjustmentReason       String?
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
 
   @@index([organizationId, staffId, clockInAt])
   @@index([organizationId, shiftId])
   @@index([organizationId, status])
+  @@index([organizationId, approvalStatus, clockInAt])
+  @@index([organizationId, timesheetPeriodId])
   @@map("staff_attendance_log")
 }
 
@@ -4966,6 +5046,14 @@ model WorkItem {
   completionOutcome     WorkItemOutcome?
   blockedReason         String?
   completionNotes       String?
+  submittedForReviewAt  DateTime?
+  submittedByStaffId    String?
+  submittedByStaff      StaffProfile?          @relation("WorkItemReviewSubmitter", fields: [submittedByStaffId], references: [id], onDelete: SetNull)
+  reviewedByUserId      String?
+  reviewedAt            DateTime?
+  reviewDecision        WorkItemReviewDecision?
+  reviewNote            String?
+  reworkCount           Int                    @default(0)
   metadata              Json?
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
@@ -4983,6 +5071,99 @@ model WorkItem {
   @@index([organizationId, staffJobId])
   @@index([organizationId, dueAt])
   @@map("work_item")
+}
+
+model ShiftAttendancePolicy {
+  id                                 String                  @id @default(cuid())
+  organizationId                     String                  @unique
+  organization                       Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  earlyCheckInWindowMinutes          Int                     @default(30)
+  lateCheckInCutoffMinutes           Int                     @default(120)
+  requireScheduledShiftForClockIn    Boolean                 @default(false)
+  requireLocationMatch               Boolean                 @default(true)
+  geofenceEnforcementMode            GeofenceEnforcementMode @default(OFF)
+  defaultGeofenceRadiusMeters        Int                     @default(150)
+  requireRegisteredDeviceCheckIn     Boolean                 @default(false)
+  requireActiveClockInForWorkItems   Boolean                 @default(false)
+  requireChecklistCompletionForReview Boolean                @default(true)
+  requireManagerApprovalForWorkItems Boolean                 @default(false)
+  unclosedTimerBehavior              UnclosedTimerBehavior   @default(BLOCK)
+  requireHandoverOnIncompleteShift   Boolean                 @default(true)
+  lateApprovalThresholdMinutes       Int                     @default(15)
+  overtimeApprovalThresholdMinutes   Int                     @default(0)
+  requireManagerApprovalForExceptions Boolean                @default(true)
+  approvalEscalationMinutes          Int                     @default(240)
+  updatedByUserId                    String?
+  createdAt                          DateTime                @default(now())
+  updatedAt                          DateTime                @updatedAt
+
+  @@map("shift_attendance_policy")
+}
+
+model ShiftHandover {
+  id                      String              @id @default(cuid())
+  organizationId          String
+  organization            Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shiftId                 String
+  shift                   StaffShift          @relation("HandoverFromShift", fields: [shiftId], references: [id], onDelete: Cascade)
+  submittedByStaffId      String
+  submittedByStaff        StaffProfile        @relation("HandoverSubmittedByStaff", fields: [submittedByStaffId], references: [id], onDelete: Cascade)
+  targetNextShiftId       String?
+  targetNextShift         StaffShift?         @relation("HandoverTargetShift", fields: [targetNextShiftId], references: [id], onDelete: SetNull)
+  locationId              String?
+  location                Location?           @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  status                  ShiftHandoverStatus @default(SUBMITTED)
+  handoverChecklist       Json?
+  carryOverWorkItemIds    String[]            @default([])
+  incompleteWorkItemCount Int                 @default(0)
+  notes                   String?
+  acknowledgedByUserId    String?
+  acknowledgedByStaffId   String?
+  acknowledgedByStaff     StaffProfile?       @relation("HandoverAcknowledgedByStaff", fields: [acknowledgedByStaffId], references: [id], onDelete: SetNull)
+  acknowledgedAt          DateTime?
+  acknowledgmentNote      String?
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+
+  @@index([organizationId, shiftId])
+  @@index([organizationId, status, createdAt])
+  @@map("shift_handover")
+}
+
+model TimesheetPeriod {
+  id                   String                @id @default(cuid())
+  organizationId       String
+  organization         Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                 String
+  name                 String
+  fromDate             DateTime
+  toDate               DateTime
+  locationId           String?
+  location             Location?             @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  departmentId         String?
+  department           Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  status               TimesheetPeriodStatus @default(OPEN)
+  totalLogsCount       Int                   @default(0)
+  totalWorkedMinutes   Int                   @default(0)
+  totalOvertimeMinutes Int                   @default(0)
+  submittedByUserId    String?
+  submittedAt          DateTime?
+  approvedByUserId     String?
+  approvedAt           DateTime?
+  approvalNote         String?
+  lockedByUserId       String?
+  lockedAt             DateTime?
+  unlockedByUserId     String?
+  unlockedAt           DateTime?
+  unlockReason         String?
+  createdByUserId      String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  attendanceLogs       StaffAttendanceLog[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status, fromDate])
+  @@map("timesheet_period")
 }
 
 model WorkItemDependency {
@@ -5380,6 +5561,7 @@ enum WorkflowAutomationType {
   ORGANIZATION_ONBOARDING
   STAFF_SHIFT_AUTOMATION
   WORK_ITEM_SLA
+  APPROVAL_ESCALATION
   CRM_SYNC
 }
 

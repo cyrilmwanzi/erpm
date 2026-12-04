@@ -1,9 +1,12 @@
 import { Module } from "@nestjs/common";
+import { WorkItemsModule } from "../work-items/work-items.module.js";
 import { AvailabilityService } from "./availability.service.js";
 import { AvailabilityCalendarController } from "./calendar.controller.js";
 import { CalendarFeedService } from "./calendar-feed.service.js";
 import { DepartmentsController } from "./departments.controller.js";
 import { DepartmentsService } from "./departments.service.js";
+import { ManagerApprovalsController } from "./manager-approvals.controller.js";
+import { ManagerApprovalsService } from "./manager-approvals.service.js";
 import { ScheduleLeaveService } from "./schedule-leave.service.js";
 import {
   HolidaysController,
@@ -18,6 +21,7 @@ import { TeamsService } from "./teams.service.js";
 import { WorkShiftsController } from "./work-shifts.controller.js";
 
 @Module({
+  imports: [WorkItemsModule],
   controllers: [
     DepartmentsController,
     StaffController,
@@ -27,6 +31,7 @@ import { WorkShiftsController } from "./work-shifts.controller.js";
     TimeOffController,
     AvailabilityCalendarController,
     WorkShiftsController,
+    ManagerApprovalsController,
   ],
   providers: [
     DepartmentsService,
@@ -36,6 +41,7 @@ import { WorkShiftsController } from "./work-shifts.controller.js";
     AvailabilityService,
     CalendarFeedService,
     ShiftSchedulingService,
+    ManagerApprovalsService,
   ],
   exports: [
     DepartmentsService,
@@ -45,6 +51,7 @@ import { WorkShiftsController } from "./work-shifts.controller.js";
     AvailabilityService,
     CalendarFeedService,
     ShiftSchedulingService,
+    ManagerApprovalsService,
   ],
 })
 export class StaffModule {}

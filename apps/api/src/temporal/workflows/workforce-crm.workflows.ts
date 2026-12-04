@@ -8,6 +8,8 @@ import {
 } from "@temporalio/workflow";
 import type {
   ActivityExecutionSummary,
+  ApprovalEscalationState,
+  ApprovalEscalationWorkflowInput,
   CrmSyncWorkflowInput,
   StaffShiftAutomationWorkflowInput,
   TemporalActivities,
@@ -213,6 +215,98 @@ export async function crmSyncWorkflow(
       organizationId: input.organizationId,
       workflowId: info.workflowId,
       workflowType: "CRM_SYNC",
+      status: "FAILED",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+export const approvalResolvedSignal = defineSignal("approvalResolved");
+export const cancelApprovalEscalationSignal = defineSignal(
+  "cancelApprovalEscalation",
+);
+export const getApprovalEscalationStateQuery =
+  defineQuery<ApprovalEscalationState>("getApprovalEscalationState");
+
+export async function approvalEscalationWorkflow(
+  input: ApprovalEscalationWorkflowInput,
+): Promise<ApprovalEscalationState> {
+  const info = workflowInfo();
+  const state: ApprovalEscalationState = {
+    organizationId: input.organizationId,
+    entityType: input.entityType ?? null,
+    entityId: input.entityId ?? null,
+    resolved: false,
+    cancelled: false,
+    escalated: false,
+    overdueCount: 0,
+  };
+
+  setHandler(approvalResolvedSignal, () => {
+    state.resolved = true;
+  });
+  setHandler(cancelApprovalEscalationSignal, () => {
+    state.cancelled = true;
+  });
+  setHandler(getApprovalEscalationStateQuery, () => state);
+
+  try {
+    if (input.entityType && input.entityId) {
+      const waitMs = Math.max(
+        60_000,
+        (input.escalateAfterMinutes ?? 240) * 60 * 1000,
+      );
+      const resolvedEarly = await condition(
+        () => state.resolved || state.cancelled,
+        waitMs,
+      );
+      if (!resolvedEarly && !state.cancelled) {
+        const check = await activities.checkPendingApprovalStatusActivity({
+          organizationId: input.organizationId,
+          entityType: input.entityType,
+          entityId: input.entityId,
+        });
+        if (!check.stillPending) {
+          state.resolved = true;
+        } else {
+          state.escalated = true;
+          state.overdueCount = 1;
+          await activities.emitOrganizationNotificationActivity({
+            organizationId: input.organizationId,
+            eventType: "MANAGER_APPROVAL_OVERDUE",
+            subject: `Manager approval overdue: ${input.title ?? `${input.entityType} (${input.entityId})`}`,
+            message: `Pending ${input.entityType} (${input.entityId}) has exceeded the ${input.escalateAfterMinutes ?? 240}-minute approval SLA.`,
+            entityType: input.entityType,
+            entityId: input.entityId,
+            targetRoles: ["owner", "admin", "manager"],
+          });
+        }
+      }
+    } else {
+      const sweep = await activities.sweepOverdueApprovalsActivity({
+        organizationId: input.organizationId,
+        escalateAfterMinutes: input.escalateAfterMinutes,
+      });
+      state.overdueCount = sweep.overdueCount;
+      state.escalated = sweep.overdueCount > 0;
+      state.resolved = sweep.overdueCount === 0;
+    }
+
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "APPROVAL_ESCALATION",
+      status: state.cancelled ? "CANCELLED" : "COMPLETED",
+      result: state as unknown as Record<string, unknown>,
+    });
+
+    return state;
+  } catch (error) {
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "APPROVAL_ESCALATION",
       status: "FAILED",
       errorMessage: error instanceof Error ? error.message : String(error),
     });

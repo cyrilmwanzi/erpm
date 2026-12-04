@@ -8,14 +8,23 @@ import {
   Optional,
 } from "@nestjs/common";
 import {
+  AttendanceApprovalStatus,
   AttendanceLogStatus,
+  DeviceCheckInStatus,
+  GeofenceEnforcementMode,
   OrganizationContext,
   Prisma,
+  RegisteredDeviceStatus,
+  ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   ShiftSwapRequestType,
+  ShiftVerificationMethod,
   StaffShiftStatus,
   StaffStatus,
   TimeOffStatus,
+  TimesheetPeriodStatus,
+  UnclosedTimerBehavior,
+  WorkItemStatus,
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
@@ -184,6 +193,12 @@ export interface ClockInInput {
   locationId?: string | null;
   workCenterId?: string | null;
   clockInAt?: string;
+  latitude?: number;
+  longitude?: number;
+  deviceId?: string;
+  deviceCheckInSessionId?: string;
+  verificationMethod?: ShiftVerificationMethod;
+  allowUnscheduledOverride?: boolean;
   notes?: string | null;
 }
 
@@ -193,8 +208,21 @@ export interface BreakToggleInput {
   notes?: string | null;
 }
 
+export interface HandoverChecklistItemInput {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
 export interface ClockOutInput {
   clockOutAt?: string;
+  latitude?: number;
+  longitude?: number;
+  handoverNotes?: string | null;
+  handoverChecklist?: HandoverChecklistItemInput[];
+  carryOverWorkItemIds?: string[];
+  targetNextShiftId?: string | null;
+  reassignCarryOverToNextShift?: boolean;
   notes?: string | null;
 }
 
@@ -213,10 +241,75 @@ export interface ListAttendanceQuery {
   locationId?: string;
   workCenterId?: string;
   status?: AttendanceLogStatus;
+  approvalStatus?: AttendanceApprovalStatus;
+  timesheetPeriodId?: string;
   from?: string;
   to?: string;
   limit: number;
   cursor?: string;
+}
+
+export interface UpsertShiftAttendancePolicyInput {
+  earlyCheckInWindowMinutes?: number;
+  lateCheckInCutoffMinutes?: number;
+  requireScheduledShiftForClockIn?: boolean;
+  requireLocationMatch?: boolean;
+  geofenceEnforcementMode?: GeofenceEnforcementMode;
+  defaultGeofenceRadiusMeters?: number;
+  requireRegisteredDeviceCheckIn?: boolean;
+  requireActiveClockInForWorkItems?: boolean;
+  requireChecklistCompletionForReview?: boolean;
+  requireManagerApprovalForWorkItems?: boolean;
+  unclosedTimerBehavior?: UnclosedTimerBehavior;
+  requireHandoverOnIncompleteShift?: boolean;
+  lateApprovalThresholdMinutes?: number;
+  overtimeApprovalThresholdMinutes?: number;
+  requireManagerApprovalForExceptions?: boolean;
+  approvalEscalationMinutes?: number;
+}
+
+export interface ReviewAttendanceLogInput {
+  approve: boolean;
+  approvedOvertimeMinutes?: number | null;
+  note?: string | null;
+}
+
+export interface AcknowledgeHandoverInput {
+  status?: "ACKNOWLEDGED" | "FLAGGED";
+  note?: string | null;
+}
+
+export interface ListHandoversQuery {
+  shiftId?: string;
+  status?: ShiftHandoverStatus;
+  locationId?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface CreateTimesheetPeriodInput {
+  code?: string;
+  name: string;
+  fromDate: string;
+  toDate: string;
+  locationId?: string | null;
+  departmentId?: string | null;
+}
+
+export interface ListTimesheetPeriodsQuery {
+  status?: TimesheetPeriodStatus;
+  locationId?: string;
+  departmentId?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface ReviewTimesheetPeriodInput {
+  note?: string | null;
+}
+
+export interface UnlockTimesheetPeriodInput {
+  reason: string;
 }
 
 export interface CheckShiftConflictsInput {
@@ -254,6 +347,26 @@ export interface GetAttendanceExceptionsQuery {
   lateThresholdMinutes?: number;
   overtimeThresholdMinutes?: number;
   unclosedGraceMinutes?: number;
+}
+
+function haversineDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6_371_000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(2));
 }
 
 function generateShiftCode(prefix: string): string {
@@ -1595,7 +1708,7 @@ export class ShiftSchedulingService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "work_shift.swap_requested",
           resourceType: "ShiftSwapRequest",
           resourceId: swap.id,
@@ -1674,7 +1787,7 @@ export class ShiftSchedulingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
       const swap = await tx.shiftSwapRequest.findFirst({
         where: { id: swapId, organizationId },
         include: { shift: true, targetShift: true },
@@ -1705,7 +1818,7 @@ export class ShiftSchedulingService {
         await tx.auditLog.create({
           data: {
             organizationId,
-            actorUserId: tenant.userId,
+            actorUserId: this.auditActorUserId(tenant),
             action: "work_shift.swap_rejected",
             resourceType: "ShiftSwapRequest",
             resourceId: rejected.id,
@@ -1777,7 +1890,7 @@ export class ShiftSchedulingService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "work_shift.swap_approved",
           resourceType: "ShiftSwapRequest",
           resourceId: approved.id,
@@ -1792,6 +1905,12 @@ export class ShiftSchedulingService {
 
       return approved;
     });
+
+    void this.temporalService
+      ?.signalApprovalResolved(organizationId, "SHIFT_SWAP", result.id)
+      .catch(() => undefined);
+
+    return result;
   }
 
   async listSwapRequests(
@@ -1848,7 +1967,8 @@ export class ShiftSchedulingService {
       throw new BadRequestException("Invalid clockInAt timestamp.");
     }
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
+      const policy = await this.getPolicyOrDefaultTx(tx, organizationId);
       const staffId = await this.resolveCurrentStaffId(
         tx,
         organizationId,
@@ -1897,6 +2017,260 @@ export class ShiftSchedulingService {
         });
       }
 
+      if (!matchedShift && policy.requireScheduledShiftForClockIn) {
+        if (!input.allowUnscheduledOverride) {
+          throw new BadRequestException({
+            code: "SCHEDULED_SHIFT_REQUIRED",
+            message:
+              "Organization policy requires a scheduled shift to clock in.",
+          });
+        }
+        if (
+          !hasOrganizationPermission(tenant.role, {
+            workShift: ["approveAttendance"],
+          })
+        ) {
+          throw new ForbiddenException(
+            "Unscheduled shift override requires attendance approval permission.",
+          );
+        }
+      }
+
+      if (matchedShift) {
+        const windowOpensAt = new Date(
+          matchedShift.startAt.getTime() -
+            policy.earlyCheckInWindowMinutes * 60_000,
+        );
+        const windowClosesAt = new Date(
+          matchedShift.startAt.getTime() +
+            policy.lateCheckInCutoffMinutes * 60_000,
+        );
+        if (clockInAt.getTime() < windowOpensAt.getTime()) {
+          throw new BadRequestException({
+            code: "CHECK_IN_WINDOW_NOT_OPEN",
+            message: `Check-in window opens ${policy.earlyCheckInWindowMinutes} minutes before shift start.`,
+            windowOpensAt: windowOpensAt.toISOString(),
+          });
+        }
+        if (clockInAt.getTime() > windowClosesAt.getTime()) {
+          if (!input.allowUnscheduledOverride) {
+            throw new BadRequestException({
+              code: "CHECK_IN_WINDOW_CLOSED",
+              message: `Check-in window closed ${policy.lateCheckInCutoffMinutes} minutes after shift start.`,
+              windowClosesAt: windowClosesAt.toISOString(),
+            });
+          }
+          if (
+            !hasOrganizationPermission(tenant.role, {
+              workShift: ["approveAttendance"],
+            })
+          ) {
+            throw new ForbiddenException(
+              "Late check-in window override requires attendance approval permission.",
+            );
+          }
+        }
+      }
+
+      const resolvedLocationId =
+        input.locationId ?? matchedShift?.locationId ?? null;
+      if (
+        policy.requireLocationMatch &&
+        matchedShift?.locationId &&
+        input.locationId &&
+        input.locationId !== matchedShift.locationId
+      ) {
+        throw new BadRequestException({
+          code: "SHIFT_LOCATION_MISMATCH",
+          message:
+            "Clock-in locationId does not match the scheduled shift location.",
+        });
+      }
+
+      // Registered device verification
+      let verifiedDeviceId: string | null = null;
+      let verifiedSessionId: string | null = null;
+
+      if (
+        input.deviceCheckInSessionId &&
+        (tx as any).deviceCheckInSession?.findFirst
+      ) {
+        const session = await (tx as any).deviceCheckInSession.findFirst({
+          where: {
+            id: input.deviceCheckInSessionId,
+            organizationId,
+            staffId,
+            status: DeviceCheckInStatus.ACTIVE,
+            expiresAt: { gt: clockInAt },
+          },
+        });
+        if (!session) {
+          throw new BadRequestException({
+            code: "INVALID_DEVICE_CHECK_IN_SESSION",
+            message:
+              "Provided device check-in session is invalid or has expired.",
+          });
+        }
+        verifiedSessionId = session.id;
+        verifiedDeviceId = session.deviceId;
+      } else if (
+        input.deviceId &&
+        (tx as any).registeredDevice?.findFirst
+      ) {
+        const device = await (tx as any).registeredDevice.findFirst({
+          where: {
+            id: input.deviceId,
+            organizationId,
+            status: RegisteredDeviceStatus.ACTIVE,
+          },
+        });
+        if (!device) {
+          throw new BadRequestException({
+            code: "INVALID_REGISTERED_DEVICE",
+            message: "Registered device is not active or was not found.",
+          });
+        }
+        verifiedDeviceId = device.id;
+        if ((tx as any).deviceCheckInSession?.findFirst) {
+          const activeSession = await (tx as any).deviceCheckInSession.findFirst({
+            where: {
+              organizationId,
+              staffId,
+              deviceId: device.id,
+              status: DeviceCheckInStatus.ACTIVE,
+              expiresAt: { gt: clockInAt },
+            },
+            orderBy: { createdAt: "desc" },
+          });
+          if (activeSession) {
+            verifiedSessionId = activeSession.id;
+          }
+        }
+      } else if (
+        policy.requireRegisteredDeviceCheckIn &&
+        (tx as any).deviceCheckInSession?.findFirst
+      ) {
+        const activeSession = await (tx as any).deviceCheckInSession.findFirst({
+          where: {
+            organizationId,
+            staffId,
+            status: DeviceCheckInStatus.ACTIVE,
+            expiresAt: { gt: clockInAt },
+          },
+          orderBy: { createdAt: "desc" },
+        });
+        if (activeSession) {
+          verifiedSessionId = activeSession.id;
+          verifiedDeviceId = activeSession.deviceId;
+        }
+      }
+
+      if (policy.requireRegisteredDeviceCheckIn && !verifiedSessionId) {
+        throw new BadRequestException({
+          code: "DEVICE_CHECK_IN_REQUIRED",
+          message:
+            "Organization policy requires an active registered device check-in session before clocking in.",
+        });
+      }
+
+      // Geofence evaluation
+      const hasCoords =
+        input.latitude !== undefined && input.longitude !== undefined;
+      let checkInDistanceMeters: number | null = null;
+      let geofenceStatus = hasCoords ? "NOT_CONFIGURED" : "NO_COORDINATES";
+
+      if (
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT &&
+        !hasCoords
+      ) {
+        throw new BadRequestException({
+          code: "GEOFENCE_COORDINATES_REQUIRED",
+          message:
+            "GPS coordinates (latitude and longitude) are required under STRICT geofence policy.",
+        });
+      }
+
+      if (resolvedLocationId && (tx as any).location?.findFirst) {
+        const loc = await (tx as any).location.findFirst({
+          where: { id: resolvedLocationId, organizationId },
+          select: {
+            id: true,
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+          },
+        });
+        if (loc && loc.latitude != null && loc.longitude != null) {
+          if (hasCoords) {
+            checkInDistanceMeters = haversineDistanceMeters(
+              input.latitude!,
+              input.longitude!,
+              loc.latitude,
+              loc.longitude,
+            );
+            const allowedRadius =
+              loc.geofenceRadiusMeters ?? policy.defaultGeofenceRadiusMeters;
+            geofenceStatus =
+              checkInDistanceMeters <= allowedRadius
+                ? "INSIDE"
+                : "OUTSIDE_GEOFENCE";
+          }
+        } else if (
+          policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT
+        ) {
+          throw new BadRequestException({
+            code: "LOCATION_GEOFENCE_NOT_CONFIGURED",
+            message:
+              "Location geofence coordinates must be configured when STRICT geofencing is enabled.",
+          });
+        }
+      } else if (
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT
+      ) {
+        throw new BadRequestException({
+          code: "LOCATION_REQUIRED_FOR_GEOFENCE",
+          message:
+            "A location is required for STRICT geofence verification.",
+        });
+      }
+
+      if (
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT &&
+        geofenceStatus === "OUTSIDE_GEOFENCE"
+      ) {
+        throw new ForbiddenException({
+          code: "OUTSIDE_GEOFENCE",
+          message: `Clock-in location is ${checkInDistanceMeters}m away from the site center, exceeding allowed geofence radius.`,
+          distanceMeters: checkInDistanceMeters,
+        });
+      }
+
+      // Timesheet period lock guard & automatic period binding
+      let matchedPeriodId: string | null = null;
+      if ((tx as any).timesheetPeriod?.findFirst) {
+        const dayStart = normalizeUtcDate(clockInAt);
+        const matchingPeriod = await (tx as any).timesheetPeriod.findFirst({
+          where: {
+            organizationId,
+            fromDate: { lte: clockInAt },
+            toDate: { gte: dayStart },
+            ...(resolvedLocationId
+              ? { OR: [{ locationId: resolvedLocationId }, { locationId: null }] }
+              : {}),
+          },
+          orderBy: { createdAt: "desc" },
+        });
+        if (matchingPeriod) {
+          if (matchingPeriod.status === TimesheetPeriodStatus.LOCKED) {
+            throw new ConflictException({
+              code: "TIMESHEET_PERIOD_LOCKED",
+              message: "Cannot clock in inside a LOCKED timesheet period.",
+            });
+          }
+          matchedPeriodId = matchingPeriod.id;
+        }
+      }
+
       const config = await tx.performanceScoringConfig.findUnique({
         where: { organizationId },
       });
@@ -1913,21 +2287,54 @@ export class ShiftSchedulingService {
           where: { id: matchedShift.id },
           data: {
             status: StaffShiftStatus.IN_PROGRESS,
-            updatedByUserId: tenant.userId,
+            updatedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
           },
         });
       }
+
+      const lateException = lateMinutes > policy.lateApprovalThresholdMinutes;
+      const geoException =
+        geofenceStatus === "OUTSIDE_GEOFENCE" &&
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.WARN;
+      const unscheduledException = Boolean(
+        policy.id &&
+          (!matchedShift || input.allowUnscheduledOverride) &&
+          policy.requireManagerApprovalForExceptions,
+      );
+      const approvalStatus =
+        policy.requireManagerApprovalForExceptions &&
+        (lateException || geoException || unscheduledException)
+          ? AttendanceApprovalStatus.PENDING_APPROVAL
+          : AttendanceApprovalStatus.AUTO_APPROVED;
+
+      const verificationMethod =
+        input.verificationMethod ??
+        (verifiedSessionId || verifiedDeviceId
+          ? ShiftVerificationMethod.KIOSK_PIN
+          : hasCoords
+            ? ShiftVerificationMethod.GEO
+            : ShiftVerificationMethod.SELF);
 
       const log = await tx.staffAttendanceLog.create({
         data: {
           organizationId,
           staffId,
           shiftId: matchedShift?.id ?? null,
-          locationId: input.locationId ?? matchedShift?.locationId ?? null,
-          workCenterId: input.workCenterId ?? matchedShift?.workCenterId ?? null,
+          locationId: resolvedLocationId,
+          workCenterId:
+            input.workCenterId ?? matchedShift?.workCenterId ?? null,
           status: AttendanceLogStatus.CLOCKED_IN,
           clockInAt,
           lateMinutes,
+          verificationMethod,
+          registeredDeviceId: verifiedDeviceId,
+          deviceCheckInSessionId: verifiedSessionId,
+          checkInLatitude: input.latitude ?? null,
+          checkInLongitude: input.longitude ?? null,
+          checkInDistanceMeters,
+          geofenceStatus,
+          approvalStatus,
+          timesheetPeriodId: matchedPeriodId,
           notes: input.notes ?? null,
         },
         include: {
@@ -1947,7 +2354,7 @@ export class ShiftSchedulingService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "attendance.clocked_in",
           resourceType: "StaffAttendanceLog",
           resourceId: log.id,
@@ -1955,13 +2362,32 @@ export class ShiftSchedulingService {
             staffId,
             shiftId: log.shiftId,
             lateMinutes,
+            verificationMethod,
+            geofenceStatus,
+            checkInDistanceMeters,
+            approvalStatus,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
-      return log;
+      return { log, policy };
     });
+
+    if (result.log.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL) {
+      void this.temporalService
+        ?.startApprovalEscalationWorkflow({
+          organizationId,
+          entityType: "ATTENDANCE_APPROVAL",
+          entityId: result.log.id,
+          title: `Attendance check-in exception (${result.log.staff?.displayName ?? result.log.staffId})`,
+          escalateAfterMinutes: result.policy.approvalEscalationMinutes,
+          triggeredByUserId: tenant.userId,
+        })
+        .catch(() => undefined);
+    }
+
+    return result.log;
   }
 
   async toggleBreak(
@@ -2018,7 +2444,7 @@ export class ShiftSchedulingService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "attendance.break_ended",
           resourceType: "StaffAttendanceLog",
           resourceId: updated.id,
@@ -2043,7 +2469,8 @@ export class ShiftSchedulingService {
       throw new BadRequestException("Invalid clockOutAt timestamp.");
     }
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
+      const policy = await this.getPolicyOrDefaultTx(tx, organizationId);
       const log = await tx.staffAttendanceLog.findFirst({
         where: { id: attendanceId, organizationId },
         include: { shift: true },
@@ -2061,6 +2488,197 @@ export class ShiftSchedulingService {
       }
       if (clockOutAt.getTime() < log.clockInAt.getTime()) {
         throw new BadRequestException("clockOutAt cannot precede clockInAt.");
+      }
+
+      if (log.timesheetPeriodId && (tx as any).timesheetPeriod?.findFirst) {
+        const locked = await (tx as any).timesheetPeriod.findFirst({
+          where: {
+            id: log.timesheetPeriodId,
+            organizationId,
+            status: TimesheetPeriodStatus.LOCKED,
+          },
+        });
+        if (locked) {
+          throw new ConflictException({
+            code: "TIMESHEET_PERIOD_LOCKED",
+            message: "Cannot clock out inside a LOCKED timesheet period.",
+          });
+        }
+      }
+
+      // Check clock-out geofence if STRICT and coordinates supplied or required
+      if (
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT &&
+        log.locationId &&
+        input.latitude !== undefined &&
+        input.longitude !== undefined &&
+        (tx as any).location?.findFirst
+      ) {
+        const loc = await (tx as any).location.findFirst({
+          where: { id: log.locationId, organizationId },
+          select: {
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+          },
+        });
+        if (loc && loc.latitude != null && loc.longitude != null) {
+          const dist = haversineDistanceMeters(
+            input.latitude,
+            input.longitude,
+            loc.latitude,
+            loc.longitude,
+          );
+          const allowedRadius =
+            loc.geofenceRadiusMeters ?? policy.defaultGeofenceRadiusMeters;
+          if (dist > allowedRadius) {
+            throw new ForbiddenException({
+              code: "OUTSIDE_GEOFENCE",
+              message: `Clock-out location is ${dist}m away from the site center, exceeding allowed geofence radius.`,
+              distanceMeters: dist,
+            });
+          }
+        }
+      }
+
+      // Pre-flight check running work-item timers & handover requirements before mutating DB rows
+      let autoStoppedTimersCount = 0;
+      const runningTimers =
+        (await (tx as any).workItemTimeEntry?.findMany?.({
+          where: { organizationId, staffId: log.staffId, isRunning: true },
+          include: {
+            workItem: { select: { id: true, itemNumber: true, title: true } },
+          },
+        })) ?? [];
+
+      if (
+        runningTimers.length > 0 &&
+        policy.unclosedTimerBehavior === UnclosedTimerBehavior.BLOCK
+      ) {
+        throw new ConflictException({
+          code: "UNCLOSED_WORK_ITEM_TIMERS",
+          message: `Cannot clock out while ${runningTimers.length} work-item timer(s) remain running. Stop active timers first.`,
+          runningTimerIds: runningTimers.map((t: any) => t.id),
+        });
+      }
+
+      // Check incomplete shift work items & handover before mutating running timers
+      const incompleteShiftItems =
+        log.shiftId && (tx as any).workItem?.findMany
+          ? await (tx as any).workItem.findMany({
+              where: {
+                organizationId,
+                staffShiftId: log.shiftId,
+                status: {
+                  in: [
+                    WorkItemStatus.TODO,
+                    WorkItemStatus.IN_PROGRESS,
+                    WorkItemStatus.BLOCKED,
+                  ],
+                },
+              },
+              select: { id: true, itemNumber: true, title: true, status: true },
+            })
+          : [];
+
+      const hasHandoverPayload = Boolean(
+        input.handoverNotes?.trim() ||
+          (input.handoverChecklist && input.handoverChecklist.length > 0) ||
+          (input.carryOverWorkItemIds && input.carryOverWorkItemIds.length > 0),
+      );
+
+      if (
+        incompleteShiftItems.length > 0 &&
+        policy.requireHandoverOnIncompleteShift &&
+        !hasHandoverPayload
+      ) {
+        throw new BadRequestException({
+          code: "SHIFT_HANDOVER_REQUIRED",
+          message: `${incompleteShiftItems.length} shift work item(s) remain incomplete. Submit handover notes or checklist to clock out.`,
+          incompleteWorkItemIds: incompleteShiftItems.map((i: any) => i.id),
+        });
+      }
+
+      let targetNextShift: { id: string; staffId: string | null } | null = null;
+      if (input.targetNextShiftId) {
+        targetNextShift = await tx.staffShift.findFirst({
+          where: { id: input.targetNextShiftId, organizationId },
+          select: { id: true, staffId: true },
+        });
+        if (!targetNextShift) {
+          throw new NotFoundException("Target next shift for handover was not found.");
+        }
+      }
+
+      if (runningTimers.length > 0) {
+        for (const timer of runningTimers) {
+          const ended =
+            clockOutAt.getTime() >= timer.startedAt.getTime()
+              ? clockOutAt
+              : timer.startedAt;
+          const durationMinutes = Math.max(
+            1,
+            Math.round((ended.getTime() - timer.startedAt.getTime()) / 60_000),
+          );
+          await tx.workItemTimeEntry.update({
+            where: { id: timer.id },
+            data: {
+              endedAt: ended,
+              durationMinutes,
+              isRunning: false,
+            },
+          });
+          await tx.workItem.update({
+            where: { id: timer.workItemId },
+            data: { actualMinutes: { increment: durationMinutes } },
+          });
+          autoStoppedTimersCount++;
+        }
+      }
+
+      let handover: any = null;
+      if (
+        log.shiftId &&
+        (tx as any).shiftHandover?.create &&
+        (incompleteShiftItems.length > 0 || hasHandoverPayload)
+      ) {
+        const carryOverWorkItemIds =
+          input.carryOverWorkItemIds && input.carryOverWorkItemIds.length > 0
+            ? input.carryOverWorkItemIds
+            : incompleteShiftItems.map((i: any) => i.id);
+
+        handover = await (tx as any).shiftHandover.create({
+          data: {
+            organizationId,
+            shiftId: log.shiftId,
+            submittedByStaffId: log.staffId,
+            targetNextShiftId: targetNextShift?.id ?? null,
+            locationId: log.locationId ?? log.shift?.locationId ?? null,
+            status: ShiftHandoverStatus.SUBMITTED,
+            openWorkItemsCount: incompleteShiftItems.length,
+            carryOverWorkItemIds,
+            checklist: (input.handoverChecklist ??
+              null) as unknown as Prisma.InputJsonValue,
+            notes: input.handoverNotes?.trim() || null,
+          },
+        });
+
+        if (
+          input.reassignCarryOverToNextShift &&
+          targetNextShift &&
+          carryOverWorkItemIds.length > 0 &&
+          (tx as any).workItem?.updateMany
+        ) {
+          await (tx as any).workItem.updateMany({
+            where: { organizationId, id: { in: carryOverWorkItemIds } },
+            data: {
+              staffShiftId: targetNextShift.id,
+              ...(targetNextShift.staffId
+                ? { assignedStaffId: targetNextShift.staffId }
+                : {}),
+            },
+          });
+        }
       }
 
       let totalBreakMinutes = log.totalBreakMinutes;
@@ -2103,10 +2721,23 @@ export class ShiftSchedulingService {
           where: { id: log.shift.id },
           data: {
             status: StaffShiftStatus.COMPLETED,
-            updatedByUserId: tenant.userId,
+            updatedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
           },
         });
       }
+
+      const hasClockOutException =
+        policy.requireManagerApprovalForExceptions &&
+        (log.lateMinutes > policy.lateApprovalThresholdMinutes ||
+          overtimeMinutes > policy.overtimeApprovalThresholdMinutes ||
+          earlyLeaveMinutes > policy.lateApprovalThresholdMinutes);
+
+      const nextApprovalStatus =
+        log.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL ||
+        (hasClockOutException &&
+          log.approvalStatus !== AttendanceApprovalStatus.APPROVED)
+          ? AttendanceApprovalStatus.PENDING_APPROVAL
+          : log.approvalStatus;
 
       const updated = await tx.staffAttendanceLog.update({
         where: { id: log.id },
@@ -2119,6 +2750,7 @@ export class ShiftSchedulingService {
           earlyLeaveMinutes,
           overtimeMinutes,
           adherencePct,
+          approvalStatus: nextApprovalStatus,
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
         },
         include: {
@@ -2137,21 +2769,65 @@ export class ShiftSchedulingService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "attendance.clocked_out",
           resourceType: "StaffAttendanceLog",
           resourceId: updated.id,
           metadata: {
             workedMinutes,
             overtimeMinutes,
+            earlyLeaveMinutes,
             adherencePct,
+            approvalStatus: nextApprovalStatus,
+            handoverId: handover?.id ?? null,
+            autoStoppedTimersCount,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
-      return updated;
+      return {
+        updated,
+        handover,
+        autoStoppedTimersCount,
+        policy,
+      };
     });
+
+    if (result.handover) {
+      void this.temporalService
+        ?.startApprovalEscalationWorkflow({
+          organizationId,
+          entityType: "SHIFT_HANDOVER",
+          entityId: result.handover.id,
+          title: `Shift handover awaiting acknowledgment (${result.updated.shift?.shiftNumber ?? result.handover.shiftId})`,
+          escalateAfterMinutes: result.policy.approvalEscalationMinutes,
+          triggeredByUserId: tenant.userId,
+        })
+        .catch(() => undefined);
+    }
+
+    if (
+      result.updated.approvalStatus ===
+      AttendanceApprovalStatus.PENDING_APPROVAL
+    ) {
+      void this.temporalService
+        ?.startApprovalEscalationWorkflow({
+          organizationId,
+          entityType: "ATTENDANCE_APPROVAL",
+          entityId: result.updated.id,
+          title: `Attendance overtime/exception awaiting approval (${result.updated.staff?.displayName ?? result.updated.staffId})`,
+          escalateAfterMinutes: result.policy.approvalEscalationMinutes,
+          triggeredByUserId: tenant.userId,
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      ...result.updated,
+      handover: result.handover,
+      autoStoppedTimersCount: result.autoStoppedTimersCount,
+    };
   }
 
   async adjustAttendance(
@@ -2161,7 +2837,8 @@ export class ShiftSchedulingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
+      const policy = await this.getPolicyOrDefaultTx(tx, organizationId);
       const log = await tx.staffAttendanceLog.findFirst({
         where: { id: attendanceId, organizationId },
         include: { shift: true },
@@ -2182,6 +2859,41 @@ export class ShiftSchedulingService {
         throw new BadRequestException("clockOutAt cannot precede clockInAt.");
       }
 
+      if ((tx as any).timesheetPeriod?.findFirst) {
+        if (log.timesheetPeriodId) {
+          const lockedLinked = await (tx as any).timesheetPeriod.findFirst({
+            where: {
+              id: log.timesheetPeriodId,
+              organizationId,
+              status: TimesheetPeriodStatus.LOCKED,
+            },
+          });
+          if (lockedLinked) {
+            throw new ConflictException({
+              code: "TIMESHEET_PERIOD_LOCKED",
+              message:
+                "Cannot adjust attendance inside a LOCKED timesheet period. Unlock the period first.",
+            });
+          }
+        }
+        const dayStart = normalizeUtcDate(clockInAt);
+        const lockedByDate = await (tx as any).timesheetPeriod.findFirst({
+          where: {
+            organizationId,
+            status: TimesheetPeriodStatus.LOCKED,
+            fromDate: { lte: clockInAt },
+            toDate: { gte: dayStart },
+          },
+        });
+        if (lockedByDate) {
+          throw new ConflictException({
+            code: "TIMESHEET_PERIOD_LOCKED",
+            message:
+              "Cannot adjust attendance for a date covered by a LOCKED timesheet period.",
+          });
+        }
+      }
+
       const totalBreakMinutes = input.totalBreakMinutes ?? log.totalBreakMinutes;
       const workedMinutes = clockOutAt
         ? Math.max(
@@ -2192,7 +2904,12 @@ export class ShiftSchedulingService {
         : log.workedMinutes;
 
       let adherencePct = log.adherencePct;
+      let overtimeMinutes = log.overtimeMinutes;
       if (log.shift && log.shift.plannedWorkMinutes > 0 && clockOutAt) {
+        overtimeMinutes = Math.max(
+          0,
+          workedMinutes - log.shift.plannedWorkMinutes,
+        );
         adherencePct = Number(
           Math.min(
             100,
@@ -2201,6 +2918,10 @@ export class ShiftSchedulingService {
         );
       }
 
+      const nextApprovalStatus = policy.requireManagerApprovalForExceptions
+        ? AttendanceApprovalStatus.PENDING_APPROVAL
+        : log.approvalStatus;
+
       const updated = await tx.staffAttendanceLog.update({
         where: { id: log.id },
         data: {
@@ -2208,31 +2929,55 @@ export class ShiftSchedulingService {
           clockOutAt,
           totalBreakMinutes,
           workedMinutes,
+          overtimeMinutes,
           adherencePct,
+          approvalStatus: nextApprovalStatus,
           status: input.status ?? AttendanceLogStatus.MANUAL_ADJUSTMENT,
-          adjustedByUserId: tenant.userId,
+          adjustedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
           adjustmentReason: input.adjustmentReason.trim(),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        },
+        include: {
+          staff: { select: { id: true, displayName: true, employeeCode: true } },
         },
       });
 
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "attendance.adjusted",
           resourceType: "StaffAttendanceLog",
           resourceId: updated.id,
           metadata: {
             reason: input.adjustmentReason,
             workedMinutes,
+            approvalStatus: nextApprovalStatus,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
-      return updated;
+      return { updated, policy };
     });
+
+    if (
+      result.updated.approvalStatus ===
+      AttendanceApprovalStatus.PENDING_APPROVAL
+    ) {
+      void this.temporalService
+        ?.startApprovalEscalationWorkflow({
+          organizationId,
+          entityType: "ATTENDANCE_APPROVAL",
+          entityId: result.updated.id,
+          title: `Manual attendance adjustment awaiting approval (${result.updated.staff?.displayName ?? result.updated.staffId})`,
+          escalateAfterMinutes: result.policy.approvalEscalationMinutes,
+          triggeredByUserId: tenant.userId,
+        })
+        .catch(() => undefined);
+    }
+
+    return result.updated;
   }
 
   async listAttendanceLogs(
@@ -2250,6 +2995,12 @@ export class ShiftSchedulingService {
         ...(query.locationId ? { locationId: query.locationId } : {}),
         ...(query.workCenterId ? { workCenterId: query.workCenterId } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.approvalStatus
+          ? { approvalStatus: query.approvalStatus }
+          : {}),
+        ...(query.timesheetPeriodId
+          ? { timesheetPeriodId: query.timesheetPeriodId }
+          : {}),
         ...(query.from || query.to
           ? {
               clockInAt: {
@@ -2857,5 +3608,1015 @@ export class ShiftSchedulingService {
       earlyDepartures,
       overtimeAnomalies,
     };
+  }
+
+  // ==========================================
+  // Enterprise Shift Policy, Workspace, Handovers,
+  // Attendance Approvals & Timesheet Period Locks
+  // ==========================================
+
+  private async getPolicyOrDefaultTx(
+    db: Prisma.TransactionClient | typeof this.prismaService.raw,
+    organizationId: string,
+  ) {
+    const delegate = (db as any).shiftAttendancePolicy;
+    const existing = delegate?.findUnique
+      ? await delegate.findUnique({ where: { organizationId } })
+      : null;
+    if (existing) return existing;
+
+    return {
+      id: null as string | null,
+      organizationId,
+      earlyCheckInWindowMinutes: 30,
+      lateCheckInCutoffMinutes: 120,
+      requireScheduledShiftForClockIn: false,
+      requireLocationMatch: true,
+      geofenceEnforcementMode: GeofenceEnforcementMode.OFF,
+      defaultGeofenceRadiusMeters: 150,
+      requireRegisteredDeviceCheckIn: false,
+      requireActiveClockInForWorkItems: false,
+      requireChecklistCompletionForReview: true,
+      requireManagerApprovalForWorkItems: false,
+      unclosedTimerBehavior: UnclosedTimerBehavior.BLOCK,
+      requireHandoverOnIncompleteShift: true,
+      lateApprovalThresholdMinutes: 15,
+      overtimeApprovalThresholdMinutes: 0,
+      requireManagerApprovalForExceptions: true,
+      approvalEscalationMinutes: 240,
+      updatedByUserId: null as string | null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  }
+
+  async getShiftAttendancePolicy(tenant: AuthenticatedOrganization) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.getPolicyOrDefaultTx(this.prismaService.raw, organizationId);
+  }
+
+  async upsertShiftAttendancePolicy(
+    tenant: AuthenticatedOrganization,
+    input: UpsertShiftAttendancePolicyInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const current = await this.getPolicyOrDefaultTx(tx, organizationId);
+      const data = {
+        earlyCheckInWindowMinutes:
+          input.earlyCheckInWindowMinutes ?? current.earlyCheckInWindowMinutes,
+        lateCheckInCutoffMinutes:
+          input.lateCheckInCutoffMinutes ?? current.lateCheckInCutoffMinutes,
+        requireScheduledShiftForClockIn:
+          input.requireScheduledShiftForClockIn ??
+          current.requireScheduledShiftForClockIn,
+        requireLocationMatch:
+          input.requireLocationMatch ?? current.requireLocationMatch,
+        geofenceEnforcementMode:
+          input.geofenceEnforcementMode ?? current.geofenceEnforcementMode,
+        defaultGeofenceRadiusMeters:
+          input.defaultGeofenceRadiusMeters ?? current.defaultGeofenceRadiusMeters,
+        requireRegisteredDeviceCheckIn:
+          input.requireRegisteredDeviceCheckIn ??
+          current.requireRegisteredDeviceCheckIn,
+        requireActiveClockInForWorkItems:
+          input.requireActiveClockInForWorkItems ??
+          current.requireActiveClockInForWorkItems,
+        requireChecklistCompletionForReview:
+          input.requireChecklistCompletionForReview ??
+          current.requireChecklistCompletionForReview,
+        requireManagerApprovalForWorkItems:
+          input.requireManagerApprovalForWorkItems ??
+          current.requireManagerApprovalForWorkItems,
+        unclosedTimerBehavior:
+          input.unclosedTimerBehavior ?? current.unclosedTimerBehavior,
+        requireHandoverOnIncompleteShift:
+          input.requireHandoverOnIncompleteShift ??
+          current.requireHandoverOnIncompleteShift,
+        lateApprovalThresholdMinutes:
+          input.lateApprovalThresholdMinutes ??
+          current.lateApprovalThresholdMinutes,
+        overtimeApprovalThresholdMinutes:
+          input.overtimeApprovalThresholdMinutes ??
+          current.overtimeApprovalThresholdMinutes,
+        requireManagerApprovalForExceptions:
+          input.requireManagerApprovalForExceptions ??
+          current.requireManagerApprovalForExceptions,
+        approvalEscalationMinutes:
+          input.approvalEscalationMinutes ?? current.approvalEscalationMinutes,
+        updatedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+      };
+
+      const saved = await tx.shiftAttendancePolicy.upsert({
+        where: { organizationId },
+        create: {
+          organizationId,
+          ...data,
+        },
+        update: data,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "work_shift.policy_updated",
+          resourceType: "ShiftAttendancePolicy",
+          resourceId: saved.id,
+          metadata: data as unknown as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return saved;
+    });
+  }
+
+  async getMyShiftWorkspace(
+    tenant: AuthenticatedOrganization,
+    query: { staffId?: string; shiftId?: string; at?: string } = {},
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const now = query.at ? new Date(query.at) : new Date();
+    const policy = await this.getPolicyOrDefaultTx(
+      this.prismaService.raw,
+      organizationId,
+    );
+
+    const staff = query.staffId
+      ? await this.prismaService.scoped.staffProfile.findFirst({
+          where: { id: query.staffId, organizationId },
+          select: {
+            id: true,
+            employeeCode: true,
+            displayName: true,
+            locationId: true,
+            departmentId: true,
+            skills: true,
+          },
+        })
+      : await this.prismaService.scoped.staffProfile.findFirst({
+          where: { organizationId, memberId: tenant.memberId },
+          select: {
+            id: true,
+            employeeCode: true,
+            displayName: true,
+            locationId: true,
+            departmentId: true,
+            skills: true,
+          },
+        });
+
+    if (!staff) {
+      return {
+        staff: null,
+        policy,
+        activeAttendance: null,
+        runningTimer: null,
+        activeOrUpcomingShift: null,
+        checkInReadiness: {
+          canClockIn: false,
+          reasons: ["No staff profile linked to caller."],
+          windowOpensAt: null,
+          windowClosesAt: null,
+          geofenceRequired:
+            policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT,
+          deviceCheckInRequired: policy.requireRegisteredDeviceCheckIn,
+          activeDeviceSession: null,
+        },
+        shiftWorkItems: [],
+        incomingHandovers: [],
+      };
+    }
+
+    const activeAttendance =
+      await this.prismaService.scoped.staffAttendanceLog.findFirst({
+        where: {
+          organizationId,
+          staffId: staff.id,
+          status: {
+            in: [AttendanceLogStatus.CLOCKED_IN, AttendanceLogStatus.ON_BREAK],
+          },
+        },
+        include: {
+          shift: true,
+          location: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              latitude: true,
+              longitude: true,
+              geofenceRadiusMeters: true,
+            },
+          },
+        },
+        orderBy: { clockInAt: "desc" },
+      });
+
+    const shiftLookback = new Date(
+      now.getTime() - policy.lateCheckInCutoffMinutes * 60_000,
+    );
+    const shiftLookahead = new Date(now.getTime() + 12 * 3_600_000);
+
+    const candidateShift = query.shiftId
+      ? await this.prismaService.scoped.staffShift.findFirst({
+          where: { id: query.shiftId, organizationId },
+          include: {
+            location: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                latitude: true,
+                longitude: true,
+                geofenceRadiusMeters: true,
+              },
+            },
+            workCenter: { select: { id: true, code: true, name: true } },
+          },
+        })
+      : activeAttendance?.shiftId
+        ? await this.prismaService.scoped.staffShift.findFirst({
+            where: { id: activeAttendance.shiftId, organizationId },
+            include: {
+              location: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  latitude: true,
+                  longitude: true,
+                  geofenceRadiusMeters: true,
+                },
+              },
+              workCenter: { select: { id: true, code: true, name: true } },
+            },
+          })
+        : await this.prismaService.scoped.staffShift.findFirst({
+            where: {
+              organizationId,
+              staffId: staff.id,
+              status: {
+                in: [
+                  StaffShiftStatus.PUBLISHED,
+                  StaffShiftStatus.CLAIMED,
+                  StaffShiftStatus.IN_PROGRESS,
+                ],
+              },
+              endAt: { gte: shiftLookback },
+              startAt: { lte: shiftLookahead },
+            },
+            include: {
+              location: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  latitude: true,
+                  longitude: true,
+                  geofenceRadiusMeters: true,
+                },
+              },
+              workCenter: { select: { id: true, code: true, name: true } },
+            },
+            orderBy: { startAt: "asc" },
+          });
+
+    const activeDeviceSession =
+      await this.prismaService.raw.deviceCheckInSession?.findFirst?.({
+        where: {
+          organizationId,
+          staffId: staff.id,
+          status: DeviceCheckInStatus.ACTIVE,
+          expiresAt: { gt: now },
+        },
+        include: {
+          device: {
+            select: { id: true, name: true, deviceCode: true, locationId: true },
+          },
+        },
+      });
+
+    const runningTimer =
+      await this.prismaService.raw.workItemTimeEntry?.findFirst?.({
+        where: { organizationId, staffId: staff.id, isRunning: true },
+        include: {
+          workItem: { select: { id: true, itemNumber: true, title: true } },
+        },
+      });
+
+    const shiftWorkItems = await this.prismaService.scoped.workItem.findMany({
+      where: {
+        organizationId,
+        status: {
+          in: [
+            WorkItemStatus.IN_PROGRESS,
+            WorkItemStatus.TODO,
+            WorkItemStatus.BLOCKED,
+            WorkItemStatus.IN_REVIEW,
+          ],
+        },
+        OR: [
+          { assignedStaffId: staff.id },
+          ...(candidateShift ? [{ staffShiftId: candidateShift.id }] : []),
+        ],
+      },
+      include: {
+        workCenter: { select: { id: true, code: true, name: true } },
+        dependencies: {
+          include: {
+            dependsOnWorkItem: {
+              select: { id: true, itemNumber: true, status: true },
+            },
+          },
+        },
+      },
+      orderBy: [{ priority: "desc" }, { dueAt: "asc" }, { createdAt: "asc" }],
+      take: 100,
+    });
+
+    const incomingHandovers = candidateShift
+      ? ((await this.prismaService.raw.shiftHandover?.findMany?.({
+          where: { organizationId, targetNextShiftId: candidateShift.id },
+          include: {
+            submittedByStaff: {
+              select: { id: true, employeeCode: true, displayName: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+        })) ?? [])
+      : [];
+
+    const reasons: string[] = [];
+    let windowOpensAt: Date | null = null;
+    let windowClosesAt: Date | null = null;
+
+    if (activeAttendance) {
+      reasons.push("Already clocked in.");
+    }
+    if (policy.requireScheduledShiftForClockIn && !candidateShift) {
+      reasons.push("A scheduled shift is required to clock in.");
+    }
+    if (candidateShift) {
+      windowOpensAt = new Date(
+        candidateShift.startAt.getTime() -
+          policy.earlyCheckInWindowMinutes * 60_000,
+      );
+      windowClosesAt = new Date(
+        candidateShift.startAt.getTime() +
+          policy.lateCheckInCutoffMinutes * 60_000,
+      );
+      if (now.getTime() < windowOpensAt.getTime()) {
+        reasons.push(
+          `Check-in opens ${policy.earlyCheckInWindowMinutes}m before shift start.`,
+        );
+      } else if (now.getTime() > windowClosesAt.getTime() && !activeAttendance) {
+        reasons.push("Check-in window has closed.");
+      }
+    }
+    if (policy.requireRegisteredDeviceCheckIn && !activeDeviceSession) {
+      reasons.push("Registered device check-in session required.");
+    }
+
+    return {
+      staff,
+      policy,
+      activeAttendance,
+      runningTimer: runningTimer ?? null,
+      activeOrUpcomingShift: candidateShift,
+      checkInReadiness: {
+        canClockIn: !activeAttendance && reasons.length === 0,
+        reasons,
+        windowOpensAt,
+        windowClosesAt,
+        geofenceRequired:
+          policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT,
+        deviceCheckInRequired: policy.requireRegisteredDeviceCheckIn,
+        activeDeviceSession: activeDeviceSession ?? null,
+      },
+      shiftWorkItems,
+      incomingHandovers,
+    };
+  }
+
+  async reviewAttendanceLog(
+    tenant: AuthenticatedOrganization,
+    attendanceId: string,
+    input: ReviewAttendanceLogInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const updated = await this.prismaService.raw.$transaction(async (tx) => {
+      const log = await tx.staffAttendanceLog.findFirst({
+        where: { id: attendanceId, organizationId },
+        include: {
+          staff: { select: { id: true, employeeCode: true, displayName: true } },
+        },
+      });
+      if (!log) {
+        throw new NotFoundException("Attendance log was not found.");
+      }
+      if (log.timesheetPeriodId && (tx as any).timesheetPeriod?.findFirst) {
+        const locked = await tx.timesheetPeriod.findFirst({
+          where: {
+            id: log.timesheetPeriodId,
+            organizationId,
+            status: TimesheetPeriodStatus.LOCKED,
+          },
+        });
+        if (locked) {
+          throw new ConflictException({
+            code: "TIMESHEET_PERIOD_LOCKED",
+            message: "Cannot review attendance log inside a LOCKED timesheet period.",
+          });
+        }
+      }
+
+      const nextApprovalStatus = input.approve
+        ? AttendanceApprovalStatus.APPROVED
+        : AttendanceApprovalStatus.REJECTED;
+
+      const saved = await tx.staffAttendanceLog.update({
+        where: { id: log.id },
+        data: {
+          approvalStatus: nextApprovalStatus,
+          approvedOvertimeMinutes: input.approve
+            ? (input.approvedOvertimeMinutes ?? log.overtimeMinutes)
+            : 0,
+          reviewedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+          reviewedAt: new Date(),
+          reviewNote: input.note ?? null,
+        },
+        include: {
+          staff: { select: { id: true, employeeCode: true, displayName: true } },
+          shift: {
+            select: {
+              id: true,
+              shiftNumber: true,
+              startAt: true,
+              endAt: true,
+              plannedWorkMinutes: true,
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: input.approve
+            ? "attendance.approved"
+            : "attendance.rejected",
+          resourceType: "StaffAttendanceLog",
+          resourceId: saved.id,
+          metadata: {
+            approvalStatus: nextApprovalStatus,
+            approvedOvertimeMinutes: saved.approvedOvertimeMinutes,
+            note: input.note ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return saved;
+    });
+
+    void this.temporalService
+      ?.signalApprovalResolved(
+        organizationId,
+        "ATTENDANCE_APPROVAL",
+        updated.id,
+      )
+      .catch(() => undefined);
+
+    return updated;
+  }
+
+  async listShiftHandovers(
+    tenant: AuthenticatedOrganization,
+    query: ListHandoversQuery,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
+    const rows = await this.prismaService.scoped.shiftHandover.findMany({
+      where: {
+        organizationId,
+        ...(query.shiftId ? { shiftId: query.shiftId } : {}),
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.locationId ? { locationId: query.locationId } : {}),
+      },
+      include: {
+        shift: {
+          select: {
+            id: true,
+            shiftNumber: true,
+            startAt: true,
+            endAt: true,
+            locationId: true,
+          },
+        },
+        submittedByStaff: {
+          select: { id: true, employeeCode: true, displayName: true },
+        },
+        acknowledgedByStaff: {
+          select: { id: true, employeeCode: true, displayName: true },
+        },
+        targetNextShift: {
+          select: { id: true, shiftNumber: true, startAt: true, staffId: true },
+        },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    });
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      items,
+      nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
+    };
+  }
+
+  async acknowledgeShiftHandover(
+    tenant: AuthenticatedOrganization,
+    handoverId: string,
+    input: AcknowledgeHandoverInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const updated = await this.prismaService.raw.$transaction(async (tx) => {
+      const handover = await tx.shiftHandover.findFirst({
+        where: { id: handoverId, organizationId },
+      });
+      if (!handover) {
+        throw new NotFoundException("Shift handover was not found.");
+      }
+
+      const staffProfile = tenant.memberId
+        ? await tx.staffProfile.findFirst({
+            where: { organizationId, memberId: tenant.memberId },
+            select: { id: true },
+          })
+        : null;
+
+      const nextStatus =
+        input.status === "FLAGGED"
+          ? ShiftHandoverStatus.FLAGGED
+          : ShiftHandoverStatus.ACKNOWLEDGED;
+
+      const saved = await tx.shiftHandover.update({
+        where: { id: handover.id },
+        data: {
+          status: nextStatus,
+          acknowledgedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+          acknowledgedByStaffId: staffProfile?.id ?? null,
+          acknowledgedAt: new Date(),
+          acknowledgmentNote: input.note ?? null,
+        },
+        include: {
+          shift: { select: { id: true, shiftNumber: true } },
+          submittedByStaff: { select: { id: true, displayName: true } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "work_shift.handover_acknowledged",
+          resourceType: "ShiftHandover",
+          resourceId: saved.id,
+          metadata: {
+            status: nextStatus,
+            note: input.note ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return saved;
+    });
+
+    void this.temporalService
+      ?.signalApprovalResolved(organizationId, "SHIFT_HANDOVER", updated.id)
+      .catch(() => undefined);
+
+    return updated;
+  }
+
+  async createTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    input: CreateTimesheetPeriodInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const fromDate = normalizeUtcDate(new Date(input.fromDate));
+    const toDate = normalizeUtcDate(new Date(input.toDate));
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+      throw new BadRequestException("Invalid fromDate or toDate.");
+    }
+    if (toDate.getTime() < fromDate.getTime()) {
+      throw new BadRequestException("toDate cannot precede fromDate.");
+    }
+    const rangeEndExclusive = new Date(toDate.getTime() + 86_400_000);
+    const code = (input.code?.trim() || generateShiftCode("TSP")).toUpperCase();
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      if (input.locationId) {
+        const loc = await tx.location.findFirst({
+          where: { id: input.locationId, organizationId },
+          select: { id: true },
+        });
+        if (!loc) throw new NotFoundException("Location was not found.");
+      }
+      if (input.departmentId) {
+        const dept = await tx.department.findFirst({
+          where: { id: input.departmentId, organizationId },
+          select: { id: true },
+        });
+        if (!dept) throw new NotFoundException("Department was not found.");
+      }
+
+      const matchingLogs = await tx.staffAttendanceLog.findMany({
+        where: {
+          organizationId,
+          clockInAt: { gte: fromDate, lt: rangeEndExclusive },
+          ...(input.locationId ? { locationId: input.locationId } : {}),
+          ...(input.departmentId
+            ? { staff: { departmentId: input.departmentId } }
+            : {}),
+        },
+      });
+
+      const totalWorkedMinutes = matchingLogs.reduce(
+        (sum, l) => sum + (l.workedMinutes ?? 0),
+        0,
+      );
+      const totalOvertimeMinutes = matchingLogs.reduce(
+        (sum, l) => sum + (l.overtimeMinutes ?? 0),
+        0,
+      );
+
+      const period = await tx.timesheetPeriod.create({
+        data: {
+          organizationId,
+          code,
+          name: input.name.trim(),
+          fromDate,
+          toDate,
+          locationId: input.locationId ?? null,
+          departmentId: input.departmentId ?? null,
+          status: TimesheetPeriodStatus.OPEN,
+          totalLogsCount: matchingLogs.length,
+          totalWorkedMinutes,
+          totalOvertimeMinutes,
+          createdByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+        },
+      });
+
+      const attachableIds = matchingLogs
+        .filter((l) => !l.timesheetPeriodId)
+        .map((l) => l.id);
+      if (attachableIds.length > 0) {
+        await tx.staffAttendanceLog.updateMany({
+          where: { organizationId, id: { in: attachableIds } },
+          data: { timesheetPeriodId: period.id },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "timesheet_period.created",
+          resourceType: "TimesheetPeriod",
+          resourceId: period.id,
+          metadata: {
+            code: period.code,
+            totalLogsCount: matchingLogs.length,
+            totalWorkedMinutes,
+            totalOvertimeMinutes,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return period;
+    });
+  }
+
+  async listTimesheetPeriods(
+    tenant: AuthenticatedOrganization,
+    query: ListTimesheetPeriodsQuery,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
+    const rows = await this.prismaService.scoped.timesheetPeriod.findMany({
+      where: {
+        organizationId,
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.locationId ? { locationId: query.locationId } : {}),
+        ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      },
+      include: {
+        location: { select: { id: true, code: true, name: true } },
+        department: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ fromDate: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    });
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      items,
+      nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
+    };
+  }
+
+  async getTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    periodId: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const period = await this.prismaService.scoped.timesheetPeriod.findFirst({
+      where: { id: periodId, organizationId },
+      include: {
+        location: { select: { id: true, code: true, name: true } },
+        department: { select: { id: true, code: true, name: true } },
+        attendanceLogs: {
+          include: {
+            staff: {
+              select: { id: true, employeeCode: true, displayName: true },
+            },
+          },
+          orderBy: { clockInAt: "asc" },
+        },
+      },
+    });
+    if (!period) {
+      throw new NotFoundException("Timesheet period was not found.");
+    }
+    return period;
+  }
+
+  async submitTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    periodId: string,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const period = await tx.timesheetPeriod.findFirst({
+        where: { id: periodId, organizationId },
+      });
+      if (!period) {
+        throw new NotFoundException("Timesheet period was not found.");
+      }
+      if (period.status !== TimesheetPeriodStatus.OPEN) {
+        throw new BadRequestException(
+          `Cannot submit timesheet period in status "${period.status}".`,
+        );
+      }
+
+      const logs = await tx.staffAttendanceLog.findMany({
+        where: { organizationId, timesheetPeriodId: period.id },
+      });
+
+      const updated = await tx.timesheetPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: TimesheetPeriodStatus.SUBMITTED,
+          totalLogsCount: logs.length,
+          totalWorkedMinutes: logs.reduce((s, l) => s + (l.workedMinutes ?? 0), 0),
+          totalOvertimeMinutes: logs.reduce(
+            (s, l) => s + (l.overtimeMinutes ?? 0),
+            0,
+          ),
+          submittedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+          submittedAt: new Date(),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "timesheet_period.submitted",
+          resourceType: "TimesheetPeriod",
+          resourceId: updated.id,
+          metadata: { totalLogsCount: updated.totalLogsCount } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async approveTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    periodId: string,
+    input: ReviewTimesheetPeriodInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const period = await tx.timesheetPeriod.findFirst({
+        where: { id: periodId, organizationId },
+      });
+      if (!period) {
+        throw new NotFoundException("Timesheet period was not found.");
+      }
+      if (
+        period.status !== TimesheetPeriodStatus.OPEN &&
+        period.status !== TimesheetPeriodStatus.SUBMITTED
+      ) {
+        throw new BadRequestException(
+          `Cannot approve timesheet period in status "${period.status}".`,
+        );
+      }
+
+      const logs = await tx.staffAttendanceLog.findMany({
+        where: { organizationId, timesheetPeriodId: period.id },
+      });
+
+      const openLogs = logs.filter(
+        (l) =>
+          l.status === AttendanceLogStatus.CLOCKED_IN ||
+          l.status === AttendanceLogStatus.ON_BREAK,
+      );
+      if (openLogs.length > 0) {
+        throw new ConflictException({
+          code: "OPEN_ATTENDANCE_LOGS_EXIST",
+          message: `${openLogs.length} unclosed clock-in(s) remain in this timesheet period.`,
+          openAttendanceIds: openLogs.map((l) => l.id),
+        });
+      }
+
+      const pendingLogs = logs.filter(
+        (l) => l.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL,
+      );
+      if (pendingLogs.length > 0) {
+        throw new ConflictException({
+          code: "PENDING_ATTENDANCE_APPROVALS_EXIST",
+          message: `${pendingLogs.length} attendance exception(s) still await approval before period sign-off.`,
+          pendingAttendanceIds: pendingLogs.map((l) => l.id),
+        });
+      }
+
+      const updated = await tx.timesheetPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: TimesheetPeriodStatus.APPROVED,
+          approvedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+          approvedAt: new Date(),
+          approvalNote: input.note ?? null,
+          totalLogsCount: logs.length,
+          totalWorkedMinutes: logs.reduce((s, l) => s + (l.workedMinutes ?? 0), 0),
+          totalOvertimeMinutes: logs.reduce(
+            (s, l) => s + (l.overtimeMinutes ?? 0),
+            0,
+          ),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "timesheet_period.approved",
+          resourceType: "TimesheetPeriod",
+          resourceId: updated.id,
+          metadata: { note: input.note ?? null } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async lockTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    periodId: string,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const period = await tx.timesheetPeriod.findFirst({
+        where: { id: periodId, organizationId },
+      });
+      if (!period) {
+        throw new NotFoundException("Timesheet period was not found.");
+      }
+      if (period.status === TimesheetPeriodStatus.LOCKED) {
+        return period;
+      }
+
+      const logs = await tx.staffAttendanceLog.findMany({
+        where: { organizationId, timesheetPeriodId: period.id },
+      });
+
+      const blockers = logs.filter(
+        (l) =>
+          l.status === AttendanceLogStatus.CLOCKED_IN ||
+          l.status === AttendanceLogStatus.ON_BREAK ||
+          l.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL,
+      );
+      if (blockers.length > 0) {
+        throw new ConflictException({
+          code: "TIMESHEET_LOCK_BLOCKED",
+          message: `Cannot lock timesheet period while ${blockers.length} attendance record(s) are open or pending approval.`,
+          blockerAttendanceIds: blockers.map((l) => l.id),
+        });
+      }
+
+      const now = new Date();
+      const actor = this.auditActorUserId(tenant) ?? tenant.userId;
+      const locked = await tx.timesheetPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: TimesheetPeriodStatus.LOCKED,
+          approvedByUserId: period.approvedByUserId ?? actor,
+          approvedAt: period.approvedAt ?? now,
+          lockedByUserId: actor,
+          lockedAt: now,
+          totalLogsCount: logs.length,
+          totalWorkedMinutes: logs.reduce((s, l) => s + (l.workedMinutes ?? 0), 0),
+          totalOvertimeMinutes: logs.reduce(
+            (s, l) => s + (l.overtimeMinutes ?? 0),
+            0,
+          ),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "timesheet_period.locked",
+          resourceType: "TimesheetPeriod",
+          resourceId: locked.id,
+          metadata: {
+            totalLogsCount: locked.totalLogsCount,
+            totalWorkedMinutes: locked.totalWorkedMinutes,
+            totalOvertimeMinutes: locked.totalOvertimeMinutes,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return locked;
+    });
+  }
+
+  async unlockTimesheetPeriod(
+    tenant: AuthenticatedOrganization,
+    periodId: string,
+    input: UnlockTimesheetPeriodInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const period = await tx.timesheetPeriod.findFirst({
+        where: { id: periodId, organizationId },
+      });
+      if (!period) {
+        throw new NotFoundException("Timesheet period was not found.");
+      }
+      if (period.status !== TimesheetPeriodStatus.LOCKED) {
+        throw new BadRequestException("Timesheet period is not locked.");
+      }
+
+      const unlocked = await tx.timesheetPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: TimesheetPeriodStatus.APPROVED,
+          unlockedByUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+          unlockedAt: new Date(),
+          unlockReason: input.reason.trim(),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: this.auditActorUserId(tenant),
+          action: "timesheet_period.unlocked",
+          resourceType: "TimesheetPeriod",
+          resourceId: unlocked.id,
+          metadata: { reason: input.reason } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return unlocked;
+    });
   }
 }

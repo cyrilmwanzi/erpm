@@ -5,20 +5,29 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
+  AttendanceApprovalStatus,
   AttendanceLogStatus,
   OrganizationContext,
   Prisma,
+  ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   StaffShiftStatus,
+  TimesheetPeriodStatus,
+  WorkItemOutcome,
+  WorkItemReviewDecision,
+  WorkItemStatus,
 } from "@scace/db";
 import { z } from "zod";
 import { PrismaService } from "../database/prisma.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import { AvailabilityService } from "../staff/availability.service.js";
+import { ManagerApprovalsService } from "../staff/manager-approvals.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
+import { WorkItemsService } from "../work-items/work-items.service.js";
 import type {
   McpToolDefinition,
   McpToolExecutionResult,
@@ -72,6 +81,12 @@ export class McpToolsService {
     private readonly availabilityService: AvailabilityService,
     @Inject(OrderPlanningService)
     private readonly orderPlanningService: OrderPlanningService,
+    @Optional()
+    @Inject(WorkItemsService)
+    private readonly workItemsService?: WorkItemsService,
+    @Optional()
+    @Inject(ManagerApprovalsService)
+    private readonly managerApprovalsService?: ManagerApprovalsService,
   ) {
     this.registerAllTools();
   }
@@ -1208,6 +1223,617 @@ export class McpToolsService {
         };
       },
     });
+
+    // =====================================================
+    // Enterprise Shift Workspace, Work Item Review & Manager Approvals
+    // =====================================================
+
+    // shift_get_policy
+    const shiftGetPolicySchema = z.object({});
+    this.register({
+      name: "shift_get_policy",
+      category: "ATTENDANCE_SWAPS",
+      title: "Get Shift & Attendance Compliance Policy",
+      description:
+        "Retrieve organization shift check-in windows, geofence mode, device verification, timer guard, and approval thresholds.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(shiftGetPolicySchema),
+      parseArgs: (raw) =>
+        parseWithSchema(shiftGetPolicySchema, raw, "shift_get_policy"),
+      preview: async (tenant) =>
+        this.shiftSchedulingService.getShiftAttendancePolicy(tenant),
+      execute: async (tenant): Promise<McpToolExecutionResult> => ({
+        resultSummary: (await this.shiftSchedulingService.getShiftAttendancePolicy(
+          tenant,
+        )) as unknown as Record<string, unknown>,
+      }),
+    });
+
+    // shift_get_workspace
+    const shiftGetWorkspaceSchema = z.object({
+      staffId: z.string().trim().min(1).optional(),
+      shiftId: z.string().trim().min(1).optional(),
+      at: z.string().datetime().optional(),
+    });
+    this.register({
+      name: "shift_get_workspace",
+      category: "ATTENDANCE_SWAPS",
+      title: "Get Active Shift Workspace & Work Item Queue",
+      description:
+        "Get a staff member's active attendance, check-in readiness, running timer, prioritized shift work items, and incoming handovers.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(shiftGetWorkspaceSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(shiftGetWorkspaceSchema, raw, "shift_get_workspace"),
+      preview: async (tenant, args) =>
+        this.shiftSchedulingService.getMyShiftWorkspace(
+          tenant,
+          args as z.infer<typeof shiftGetWorkspaceSchema>,
+        ),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => ({
+        resultSummary: (await this.shiftSchedulingService.getMyShiftWorkspace(
+          tenant,
+          args as z.infer<typeof shiftGetWorkspaceSchema>,
+        )) as unknown as Record<string, unknown>,
+      }),
+    });
+
+    // manager_list_approvals
+    const listApprovalsSchema = z.object({
+      entityType: z
+        .enum([
+          "ATTENDANCE_APPROVAL",
+          "WORK_ITEM_REVIEW",
+          "SHIFT_SWAP",
+          "SHIFT_HANDOVER",
+        ])
+        .optional(),
+      locationId: z.string().trim().min(1).optional(),
+      departmentId: z.string().trim().min(1).optional(),
+      overdueOnly: z.boolean().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    });
+    this.register({
+      name: "manager_list_approvals",
+      category: "MANAGER_APPROVALS",
+      title: "List Unified Manager Approval Inbox",
+      description:
+        "List pending attendance exceptions, IN_REVIEW work items, shift swaps, and unacknowledged shift handovers.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listApprovalsSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listApprovalsSchema, raw, "manager_list_approvals"),
+      preview: async (tenant, args) => {
+        if (!this.managerApprovalsService) {
+          throw new BadRequestException("ManagerApprovalsService is unavailable.");
+        }
+        return this.managerApprovalsService.getApprovalsInbox(
+          tenant,
+          args as z.infer<typeof listApprovalsSchema>,
+        );
+      },
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.managerApprovalsService) {
+          throw new BadRequestException("ManagerApprovalsService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.managerApprovalsService.getApprovalsInbox(
+            tenant,
+            args as z.infer<typeof listApprovalsSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // work_item_submit_review
+    const submitWorkItemReviewSchema = z.object({
+      workItemId: z.string().trim().min(1),
+      staffId: z.string().trim().min(1).optional(),
+      completionNotes: z.string().trim().max(2000).nullable().optional(),
+      waiveChecklist: z.boolean().optional(),
+    });
+    this.register({
+      name: "work_item_submit_review",
+      category: "MANAGER_APPROVALS",
+      title: "Submit Work Item For Manager Review",
+      description:
+        "Transition a work item to IN_REVIEW after validating prerequisites and checklist completion.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["submitReview"] },
+      inputJsonSchema: zodToMcpJsonSchema(submitWorkItemReviewSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          submitWorkItemReviewSchema,
+          raw,
+          "work_item_submit_review",
+        ),
+      preview: async (tenant, args) => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof submitWorkItemReviewSchema>;
+        const item = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId },
+          select: { id: true, itemNumber: true, title: true, status: true },
+        });
+        if (!item) throw new NotFoundException("Work item was not found.");
+        return {
+          action: "work_item_submit_review",
+          workItemId: item.id,
+          itemNumber: item.itemNumber,
+          currentStatus: item.status,
+          targetStatus: WorkItemStatus.IN_REVIEW,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof submitWorkItemReviewSchema>;
+        const before = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId },
+        });
+        if (!before) throw new NotFoundException("Work item was not found.");
+
+        const submitted = await this.workItemsService.submitForReview(
+          tenant,
+          data.workItemId,
+          {
+            staffId: data.staffId,
+            completionNotes: data.completionNotes,
+            waiveChecklist: data.waiveChecklist,
+          },
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: submitted.id,
+          targetEntityIds: [submitted.id],
+          rollbackStrategy: "RESTORE_WORK_ITEM_STATUS",
+          beforeSnapshot: {
+            workItem: this.captureWorkItemReviewSnapshot(before),
+          },
+          afterSnapshot: {
+            workItem: this.captureWorkItemReviewSnapshot(submitted),
+          },
+          resultSummary: submitted as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // work_item_review
+    const reviewWorkItemSchema = z.object({
+      workItemId: z.string().trim().min(1),
+      decision: z.enum(["APPROVE", "REJECT"]),
+      note: z.string().trim().max(2000).nullable().optional(),
+      targetStatus: z.enum(["IN_PROGRESS", "TODO"]).optional(),
+      completionOutcome: z
+        .enum([
+          WorkItemOutcome.ON_TIME,
+          WorkItemOutcome.LATE,
+          WorkItemOutcome.REWORK,
+          WorkItemOutcome.CANCELLED,
+        ])
+        .nullable()
+        .optional(),
+      syncLinkedEntity: z.boolean().optional(),
+    });
+    this.register({
+      name: "work_item_review",
+      category: "MANAGER_APPROVALS",
+      title: "Approve Or Reject IN_REVIEW Work Item",
+      description:
+        "Approve an IN_REVIEW work item to DONE or reject it back to IN_PROGRESS/TODO with rework tracking.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["approve"] },
+      inputJsonSchema: zodToMcpJsonSchema(reviewWorkItemSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(reviewWorkItemSchema, raw, "work_item_review"),
+      preview: async (tenant, args) => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof reviewWorkItemSchema>;
+        const item = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId },
+          select: {
+            id: true,
+            itemNumber: true,
+            title: true,
+            status: true,
+            reworkCount: true,
+          },
+        });
+        if (!item) throw new NotFoundException("Work item was not found.");
+        return {
+          action: "work_item_review",
+          workItem: item,
+          decision: data.decision,
+          resultingStatus:
+            data.decision === "APPROVE"
+              ? WorkItemStatus.DONE
+              : (data.targetStatus ?? WorkItemStatus.IN_PROGRESS),
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof reviewWorkItemSchema>;
+        const before = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId },
+        });
+        if (!before) throw new NotFoundException("Work item was not found.");
+
+        const reviewed = await this.workItemsService.reviewWorkItem(
+          tenant,
+          data.workItemId,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: reviewed.id,
+          targetEntityIds: [reviewed.id],
+          rollbackStrategy: "RESTORE_WORK_ITEM_STATUS",
+          beforeSnapshot: {
+            workItem: this.captureWorkItemReviewSnapshot(before),
+          },
+          afterSnapshot: {
+            workItem: this.captureWorkItemReviewSnapshot(reviewed),
+          },
+          resultSummary: reviewed as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // shift_review_attendance
+    const reviewAttendanceSchema = z.object({
+      attendanceId: z.string().trim().min(1),
+      approve: z.boolean(),
+      approvedOvertimeMinutes: z.number().int().min(0).max(1440).nullable().optional(),
+      note: z.string().trim().max(500).nullable().optional(),
+    });
+    this.register({
+      name: "shift_review_attendance",
+      category: "ATTENDANCE_SWAPS",
+      title: "Approve Or Reject Attendance Exception / Overtime",
+      description:
+        "Approve or reject a pending attendance exception or overtime record.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workShift: ["approveAttendance"] },
+      inputJsonSchema: zodToMcpJsonSchema(reviewAttendanceSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          reviewAttendanceSchema,
+          raw,
+          "shift_review_attendance",
+        ),
+      preview: async (tenant, args) => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof reviewAttendanceSchema>;
+        const log = await this.prismaService.raw.staffAttendanceLog.findFirst({
+          where: { id: data.attendanceId, organizationId },
+          include: {
+            staff: { select: { id: true, displayName: true } },
+          },
+        });
+        if (!log) throw new NotFoundException("Attendance log was not found.");
+        return {
+          action: "shift_review_attendance",
+          attendanceId: log.id,
+          staff: log.staff,
+          currentApprovalStatus: log.approvalStatus,
+          overtimeMinutes: log.overtimeMinutes,
+          decision: data.approve ? "APPROVED" : "REJECTED",
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof reviewAttendanceSchema>;
+        const before = await this.prismaService.raw.staffAttendanceLog.findFirst({
+          where: { id: data.attendanceId, organizationId },
+        });
+        if (!before) throw new NotFoundException("Attendance log was not found.");
+
+        const updated = await this.shiftSchedulingService.reviewAttendanceLog(
+          tenant,
+          data.attendanceId,
+          {
+            approve: data.approve,
+            approvedOvertimeMinutes: data.approvedOvertimeMinutes,
+            note: data.note,
+          },
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StaffAttendanceLog",
+          targetEntityId: updated.id,
+          targetEntityIds: [updated.id],
+          rollbackStrategy: "RESTORE_ATTENDANCE_APPROVAL",
+          beforeSnapshot: {
+            attendance: {
+              id: before.id,
+              approvalStatus: before.approvalStatus,
+              approvedOvertimeMinutes: before.approvedOvertimeMinutes,
+              reviewedByUserId: before.reviewedByUserId,
+              reviewedAt: before.reviewedAt?.toISOString() ?? null,
+              reviewNote: before.reviewNote,
+            },
+          },
+          afterSnapshot: {
+            attendance: {
+              id: updated.id,
+              approvalStatus: updated.approvalStatus,
+              approvedOvertimeMinutes: updated.approvedOvertimeMinutes,
+            },
+          },
+          resultSummary: updated as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // shift_acknowledge_handover
+    const acknowledgeHandoverSchema = z.object({
+      handoverId: z.string().trim().min(1),
+      status: z.enum(["ACKNOWLEDGED", "FLAGGED"]).optional(),
+      note: z.string().trim().max(1000).nullable().optional(),
+    });
+    this.register({
+      name: "shift_acknowledge_handover",
+      category: "ATTENDANCE_SWAPS",
+      title: "Acknowledge Or Flag Shift Handover",
+      description:
+        "Acknowledge receipt of an outgoing shift handover or flag issues for follow-up.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workShift: ["acknowledgeHandover"] },
+      inputJsonSchema: zodToMcpJsonSchema(acknowledgeHandoverSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          acknowledgeHandoverSchema,
+          raw,
+          "shift_acknowledge_handover",
+        ),
+      preview: async (tenant, args) => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof acknowledgeHandoverSchema>;
+        const handover = await this.prismaService.raw.shiftHandover.findFirst({
+          where: { id: data.handoverId, organizationId },
+        });
+        if (!handover) throw new NotFoundException("Shift handover was not found.");
+        return {
+          action: "shift_acknowledge_handover",
+          handoverId: handover.id,
+          currentStatus: handover.status,
+          nextStatus: data.status ?? ShiftHandoverStatus.ACKNOWLEDGED,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof acknowledgeHandoverSchema>;
+        const before = await this.prismaService.raw.shiftHandover.findFirst({
+          where: { id: data.handoverId, organizationId },
+        });
+        if (!before) throw new NotFoundException("Shift handover was not found.");
+
+        const updated =
+          await this.shiftSchedulingService.acknowledgeShiftHandover(
+            tenant,
+            data.handoverId,
+            { status: data.status, note: data.note },
+            ipAddress,
+          );
+        return {
+          targetEntityType: "ShiftHandover",
+          targetEntityId: updated.id,
+          targetEntityIds: [updated.id],
+          rollbackStrategy: "RESTORE_SHIFT_HANDOVER_STATUS",
+          beforeSnapshot: {
+            handover: {
+              id: before.id,
+              status: before.status,
+              acknowledgedByUserId: before.acknowledgedByUserId,
+              acknowledgedByStaffId: before.acknowledgedByStaffId,
+              acknowledgedAt: before.acknowledgedAt?.toISOString() ?? null,
+              acknowledgmentNote: before.acknowledgmentNote,
+            },
+          },
+          afterSnapshot: {
+            handover: {
+              id: updated.id,
+              status: updated.status,
+            },
+          },
+          resultSummary: updated as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // manager_batch_decide_approvals
+    const batchDecideApprovalsSchema = z.object({
+      decisions: z
+        .array(
+          z.object({
+            entityType: z.enum([
+              "ATTENDANCE_APPROVAL",
+              "WORK_ITEM_REVIEW",
+              "SHIFT_SWAP",
+              "SHIFT_HANDOVER",
+            ]),
+            entityId: z.string().trim().min(1),
+            decision: z.enum(["APPROVE", "REJECT"]),
+            note: z.string().trim().max(2000).nullable().optional(),
+            approvedOvertimeMinutes: z
+              .number()
+              .int()
+              .min(0)
+              .max(1440)
+              .nullable()
+              .optional(),
+            targetStatus: z.enum(["IN_PROGRESS", "TODO"]).optional(),
+          }),
+        )
+        .min(1)
+        .max(100),
+      continueOnError: z.boolean().optional(),
+    });
+    this.register({
+      name: "manager_batch_decide_approvals",
+      category: "MANAGER_APPROVALS",
+      title: "Batch Approve Or Reject Pending Manager Approvals",
+      description:
+        "Execute multiple approve/reject decisions across attendance exceptions, IN_REVIEW work items, shift swaps, and handovers.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(batchDecideApprovalsSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          batchDecideApprovalsSchema,
+          raw,
+          "manager_batch_decide_approvals",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof batchDecideApprovalsSchema>).decisions.length,
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof batchDecideApprovalsSchema>;
+        return {
+          action: "manager_batch_decide_approvals",
+          decisionCount: data.decisions.length,
+          decisions: data.decisions.map((d) => ({
+            entityType: d.entityType,
+            entityId: d.entityId,
+            decision: d.decision,
+          })),
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.managerApprovalsService) {
+          throw new BadRequestException("ManagerApprovalsService is unavailable.");
+        }
+        const data = args as z.infer<typeof batchDecideApprovalsSchema>;
+        const result = await this.managerApprovalsService.batchDecide(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "ManagerApprovalInbox",
+          targetEntityIds: data.decisions.map((d) => d.entityId),
+          resultSummary: result as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // timesheet_lock_period
+    const lockTimesheetSchema = z.object({
+      periodId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "timesheet_lock_period",
+      category: "MANAGER_APPROVALS",
+      title: "Lock Timesheet Period For Payroll",
+      description:
+        "Lock an approved timesheet period to freeze attendance modifications.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workShift: ["lockTimesheet"] },
+      inputJsonSchema: zodToMcpJsonSchema(lockTimesheetSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(lockTimesheetSchema, raw, "timesheet_lock_period"),
+      preview: async (tenant, args) => {
+        const period = await this.shiftSchedulingService.getTimesheetPeriod(
+          tenant,
+          (args as z.infer<typeof lockTimesheetSchema>).periodId,
+        );
+        return {
+          action: "timesheet_lock_period",
+          periodId: period.id,
+          code: period.code,
+          currentStatus: period.status,
+          totalLogsCount: period.totalLogsCount,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof lockTimesheetSchema>;
+        const before = await this.prismaService.raw.timesheetPeriod.findFirst({
+          where: { id: data.periodId, organizationId },
+        });
+        if (!before) throw new NotFoundException("Timesheet period was not found.");
+
+        const locked = await this.shiftSchedulingService.lockTimesheetPeriod(
+          tenant,
+          data.periodId,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "TimesheetPeriod",
+          targetEntityId: locked.id,
+          targetEntityIds: [locked.id],
+          rollbackStrategy: "RESTORE_TIMESHEET_PERIOD_STATUS",
+          beforeSnapshot: {
+            period: {
+              id: before.id,
+              status: before.status,
+              approvedByUserId: before.approvedByUserId,
+              approvedAt: before.approvedAt?.toISOString() ?? null,
+              lockedByUserId: before.lockedByUserId,
+              lockedAt: before.lockedAt?.toISOString() ?? null,
+            },
+          },
+          afterSnapshot: {
+            period: {
+              id: locked.id,
+              status: locked.status,
+            },
+          },
+          resultSummary: locked as unknown as Record<string, unknown>,
+        };
+      },
+    });
+  }
+
+  private captureWorkItemReviewSnapshot(item: {
+    id: string;
+    status: WorkItemStatus;
+    staffShiftId: string | null;
+    startedAt: Date | null;
+    completedAt: Date | null;
+    completionOutcome: WorkItemOutcome | null;
+    completionNotes: string | null;
+    submittedForReviewAt: Date | null;
+    submittedByStaffId: string | null;
+    reviewedByUserId: string | null;
+    reviewedAt: Date | null;
+    reviewDecision: WorkItemReviewDecision | null;
+    reviewNote: string | null;
+    reworkCount: number;
+  }) {
+    return {
+      id: item.id,
+      status: item.status,
+      staffShiftId: item.staffShiftId,
+      startedAt: item.startedAt?.toISOString() ?? null,
+      completedAt: item.completedAt?.toISOString() ?? null,
+      completionOutcome: item.completionOutcome,
+      completionNotes: item.completionNotes,
+      submittedForReviewAt: item.submittedForReviewAt?.toISOString() ?? null,
+      submittedByStaffId: item.submittedByStaffId,
+      reviewedByUserId: item.reviewedByUserId,
+      reviewedAt: item.reviewedAt?.toISOString() ?? null,
+      reviewDecision: item.reviewDecision,
+      reviewNote: item.reviewNote,
+      reworkCount: item.reworkCount,
+    };
   }
 
   private captureShiftSnapshot(shift: {
@@ -1591,6 +2217,169 @@ export class McpToolsService {
       return {
         rollbackStrategy: strategy,
         restoredCount,
+      };
+    }
+
+    if (strategy === "RESTORE_WORK_ITEM_STATUS") {
+      const snap = params.beforeSnapshot?.workItem as
+        | ReturnType<McpToolsService["captureWorkItemReviewSnapshot"]>
+        | undefined;
+      if (!snap) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.workItem for rollback.",
+        );
+      }
+      const cur = await tx.workItem.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target work item no longer exists.");
+      }
+      const restored = await tx.workItem.update({
+        where: { id: snap.id },
+        data: {
+          status: snap.status,
+          staffShiftId: snap.staffShiftId,
+          startedAt: snap.startedAt ? new Date(snap.startedAt) : null,
+          completedAt: snap.completedAt ? new Date(snap.completedAt) : null,
+          completionOutcome: snap.completionOutcome,
+          completionNotes: snap.completionNotes,
+          submittedForReviewAt: snap.submittedForReviewAt
+            ? new Date(snap.submittedForReviewAt)
+            : null,
+          submittedByStaffId: snap.submittedByStaffId,
+          reviewedByUserId: snap.reviewedByUserId,
+          reviewedAt: snap.reviewedAt ? new Date(snap.reviewedAt) : null,
+          reviewDecision: snap.reviewDecision,
+          reviewNote: snap.reviewNote,
+          reworkCount: snap.reworkCount,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredWorkItemId: restored.id,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "RESTORE_ATTENDANCE_APPROVAL") {
+      const snap = params.beforeSnapshot?.attendance as
+        | {
+            id: string;
+            approvalStatus: AttendanceApprovalStatus;
+            approvedOvertimeMinutes: number | null;
+            reviewedByUserId: string | null;
+            reviewedAt: string | null;
+            reviewNote: string | null;
+          }
+        | undefined;
+      if (!snap) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.attendance for rollback.",
+        );
+      }
+      const cur = await tx.staffAttendanceLog.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target attendance log no longer exists.");
+      }
+      if (cur.timesheetPeriodId) {
+        const locked = await tx.timesheetPeriod.findFirst({
+          where: {
+            id: cur.timesheetPeriodId,
+            organizationId: params.organizationId,
+            status: TimesheetPeriodStatus.LOCKED,
+          },
+        });
+        if (locked && !params.force) {
+          throw new ConflictException(
+            "Cannot undo attendance approval inside a LOCKED timesheet period.",
+          );
+        }
+      }
+      const restored = await tx.staffAttendanceLog.update({
+        where: { id: snap.id },
+        data: {
+          approvalStatus: snap.approvalStatus,
+          approvedOvertimeMinutes: snap.approvedOvertimeMinutes,
+          reviewedByUserId: snap.reviewedByUserId,
+          reviewedAt: snap.reviewedAt ? new Date(snap.reviewedAt) : null,
+          reviewNote: snap.reviewNote,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredAttendanceId: restored.id,
+        restoredApprovalStatus: restored.approvalStatus,
+      };
+    }
+
+    if (strategy === "RESTORE_SHIFT_HANDOVER_STATUS") {
+      const snap = params.beforeSnapshot?.handover as
+        | {
+            id: string;
+            status: ShiftHandoverStatus;
+            acknowledgedByUserId: string | null;
+            acknowledgedByStaffId: string | null;
+            acknowledgedAt: string | null;
+            acknowledgmentNote: string | null;
+          }
+        | undefined;
+      if (!snap) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.handover for rollback.",
+        );
+      }
+      const restored = await tx.shiftHandover.update({
+        where: { id: snap.id },
+        data: {
+          status: snap.status,
+          acknowledgedByUserId: snap.acknowledgedByUserId,
+          acknowledgedByStaffId: snap.acknowledgedByStaffId,
+          acknowledgedAt: snap.acknowledgedAt
+            ? new Date(snap.acknowledgedAt)
+            : null,
+          acknowledgmentNote: snap.acknowledgmentNote,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredHandoverId: restored.id,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "RESTORE_TIMESHEET_PERIOD_STATUS") {
+      const snap = params.beforeSnapshot?.period as
+        | {
+            id: string;
+            status: TimesheetPeriodStatus;
+            approvedByUserId: string | null;
+            approvedAt: string | null;
+            lockedByUserId: string | null;
+            lockedAt: string | null;
+          }
+        | undefined;
+      if (!snap) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.period for rollback.",
+        );
+      }
+      const restored = await tx.timesheetPeriod.update({
+        where: { id: snap.id },
+        data: {
+          status: snap.status,
+          approvedByUserId: snap.approvedByUserId,
+          approvedAt: snap.approvedAt ? new Date(snap.approvedAt) : null,
+          lockedByUserId: snap.lockedByUserId,
+          lockedAt: snap.lockedAt ? new Date(snap.lockedAt) : null,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredPeriodId: restored.id,
+        restoredStatus: restored.status,
       };
     }
 

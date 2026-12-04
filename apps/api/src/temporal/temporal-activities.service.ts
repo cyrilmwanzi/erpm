@@ -1,10 +1,13 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
+  AttendanceApprovalStatus,
   ExpiryAlertSeverity,
   ExpiryAlertStatus,
   OrganizationContext,
   Prisma,
   PurchaseOrderStatus,
+  ShiftHandoverStatus,
+  ShiftSwapRequestStatus,
   StaffShiftStatus,
   WorkItemStatus,
   WorkflowAutomationType,
@@ -21,6 +24,7 @@ import { ReportsService } from "../reports/reports.service.js";
 import { TemporalService } from "./temporal.service.js";
 import type {
   ActivityExecutionSummary,
+  ApprovalEscalationEntityType,
   TemporalActivities,
   WorkflowAutomationTypeValue,
 } from "./temporal.types.js";
@@ -79,6 +83,10 @@ export class TemporalActivitiesService {
         this.runStaffShiftAutomationActivity(input),
       sweepWorkItemSlasActivity: (input) =>
         this.sweepWorkItemSlasActivity(input),
+      checkPendingApprovalStatusActivity: (input) =>
+        this.checkPendingApprovalStatusActivity(input),
+      sweepOverdueApprovalsActivity: (input) =>
+        this.sweepOverdueApprovalsActivity(input),
       runCrmSyncActivity: (input) => this.runCrmSyncActivity(input),
     };
   }
@@ -548,6 +556,150 @@ export class TemporalActivitiesService {
         overdueCount,
         completed: overdueCount === 0,
         summary: `Found ${overdueCount} overdue work item(s).`,
+      };
+    });
+  }
+
+  async checkPendingApprovalStatusActivity(input: {
+    organizationId: string;
+    entityType: ApprovalEscalationEntityType;
+    entityId: string;
+  }): Promise<{ exists: boolean; stillPending: boolean; summary: string }> {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      switch (input.entityType) {
+        case "ATTENDANCE_APPROVAL": {
+          const log = await this.prismaService.scoped.staffAttendanceLog.findFirst({
+            where: { id: input.entityId, organizationId: input.organizationId },
+            select: { id: true, approvalStatus: true },
+          });
+          if (!log) {
+            return { exists: false, stillPending: false, summary: "Attendance log missing." };
+          }
+          const stillPending = log.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL;
+          return {
+            exists: true,
+            stillPending,
+            summary: stillPending ? "Attendance approval still pending." : "Attendance already reviewed.",
+          };
+        }
+        case "WORK_ITEM_REVIEW": {
+          const item = await this.prismaService.scoped.workItem.findFirst({
+            where: { id: input.entityId, organizationId: input.organizationId },
+            select: { id: true, status: true },
+          });
+          if (!item) {
+            return { exists: false, stillPending: false, summary: "Work item missing." };
+          }
+          const stillPending = item.status === WorkItemStatus.IN_REVIEW;
+          return {
+            exists: true,
+            stillPending,
+            summary: stillPending ? "Work item still awaits review." : "Work item review resolved.",
+          };
+        }
+        case "SHIFT_SWAP": {
+          const swap = await this.prismaService.scoped.shiftSwapRequest.findFirst({
+            where: { id: input.entityId, organizationId: input.organizationId },
+            select: { id: true, status: true },
+          });
+          if (!swap) {
+            return { exists: false, stillPending: false, summary: "Swap request missing." };
+          }
+          const stillPending = swap.status === ShiftSwapRequestStatus.PENDING_APPROVAL;
+          return {
+            exists: true,
+            stillPending,
+            summary: stillPending ? "Shift swap still awaits manager approval." : "Shift swap resolved.",
+          };
+        }
+        case "SHIFT_HANDOVER": {
+          const handover = await this.prismaService.scoped.shiftHandover.findFirst({
+            where: { id: input.entityId, organizationId: input.organizationId },
+            select: { id: true, status: true },
+          });
+          if (!handover) {
+            return { exists: false, stillPending: false, summary: "Shift handover missing." };
+          }
+          const stillPending = handover.status === ShiftHandoverStatus.SUBMITTED;
+          return {
+            exists: true,
+            stillPending,
+            summary: stillPending ? "Shift handover awaits acknowledgment." : "Shift handover resolved.",
+          };
+        }
+      }
+    });
+  }
+
+  async sweepOverdueApprovalsActivity(input: {
+    organizationId: string;
+    escalateAfterMinutes?: number;
+  }): Promise<{ overdueCount: number; byType: Record<string, number>; summary: string }> {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      const policy = await this.prismaService.raw.shiftAttendancePolicy?.findUnique?.({
+        where: { organizationId: input.organizationId },
+      });
+      const slaMinutes = input.escalateAfterMinutes ?? policy?.approvalEscalationMinutes ?? 240;
+      const cutoff = new Date(Date.now() - slaMinutes * 60_000);
+
+      const [attendanceCount, workItemCount, swapCount, handoverCount] = await Promise.all([
+        this.prismaService.scoped.staffAttendanceLog.count({
+          where: {
+            organizationId: input.organizationId,
+            approvalStatus: AttendanceApprovalStatus.PENDING_APPROVAL,
+            updatedAt: { lt: cutoff },
+          },
+        }),
+        this.prismaService.scoped.workItem.count({
+          where: {
+            organizationId: input.organizationId,
+            status: WorkItemStatus.IN_REVIEW,
+            OR: [
+              { submittedForReviewAt: { lt: cutoff } },
+              { submittedForReviewAt: null, updatedAt: { lt: cutoff } },
+            ],
+          },
+        }),
+        this.prismaService.scoped.shiftSwapRequest.count({
+          where: {
+            organizationId: input.organizationId,
+            status: ShiftSwapRequestStatus.PENDING_APPROVAL,
+            updatedAt: { lt: cutoff },
+          },
+        }),
+        this.prismaService.scoped.shiftHandover.count({
+          where: {
+            organizationId: input.organizationId,
+            status: ShiftHandoverStatus.SUBMITTED,
+            createdAt: { lt: cutoff },
+          },
+        }),
+      ]);
+
+      const overdueCount = attendanceCount + workItemCount + swapCount + handoverCount;
+      const byType = {
+        ATTENDANCE_APPROVAL: attendanceCount,
+        WORK_ITEM_REVIEW: workItemCount,
+        SHIFT_SWAP: swapCount,
+        SHIFT_HANDOVER: handoverCount,
+      };
+
+      if (overdueCount > 0) {
+        await this.emitOrganizationNotificationActivity({
+          organizationId: input.organizationId,
+          eventType: "MANAGER_APPROVAL_OVERDUE_DIGEST",
+          subject: `${overdueCount} overdue manager approval(s) require action`,
+          message: `Overdue approvals beyond ${slaMinutes}m SLA — Attendance: ${attendanceCount}, Work Items: ${workItemCount}, Swaps: ${swapCount}, Handovers: ${handoverCount}.`,
+          entityType: "ManagerApproval",
+          targetRoles: ["owner", "admin", "manager"],
+          payload: { slaMinutes, byType },
+        });
+      }
+
+      return {
+        overdueCount,
+        byType,
+        summary: `Found ${overdueCount} overdue manager approval(s) beyond ${slaMinutes}m SLA.`,
       };
     });
   }

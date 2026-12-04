@@ -12,7 +12,7 @@
     "worker": "node dist/temporal/worker.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/payments/mpesa.spec.js dist/expiry/expiry-reporting.spec.js dist/billing/billing.spec.js dist/auth/mcp-auth.spec.js dist/auth/auth-portal.spec.js dist/auth/android-passkeys.spec.js dist/performance/workforce-performance.spec.js dist/devices/devices.spec.js dist/customer-auth/customer-auth.spec.js dist/temporal/temporal.spec.js",
+    "test": "tsc -p tsconfig.json && node --test dist/payments/mpesa.spec.js dist/expiry/expiry-reporting.spec.js dist/billing/billing.spec.js dist/auth/mcp-auth.spec.js dist/auth/auth-portal.spec.js dist/auth/android-passkeys.spec.js dist/performance/workforce-performance.spec.js dist/staff/enterprise-shift-approvals.spec.js dist/devices/devices.spec.js dist/customer-auth/customer-auth.spec.js dist/temporal/temporal.spec.js",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {

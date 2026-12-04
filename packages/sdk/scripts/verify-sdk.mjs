@@ -202,8 +202,32 @@ for (const m of [
   "checkShiftConflicts",
   "reassignShift",
   "getAttendanceExceptions",
+  "getShiftAttendancePolicy",
+  "upsertShiftAttendancePolicy",
+  "getMyShiftWorkspace",
+  "reviewAttendanceLog",
+  "listShiftHandovers",
+  "acknowledgeShiftHandover",
+  "createTimesheetPeriod",
+  "listTimesheetPeriods",
+  "getTimesheetPeriod",
+  "submitTimesheetPeriod",
+  "approveTimesheetPeriod",
+  "lockTimesheetPeriod",
+  "unlockTimesheetPeriod",
 ]) {
   assert.equal(typeof sdk.workShifts[m], "function", `Missing sdk.workShifts.${m}`);
+}
+for (const m of [
+  "listApprovals",
+  "getApprovalsSummary",
+  "batchDecide",
+]) {
+  assert.equal(
+    typeof sdk.managerApprovals[m],
+    "function",
+    `Missing sdk.managerApprovals.${m}`,
+  );
 }
 for (const m of [
   "createWorkItem",
@@ -213,6 +237,8 @@ for (const m of [
   "syncFromStaffJob",
   "assignWorkItem",
   "updateWorkItemStatus",
+  "submitForReview",
+  "reviewWorkItem",
   "addDependency",
   "startTimer",
   "stopTimer",
@@ -475,6 +501,41 @@ assert.equal(
   requests.at(-1).url,
   "https://api.scace.test/api/v1/work-shifts/attendance/exceptions?from=2026-12-01&to=2026-12-07",
 );
+
+await sdk.workShifts.getMyShiftWorkspace({ staffId: "staff_1" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-shifts/my-workspace?staffId=staff_1",
+);
+
+await sdk.workItems.submitForReview("wi_1", { completionNotes: "Ready for QC" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-items/wi_1/submit-review",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.workItems.reviewWorkItem("wi_1", { decision: "APPROVE" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/work-items/wi_1/review",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.managerApprovals.batchDecide({
+  decisions: [
+    {
+      entityType: "ATTENDANCE_APPROVAL",
+      entityId: "att_1",
+      decision: "APPROVE",
+    },
+  ],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/manager-approvals/batch-decide",
+);
+assert.equal(requests.at(-1).method, "POST");
 
 await sdk.mcp.callTool("shift_generate_roster", {
   mode: "DRAFT",
