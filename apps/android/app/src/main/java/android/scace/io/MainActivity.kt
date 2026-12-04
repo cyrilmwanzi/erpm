@@ -1,0 +1,607 @@
+package android.scace.io
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import android.scace.io.auth.OAuthCallbackBus
+import android.scace.io.telemetry.ScaceAnalytics
+import android.scace.io.ui.components.ScaceBottomBar
+import android.scace.io.ui.components.ScaceNavRail
+import android.scace.io.ui.navigation.AccountSettingsRoute
+import android.scace.io.ui.navigation.AdminHubRoute
+import android.scace.io.ui.navigation.AppearanceRoute
+import android.scace.io.ui.navigation.ApprovalsRoute
+import android.scace.io.ui.navigation.BranchSalesRoute
+import android.scace.io.ui.navigation.BranchesRoute
+import android.scace.io.ui.navigation.CreateTaskRoute
+import android.scace.io.ui.navigation.DefaultBranchRoute
+import android.scace.io.ui.navigation.LanguageRegionRoute
+import android.scace.io.ui.navigation.NotificationDetailRoute
+import android.scace.io.ui.navigation.NotificationsRoute
+import android.scace.io.ui.navigation.PasskeysRoute
+import android.scace.io.ui.navigation.ProfileRoute
+import android.scace.io.ui.navigation.SaleDetailRoute
+import android.scace.io.ui.navigation.ScaceRoute
+import android.scace.io.ui.navigation.ScheduleRoute
+import android.scace.io.ui.navigation.SettingsRoute
+import android.scace.io.ui.navigation.ShiftSwapRoute
+import android.scace.io.ui.navigation.ShiftsRoute
+import android.scace.io.ui.navigation.SignInRoute
+import android.scace.io.ui.navigation.TaskDetailRoute
+import android.scace.io.ui.navigation.TasksRoute
+import android.scace.io.ui.screens.admin.AdminHubScreen
+import android.scace.io.ui.screens.admin.ApprovalsScreen
+import android.scace.io.ui.screens.admin.BranchSalesScreen
+import android.scace.io.ui.screens.admin.BranchesScreen
+import android.scace.io.ui.screens.admin.SaleDetailScreen
+import android.scace.io.ui.screens.auth.SignInScreen
+import android.scace.io.ui.screens.notifications.NotificationDetailScreen
+import android.scace.io.ui.screens.notifications.NotificationsScreen
+import android.scace.io.ui.screens.profile.ProfileScreen
+import android.scace.io.ui.screens.schedule.ScheduleScreen
+import android.scace.io.ui.screens.schedule.ShiftSwapScreen
+import android.scace.io.ui.screens.settings.AccountSettingsScreen
+import android.scace.io.ui.screens.settings.AppearanceScreen
+import android.scace.io.ui.screens.settings.DefaultBranchScreen
+import android.scace.io.ui.screens.settings.LanguageRegionScreen
+import android.scace.io.ui.screens.settings.PasskeysScreen
+import android.scace.io.ui.screens.settings.SettingsScreen
+import android.scace.io.ui.screens.shifts.ShiftsScreen
+import android.scace.io.ui.screens.tasks.CreateTaskScreen
+import android.scace.io.ui.screens.tasks.TaskDetailScreen
+import android.scace.io.ui.screens.tasks.TasksScreen
+import android.scace.io.ui.theme.ScaceTheme
+import android.scace.io.viewmodel.ScaceViewModel
+import io.sentry.compose.withSentryObservableEffect
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        forwardOAuthIntent(intent)
+        setContent {
+            val viewModel: ScaceViewModel = viewModel(
+                factory = ScaceViewModel.Factory(application)
+            )
+            ScaceApp(viewModel = viewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        forwardOAuthIntent(intent)
+    }
+
+    private fun forwardOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        val isCustomScheme = data.scheme == "scace" && data.host == "oauth"
+        val isAppLink = data.scheme == "https" && data.host == "auth.scace.io" &&
+            (data.path?.startsWith("/android/callback") == true)
+        if (isCustomScheme || isAppLink) {
+            OAuthCallbackBus.emit(data)
+        }
+    }
+}
+
+@Composable
+fun ScaceApp(viewModel: ScaceViewModel) {
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val shifts by viewModel.shifts.collectAsStateWithLifecycle()
+    val teamMembers by viewModel.teamMembers.collectAsStateWithLifecycle()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val checklistItems by viewModel.checklistItems.collectAsStateWithLifecycle()
+    val branches by viewModel.branches.collectAsStateWithLifecycle()
+    val sales by viewModel.sales.collectAsStateWithLifecycle()
+    val saleLineItems by viewModel.saleLineItems.collectAsStateWithLifecycle()
+    val approvals by viewModel.approvals.collectAsStateWithLifecycle()
+    val leaveRequests by viewModel.leaveRequests.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val passkeys by viewModel.passkeys.collectAsStateWithLifecycle()
+    val geofenceStatus by viewModel.geofenceStatus.collectAsStateWithLifecycle()
+    val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+    val isPasskeyBusy by viewModel.isPasskeyBusy.collectAsStateWithLifecycle()
+    val canManageApprovals by viewModel.canManageApprovals.collectAsStateWithLifecycle()
+    val isApprovalsSyncing by viewModel.isApprovalsSyncing.collectAsStateWithLifecycle()
+
+    ScaceTheme(
+        themeMode = preferences.themeMode,
+        textSize = preferences.textSize,
+        displayDensity = preferences.displayDensity,
+        highContrastBadges = preferences.highContrastBadges,
+        reduceMotion = preferences.reduceMotion
+    ) {
+        val navController = rememberNavController().withSentryObservableEffect(
+            enableNavigationBreadcrumbs = true,
+            enableNavigationTracing = true
+        )
+        val backStackEntry by navController.currentBackStackEntryAsState()
+        val destination = backStackEntry?.destination
+
+        val currentMainTab: ScaceRoute? = when {
+            destination?.hasRoute<ShiftsRoute>() == true -> ShiftsRoute
+            destination?.hasRoute<ScheduleRoute>() == true -> ScheduleRoute
+            destination?.hasRoute<TasksRoute>() == true -> TasksRoute
+            destination?.hasRoute<SettingsRoute>() == true -> SettingsRoute
+            else -> null
+        }
+
+        val currentScreenName: String? = when {
+            destination?.hasRoute<SignInRoute>() == true -> "sign_in"
+            destination?.hasRoute<ShiftsRoute>() == true -> "shifts"
+            destination?.hasRoute<ScheduleRoute>() == true -> "schedule"
+            destination?.hasRoute<TasksRoute>() == true -> "tasks"
+            destination?.hasRoute<SettingsRoute>() == true -> "settings"
+            destination?.hasRoute<ProfileRoute>() == true -> "profile"
+            destination?.hasRoute<NotificationsRoute>() == true -> "notifications"
+            destination?.hasRoute<NotificationDetailRoute>() == true -> "notification_detail"
+            destination?.hasRoute<TaskDetailRoute>() == true -> "task_detail"
+            destination?.hasRoute<CreateTaskRoute>() == true -> "create_task"
+            destination?.hasRoute<ShiftSwapRoute>() == true -> "shift_swap"
+            destination?.hasRoute<AdminHubRoute>() == true -> "admin_hub"
+            destination?.hasRoute<ApprovalsRoute>() == true -> "approvals"
+            destination?.hasRoute<BranchesRoute>() == true -> "branches"
+            destination?.hasRoute<BranchSalesRoute>() == true -> "branch_sales"
+            destination?.hasRoute<SaleDetailRoute>() == true -> "sale_detail"
+            destination?.hasRoute<AccountSettingsRoute>() == true -> "account_settings"
+            destination?.hasRoute<PasskeysRoute>() == true -> "passkeys"
+            destination?.hasRoute<DefaultBranchRoute>() == true -> "default_branch"
+            destination?.hasRoute<LanguageRegionRoute>() == true -> "language_region"
+            destination?.hasRoute<AppearanceRoute>() == true -> "appearance"
+            else -> null
+        }
+
+        LaunchedEffect(currentScreenName) {
+            currentScreenName?.let { screen ->
+                ScaceAnalytics.trackScreen(
+                    screenName = screen,
+                    properties = mapOf(
+                        "role" to if (preferences.isSupervisorMode) "supervisor" else "staff",
+                        "branch_code" to preferences.defaultBranchCode
+                    )
+                )
+            }
+        }
+
+        LaunchedEffect(preferences.isLoggedIn) {
+            if (preferences.isLoggedIn && destination?.hasRoute<SignInRoute>() == true) {
+                navController.navigate(ShiftsRoute) {
+                    popUpTo<SignInRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
+            } else if (!preferences.isLoggedIn && destination != null && destination.hasRoute<SignInRoute>() != true) {
+                navController.navigate(SignInRoute) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+
+        val navigateTab: (ScaceRoute) -> Unit = { route ->
+            navController.navigate(route) {
+                popUpTo<ShiftsRoute> { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+
+        val effectivePasskeyCount = maxOf(passkeys.size, authState.serverPasskeys.size)
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            val useRail = maxWidth >= 600.dp && currentMainTab != null
+            val showBottomBar = !useRail && currentMainTab != null
+            val animMillis = if (preferences.reduceMotion) 0 else 220
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    ScaceNavRail(
+                        currentRoute = currentMainTab,
+                        onNavigateTab = navigateTab
+                    )
+                }
+
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    bottomBar = {
+                        if (showBottomBar) {
+                            ScaceBottomBar(
+                                currentRoute = currentMainTab,
+                                onNavigateTab = navigateTab
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { innerPadding ->
+                    NavHost(
+                        navController = navController,
+                        startDestination = SignInRoute,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = innerPadding.calculateBottomPadding()),
+                        enterTransition = {
+                            if (preferences.reduceMotion) EnterTransition.None
+                            else slideIntoContainer(
+                                AnimatedContentTransitionScope.SlideDirection.Start,
+                                animationSpec = tween(animMillis)
+                            ) + fadeIn(tween(animMillis))
+                        },
+                        exitTransition = {
+                            if (preferences.reduceMotion) ExitTransition.None
+                            else slideOutOfContainer(
+                                AnimatedContentTransitionScope.SlideDirection.Start,
+                                animationSpec = tween(animMillis)
+                            ) + fadeOut(tween(animMillis))
+                        },
+                        popEnterTransition = {
+                            if (preferences.reduceMotion) EnterTransition.None
+                            else slideIntoContainer(
+                                AnimatedContentTransitionScope.SlideDirection.End,
+                                animationSpec = tween(animMillis)
+                            ) + fadeIn(tween(animMillis))
+                        },
+                        popExitTransition = {
+                            if (preferences.reduceMotion) ExitTransition.None
+                            else slideOutOfContainer(
+                                AnimatedContentTransitionScope.SlideDirection.End,
+                                animationSpec = tween(animMillis)
+                            ) + fadeOut(tween(animMillis))
+                        }
+                    ) {
+                        composable<SignInRoute> {
+                            SignInScreen(
+                                preferences = preferences,
+                                authState = authState,
+                                isPasskeyBusy = isPasskeyBusy,
+                                onSendEmailOtp = viewModel::sendEmailOtp,
+                                onSignInEmailOtp = { email, otp ->
+                                    viewModel.signInWithEmailOtp(
+                                        email = email,
+                                        otp = otp,
+                                        onSuccess = { navController.navigateToShiftsAfterSignIn() }
+                                    )
+                                },
+                                onSignInPasskey = { activityCtx, emailHint, onError ->
+                                    viewModel.signInWithPasskey(
+                                        activityContext = activityCtx,
+                                        emailHint = emailHint,
+                                        onSuccess = { navController.navigateToShiftsAfterSignIn() },
+                                        onError = onError
+                                    )
+                                },
+                                onToggleMockMode = viewModel::setMockMode,
+                                onResetOtpPrompt = viewModel::resetOtpPrompt,
+                                onClearAuthMessages = viewModel::clearAuthMessages
+                            )
+                        }
+
+                        composable<ShiftsRoute> {
+                            ShiftsScreen(
+                                preferences = preferences,
+                                shifts = shifts,
+                                teamMembers = teamMembers,
+                                branches = branches,
+                                openTasksCount = tasks.count { it.status != "Completed" },
+                                unreadNotificationsCount = notifications.count { it.isUnread },
+                                geofenceStatus = geofenceStatus,
+                                bannerMessage = bannerMessage,
+                                onClearBanner = viewModel::clearBanner,
+                                onToggleBreak = viewModel::toggleBreak,
+                                onToggleClockInOut = viewModel::toggleClockInOut,
+                                onVerifyLocationGeofence = { viewModel.verifyLocationGeofence(false) },
+                                onOpenNotifications = { navController.navigate(NotificationsRoute) },
+                                onOpenProfile = { navController.navigate(ProfileRoute) },
+                                onOpenFullRoster = { navigateTab(ScheduleRoute) }
+                            )
+                        }
+
+                        composable<ScheduleRoute> {
+                            ScheduleScreen(
+                                shifts = shifts,
+                                openTasksCount = tasks.count { it.status != "Completed" },
+                                onRequestSwap = { shiftId ->
+                                    navController.navigate(ShiftSwapRoute(shiftId))
+                                },
+                                onOpenShiftTasks = { navigateTab(TasksRoute) }
+                            )
+                        }
+
+                        composable<TasksRoute> {
+                            TasksScreen(
+                                tasks = tasks,
+                                onToggleTask = viewModel::toggleTaskCompletion,
+                                onOpenTaskDetail = { taskId ->
+                                    navController.navigate(TaskDetailRoute(taskId))
+                                },
+                                onOpenCreateTask = { navController.navigate(CreateTaskRoute) }
+                            )
+                        }
+
+                        composable<SettingsRoute> {
+                            SettingsScreen(
+                                preferences = preferences,
+                                branches = branches,
+                                passkeyCount = effectivePasskeyCount,
+                                onOpenAccountSettings = { navController.navigate(AccountSettingsRoute) },
+                                onOpenPasskeys = { navController.navigate(PasskeysRoute) },
+                                onOpenDefaultBranch = { navController.navigate(DefaultBranchRoute) },
+                                onOpenLanguageRegion = { navController.navigate(LanguageRegionRoute) },
+                                onOpenAppearance = { navController.navigate(AppearanceRoute) },
+                                onOpenProfile = { navController.navigate(ProfileRoute) },
+                                onUpdateNotificationToggles = viewModel::saveNotificationToggles,
+                                onToggleBiometric = viewModel::saveBiometric,
+                                onSignOut = {
+                                    viewModel.signOut()
+                                    navController.navigateToSignIn()
+                                }
+                            )
+                        }
+
+                        composable<ProfileRoute> {
+                            ProfileScreen(
+                                preferences = preferences,
+                                leaveRequests = leaveRequests,
+                                organizations = authState.organizations,
+                                activeOrganizationId = authState.activeOrganizationId ?: preferences.activeOrganizationId,
+                                isHydratingWorkspace = authState.isHydratingWorkspace,
+                                authError = authState.authError,
+                                onSwitchOrganization = viewModel::switchOrganization,
+                                onBack = { navController.popBackStack() },
+                                onToggleSupervisorMode = viewModel::setSupervisorMode,
+                                onOpenAdminHub = { navController.navigate(AdminHubRoute) },
+                                onSubmitLeave = viewModel::submitLeaveRequest,
+                                onSignOut = {
+                                    viewModel.signOut()
+                                    navController.navigateToSignIn()
+                                }
+                            )
+                        }
+
+                        composable<NotificationsRoute> {
+                            NotificationsScreen(
+                                notifications = notifications,
+                                onBack = { navController.popBackStack() },
+                                onMarkAllRead = viewModel::markAllNotificationsRead,
+                                onOpenNotification = { item ->
+                                    viewModel.markNotificationRead(item)
+                                    navController.navigate(NotificationDetailRoute(item.id))
+                                }
+                            )
+                        }
+
+                        composable<NotificationDetailRoute> { entry ->
+                            val route = entry.toRoute<NotificationDetailRoute>()
+                            val notification = notifications.firstOrNull { it.id == route.notificationId }
+                            NotificationDetailScreen(
+                                notification = notification,
+                                onBack = { navController.popBackStack() },
+                                onToggleReadState = viewModel::toggleNotificationRead,
+                                onOpenApprovals = { navController.navigate(ApprovalsRoute) },
+                                onOpenShiftSwap = { shiftId -> navController.navigate(ShiftSwapRoute(shiftId)) },
+                                onOpenTaskDetail = { taskId -> navController.navigate(TaskDetailRoute(taskId)) }
+                            )
+                        }
+
+                        composable<TaskDetailRoute> { entry ->
+                            val route = entry.toRoute<TaskDetailRoute>()
+                            val task = tasks.firstOrNull { it.id == route.taskId }
+                            val items = checklistItems.filter { it.taskId == route.taskId }
+                            TaskDetailScreen(
+                                task = task,
+                                checklistItems = items,
+                                onBack = { navController.popBackStack() },
+                                onToggleChecklistItem = viewModel::toggleChecklistItem,
+                                onAttachPhotoProof = viewModel::attachTaskProof,
+                                onCompleteTask = viewModel::toggleTaskCompletion
+                            )
+                        }
+
+                        composable<CreateTaskRoute> {
+                            CreateTaskScreen(
+                                onBack = { navController.popBackStack() },
+                                onCreateTask = { title, priority, instructions, assignee, station, linkedShiftId, dueDate, dueTime, steps ->
+                                    viewModel.createTask(
+                                        title = title,
+                                        priority = priority,
+                                        instructions = instructions,
+                                        assignee = assignee,
+                                        stationArea = station,
+                                        linkedShiftId = linkedShiftId,
+                                        dueDate = dueDate,
+                                        dueTime = dueTime,
+                                        steps = steps
+                                    )
+                                    navController.popBackStack()
+                                }
+                            )
+                        }
+
+                        composable<ShiftSwapRoute> { entry ->
+                            val route = entry.toRoute<ShiftSwapRoute>()
+                            val shift = shifts.firstOrNull { it.id == route.shiftId }
+                            ShiftSwapScreen(
+                                shift = shift,
+                                teamMembers = teamMembers,
+                                onBack = { navController.popBackStack() },
+                                onSendSwap = viewModel::submitShiftSwap
+                            )
+                        }
+
+                        composable<AdminHubRoute> {
+                            AdminHubScreen(
+                                approvals = approvals,
+                                branches = branches,
+                                sales = sales,
+                                teamMembers = teamMembers,
+                                canManageApprovals = canManageApprovals,
+                                onBack = { navController.popBackStack() },
+                                onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
+                                onOpenApprovals = { navController.navigate(ApprovalsRoute) },
+                                onOpenSchedule = { navigateTab(ScheduleRoute) },
+                                onOpenBranches = { navController.navigate(BranchesRoute) },
+                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) }
+                            )
+                        }
+
+                        composable<ApprovalsRoute> {
+                            ApprovalsScreen(
+                                approvals = approvals,
+                                canManageApprovals = canManageApprovals,
+                                isSyncing = isApprovalsSyncing,
+                                onBack = { navController.popBackStack() },
+                                onRefreshApprovals = viewModel::syncApprovalsFromServer,
+                                onDecideApproval = viewModel::decideApproval,
+                                onBulkDecideApprovals = viewModel::decideApprovalsBulk
+                            )
+                        }
+
+                        composable<BranchesRoute> {
+                            BranchesScreen(
+                                branches = branches,
+                                onBack = { navController.popBackStack() },
+                                onOpenAllSales = { navController.navigate(BranchSalesRoute("ALL")) },
+                                onOpenBranchSales = { code -> navController.navigate(BranchSalesRoute(code)) },
+                                onToggleBranchRegister = viewModel::toggleBranchRegister
+                            )
+                        }
+
+                        composable<BranchSalesRoute> { entry ->
+                            val route = entry.toRoute<BranchSalesRoute>()
+                            BranchSalesScreen(
+                                initialBranchFilter = route.branchFilter,
+                                branches = branches,
+                                sales = sales,
+                                onBack = { navController.popBackStack() },
+                                onOpenSaleDetail = { saleId -> navController.navigate(SaleDetailRoute(saleId)) }
+                            )
+                        }
+
+                        composable<SaleDetailRoute> { entry ->
+                            val route = entry.toRoute<SaleDetailRoute>()
+                            val sale = sales.firstOrNull { it.id == route.saleId }
+                            val lineItems = saleLineItems.filter { it.saleId == route.saleId }
+                            SaleDetailScreen(
+                                sale = sale,
+                                lineItems = lineItems,
+                                onBack = { navController.popBackStack() },
+                                onIssueRefund = viewModel::issueRefund
+                            )
+                        }
+
+                        composable<AccountSettingsRoute> {
+                            AccountSettingsScreen(
+                                preferences = preferences,
+                                sessions = sessions,
+                                passkeyCount = effectivePasskeyCount,
+                                onBack = { navController.popBackStack() },
+                                onOpenPasskeys = { navController.navigate(PasskeysRoute) },
+                                onSaveAccount = viewModel::saveAccountSettings,
+                                onRevokeSession = viewModel::revokeSession,
+                                onSignOutAllDevices = {
+                                    viewModel.signOut()
+                                    navController.navigateToSignIn()
+                                }
+                            )
+                        }
+
+                        composable<PasskeysRoute> {
+                            PasskeysScreen(
+                                preferences = preferences,
+                                passkeys = passkeys,
+                                serverPasskeys = authState.serverPasskeys,
+                                androidPasskeyConfig = authState.androidPasskeyConfig,
+                                isBusy = isPasskeyBusy,
+                                onBack = { navController.popBackStack() },
+                                onRefreshServerPasskeys = viewModel::refreshServerPasskeys,
+                                onCreatePasskey = { ctx, onResult ->
+                                    viewModel.registerPasskey(activityContext = ctx, onResult = onResult)
+                                },
+                                onRenamePasskey = viewModel::renamePasskey,
+                                onDeletePasskey = viewModel::deletePasskey,
+                                onRenameServerPasskey = viewModel::renameServerPasskey,
+                                onDeleteServerPasskey = viewModel::deleteServerPasskey
+                            )
+                        }
+
+                        composable<DefaultBranchRoute> {
+                            DefaultBranchScreen(
+                                preferences = preferences,
+                                branches = branches,
+                                geofenceStatus = geofenceStatus,
+                                onBack = { navController.popBackStack() },
+                                onSaveBranch = viewModel::saveDefaultBranch,
+                                onDetectNearestBranch = { viewModel.verifyLocationGeofence(autoSelectBranch = true) }
+                            )
+                        }
+
+                        composable<LanguageRegionRoute> {
+                            LanguageRegionScreen(
+                                preferences = preferences,
+                                onBack = { navController.popBackStack() },
+                                onSaveLanguageRegion = viewModel::saveLanguageRegion
+                            )
+                        }
+
+                        composable<AppearanceRoute> {
+                            AppearanceScreen(
+                                preferences = preferences,
+                                onBack = { navController.popBackStack() },
+                                onSaveAppearance = viewModel::saveAppearance
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun NavHostController.navigateToShiftsAfterSignIn() {
+    navigate(ShiftsRoute) {
+        popUpTo<SignInRoute> { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
+private fun NavHostController.navigateToSignIn() {
+    navigate(SignInRoute) {
+        popUpTo(0) { inclusive = true }
+        launchSingleTop = true
+    }
+}

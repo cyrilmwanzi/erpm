@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Scace</string>
+    <string name="asset_statements" translatable="false">
+        [
+          {
+            \"include\": \"https://auth.scace.io/.well-known/assetlinks.json\"
+          },
+          {
+            \"include\": \"https://api.scace.io/.well-known/assetlinks.json\"
+          }
+        ]
+    </string>
+    <string name="signin_title">Scace Workforce</string>
+    <string name="signin_subtitle_email">Sign in with your work email or passkey</string>
+    <string name="signin_work_email_label">Work Email</string>
+    <string name="signin_work_email_placeholder">user@company.com</string>
+    <string name="signin_verify_button">Verify</string>
+    <string name="signin_sending_code">Sending code…</string>
+    <string name="signin_invalid_email_error">Enter a valid work email address.</string>
+    <string name="signin_otp_title">Enter verification code</string>
+    <string name="signin_otp_subtitle">We sent a 6-digit verification code to %1$s</string>
+    <string name="signin_otp_label">6-Digit Code</string>
+    <string name="signin_otp_verify_button">Verify &amp; Sign In</string>
+    <string name="signin_otp_verifying">Verifying code…</string>
+    <string name="signin_otp_invalid_error">Enter the 6-digit code sent to your email.</string>
+    <string name="signin_otp_resend_button">Resend Code</string>
+    <string name="signin_otp_change_email">Change email</string>
+    <string name="signin_passkey_checking">Checking passkeys…</string>
+    <string name="signin_mock_mode_title">Mock Mode (Testing)</string>
+    <string name="signin_mock_mode_subtitle">Test Email OTP, passkeys &amp; features offline without calling the API</string>
+    <string name="signin_mock_mode_active_hint">Mock Mode active: no API calls will be made. Enter any 6-digit code (e.g. 123456) or use Passkey.</string>
+</resources>

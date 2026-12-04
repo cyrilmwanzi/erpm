@@ -1,0 +1,390 @@
+package android.scace.io.ui.screens.tasks
+
+import android.Manifest
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import android.scace.io.data.local.TaskChecklistItemEntity
+import android.scace.io.data.local.TaskEntity
+import android.scace.io.platform.CameraCaptureDialog
+import android.scace.io.platform.CameraHelper
+import android.scace.io.platform.CameraMode
+import android.scace.io.ui.components.ScaceCard
+import android.scace.io.ui.components.ScaceContextualTopBar
+import android.scace.io.ui.components.StatusPill
+import android.scace.io.ui.components.StatusTone
+import android.scace.io.ui.components.adaptiveContentWidth
+import android.scace.io.ui.theme.LocalScaceExtended
+
+@Composable
+fun TaskDetailScreen(
+    task: TaskEntity?,
+    checklistItems: List<TaskChecklistItemEntity>,
+    onBack: () -> Unit,
+    onToggleChecklistItem: (TaskChecklistItemEntity) -> Unit,
+    onAttachPhotoProof: (TaskEntity, Uri?) -> Unit,
+    onCompleteTask: (TaskEntity, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val ext = LocalScaceExtended.current
+    var showCameraDialog by remember { mutableStateOf(false) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showCameraDialog = true
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && task != null) {
+            onAttachPhotoProof(task, uri)
+        }
+    }
+
+    if (task == null) {
+        Scaffold(
+            topBar = { ScaceContextualTopBar(title = "Task Detail", onBack = onBack) }
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Task not found", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        return
+    }
+
+    val isCompleted = task.status == "Completed"
+    val doneCount = checklistItems.count { it.isDone }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            ScaceContextualTopBar(
+                title = "Task Detail",
+                subtitle = task.id,
+                onBack = onBack,
+                actions = {
+                    StatusPill(
+                        text = task.priority,
+                        tone = when (task.priority) {
+                            "High Priority" -> StatusTone.ERROR
+                            "Medium" -> StatusTone.WARNING
+                            else -> StatusTone.INFO
+                        }
+                    )
+                }
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = { onCompleteTask(task, !isCompleted) },
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .adaptiveContentWidth()
+                                .height(48.dp)
+                                .testTag("complete_task_button")
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = if (isCompleted) " Completed (Tap to Reopen)" else " Mark Task Complete",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                modifier = Modifier.adaptiveContentWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Header Card
+                item {
+                    ScaceCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(
+                                text = task.status,
+                                tone = if (isCompleted) StatusTone.SUCCESS else StatusTone.INFO
+                            )
+                            Text(
+                                text = "Due ${task.dueDate}, ${task.dueTime}",
+                                style = ext.monoStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Text(
+                            text = task.title,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = task.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                        MetaRow("Station", task.stationArea)
+                        MetaRow("Assigned By", task.assignedBy)
+                        MetaRow("Linked Shift", task.linkedShiftId, isMono = true)
+                    }
+                }
+
+                // Checklist
+                item {
+                    ScaceCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Checklist", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "$doneCount / ${checklistItems.size} done",
+                                style = ext.monoStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        if (checklistItems.isEmpty()) {
+                            Text(
+                                text = "No checklist steps attached.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            checklistItems.forEachIndexed { idx, item ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleChecklistItem(item) }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("checklist_item_$idx")
+                                ) {
+                                    Checkbox(
+                                        checked = item.isDone,
+                                        onCheckedChange = { onToggleChecklistItem(item) }
+                                    )
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                        ),
+                                        color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (idx < checklistItems.lastIndex) {
+                                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Camera QA Photo Proof Card
+                item {
+                    ScaceCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("QA Photo Proof", style = MaterialTheme.typography.titleMedium)
+                            StatusPill(
+                                text = if (task.photoProofUri != null) "Attached" else "Optional",
+                                tone = if (task.photoProofUri != null) StatusTone.SUCCESS else StatusTone.NEUTRAL
+                            )
+                        }
+                        Text(
+                            text = "Capture live seal / meter evidence with CameraX or select a photo via Photo Picker.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (task.photoProofUri != null && task.photoProofUri != "verified_camera_capture") {
+                            AsyncImage(
+                                model = task.photoProofUri,
+                                contentDescription = "QA photo proof preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (CameraHelper.hasCameraPermission(context)) {
+                                        showCameraDialog = true
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("capture_qa_photo_button")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Camera Proof", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pick_qa_photo_button")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(" Photo Picker", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
+                // Supervisor Note
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "SUPERVISOR NOTE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = task.supervisorNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCameraDialog) {
+        CameraCaptureDialog(
+            mode = CameraMode.QA_PHOTO_PROOF,
+            onDismiss = { showCameraDialog = false },
+            onCaptured = { uri ->
+                showCameraDialog = false
+                onAttachPhotoProof(task, uri)
+            }
+        )
+    }
+}
+
+@Composable
+private fun MetaRow(label: String, value: String, isMono: Boolean = false) {
+    val ext = LocalScaceExtended.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = value,
+            style = if (isMono) ext.monoStyle else MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

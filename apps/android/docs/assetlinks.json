@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "android.scace.io",
+      "sha256_cert_fingerprints": [
+        "22:CD:42:D0:84:75:CC:E9:7A:36:0E:18:BF:02:17:96:61:23:4D:C9:2D:A9:1C:87:3B:FB:C7:E0:19:0D:20:3B"
+      ]
+    }
+  }
+]

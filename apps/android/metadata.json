@@ -1,0 +1,5 @@
+{
+  "name": "Scace",
+  "description": "Workforce operations, shift clock-in with GPS geofencing, task QA checklists with camera proof, team approvals, and branch sales tracking.",
+  "requestFramePermissions": []
+}
