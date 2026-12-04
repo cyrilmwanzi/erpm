@@ -14,7 +14,6 @@ import {
   ItemVariantKind,
   LocationStatus,
   OrderChannel,
-  OrderPlanningStatus,
   OrderStatus,
   PaymentMethod,
   PaymentTargetType,
@@ -36,11 +35,11 @@ import {
   PricingEngineService,
   type CalculatedQuoteLine,
 } from "../pricing/pricing-engine.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import type { PrintableReceiptDocument } from "./document-renderer.utils.js";
 import {
   deductStockBalance as deductSharedStockBalance,
-  releaseOrderCapacityReservationsInTx,
   releaseOrderStockInTransaction,
   reserveOrderStockInTransaction,
   reserveStockBalance as reserveSharedStockBalance,
@@ -157,6 +156,9 @@ export class OrdersService {
     @Optional()
     @Inject(BillingEnforcementService)
     private readonly billingEnforcement?: BillingEnforcementService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async posCheckout(
@@ -387,6 +389,18 @@ export class OrdersService {
         });
 
         const fullOrder = await this.getOrder(tenant, createdOrder.id);
+        void this.temporalService
+          ?.startOrderFulfillmentWorkflow({
+            organizationId,
+            orderId: fullOrder.id,
+            orderNumber: fullOrder.orderNumber,
+            channel: fullOrder.channel,
+            requiresPayment: true,
+            triggeredByUserId: tenant.userId,
+            triggerSource: "POS_CHECKOUT_MPESA",
+          })
+          .catch(() => undefined);
+
         return {
           checkoutStatus: "PENDING_MPESA_CONFIRMATION",
           order: fullOrder,
@@ -662,6 +676,18 @@ export class OrdersService {
           payment_method: PaymentMethod.CASH,
         },
       });
+
+      void this.temporalService
+        ?.startOrderFulfillmentWorkflow({
+          organizationId,
+          orderId: result.order.id,
+          orderNumber: result.order.orderNumber,
+          channel: result.order.channel,
+          requiresPayment: false,
+          triggeredByUserId: tenant.userId,
+          triggerSource: "POS_CHECKOUT_CASH",
+        })
+        .catch(() => undefined);
 
       return result;
     } catch (error) {
@@ -1274,6 +1300,18 @@ export class OrdersService {
       },
     });
 
+    void this.temporalService
+      ?.startOrderFulfillmentWorkflow({
+        organizationId,
+        orderId: confirmed.id,
+        orderNumber: confirmed.orderNumber,
+        channel: confirmed.channel,
+        requiresPayment: confirmed.paidAmountCents < confirmed.totalCents,
+        triggeredByUserId: tenant.userId,
+        triggerSource: "B2B_ORDER_CONFIRMED",
+      })
+      .catch(() => undefined);
+
     return confirmed;
   }
 
@@ -1502,9 +1540,6 @@ export class OrdersService {
         },
         data: {
           status: OrderStatus.CANCELLED,
-          ...(existing.planningStatus !== OrderPlanningStatus.NOT_REQUIRED
-            ? { planningStatus: OrderPlanningStatus.CANCELLED }
-            : {}),
           cancelledAt: new Date(),
           cancelReason: reason?.trim() || null,
           updatedByUserId: tenant.userId,
@@ -1515,11 +1550,6 @@ export class OrdersService {
           "Order state changed concurrently. Refresh and retry.",
         );
       }
-
-      await releaseOrderCapacityReservationsInTx(tx, {
-        organizationId,
-        orderId: existing.id,
-      });
 
       // Release reserved stock if any
       for (const line of existing.lines) {

@@ -36,8 +36,8 @@ export const erpStatements = {
   deliveryRun: ["read", "create", "assign", "dispatch", "reconcile", "cancel"],
   deliveryCarrier: ["read", "create", "update", "dispatch", "configure"],
   staffJob: ["read", "create", "assign", "update", "complete", "cancel"],
-  workShift: ["read", "create", "update", "publish", "approveSwap", "clockIn", "cancel"],
-  workItem: ["read", "create", "assign", "update", "logTime", "complete", "cancel"],
+  workShift: ["read", "create", "update", "publish", "approveSwap", "approveAttendance", "managePolicy", "lockTimesheet", "acknowledgeHandover", "clockIn", "cancel"],
+  workItem: ["read", "create", "assign", "update", "logTime", "submitReview", "approve", "complete", "cancel"],
   performanceReview: ["read", "create", "selfAssess", "evaluate", "calibrate", "manageCycles"],
   notification: ["read", "send", "configureTemplates"],
   apiToken: ["read", "create", "revoke"],
@@ -48,6 +48,7 @@ export const erpStatements = {
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 } as const;
 
@@ -89,8 +90,8 @@ export const owner = ac.newRole({
   deliveryRun: ["read", "create", "assign", "dispatch", "reconcile", "cancel"],
   deliveryCarrier: ["read", "create", "update", "dispatch", "configure"],
   staffJob: ["read", "create", "assign", "update", "complete", "cancel"],
-  workShift: ["read", "create", "update", "publish", "approveSwap", "clockIn", "cancel"],
-  workItem: ["read", "create", "assign", "update", "logTime", "complete", "cancel"],
+  workShift: ["read", "create", "update", "publish", "approveSwap", "approveAttendance", "managePolicy", "lockTimesheet", "acknowledgeHandover", "clockIn", "cancel"],
+  workItem: ["read", "create", "assign", "update", "logTime", "submitReview", "approve", "complete", "cancel"],
   performanceReview: ["read", "create", "selfAssess", "evaluate", "calibrate", "manageCycles"],
   notification: ["read", "send", "configureTemplates"],
   apiToken: ["read", "create", "revoke"],
@@ -101,6 +102,7 @@ export const owner = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
@@ -134,8 +136,8 @@ export const admin = ac.newRole({
   deliveryRun: ["read", "create", "assign", "dispatch", "reconcile", "cancel"],
   deliveryCarrier: ["read", "create", "update", "dispatch", "configure"],
   staffJob: ["read", "create", "assign", "update", "complete", "cancel"],
-  workShift: ["read", "create", "update", "publish", "approveSwap", "clockIn", "cancel"],
-  workItem: ["read", "create", "assign", "update", "logTime", "complete", "cancel"],
+  workShift: ["read", "create", "update", "publish", "approveSwap", "approveAttendance", "managePolicy", "lockTimesheet", "acknowledgeHandover", "clockIn", "cancel"],
+  workItem: ["read", "create", "assign", "update", "logTime", "submitReview", "approve", "complete", "cancel"],
   performanceReview: ["read", "create", "selfAssess", "evaluate", "calibrate", "manageCycles"],
   notification: ["read", "send", "configureTemplates"],
   apiToken: ["read", "create", "revoke"],
@@ -146,6 +148,7 @@ export const admin = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
+  workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
 });
 
@@ -182,8 +185,8 @@ export const manager = ac.newRole({
   deliveryRun: ["read", "create", "assign", "dispatch", "reconcile", "cancel"],
   deliveryCarrier: ["read", "create", "update", "dispatch", "configure"],
   staffJob: ["read", "create", "assign", "update", "complete", "cancel"],
-  workShift: ["read", "create", "update", "publish", "approveSwap", "clockIn", "cancel"],
-  workItem: ["read", "create", "assign", "update", "logTime", "complete", "cancel"],
+  workShift: ["read", "create", "update", "publish", "approveSwap", "approveAttendance", "lockTimesheet", "acknowledgeHandover", "clockIn", "cancel"],
+  workItem: ["read", "create", "assign", "update", "logTime", "submitReview", "approve", "complete", "cancel"],
   performanceReview: ["read", "create", "selfAssess", "evaluate", "calibrate", "manageCycles"],
   notification: ["read", "send", "configureTemplates"],
   apiToken: ["read", "create", "revoke"],
@@ -194,6 +197,7 @@ export const manager = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read"],
+  workflow: ["read", "trigger", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo"],
 });
 
@@ -227,7 +231,7 @@ export const member = ac.newRole({
   deliveryCarrier: ["read", "dispatch"],
   staffJob: ["read", "create", "update", "complete"],
   workShift: ["read", "clockIn"],
-  workItem: ["read", "create", "update", "logTime", "complete"],
+  workItem: ["read", "create", "update", "logTime", "submitReview", "complete"],
   performanceReview: ["read", "selfAssess"],
   notification: ["read", "send"],
   apiToken: ["read", "create", "revoke"],
@@ -238,6 +242,7 @@ export const member = ac.newRole({
   report: ["read", "export"],
   communication: ["read"],
   billing: ["read"],
+  workflow: ["read", "trigger"],
   mcp: ["read", "execute", "stageDraft"],
 });
 
@@ -285,6 +290,7 @@ export const viewer = ac.newRole({
   report: ["read"],
   communication: [],
   billing: [],
+  workflow: ["read"],
   mcp: ["read"],
 });
 
@@ -409,6 +415,7 @@ export function getResolvedPermissionsForRole(
     report: new Set(),
     communication: new Set(),
     billing: new Set(),
+    workflow: new Set(),
     mcp: new Set(),
   };
 
@@ -470,6 +477,7 @@ export function getResolvedPermissionsForRole(
     report: Array.from(resolved.report),
     communication: Array.from(resolved.communication),
     billing: Array.from(resolved.billing),
+    workflow: Array.from(resolved.workflow),
     mcp: Array.from(resolved.mcp),
   };
 }

@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
@@ -22,6 +23,7 @@ import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   assertSafeResolvedWebhookHost,
@@ -154,6 +156,9 @@ export class CommunicationOutboxService
     @Inject(EmailService) private readonly emailService: EmailService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   onModuleInit(): void {
@@ -180,6 +185,9 @@ export class CommunicationOutboxService
   }
 
   private async runBackgroundDispatchTick(): Promise<void> {
+    if (this.temporalService?.isTemporalActive()) {
+      return;
+    }
     if (this.isTickRunning) {
       return;
     }

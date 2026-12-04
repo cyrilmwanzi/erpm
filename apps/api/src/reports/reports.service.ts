@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
@@ -32,6 +33,7 @@ import {
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { StorageService } from "../storage/storage.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeNextRunAt,
@@ -118,6 +120,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     private readonly outboxService: CommunicationOutboxService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   onModuleInit(): void {
@@ -144,6 +149,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async runScheduledReportsTick(): Promise<void> {
+    if (this.temporalService?.isTemporalActive()) {
+      return;
+    }
     if (this.isTickRunning) {
       return;
     }
@@ -1087,6 +1095,51 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException("Report schedule was not found.");
     }
     return this.executeScheduleInternal(schedule, "MANUAL", tenant, ipAddress);
+  }
+
+  async runDueSchedulesForOrganization(
+    organizationId: string,
+    scheduleId?: string | null,
+    trigger: "MANUAL" | "SCHEDULED" = "SCHEDULED",
+  ) {
+    const now = new Date();
+    const dueSchedules = scheduleId
+      ? await this.prismaService.raw.reportSchedule.findMany({
+          where: { id: scheduleId, organizationId },
+        })
+      : await this.prismaService.raw.reportSchedule.findMany({
+          where: {
+            organizationId,
+            isActive: true,
+            nextRunAt: { lte: now },
+          },
+          orderBy: { nextRunAt: "asc" },
+          take: 20,
+        });
+
+    const executedIds: string[] = [];
+    const errors: Array<{ scheduleId: string; error: string }> = [];
+
+    for (const schedule of dueSchedules) {
+      try {
+        await this.executeScheduleInternal(schedule, trigger);
+        executedIds.push(schedule.id);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Temporal scheduled report ${schedule.id} failed: ${message}`,
+        );
+        errors.push({ scheduleId: schedule.id, error: message });
+      }
+    }
+
+    return {
+      organizationId,
+      dueCount: dueSchedules.length,
+      executedCount: executedIds.length,
+      executedScheduleIds: executedIds,
+      errors,
+    };
   }
 
   private async executeScheduleInternal(

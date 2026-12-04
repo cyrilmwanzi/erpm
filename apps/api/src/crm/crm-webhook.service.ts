@@ -3,11 +3,13 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { CrmWebhookStatus, type Prisma } from "@scace/db";
 import type { IncomingHttpHeaders } from "node:http";
 import { PrismaService } from "../database/prisma.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   decryptCrmSecret,
@@ -41,6 +43,9 @@ function readHeader(
 export class CrmWebhookService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async ingestWebhook(
@@ -182,6 +187,15 @@ export class CrmWebhookService {
 
       return created;
     });
+
+    void this.temporalService
+      ?.startCrmSyncWorkflow({
+        organizationId,
+        mode: "WEBHOOK_RETRY",
+        webhookEventId: saved.id,
+        triggerSource: "CRM_WEBHOOK_INGESTED",
+      })
+      .catch(() => undefined);
 
     return {
       accepted: true,

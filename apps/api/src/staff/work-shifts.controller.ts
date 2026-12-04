@@ -7,14 +7,21 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
 } from "@nestjs/common";
 import {
+  AttendanceApprovalStatus,
   AttendanceLogStatus,
+  GeofenceEnforcementMode,
+  ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   ShiftSwapRequestType,
+  ShiftVerificationMethod,
   StaffShiftStatus,
+  TimesheetPeriodStatus,
+  UnclosedTimerBehavior,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -204,6 +211,21 @@ const clockInSchema = z.object({
   locationId: z.string().trim().min(1).nullable().optional(),
   workCenterId: z.string().trim().min(1).nullable().optional(),
   clockInAt: z.string().datetime().optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  deviceId: z.string().trim().min(1).optional(),
+  deviceCheckInSessionId: z.string().trim().min(1).optional(),
+  verificationMethod: z
+    .enum([
+      ShiftVerificationMethod.SELF,
+      ShiftVerificationMethod.KIOSK_PIN,
+      ShiftVerificationMethod.KIOSK_BADGE,
+      ShiftVerificationMethod.GEO,
+      ShiftVerificationMethod.MANUAL,
+      ShiftVerificationMethod.MCP,
+    ])
+    .optional(),
+  allowUnscheduledOverride: z.boolean().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
@@ -213,8 +235,21 @@ const breakToggleSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
+const handoverChecklistItemSchema = z.object({
+  id: z.string().trim().min(1),
+  label: z.string().trim().min(1).max(300),
+  done: z.boolean(),
+});
+
 const clockOutSchema = z.object({
   clockOutAt: z.string().datetime().optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  handoverNotes: z.string().trim().max(2000).nullable().optional(),
+  handoverChecklist: z.array(handoverChecklistItemSchema).max(50).optional(),
+  carryOverWorkItemIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  targetNextShiftId: z.string().trim().min(1).nullable().optional(),
+  reassignCarryOverToNextShift: z.boolean().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
@@ -235,6 +270,13 @@ const adjustAttendanceSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
+const approvalStatusEnum = z.enum([
+  AttendanceApprovalStatus.AUTO_APPROVED,
+  AttendanceApprovalStatus.PENDING_APPROVAL,
+  AttendanceApprovalStatus.APPROVED,
+  AttendanceApprovalStatus.REJECTED,
+]);
+
 const listAttendanceQuerySchema = z.object({
   staffId: z.string().trim().min(1).optional(),
   shiftId: z.string().trim().min(1).optional(),
@@ -249,10 +291,105 @@ const listAttendanceQuerySchema = z.object({
       AttendanceLogStatus.MANUAL_ADJUSTMENT,
     ])
     .optional(),
+  approvalStatus: approvalStatusEnum.optional(),
+  timesheetPeriodId: z.string().trim().min(1).optional(),
   from: dateStringSchema.optional(),
   to: dateStringSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   cursor: z.string().trim().min(1).optional(),
+});
+
+const upsertPolicySchema = z.object({
+  earlyCheckInWindowMinutes: z.number().int().min(0).max(720).optional(),
+  lateCheckInCutoffMinutes: z.number().int().min(0).max(720).optional(),
+  requireScheduledShiftForClockIn: z.boolean().optional(),
+  requireLocationMatch: z.boolean().optional(),
+  geofenceEnforcementMode: z
+    .enum([
+      GeofenceEnforcementMode.OFF,
+      GeofenceEnforcementMode.WARN,
+      GeofenceEnforcementMode.STRICT,
+    ])
+    .optional(),
+  defaultGeofenceRadiusMeters: z.number().int().min(10).max(50_000).optional(),
+  requireRegisteredDeviceCheckIn: z.boolean().optional(),
+  requireActiveClockInForWorkItems: z.boolean().optional(),
+  requireChecklistCompletionForReview: z.boolean().optional(),
+  requireManagerApprovalForWorkItems: z.boolean().optional(),
+  unclosedTimerBehavior: z
+    .enum([
+      UnclosedTimerBehavior.BLOCK,
+      UnclosedTimerBehavior.AUTO_STOP_AND_LOG,
+    ])
+    .optional(),
+  requireHandoverOnIncompleteShift: z.boolean().optional(),
+  lateApprovalThresholdMinutes: z.number().int().min(0).max(720).optional(),
+  overtimeApprovalThresholdMinutes: z.number().int().min(0).max(720).optional(),
+  requireManagerApprovalForExceptions: z.boolean().optional(),
+  approvalEscalationMinutes: z.number().int().min(1).max(43_200).optional(),
+});
+
+const myWorkspaceQuerySchema = z.object({
+  staffId: z.string().trim().min(1).optional(),
+  shiftId: z.string().trim().min(1).optional(),
+  at: z.string().datetime().optional(),
+});
+
+const reviewAttendanceSchema = z.object({
+  approve: z.boolean(),
+  approvedOvertimeMinutes: z.number().int().min(0).max(1440).nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+});
+
+const listHandoversQuerySchema = z.object({
+  shiftId: z.string().trim().min(1).optional(),
+  status: z
+    .enum([
+      ShiftHandoverStatus.SUBMITTED,
+      ShiftHandoverStatus.ACKNOWLEDGED,
+      ShiftHandoverStatus.FLAGGED,
+    ])
+    .optional(),
+  locationId: z.string().trim().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  cursor: z.string().trim().min(1).optional(),
+});
+
+const acknowledgeHandoverSchema = z.object({
+  status: z.enum(["ACKNOWLEDGED", "FLAGGED"]).optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
+});
+
+const createTimesheetPeriodSchema = z.object({
+  code: z.string().trim().min(1).max(64).optional(),
+  name: z.string().trim().min(1).max(160),
+  fromDate: dateStringSchema,
+  toDate: dateStringSchema,
+  locationId: z.string().trim().min(1).nullable().optional(),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+});
+
+const listTimesheetPeriodsQuerySchema = z.object({
+  status: z
+    .enum([
+      TimesheetPeriodStatus.OPEN,
+      TimesheetPeriodStatus.SUBMITTED,
+      TimesheetPeriodStatus.APPROVED,
+      TimesheetPeriodStatus.LOCKED,
+    ])
+    .optional(),
+  locationId: z.string().trim().min(1).optional(),
+  departmentId: z.string().trim().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  cursor: z.string().trim().min(1).optional(),
+});
+
+const reviewTimesheetPeriodSchema = z.object({
+  note: z.string().trim().max(1000).nullable().optional(),
+});
+
+const unlockTimesheetPeriodSchema = z.object({
+  reason: z.string().trim().min(1).max(1000),
 });
 
 const checkConflictsSchema = z.object({
@@ -625,6 +762,237 @@ export class WorkShiftsController {
       });
     }
     return this.shiftSchedulingService.getAttendanceExceptions(tenant, parsed.data);
+  }
+
+  // ==========================================
+  // Policy, Shift Workspace, Approvals, Handovers & Timesheet Periods
+  // ==========================================
+
+  @Get("policy")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async getShiftAttendancePolicy(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+  ) {
+    return this.shiftSchedulingService.getShiftAttendancePolicy(tenant);
+  }
+
+  @Put("policy")
+  @RequiredOrgPermissions({ workShift: ["managePolicy"] })
+  async upsertShiftAttendancePolicy(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = upsertPolicySchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift attendance policy payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.upsertShiftAttendancePolicy(
+      tenant,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("my-workspace")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async getMyShiftWorkspace(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = myWorkspaceQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift workspace query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.getMyShiftWorkspace(tenant, parsed.data);
+  }
+
+  @Post("attendance/:attendanceId/review")
+  @RequiredOrgPermissions({ workShift: ["approveAttendance"] })
+  async reviewAttendanceLog(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("attendanceId") attendanceId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = reviewAttendanceSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid attendance review payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.reviewAttendanceLog(
+      tenant,
+      attendanceId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("handovers")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async listShiftHandovers(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = listHandoversQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift handovers query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.listShiftHandovers(tenant, parsed.data);
+  }
+
+  @Post("handovers/:handoverId/acknowledge")
+  @RequiredOrgPermissions({ workShift: ["acknowledgeHandover"] })
+  async acknowledgeShiftHandover(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("handoverId") handoverId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = acknowledgeHandoverSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid shift handover acknowledgment payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.acknowledgeShiftHandover(
+      tenant,
+      handoverId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post("timesheet-periods")
+  @RequiredOrgPermissions({ workShift: ["create"] })
+  async createTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = createTimesheetPeriodSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid timesheet period payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.createTimesheetPeriod(
+      tenant,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("timesheet-periods")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async listTimesheetPeriods(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = listTimesheetPeriodsQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid timesheet periods query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.listTimesheetPeriods(tenant, parsed.data);
+  }
+
+  @Get("timesheet-periods/:periodId")
+  @RequiredOrgPermissions({ workShift: ["read"] })
+  async getTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("periodId") periodId: string,
+  ) {
+    return this.shiftSchedulingService.getTimesheetPeriod(tenant, periodId);
+  }
+
+  @Post("timesheet-periods/:periodId/submit")
+  @RequiredOrgPermissions({ workShift: ["update"] })
+  async submitTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("periodId") periodId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.shiftSchedulingService.submitTimesheetPeriod(
+      tenant,
+      periodId,
+      req.ip,
+    );
+  }
+
+  @Post("timesheet-periods/:periodId/approve")
+  @RequiredOrgPermissions({ workShift: ["approveAttendance"] })
+  async approveTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("periodId") periodId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = reviewTimesheetPeriodSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid timesheet period approval payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.approveTimesheetPeriod(
+      tenant,
+      periodId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post("timesheet-periods/:periodId/lock")
+  @RequiredOrgPermissions({ workShift: ["lockTimesheet"] })
+  async lockTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("periodId") periodId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.shiftSchedulingService.lockTimesheetPeriod(
+      tenant,
+      periodId,
+      req.ip,
+    );
+  }
+
+  @Post("timesheet-periods/:periodId/unlock")
+  @RequiredOrgPermissions({ workShift: ["lockTimesheet"] })
+  async unlockTimesheetPeriod(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("periodId") periodId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = unlockTimesheetPeriodSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid timesheet period unlock payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.shiftSchedulingService.unlockTimesheetPeriod(
+      tenant,
+      periodId,
+      parsed.data,
+      req.ip,
+    );
   }
 
   // ==========================================

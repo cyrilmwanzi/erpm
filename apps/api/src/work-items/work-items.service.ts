@@ -5,8 +5,10 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
+  AttendanceLogStatus,
   OrganizationContext,
   Prisma,
   ProductionBatchStatus,
@@ -16,10 +18,13 @@ import {
   WorkItemDependencyType,
   WorkItemOutcome,
   WorkItemPriority,
+  WorkItemReviewDecision,
   WorkItemSourceType,
   WorkItemStatus,
 } from "@scace/db";
+import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeTimeLogCosts,
@@ -92,6 +97,20 @@ export interface UpdateWorkItemStatusInput {
   status: WorkItemStatus;
   blockedReason?: string | null;
   completionNotes?: string | null;
+  completionOutcome?: WorkItemOutcome | null;
+  syncLinkedEntity?: boolean;
+}
+
+export interface SubmitWorkItemReviewInput {
+  staffId?: string;
+  completionNotes?: string | null;
+  waiveChecklist?: boolean;
+}
+
+export interface ReviewWorkItemInput {
+  decision: "APPROVE" | "REJECT";
+  note?: string | null;
+  targetStatus?: "IN_PROGRESS" | "TODO";
   completionOutcome?: WorkItemOutcome | null;
   syncLinkedEntity?: boolean;
 }
@@ -226,6 +245,9 @@ function mapOperationStatusToWorkItem(
 export class WorkItemsService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -236,6 +258,36 @@ export class WorkItemsService {
       );
     }
     return tenant.organizationId;
+  }
+
+  private auditActorUserId(tenant: AuthenticatedOrganization): string | null {
+    if (
+      tenant.isServicePrincipal ||
+      !tenant.userId ||
+      tenant.userId.startsWith("service:") ||
+      tenant.userId.startsWith("device:")
+    ) {
+      return null;
+    }
+    return tenant.userId;
+  }
+
+  private async getShiftAttendancePolicyOrDefaultTx(
+    db: Prisma.TransactionClient,
+    organizationId: string,
+  ) {
+    const delegate = (db as any).shiftAttendancePolicy;
+    const existing = delegate?.findUnique
+      ? await delegate.findUnique({ where: { organizationId } })
+      : null;
+    if (existing) return existing;
+
+    return {
+      requireActiveClockInForWorkItems: false,
+      requireChecklistCompletionForReview: true,
+      requireManagerApprovalForWorkItems: false,
+      approvalEscalationMinutes: 240,
+    };
   }
 
   private async resolveStaffIdOptionalTx(
@@ -257,6 +309,57 @@ export class WorkItemsService {
       select: { id: true },
     });
     return memberStaff?.id ?? null;
+  }
+
+  private async assertActiveShiftClockInTx(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    tenant: AuthenticatedOrganization,
+    explicitStaffId?: string | null,
+  ) {
+    const staffId = await this.resolveStaffIdOptionalTx(
+      tx,
+      organizationId,
+      tenant,
+      explicitStaffId,
+    );
+    if (!staffId) {
+      throw new ForbiddenException({
+        code: "ACTIVE_CLOCK_IN_REQUIRED",
+        message:
+          "Organization policy requires an active shift clock-in before executing work items.",
+      });
+    }
+
+    const activeAttendance = await (
+      tx as any
+    ).staffAttendanceLog?.findFirst?.({
+      where: {
+        organizationId,
+        staffId,
+        status: {
+          in: [AttendanceLogStatus.CLOCKED_IN, AttendanceLogStatus.ON_BREAK],
+        },
+      },
+      orderBy: { clockInAt: "desc" },
+    });
+
+    if (!activeAttendance) {
+      throw new ForbiddenException({
+        code: "ACTIVE_CLOCK_IN_REQUIRED",
+        message:
+          "Staff member must be clocked into an active shift before executing work items or timers.",
+      });
+    }
+
+    if (activeAttendance.status === AttendanceLogStatus.ON_BREAK) {
+      throw new ForbiddenException({
+        code: "CLOCKED_IN_NOT_ON_BREAK_REQUIRED",
+        message: "Cannot work on items while on break. End break first.",
+      });
+    }
+
+    return { staffId, attendance: activeAttendance };
   }
 
   private workItemInclude() {
@@ -458,7 +561,7 @@ export class WorkItemsService {
       input.itemNumber?.trim() || generateWorkItemNumber()
     ).toUpperCase();
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const createdWorkItem = await this.prismaService.raw.$transaction(async (tx) => {
       await this.validateLinksTx(tx, organizationId, input);
       const createdByStaffId = await this.resolveStaffIdOptionalTx(
         tx,
@@ -580,6 +683,24 @@ export class WorkItemsService {
 
       return this.getWorkItemTx(tx, organizationId, workItem.id);
     });
+
+    if (createdWorkItem.dueAt) {
+      void this.temporalService
+        ?.startWorkItemSlaWorkflow({
+          organizationId,
+          workItemId: createdWorkItem.id,
+          title: createdWorkItem.title,
+          dueAt:
+            createdWorkItem.dueAt instanceof Date
+              ? createdWorkItem.dueAt.toISOString()
+              : String(createdWorkItem.dueAt),
+          triggeredByUserId: tenant.userId,
+          triggerSource: "WORK_ITEM_CREATED",
+        })
+        .catch(() => undefined);
+    }
+
+    return createdWorkItem;
   }
 
   async syncFromProductionOperation(
@@ -1137,7 +1258,11 @@ export class WorkItemsService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const updatedWorkItem = await this.prismaService.raw.$transaction(async (tx) => {
+      const policy = await this.getShiftAttendancePolicyOrDefaultTx(
+        tx,
+        organizationId,
+      );
       const existing = await tx.workItem.findFirst({
         where: { id: workItemId, organizationId },
         include: {
@@ -1156,6 +1281,7 @@ export class WorkItemsService {
 
       if (
         input.status === WorkItemStatus.IN_PROGRESS ||
+        input.status === WorkItemStatus.IN_REVIEW ||
         input.status === WorkItemStatus.DONE
       ) {
         const unfinishedBlockers = existing.dependencies.filter(
@@ -1168,6 +1294,37 @@ export class WorkItemsService {
               .join(", ")}.`,
           );
         }
+      }
+
+      let linkedShiftId = existing.staffShiftId;
+      if (
+        policy.requireActiveClockInForWorkItems &&
+        (input.status === WorkItemStatus.IN_PROGRESS ||
+          input.status === WorkItemStatus.IN_REVIEW ||
+          (input.status === WorkItemStatus.DONE &&
+            !hasOrganizationPermission(tenant.role, {
+              workItem: ["approve"],
+            })))
+      ) {
+        const clockInState = await this.assertActiveShiftClockInTx(
+          tx,
+          organizationId,
+          tenant,
+          existing.assignedStaffId,
+        );
+        linkedShiftId = linkedShiftId ?? clockInState.attendance.shiftId ?? null;
+      }
+
+      if (
+        input.status === WorkItemStatus.DONE &&
+        policy.requireManagerApprovalForWorkItems &&
+        !hasOrganizationPermission(tenant.role, { workItem: ["approve"] })
+      ) {
+        throw new ForbiddenException({
+          code: "MANAGER_APPROVAL_REQUIRED",
+          message:
+            "Organization policy requires manager review sign-off before completing work items. Submit the item for review instead.",
+        });
       }
 
       const now = new Date();
@@ -1200,6 +1357,7 @@ export class WorkItemsService {
         where: { id: existing.id },
         data: {
           status: input.status,
+          staffShiftId: linkedShiftId,
           startedAt,
           completedAt,
           cancelledAt,
@@ -1214,6 +1372,7 @@ export class WorkItemsService {
         },
       });
 
+      const actorFallback = this.auditActorUserId(tenant) ?? tenant.userId;
       if (input.syncLinkedEntity !== false && updated.staffJobId) {
         let nextJobStatus: StaffJobStatus | null = null;
         if (input.status === WorkItemStatus.IN_PROGRESS) {
@@ -1229,10 +1388,10 @@ export class WorkItemsService {
             data: {
               status: nextJobStatus,
               ...(nextJobStatus === StaffJobStatus.IN_PROGRESS
-                ? { startedAt: now, startedByUserId: tenant.userId }
+                ? { startedAt: now, startedByUserId: actorFallback }
                 : {}),
               ...(nextJobStatus === StaffJobStatus.COMPLETED
-                ? { completedAt: now, completedByUserId: tenant.userId }
+                ? { completedAt: now, completedByUserId: actorFallback }
                 : {}),
               ...(nextJobStatus === StaffJobStatus.CANCELLED
                 ? { cancelledAt: now }
@@ -1245,7 +1404,7 @@ export class WorkItemsService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "work_item.status_changed",
           resourceType: "WorkItem",
           resourceId: updated.id,
@@ -1261,6 +1420,321 @@ export class WorkItemsService {
 
       return this.getWorkItemTx(tx, organizationId, updated.id);
     });
+
+    if (
+      updatedWorkItem.status === WorkItemStatus.DONE ||
+      updatedWorkItem.status === WorkItemStatus.CANCELLED
+    ) {
+      void this.temporalService
+        ?.signalWorkItemCompleted(organizationId, updatedWorkItem.id)
+        .catch(() => undefined);
+    }
+
+    return updatedWorkItem;
+  }
+
+  async submitForReview(
+    tenant: AuthenticatedOrganization,
+    workItemId: string,
+    input: SubmitWorkItemReviewInput = {},
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const { item: submittedItem, escalationMinutes } =
+      await this.prismaService.raw.$transaction(async (tx) => {
+        const policy = await this.getShiftAttendancePolicyOrDefaultTx(
+          tx,
+          organizationId,
+        );
+        const existing = await tx.workItem.findFirst({
+          where: { id: workItemId, organizationId },
+          include: {
+            dependencies: {
+              include: {
+                dependsOnWorkItem: {
+                  select: { id: true, itemNumber: true, status: true },
+                },
+              },
+            },
+          },
+        });
+        if (!existing) {
+          throw new NotFoundException("Work item was not found.");
+        }
+        if (
+          existing.status === WorkItemStatus.DONE ||
+          existing.status === WorkItemStatus.CANCELLED
+        ) {
+          throw new BadRequestException(
+            `Cannot submit work item in status "${existing.status}" for review.`,
+          );
+        }
+
+        const unfinishedBlockers = existing.dependencies.filter(
+          (d) => d.dependsOnWorkItem.status !== WorkItemStatus.DONE,
+        );
+        if (unfinishedBlockers.length > 0) {
+          throw new ConflictException(
+            `Work item is blocked by unfinished prerequisite(s): ${unfinishedBlockers
+              .map((b) => b.dependsOnWorkItem.itemNumber)
+              .join(", ")}.`,
+          );
+        }
+
+        let linkedShiftId = existing.staffShiftId;
+        if (policy.requireActiveClockInForWorkItems) {
+          const clockInState = await this.assertActiveShiftClockInTx(
+            tx,
+            organizationId,
+            tenant,
+            input.staffId ?? existing.assignedStaffId,
+          );
+          linkedShiftId = linkedShiftId ?? clockInState.attendance.shiftId ?? null;
+        }
+
+        if (
+          policy.requireChecklistCompletionForReview &&
+          !input.waiveChecklist &&
+          Array.isArray(existing.checklist)
+        ) {
+          const incomplete = (
+            existing.checklist as unknown as WorkItemChecklistItem[]
+          ).filter((c) => c && c.done !== true);
+          if (incomplete.length > 0) {
+            throw new BadRequestException({
+              code: "CHECKLIST_INCOMPLETE",
+              message: `${incomplete.length} checklist item(s) must be completed before submitting for review.`,
+              incompleteChecklistIds: incomplete.map((c) => c.id),
+            });
+          }
+        }
+
+        const submittedByStaffId = await this.resolveStaffIdOptionalTx(
+          tx,
+          organizationId,
+          tenant,
+          input.staffId ?? existing.assignedStaffId,
+        );
+
+        const now = new Date();
+        const updated = await tx.workItem.update({
+          where: { id: existing.id },
+          data: {
+            status: WorkItemStatus.IN_REVIEW,
+            staffShiftId: linkedShiftId,
+            startedAt: existing.startedAt ?? now,
+            submittedForReviewAt: now,
+            submittedByStaffId,
+            ...(input.completionNotes !== undefined
+              ? { completionNotes: input.completionNotes }
+              : {}),
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: this.auditActorUserId(tenant),
+            action: "work_item.submitted_for_review",
+            resourceType: "WorkItem",
+            resourceId: updated.id,
+            metadata: {
+              submittedByStaffId,
+              staffShiftId: updated.staffShiftId,
+              waiveChecklist: Boolean(input.waiveChecklist),
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return {
+          item: await this.getWorkItemTx(tx, organizationId, updated.id),
+          escalationMinutes: policy.approvalEscalationMinutes ?? 240,
+        };
+      });
+
+    void this.temporalService
+      ?.startApprovalEscalationWorkflow({
+        organizationId,
+        entityType: "WORK_ITEM_REVIEW",
+        entityId: submittedItem.id,
+        title: `Work item review: ${submittedItem.itemNumber} - ${submittedItem.title}`,
+        escalateAfterMinutes: escalationMinutes,
+        triggeredByUserId: tenant.userId,
+      })
+      .catch(() => undefined);
+
+    return submittedItem;
+  }
+
+  async reviewWorkItem(
+    tenant: AuthenticatedOrganization,
+    workItemId: string,
+    input: ReviewWorkItemInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const updatedWorkItem = await this.prismaService.raw.$transaction(
+      async (tx) => {
+        const existing = await tx.workItem.findFirst({
+          where: { id: workItemId, organizationId },
+          include: {
+            dependencies: {
+              include: {
+                dependsOnWorkItem: {
+                  select: { id: true, itemNumber: true, status: true },
+                },
+              },
+            },
+          },
+        });
+        if (!existing) {
+          throw new NotFoundException("Work item was not found.");
+        }
+        if (existing.status !== WorkItemStatus.IN_REVIEW) {
+          throw new BadRequestException(
+            `Cannot review work item in status "${existing.status}". Work item must be IN_REVIEW.`,
+          );
+        }
+
+        const now = new Date();
+        const actorFallback = this.auditActorUserId(tenant) ?? tenant.userId;
+
+        if (input.decision === "APPROVE") {
+          const unfinishedBlockers = existing.dependencies.filter(
+            (d) => d.dependsOnWorkItem.status !== WorkItemStatus.DONE,
+          );
+          if (unfinishedBlockers.length > 0) {
+            throw new ConflictException(
+              `Work item is blocked by unfinished prerequisite(s): ${unfinishedBlockers
+                .map((b) => b.dependsOnWorkItem.itemNumber)
+                .join(", ")}.`,
+            );
+          }
+
+          const isLate = Boolean(
+            existing.dueAt && now.getTime() > existing.dueAt.getTime(),
+          );
+          const completionOutcome =
+            input.completionOutcome ??
+            (isLate ? WorkItemOutcome.LATE : WorkItemOutcome.ON_TIME);
+
+          const approved = await tx.workItem.update({
+            where: { id: existing.id },
+            data: {
+              status: WorkItemStatus.DONE,
+              startedAt: existing.startedAt ?? now,
+              completedAt: now,
+              slaBreached: isLate,
+              completionOutcome,
+              reviewedByUserId: actorFallback,
+              reviewedAt: now,
+              reviewDecision: WorkItemReviewDecision.APPROVED,
+              reviewNote: input.note ?? null,
+            },
+          });
+
+          if (input.syncLinkedEntity !== false && approved.staffJobId) {
+            await tx.staffJob.update({
+              where: { id: approved.staffJobId },
+              data: {
+                status: StaffJobStatus.COMPLETED,
+                completedAt: now,
+                completedByUserId: actorFallback,
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: {
+              organizationId,
+              actorUserId: this.auditActorUserId(tenant),
+              action: "work_item.review_approved",
+              resourceType: "WorkItem",
+              resourceId: approved.id,
+              metadata: {
+                completionOutcome,
+                slaBreached: isLate,
+                note: input.note ?? null,
+              } as Prisma.InputJsonValue,
+              ipAddress: ipAddress ?? null,
+            },
+          });
+
+          return this.getWorkItemTx(tx, organizationId, approved.id);
+        }
+
+        const nextStatus =
+          input.targetStatus === "TODO"
+            ? WorkItemStatus.TODO
+            : WorkItemStatus.IN_PROGRESS;
+
+        const rejected = await tx.workItem.update({
+          where: { id: existing.id },
+          data: {
+            status: nextStatus,
+            completedAt: null,
+            completionOutcome: WorkItemOutcome.REWORK,
+            reworkCount: { increment: 1 },
+            reviewedByUserId: actorFallback,
+            reviewedAt: now,
+            reviewDecision: WorkItemReviewDecision.REJECTED,
+            reviewNote: input.note ?? null,
+          },
+        });
+
+        if (input.note?.trim() && (tx as any).workItemComment?.create) {
+          const authorStaffId = await this.resolveStaffIdOptionalTx(
+            tx,
+            organizationId,
+            tenant,
+          );
+          await tx.workItemComment.create({
+            data: {
+              organizationId,
+              workItemId: rejected.id,
+              authorUserId: actorFallback,
+              authorStaffId,
+              body: `[Review Rejected - Rework Requested] ${input.note.trim()}`,
+            },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: this.auditActorUserId(tenant),
+            action: "work_item.review_rejected",
+            resourceType: "WorkItem",
+            resourceId: rejected.id,
+            metadata: {
+              targetStatus: nextStatus,
+              reworkCount: rejected.reworkCount,
+              note: input.note ?? null,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return this.getWorkItemTx(tx, organizationId, rejected.id);
+      },
+    );
+
+    if (updatedWorkItem.status === WorkItemStatus.DONE) {
+      void this.temporalService
+        ?.signalWorkItemCompleted(organizationId, updatedWorkItem.id)
+        .catch(() => undefined);
+    }
+
+    void this.temporalService
+      ?.signalApprovalResolved(
+        organizationId,
+        "WORK_ITEM_REVIEW",
+        updatedWorkItem.id,
+      )
+      .catch(() => undefined);
+
+    return updatedWorkItem;
   }
 
   async addDependency(
@@ -1442,6 +1916,10 @@ export class WorkItemsService {
     const startedAt = input.startedAt ? new Date(input.startedAt) : new Date();
 
     return this.prismaService.raw.$transaction(async (tx) => {
+      const policy = await this.getShiftAttendancePolicyOrDefaultTx(
+        tx,
+        organizationId,
+      );
       const item = await tx.workItem.findFirst({
         where: { id: workItemId, organizationId },
       });
@@ -1461,6 +1939,17 @@ export class WorkItemsService {
         );
       }
 
+      let linkedShiftId = item.staffShiftId;
+      if (policy.requireActiveClockInForWorkItems) {
+        const clockInState = await this.assertActiveShiftClockInTx(
+          tx,
+          organizationId,
+          tenant,
+          staffId,
+        );
+        linkedShiftId = linkedShiftId ?? clockInState.attendance.shiftId ?? null;
+      }
+
       const activeTimer = await tx.workItemTimeEntry.findFirst({
         where: { organizationId, workItemId: item.id, staffId, isRunning: true },
       });
@@ -1475,7 +1964,7 @@ export class WorkItemsService {
           organizationId,
           workItemId: item.id,
           staffId,
-          userId: tenant.userId,
+          userId: this.auditActorUserId(tenant) ?? tenant.userId,
           startedAt,
           isRunning: true,
           notes: input.notes ?? null,
@@ -1487,13 +1976,22 @@ export class WorkItemsService {
 
       if (
         item.status === WorkItemStatus.BACKLOG ||
-        item.status === WorkItemStatus.TODO
+        item.status === WorkItemStatus.TODO ||
+        (linkedShiftId && !item.staffShiftId)
       ) {
         await tx.workItem.update({
           where: { id: item.id },
           data: {
-            status: WorkItemStatus.IN_PROGRESS,
-            startedAt: item.startedAt ?? startedAt,
+            ...(item.status === WorkItemStatus.BACKLOG ||
+            item.status === WorkItemStatus.TODO
+              ? {
+                  status: WorkItemStatus.IN_PROGRESS,
+                  startedAt: item.startedAt ?? startedAt,
+                }
+              : {}),
+            ...(linkedShiftId && !item.staffShiftId
+              ? { staffShiftId: linkedShiftId }
+              : {}),
           },
         });
       }
@@ -1501,7 +1999,7 @@ export class WorkItemsService {
       await tx.auditLog.create({
         data: {
           organizationId,
-          actorUserId: tenant.userId,
+          actorUserId: this.auditActorUserId(tenant),
           action: "work_item.timer_started",
           resourceType: "WorkItemTimeEntry",
           resourceId: entry.id,

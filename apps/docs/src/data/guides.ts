@@ -76,9 +76,11 @@ export const GUIDE_GROUPS: GuideGroup[] = [
     defaultOpen: false,
     items: [
       { slug: "organizations-rbac", title: "Organizations & RBAC" },
+      { slug: "enterprise-shift-workitems-approvals", title: "Enterprise Shifts & Approvals" },
       { slug: "inventory-expiry", title: "Stock Expiry & FEFO" },
       { slug: "reporting-communications", title: "Reporting & Outbox" },
       { slug: "billing-governance", title: "Billing & Free Trials" },
+      { slug: "temporal-workflows", title: "Temporal Workflows" },
     ],
   },
   {
@@ -788,6 +790,65 @@ console.log(scanSummary.expiredLotsCount, scanSummary.autoQuarantinedQty);`,
     ],
   },
   {
+    slug: "temporal-workflows",
+    groupId: "use-cases",
+    groupTitle: "Use Cases",
+    title: "Temporal Workflows",
+    subtitle: "Global Temporal orchestration for organization schedules, lifecycles, and SLAs",
+    lead: "Scace connects globally to one Temporal cluster (self-hosted gRPC or Temporal Cloud via API key/mTLS) and handles all organization workflow automation programmatically with per-organization policies, schedules, and graceful offline fallback.",
+    sections: [
+      {
+        id: "temporal-architecture",
+        heading: "Global Connection & Worker Topology",
+        paragraphs: [
+          "Configure TEMPORAL_ENABLED=true, TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE, and TEMPORAL_TASK_QUEUE on apps/api. Authentication supports both self-hosted gRPC (plain or mTLS via TEMPORAL_CLIENT_CERT_* / TEMPORAL_CLIENT_KEY_* / TEMPORAL_ROOT_CA_*) and Temporal Cloud via TEMPORAL_API_KEY.",
+          "Workers run embedded inside apps/api by default (TEMPORAL_EMBEDDED_WORKER_ENABLED=true) or as dedicated horizontal worker processes via pnpm --filter @scace/api worker.",
+        ],
+      },
+      {
+        id: "temporal-workflows-catalog",
+        heading: "Automated Organization Workflows",
+        table: {
+          headers: ["Workflow Type", "Category", "Trigger & Behavior"],
+          rows: [
+            ["EXPIRY_SCAN", "Scheduler", "Replaces interval scanner when Temporal is active; runs stock expiry scans and escalates critical lots."],
+            ["SCHEDULED_REPORTS", "Scheduler", "Runs due CSV/JSON/PDF report schedules and emits CommunicationOutbox notifications."],
+            ["COMMUNICATION_OUTBOX", "Scheduler", "Dispatches queued email and HMAC webhook outbox deliveries with durable retry backoff."],
+            ["ORDER_FULFILLMENT", "Commerce Ops", "Started on POS checkout & B2B order confirmation; awaits paymentConfirmed & fulfillmentUpdated signals."],
+            ["PROCUREMENT_LIFECYCLE", "Commerce Ops", "Started on PO submission; tracks expected delivery timers and goodsReceived signals."],
+            ["PRODUCTION_BATCH", "Commerce Ops", "Started on batch release; tracks operationCompleted and batchCompleted signals with SLA escalation."],
+            ["ORGANIZATION_ONBOARDING", "Tenant Lifecycle", "Started on organization creation; provisions settings, default Temporal schedules, and reminders."],
+            ["BILLING_LIFECYCLE", "Tenant Lifecycle", "Daily entitlement & grace sweep plus real-time SUBSCRIPTION_WATCH for checkout payments."],
+            ["STAFF_SHIFT_AUTOMATION", "Workforce & CRM", "Checks upcoming/unfilled open shifts on publish or recurring schedule."],
+            ["WORK_ITEM_SLA", "Workforce & CRM", "Monitors dueAt SLA timers on created work items until DONE / CANCELLED."],
+            ["CRM_SYNC", "Workforce & CRM", "Retries CRM webhook deliveries and synchronizes catalogs to CustomerMates."],
+          ],
+        },
+      },
+      {
+        id: "temporal-sdk-usage",
+        heading: "Managing Organization Schedules & Runs via @scace/sdk",
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `// Configure recurring Temporal schedule for an organization
+await sdk.workflows.upsertPolicy("EXPIRY_SCAN", {
+  isEnabled: true,
+  scheduleEnabled: true,
+  intervalMinutes: 30,
+  timezone: "Africa/Nairobi",
+});
+
+// Trigger an ad-hoc workflow or monitor runs
+await sdk.workflows.triggerPolicy("SCHEDULED_REPORTS");
+const { items } = await sdk.workflows.listRuns({ workflowType: "ORDER_FULFILLMENT" });`,
+          },
+        ],
+      },
+    ],
+  },
+  {
     slug: "mpesa-daraja",
     groupId: "payment",
     groupTitle: "Payment",
@@ -1234,6 +1295,113 @@ if (!result.ok) {
           "Confirm X-Organization-Id matches an organization where the authenticated user holds an active membership.",
           "Inspect X-Scace-Billing-Status on responses if mutations unexpectedly return HTTP 402.",
           "Include the response requestId when escalating issues to platform administrators.",
+        ],
+      },
+    ],
+  },
+  {
+    slug: "enterprise-shift-workitems-approvals",
+    groupId: "use-cases",
+    groupTitle: "Use Cases",
+    title: "Enterprise Shift Check-In, Work Items & Manager Approvals",
+    subtitle: "Policy-driven check-ins, geofencing, shift handovers, work-item review sign-off, and payroll period locks",
+    lead: "Configure organization-wide shift compliance policies, guide operators through shift-scoped work item queues and manager reviews, and manage exceptions from a unified approval inbox with Temporal escalation and payroll locking.",
+    sections: [
+      {
+        id: "policy-configuration",
+        heading: "1. Shift & Attendance Compliance Policy",
+        paragraphs: [
+          "Administrators configure organization-level compliance controls via PUT /api/v1/work-shifts/policy. Permissive defaults preserve backward compatibility until stricter geofence, device, check-in window, or clock-in gates are enabled.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `await sdk.locations.updateLocation("loc_1", {
+  latitude: -1.286389,
+  longitude: 36.817223,
+  geofenceRadiusMeters: 200,
+});
+
+await sdk.workShifts.upsertShiftAttendancePolicy({
+  earlyCheckInWindowMinutes: 30,
+  lateCheckInCutoffMinutes: 120,
+  requireScheduledShiftForClockIn: true,
+  geofenceEnforcementMode: "STRICT",
+  requireRegisteredDeviceCheckIn: true,
+  requireActiveClockInForWorkItems: true,
+  requireChecklistCompletionForReview: true,
+  requireManagerApprovalForWorkItems: true,
+  unclosedTimerBehavior: "BLOCK",
+  requireHandoverOnIncompleteShift: true,
+  overtimeApprovalThresholdMinutes: 15,
+  approvalEscalationMinutes: 180,
+});`,
+          },
+        ],
+      },
+      {
+        id: "workspace-and-execution",
+        heading: "2. Shift Workspace, Clock-In & Work Item Review",
+        paragraphs: [
+          "Operators inspect GET /api/v1/work-shifts/my-workspace to view check-in window readiness, device session status, and prioritized shift work items. Once clocked in, staff execute items, submit completed work for review via POST /api/v1/work-items/:id/submit-review, and capture structured handovers at clock-out.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `const workspace = await sdk.workShifts.getMyShiftWorkspace();
+
+const attendance = await sdk.workShifts.clockIn({
+  shiftId: workspace.activeOrUpcomingShift?.id,
+  latitude: -1.2864,
+  longitude: 36.8172,
+  deviceCheckInSessionId: workspace.checkInReadiness.activeDeviceSession?.id,
+});
+
+await sdk.workItems.submitForReview("wi_123", {
+  completionNotes: "Batch quality verified and sealed.",
+});
+
+await sdk.workShifts.clockOut(attendance.id, {
+  latitude: -1.2864,
+  longitude: 36.8172,
+  handoverNotes: "2 packaging items carried over to evening shift.",
+  targetNextShiftId: "shift_evening",
+  reassignCarryOverToNextShift: true,
+});`,
+          },
+        ],
+      },
+      {
+        id: "manager-inbox-and-locking",
+        heading: "3. Unified Manager Inbox & Timesheet Period Locks",
+        paragraphs: [
+          "Managers inspect pending attendance exceptions, IN_REVIEW work items, shift swaps, and handovers from GET /api/v1/manager-approvals and execute bulk decisions via POST /api/v1/manager-approvals/batch-decide. Overdue items automatically emit Temporal escalation notifications. Once all exceptions are resolved, payroll admins lock TimesheetPeriod windows to freeze attendance adjustments.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `const inbox = await sdk.managerApprovals.listApprovals({ overdueOnly: false });
+
+await sdk.managerApprovals.batchDecide({
+  decisions: [
+    { entityType: "ATTENDANCE_APPROVAL", entityId: "att_1", decision: "APPROVE" },
+    { entityType: "WORK_ITEM_REVIEW", entityId: "wi_123", decision: "APPROVE" },
+    { entityType: "SHIFT_HANDOVER", entityId: "hnd_1", decision: "APPROVE" },
+  ],
+});
+
+const period = await sdk.workShifts.createTimesheetPeriod({
+  name: "Payroll Week 49",
+  fromDate: "2026-12-01",
+  toDate: "2026-12-07",
+});
+await sdk.workShifts.submitTimesheetPeriod(period.id);
+await sdk.workShifts.approveTimesheetPeriod(period.id, { note: "Verified" });
+await sdk.workShifts.lockTimesheetPeriod(period.id);`,
+          },
         ],
       },
     ],

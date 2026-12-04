@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   BillingInvoiceStatus,
@@ -11,6 +12,7 @@ import {
   OrganizationContext,
 } from "@scace/db";
 import { PrismaService } from "../database/prisma.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { provisionPlatformBillingDefaults } from "./billing-bootstrap.service.js";
 import { BillingEnforcementService } from "./billing-enforcement.service.js";
@@ -48,6 +50,9 @@ export class OrgBillingService {
     private readonly billingEnforcement: BillingEnforcementService,
     @Inject(PlatformMpesaService)
     private readonly platformMpesaService: PlatformMpesaService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async getSubscriptionOverview(tenant: AuthenticatedOrganization) {
@@ -280,6 +285,18 @@ export class OrgBillingService {
       await this.billingEnforcement.invalidateOrganizationCache(organizationId);
     }
 
+    void this.temporalService
+      ?.startBillingLifecycleWorkflow({
+        organizationId,
+        subscriptionId: entitlement.subscriptionId ?? invoice.id,
+        mode: "SUBSCRIPTION_WATCH",
+        triggeredByUserId: tenant.userId,
+        triggerSource: isZeroTotal
+          ? "BILLING_ZERO_CHECKOUT"
+          : "BILLING_CHECKOUT_CREATED",
+      })
+      .catch(() => undefined);
+
     return {
       invoice: {
         ...invoice,
@@ -360,12 +377,21 @@ export class OrgBillingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.platformMpesaService.queryStkStatusAndReconcile({
+    const res = await this.platformMpesaService.queryStkStatusAndReconcile({
       organizationId,
       transactionId,
       actorUserId: tenant.userId,
       ipAddress,
     });
+    if ("subscription" in res && res.subscription) {
+      void this.temporalService
+        ?.signalBillingPaymentReceived(
+          organizationId,
+          res.subscription.id,
+        )
+        .catch(() => undefined);
+    }
+    return res;
   }
 
   async simulateMpesaCallback(
@@ -379,7 +405,7 @@ export class OrgBillingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.platformMpesaService.simulateStkCallback({
+    const res = await this.platformMpesaService.simulateStkCallback({
       organizationId,
       transactionId: input.transactionId,
       outcome: input.outcome ?? "SUCCESS",
@@ -388,6 +414,15 @@ export class OrgBillingService {
       actorUserId: tenant.userId,
       ipAddress,
     });
+    if ("subscription" in res && res.subscription) {
+      void this.temporalService
+        ?.signalBillingPaymentReceived(
+          organizationId,
+          res.subscription.id,
+        )
+        .catch(() => undefined);
+    }
+    return res;
   }
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {

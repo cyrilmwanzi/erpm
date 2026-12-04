@@ -83,7 +83,12 @@ export interface McpToolExecutionResult {
 
 export interface McpToolDefinition {
   name: string;
-  category: "MCP_GOVERNANCE" | "SHIFT_SCHEDULING" | "WORKFORCE_LOAD" | "ATTENDANCE_SWAPS";
+  category:
+    | "MCP_GOVERNANCE"
+    | "SHIFT_SCHEDULING"
+    | "WORKFORCE_LOAD"
+    | "ATTENDANCE_SWAPS"
+    | "MANAGER_APPROVALS";
   title: string;
   description: string;
   isMutation: boolean;

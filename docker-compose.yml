@@ -54,6 +54,37 @@ services:
       timeout: 5s
       retries: 10
 
+  temporal:
+    image: temporalio/auto-setup:latest
+    container_name: scace-temporal
+    profiles: ["temporal"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-scace}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:-scace_dev_password}
+      POSTGRES_SEEDS: postgres
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    ports:
+      - "${TEMPORAL_PORT:-7233}:7233"
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    container_name: scace-temporal-ui
+    profiles: ["temporal"]
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+    ports:
+      - "${TEMPORAL_UI_PORT:-8233}:8080"
+
 volumes:
   postgres_data:
   redis_data:

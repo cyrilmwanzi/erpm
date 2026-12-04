@@ -26,6 +26,10 @@ const DEFAULT_HIGH_RISK_TOOLS = [
   "shift_publish_shifts",
   "shift_cancel_shift",
   "shift_review_swap",
+  "shift_review_attendance",
+  "work_item_review",
+  "manager_batch_decide_approvals",
+  "timesheet_lock_period",
   "mcp_undo_action",
 ];
 

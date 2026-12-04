@@ -130,6 +130,20 @@ const updateStatusSchema = z.object({
   syncLinkedEntity: z.boolean().optional(),
 });
 
+const submitReviewSchema = z.object({
+  staffId: z.string().trim().min(1).optional(),
+  completionNotes: z.string().trim().max(2000).nullable().optional(),
+  waiveChecklist: z.boolean().optional(),
+});
+
+const reviewWorkItemSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"]),
+  note: z.string().trim().max(2000).nullable().optional(),
+  targetStatus: z.enum(["IN_PROGRESS", "TODO"]).optional(),
+  completionOutcome: outcomeEnum.nullable().optional(),
+  syncLinkedEntity: z.boolean().optional(),
+});
+
 const syncOperationSchema = z.object({
   assignedStaffId: z.string().trim().min(1).nullable().optional(),
   staffShiftId: z.string().trim().min(1).nullable().optional(),
@@ -379,6 +393,52 @@ export class WorkItemsController {
       });
     }
     return this.workItemsService.updateWorkItemStatus(
+      tenant,
+      workItemId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":workItemId/submit-review")
+  @RequiredOrgPermissions({ workItem: ["submitReview"] })
+  async submitForReview(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("workItemId") workItemId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = submitReviewSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid work item review submission payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.workItemsService.submitForReview(
+      tenant,
+      workItemId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post(":workItemId/review")
+  @RequiredOrgPermissions({ workItem: ["approve"] })
+  async reviewWorkItem(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("workItemId") workItemId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = reviewWorkItemSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid work item review decision payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.workItemsService.reviewWorkItem(
       tenant,
       workItemId,
       parsed.data,

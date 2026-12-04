@@ -19,12 +19,10 @@ import { FulfillmentsModule } from "./fulfillments/fulfillments.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { ItemsModule } from "./items/items.module.js";
 import { LocationsModule } from "./locations/locations.module.js";
-import { McpModule } from "./mcp/mcp.module.js";
 import { EnterpriseExceptionFilter } from "./observability/enterprise-exception.filter.js";
 import { ObservabilityInterceptor } from "./observability/observability.interceptor.js";
 import { ObservabilityModule } from "./observability/observability.module.js";
 import { OrdersModule } from "./orders/orders.module.js";
-import { OrderPlanningModule } from "./order-planning/order-planning.module.js";
 import { PaymentsModule } from "./payments/payments.module.js";
 import { PerformanceModule } from "./performance/performance.module.js";
 import { PricingModule } from "./pricing/pricing.module.js";
@@ -34,6 +32,8 @@ import { RedisModule } from "./redis/redis.module.js";
 import { ReportsModule } from "./reports/reports.module.js";
 import { StaffModule } from "./staff/staff.module.js";
 import { StorageModule } from "./storage/storage.module.js";
+import { TemporalWorkerModule } from "./temporal/temporal-worker.module.js";
+import { TemporalModule } from "./temporal/temporal.module.js";
 import { OrganizationContextModule } from "./organizations/organization-context.module.js";
 import { OrganizationsModule } from "./organizations/organizations.module.js";
 import { VariantsModule } from "./variants/variants.module.js";
@@ -77,13 +77,13 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     PricingModule,
     CustomersModule,
     OrdersModule,
-    OrderPlanningModule,
     PaymentsModule,
     FulfillmentsModule,
     CommunicationsModule,
     ExpiryModule,
     ReportsModule,
-    McpModule,
+    TemporalModule,
+    TemporalWorkerModule,
   ],
   controllers: [MeController],
   providers: [

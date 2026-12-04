@@ -763,6 +763,7 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     StaffJobsController: ["staffJobs"],
     StaffController: ["staff"],
     WorkShiftsController: ["workShifts"],
+    ManagerApprovalsController: ["managerApprovals"],
     WorkItemsController: ["workItems"],
     PerformanceController: ["performance"],
     DepartmentsController: ["departments"],

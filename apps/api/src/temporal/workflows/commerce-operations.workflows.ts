@@ -1,0 +1,366 @@
+import {
+  condition,
+  defineQuery,
+  defineSignal,
+  proxyActivities,
+  setHandler,
+  workflowInfo,
+} from "@temporalio/workflow";
+import type {
+  OrderFulfillmentWorkflowInput,
+  OrderWorkflowState,
+  ProcurementLifecycleWorkflowInput,
+  ProcurementWorkflowState,
+  ProductionBatchWorkflowInput,
+  ProductionWorkflowState,
+  TemporalActivities,
+} from "../temporal.types.js";
+
+const activities = proxyActivities<TemporalActivities>({
+  startToCloseTimeout: "3 minutes",
+  retry: {
+    initialInterval: "3s",
+    backoffCoefficient: 2,
+    maximumInterval: "1m",
+    maximumAttempts: 5,
+  },
+});
+
+export const orderPaymentConfirmedSignal = defineSignal<
+  [{ paymentMethod?: string; amountCents?: number }]
+>("orderPaymentConfirmed");
+export const fulfillmentUpdatedSignal = defineSignal<[{ status: string }]>(
+  "fulfillmentUpdated",
+);
+export const deliveryCompletedSignal = defineSignal("deliveryCompleted");
+export const cancelOrderWorkflowSignal = defineSignal<[{ reason?: string }]>(
+  "cancelOrderWorkflow",
+);
+export const getOrderWorkflowStateQuery = defineQuery<OrderWorkflowState>(
+  "getOrderWorkflowState",
+);
+
+export async function orderFulfillmentWorkflow(
+  input: OrderFulfillmentWorkflowInput,
+): Promise<OrderWorkflowState> {
+  const info = workflowInfo();
+  const state: OrderWorkflowState = {
+    organizationId: input.organizationId,
+    orderId: input.orderId,
+    paymentConfirmed: !(input.requiresPayment ?? false),
+    fulfillmentStatus: "PENDING",
+    delivered: false,
+    cancelled: false,
+    escalationsSent: 0,
+    lastUpdatedAt: new Date(info.startTime).toISOString(),
+  };
+
+  setHandler(orderPaymentConfirmedSignal, () => {
+    state.paymentConfirmed = true;
+    state.lastUpdatedAt = new Date().toISOString();
+  });
+
+  setHandler(fulfillmentUpdatedSignal, (payload) => {
+    state.fulfillmentStatus = payload.status;
+    if (payload.status === "COMPLETED" || payload.status === "DELIVERED") {
+      state.delivered = true;
+    }
+    state.lastUpdatedAt = new Date().toISOString();
+  });
+
+  setHandler(deliveryCompletedSignal, () => {
+    state.delivered = true;
+    state.fulfillmentStatus = "COMPLETED";
+    state.lastUpdatedAt = new Date().toISOString();
+  });
+
+  setHandler(cancelOrderWorkflowSignal, () => {
+    state.cancelled = true;
+    state.lastUpdatedAt = new Date().toISOString();
+  });
+
+  setHandler(getOrderWorkflowStateQuery, () => state);
+
+  try {
+    const initial = await activities.verifyOrderFulfillmentStatusActivity({
+      organizationId: input.organizationId,
+      orderId: input.orderId,
+    });
+    if (initial.isPaid) state.paymentConfirmed = true;
+    if (initial.isFulfilled) {
+      state.delivered = true;
+      state.fulfillmentStatus = initial.status;
+    }
+
+    if (!state.paymentConfirmed && !state.cancelled) {
+      const paymentTimeoutMs =
+        Math.max(1, input.paymentSlaHours ?? 24) * 60 * 60 * 1000;
+      const paidInTime = await condition(
+        () => state.paymentConfirmed || state.cancelled || state.delivered,
+        paymentTimeoutMs,
+      );
+      if (!paidInTime && !state.cancelled) {
+        const snapshot =
+          await activities.verifyOrderFulfillmentStatusActivity({
+            organizationId: input.organizationId,
+            orderId: input.orderId,
+          });
+        if (snapshot.isPaid) {
+          state.paymentConfirmed = true;
+        } else {
+          state.escalationsSent += 1;
+          await activities.emitOrganizationNotificationActivity({
+            organizationId: input.organizationId,
+            eventType: "ORDER_PAYMENT_SLA_REMINDER",
+            subject: `Payment pending for order ${input.orderNumber ?? input.orderId}`,
+            message: `Order ${input.orderNumber ?? input.orderId} has exceeded its ${input.paymentSlaHours ?? 24}h payment window.`,
+            entityType: "Order",
+            entityId: input.orderId,
+            targetRoles: ["owner", "admin", "manager"],
+          });
+        }
+      }
+    }
+
+    if (!state.delivered && !state.cancelled) {
+      const fulfillmentTimeoutMs =
+        Math.max(1, input.fulfillmentSlaHours ?? 48) * 60 * 60 * 1000;
+      const fulfilledInTime = await condition(
+        () => state.delivered || state.cancelled,
+        fulfillmentTimeoutMs,
+      );
+      if (!fulfilledInTime && !state.cancelled) {
+        const snapshot =
+          await activities.verifyOrderFulfillmentStatusActivity({
+            organizationId: input.organizationId,
+            orderId: input.orderId,
+          });
+        if (snapshot.isFulfilled) {
+          state.delivered = true;
+          state.fulfillmentStatus = snapshot.status;
+        } else {
+          state.escalationsSent += 1;
+          await activities.emitOrganizationNotificationActivity({
+            organizationId: input.organizationId,
+            eventType: "ORDER_FULFILLMENT_SLA_BREACH",
+            subject: `Fulfillment SLA attention needed for order ${input.orderNumber ?? input.orderId}`,
+            message: `Order ${input.orderNumber ?? input.orderId} has not completed fulfillment within ${input.fulfillmentSlaHours ?? 48}h.`,
+            entityType: "Order",
+            entityId: input.orderId,
+            targetRoles: ["owner", "admin", "manager"],
+          });
+        }
+      }
+    }
+
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "ORDER_FULFILLMENT",
+      status: state.cancelled ? "CANCELLED" : "COMPLETED",
+      result: state as unknown as Record<string, unknown>,
+    });
+
+    return state;
+  } catch (error) {
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "ORDER_FULFILLMENT",
+      status: "FAILED",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+export const goodsReceivedSignal = defineSignal<[{ receiptId?: string }]>(
+  "goodsReceived",
+);
+export const qcCompletedSignal = defineSignal<[{ passed: boolean }]>(
+  "qcCompleted",
+);
+export const vendorBillPaidSignal = defineSignal("vendorBillPaid");
+export const cancelProcurementWorkflowSignal = defineSignal(
+  "cancelProcurementWorkflow",
+);
+export const getProcurementWorkflowStateQuery =
+  defineQuery<ProcurementWorkflowState>("getProcurementWorkflowState");
+
+export async function procurementLifecycleWorkflow(
+  input: ProcurementLifecycleWorkflowInput,
+): Promise<ProcurementWorkflowState> {
+  const info = workflowInfo();
+  const state: ProcurementWorkflowState = {
+    organizationId: input.organizationId,
+    purchaseOrderId: input.purchaseOrderId,
+    goodsReceived: false,
+    qcCompleted: false,
+    vendorBillPaid: false,
+    cancelled: false,
+    overdueEscalated: false,
+  };
+
+  setHandler(goodsReceivedSignal, () => {
+    state.goodsReceived = true;
+  });
+  setHandler(qcCompletedSignal, () => {
+    state.qcCompleted = true;
+  });
+  setHandler(vendorBillPaidSignal, () => {
+    state.vendorBillPaid = true;
+  });
+  setHandler(cancelProcurementWorkflowSignal, () => {
+    state.cancelled = true;
+  });
+  setHandler(getProcurementWorkflowStateQuery, () => state);
+
+  try {
+    const deadlineMs = input.expectedAt
+      ? Math.max(60_000, Date.parse(input.expectedAt) - Date.now())
+      : Math.max(1, input.followUpHours ?? 72) * 60 * 60 * 1000;
+
+    const receivedInTime = await condition(
+      () => state.goodsReceived || state.cancelled,
+      deadlineMs,
+    );
+
+    if (!receivedInTime && !state.cancelled) {
+      const check = await activities.verifyProcurementStatusActivity({
+        organizationId: input.organizationId,
+        purchaseOrderId: input.purchaseOrderId,
+      });
+      if (check.isReceived) {
+        state.goodsReceived = true;
+      } else {
+        state.overdueEscalated = true;
+        await activities.emitOrganizationNotificationActivity({
+          organizationId: input.organizationId,
+          eventType: "PROCUREMENT_DELIVERY_OVERDUE",
+          subject: `Purchase order ${input.poNumber ?? input.purchaseOrderId} delivery follow-up`,
+          message: `Purchase order ${input.poNumber ?? input.purchaseOrderId} has passed its expected delivery window without full receipt.`,
+          entityType: "PurchaseOrder",
+          entityId: input.purchaseOrderId,
+          targetRoles: ["owner", "admin", "manager"],
+        });
+      }
+    }
+
+    if (!state.cancelled) {
+      await condition(
+        () => state.vendorBillPaid || state.cancelled || state.goodsReceived,
+        7 * 24 * 60 * 60 * 1000,
+      );
+    }
+
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "PROCUREMENT_LIFECYCLE",
+      status: state.cancelled ? "CANCELLED" : "COMPLETED",
+      result: state as unknown as Record<string, unknown>,
+    });
+
+    return state;
+  } catch (error) {
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "PROCUREMENT_LIFECYCLE",
+      status: "FAILED",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+export const operationCompletedSignal = defineSignal<[{ operationId: string }]>(
+  "operationCompleted",
+);
+export const qcPassedSignal = defineSignal("qcPassed");
+export const batchCompletedSignal = defineSignal("batchCompleted");
+export const cancelProductionWorkflowSignal = defineSignal(
+  "cancelProductionWorkflow",
+);
+export const getProductionWorkflowStateQuery =
+  defineQuery<ProductionWorkflowState>("getProductionWorkflowState");
+
+export async function productionBatchWorkflow(
+  input: ProductionBatchWorkflowInput,
+): Promise<ProductionWorkflowState> {
+  const info = workflowInfo();
+  const state: ProductionWorkflowState = {
+    organizationId: input.organizationId,
+    batchId: input.batchId,
+    completedOperations: [],
+    qcPassed: false,
+    batchCompleted: false,
+    cancelled: false,
+    slaEscalated: false,
+  };
+
+  setHandler(operationCompletedSignal, ({ operationId }) => {
+    if (!state.completedOperations.includes(operationId)) {
+      state.completedOperations.push(operationId);
+    }
+  });
+  setHandler(qcPassedSignal, () => {
+    state.qcPassed = true;
+  });
+  setHandler(batchCompletedSignal, () => {
+    state.batchCompleted = true;
+  });
+  setHandler(cancelProductionWorkflowSignal, () => {
+    state.cancelled = true;
+  });
+  setHandler(getProductionWorkflowStateQuery, () => state);
+
+  try {
+    const slaMs =
+      Math.max(1, input.targetCompletionHours ?? 48) * 60 * 60 * 1000;
+    const finished = await condition(
+      () => state.batchCompleted || state.cancelled,
+      slaMs,
+    );
+
+    if (!finished && !state.cancelled) {
+      const check = await activities.verifyProductionBatchStatusActivity({
+        organizationId: input.organizationId,
+        batchId: input.batchId,
+      });
+      if (check.status === "COMPLETED") {
+        state.batchCompleted = true;
+      } else {
+        state.slaEscalated = true;
+        await activities.emitOrganizationNotificationActivity({
+          organizationId: input.organizationId,
+          eventType: "PRODUCTION_BATCH_SLA_ALERT",
+          subject: `Production batch ${input.batchNumber ?? input.batchId} SLA alert`,
+          message: `Production batch ${input.batchNumber ?? input.batchId} is still in status ${check.status} after ${input.targetCompletionHours ?? 48}h.`,
+          entityType: "ProductionBatch",
+          entityId: input.batchId,
+          targetRoles: ["owner", "admin", "manager"],
+        });
+      }
+    }
+
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "PRODUCTION_BATCH",
+      status: state.cancelled ? "CANCELLED" : "COMPLETED",
+      result: state as unknown as Record<string, unknown>,
+    });
+
+    return state;
+  } catch (error) {
+    await activities.recordWorkflowLifecycle({
+      organizationId: input.organizationId,
+      workflowId: info.workflowId,
+      workflowType: "PRODUCTION_BATCH",
+      status: "FAILED",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}

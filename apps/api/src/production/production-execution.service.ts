@@ -34,14 +34,8 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
-import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import { resolveEffectiveExpiryPolicyTx } from "../locations/lot-allocation.utils.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
-import {
-  allocateProducedStockToLinkedOrderInTx,
-  type LinkedOrderCompletionSyncResult,
-  markOrderLinkedBatchAttentionInTx,
-} from "../orders/order-stock.utils.js";
 import {
   type BulkQuantityInput,
   decomposeBaseToBulk,
@@ -51,6 +45,13 @@ import {
   AttachmentsService,
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
+import {
+  allocateProducedStockToLinkedOrderInTx,
+  markOrderLinkedBatchAttentionInTx,
+  type LinkedOrderCompletionSyncResult,
+} from "../orders/order-stock.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeTimeLogCosts,
@@ -155,6 +156,9 @@ export class ProductionExecutionService {
     private readonly attachmentsService: AttachmentsService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
     @Optional()
     @Inject(FulfillmentNotificationsService)
     private readonly notificationsService?: FulfillmentNotificationsService,
@@ -804,7 +808,6 @@ export class ProductionExecutionService {
       }> = [];
       const assignedShiftIdsByOp = new Map<string, string>();
       const requiredSkills = input.requiredSkills ?? [];
-      const inTxStaffLoadMinutes = new Map<string, number>();
 
       const activeShifts = tx.staffShift
         ? await tx.staffShift.findMany({
@@ -832,43 +835,6 @@ export class ProductionExecutionService {
             orderBy: { startAt: "asc" },
           })
         : [];
-
-      const shiftStaffIds = Array.from(
-        new Set(
-          activeShifts
-            .map((sh) => sh.staffId)
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-      if (input.autoAssignOperators && shiftStaffIds.length > 0 && tx.workItem) {
-        const activeItems = await tx.workItem.findMany({
-          where: {
-            organizationId,
-            assignedStaffId: { in: shiftStaffIds },
-            status: {
-              in: [
-                WorkItemStatus.BACKLOG,
-                WorkItemStatus.TODO,
-                WorkItemStatus.IN_PROGRESS,
-                WorkItemStatus.BLOCKED,
-                WorkItemStatus.IN_REVIEW,
-              ],
-            },
-          },
-          select: {
-            assignedStaffId: true,
-            estimatedMinutes: true,
-          },
-        });
-        for (const wi of activeItems) {
-          if (!wi.assignedStaffId) continue;
-          inTxStaffLoadMinutes.set(
-            wi.assignedStaffId,
-            (inTxStaffLoadMinutes.get(wi.assignedStaffId) ?? 0) +
-              Math.max(0, wi.estimatedMinutes ?? 0),
-          );
-        }
-      }
 
       const mapBatchPrioToWorkItem = (p: ProductionPriority): WorkItemPriority => {
         switch (p) {
@@ -1011,29 +977,10 @@ export class ProductionExecutionService {
 
         let assignedStaffId = op.assignedStaffId;
         if (input.autoAssignOperators && !assignedStaffId && coveringShifts.length > 0) {
-          const sortedByLoad = [...coveringShifts]
-            .filter((sh) => Boolean(sh.staffId))
-            .sort((a, b) => {
-              const loadA = inTxStaffLoadMinutes.get(a.staffId!) ?? 0;
-              const loadB = inTxStaffLoadMinutes.get(b.staffId!) ?? 0;
-              const capA = Math.max(1, a.plannedWorkMinutes || 480);
-              const capB = Math.max(1, b.plannedWorkMinutes || 480);
-              const utilA = loadA / capA;
-              const utilB = loadB / capB;
-              if (Math.abs(utilA - utilB) > 0.0001) {
-                return utilA - utilB;
-              }
-              return a.startAt.getTime() - b.startAt.getTime();
-            });
-          const candidateShift = sortedByLoad[0] ?? coveringShifts[0];
+          const candidateShift = coveringShifts[0];
           if (candidateShift?.staffId) {
             assignedStaffId = candidateShift.staffId;
             assignedShiftIdsByOp.set(op.id, candidateShift.id);
-            inTxStaffLoadMinutes.set(
-              candidateShift.staffId,
-              (inTxStaffLoadMinutes.get(candidateShift.staffId) ?? 0) +
-                durationMinutes,
-            );
           }
         } else if (assignedStaffId) {
           const matchingShift = coveringShifts.find(
@@ -1754,7 +1701,7 @@ export class ProductionExecutionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const txResult = await this.prismaService.raw.$transaction(async (tx) => {
       const op = await tx.productionOperation.findFirst({
         where: { id: operationId, productionBatchId: batchId, organizationId },
         include: {
@@ -1949,6 +1896,12 @@ export class ProductionExecutionService {
         costing,
       };
     });
+
+    void this.temporalService
+      ?.signalProductionOperationCompleted(organizationId, batchId, operationId)
+      .catch(() => undefined);
+
+    return txResult;
   }
 
   async listOperationFiles(
@@ -2231,7 +2184,7 @@ export class ProductionExecutionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    const result = await this.prismaService.raw.$transaction(async (tx) => {
+    const { result, linkedOrderSync } = await this.prismaService.raw.$transaction(async (tx) => {
       const batch = await tx.productionBatch.findFirst({
         where: { id: batchId, organizationId },
         include: {
@@ -2393,25 +2346,6 @@ export class ProductionExecutionService {
 
       const costing = await recalculateBatchCosting(tx, organizationId, batch.id);
 
-      let orderSync: LinkedOrderCompletionSyncResult = {
-        synced: false,
-        allocatedBaseQty: 0,
-      };
-      if (input.disposition === "RELEASE") {
-        orderSync = await allocateProducedStockToLinkedOrderInTx(tx, {
-          organizationId,
-          batchId: batch.id,
-          actorUserId: tenant.userId,
-          now,
-        });
-      } else if (input.disposition === "SCRAP") {
-        await markOrderLinkedBatchAttentionInTx(tx, {
-          organizationId,
-          batchId: batch.id,
-          actorUserId: tenant.userId,
-        });
-      }
-
       const refreshed = await tx.productionBatch.findFirstOrThrow({
         where: { id: batch.id, organizationId },
         include: {
@@ -2421,6 +2355,22 @@ export class ProductionExecutionService {
           },
         },
       });
+
+      let orderSync: LinkedOrderCompletionSyncResult | null = null;
+      if (input.disposition === "RELEASE") {
+        orderSync = await allocateProducedStockToLinkedOrderInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+          now,
+        });
+      } else {
+        await markOrderLinkedBatchAttentionInTx(tx, {
+          organizationId,
+          batchId: batch.id,
+          actorUserId: tenant.userId,
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -2434,20 +2384,13 @@ export class ProductionExecutionService {
             disposition: input.disposition,
             qcStatus: refreshed.qcStatus,
             status: refreshed.status,
-            ...(orderSync.synced
-              ? {
-                  linkedOrderId: orderSync.orderId,
-                  allocatedBaseQty: orderSync.allocatedBaseQty,
-                  orderPlanningStatus: orderSync.planningStatus,
-                }
-              : {}),
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
       return {
-        response: {
+        result: {
           id: refreshed.id,
           batchNumber: refreshed.batchNumber,
           status: refreshed.status,
@@ -2460,28 +2403,25 @@ export class ProductionExecutionService {
           ),
           costing,
         },
-        orderSync,
+        linkedOrderSync: orderSync,
       };
     });
 
     if (
-      result.orderSync.shouldNotifyPreorderReady &&
-      result.orderSync.fulfillmentId &&
-      this.notificationsService
+      linkedOrderSync?.shouldNotifyPreorderReady &&
+      linkedOrderSync.fulfillmentId
     ) {
-      try {
-        await this.notificationsService.dispatchFulfillmentNotification(
+      await this.notificationsService
+        ?.dispatchFulfillmentNotification(
           tenant,
           {
-            fulfillmentId: result.orderSync.fulfillmentId,
+            fulfillmentId: linkedOrderSync.fulfillmentId,
             eventType: NotificationEventType.PREORDER_READY,
             triggerSource: "AUTO",
           },
           ipAddress,
-        );
-      } catch {
-        // Non-blocking customer ready notification
-      }
+        )
+        .catch(() => undefined);
     }
 
     this.analyticsService.captureDomainEvent({
@@ -2489,15 +2429,15 @@ export class ProductionExecutionService {
       distinctId: tenant.userId,
       organizationId,
       properties: {
-        production_batch_id: result.response.id,
-        batch_number: result.response.batchNumber,
+        production_batch_id: result.id,
+        batch_number: result.batchNumber,
         disposition: input.disposition,
-        qc_status: result.response.qcStatus,
-        status: result.response.status,
+        qc_status: result.qcStatus,
+        status: result.status,
       },
     });
 
-    return result.response;
+    return result;
   }
 
   async listQcCheckpointFiles(

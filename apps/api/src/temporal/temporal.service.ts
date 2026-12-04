@@ -1,0 +1,1274 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from "@nestjs/common";
+import {
+  Prisma,
+  WorkflowAutomationType,
+  WorkflowExecutionStatus,
+} from "@scace/db";
+import {
+  ScheduleAlreadyRunning,
+  ScheduleNotFoundError,
+  ScheduleOverlapPolicy,
+  WorkflowExecutionAlreadyStartedError,
+  WorkflowIdReusePolicy,
+  WorkflowNotFoundError,
+} from "@temporalio/client";
+import { randomUUID } from "node:crypto";
+import { PrismaService } from "../database/prisma.service.js";
+import { AnalyticsService } from "../observability/analytics.service.js";
+import { TemporalConnectionService } from "./temporal-connection.service.js";
+import {
+  buildOrgScheduleId,
+  buildOrgWorkflowId,
+  TEMPORAL_WORKFLOW_NAMES,
+  WORKFLOW_CATALOG,
+  type ApprovalEscalationEntityType,
+  type ApprovalEscalationWorkflowInput,
+  type BaseOrgWorkflowInput,
+  type BillingLifecycleWorkflowInput,
+  type CommunicationOutboxWorkflowInput,
+  type CrmSyncWorkflowInput,
+  type ExpiryScanWorkflowInput,
+  type OrderFulfillmentWorkflowInput,
+  type OrganizationOnboardingWorkflowInput,
+  type ProcurementLifecycleWorkflowInput,
+  type ProductionBatchWorkflowInput,
+  type ScheduledReportWorkflowInput,
+  type StaffShiftAutomationWorkflowInput,
+  type WorkItemSlaWorkflowInput,
+  type WorkflowAutomationTypeValue,
+} from "./temporal.types.js";
+
+export interface StartOrganizationWorkflowOptions<
+  TInput extends BaseOrgWorkflowInput = BaseOrgWorkflowInput,
+> {
+  organizationId: string;
+  workflowType: WorkflowAutomationTypeValue;
+  input: TInput;
+  entityType?: string | null;
+  entityId?: string | null;
+  workflowId?: string;
+  triggerSource?: string;
+  triggeredByUserId?: string | null;
+  allowDuplicate?: boolean;
+}
+
+export interface UpsertWorkflowPolicyInput {
+  isEnabled?: boolean;
+  scheduleEnabled?: boolean;
+  cronExpression?: string | null;
+  intervalMinutes?: number | null;
+  timezone?: string;
+  config?: Record<string, unknown> | null;
+}
+
+export interface ListWorkflowRunsQuery {
+  workflowType?: WorkflowAutomationType;
+  status?: WorkflowExecutionStatus;
+  entityType?: string;
+  entityId?: string;
+  limit: number;
+  cursor?: string;
+}
+
+const VALID_WORKFLOW_TYPE_SET = new Set<string>(
+  Object.values(WorkflowAutomationType),
+);
+
+@Injectable()
+export class TemporalService {
+  private readonly logger = new Logger(TemporalService.name);
+
+  constructor(
+    @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Inject(TemporalConnectionService)
+    private readonly connectionService: TemporalConnectionService,
+    @Inject(AnalyticsService)
+    private readonly analyticsService: AnalyticsService,
+  ) {}
+
+  isTemporalActive(): boolean {
+    return this.connectionService.isActive();
+  }
+
+  getGlobalStatus() {
+    return this.connectionService.getStatus();
+  }
+
+  getWorkflowCatalog() {
+    return WORKFLOW_CATALOG;
+  }
+
+  private resolveWorkflowType(
+    workflowType: WorkflowAutomationTypeValue,
+  ): WorkflowAutomationType {
+    if (!VALID_WORKFLOW_TYPE_SET.has(workflowType)) {
+      throw new BadRequestException(
+        `Unsupported workflow automation type: ${workflowType}`,
+      );
+    }
+    return workflowType as WorkflowAutomationType;
+  }
+
+  async isPolicyEnabled(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+  ): Promise<boolean> {
+    try {
+      const policy =
+        await this.prismaService.raw.organizationWorkflowPolicy.findUnique({
+          where: {
+            organizationId_workflowType: {
+              organizationId,
+              workflowType: this.resolveWorkflowType(workflowType),
+            },
+          },
+          select: { isEnabled: true },
+        });
+      return policy ? policy.isEnabled : true;
+    } catch {
+      return true;
+    }
+  }
+
+  async startOrganizationWorkflow<TInput extends BaseOrgWorkflowInput>(
+    options: StartOrganizationWorkflowOptions<TInput>,
+  ) {
+    const dbType = this.resolveWorkflowType(options.workflowType);
+    const settings = this.connectionService.getSettings();
+    const policyEnabled = await this.isPolicyEnabled(
+      options.organizationId,
+      options.workflowType,
+    );
+
+    if (!policyEnabled) {
+      return {
+        started: false,
+        skipped: true,
+        reason: "POLICY_DISABLED",
+        workflowId: null,
+        runId: null,
+        status: "SKIPPED",
+      };
+    }
+
+    const baseRef =
+      options.entityId ?? `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+    const workflowId =
+      options.workflowId ??
+      options.input.workflowId ??
+      buildOrgWorkflowId(options.organizationId, options.workflowType, baseRef);
+
+    const workflowName = TEMPORAL_WORKFLOW_NAMES[options.workflowType];
+    const payload: TInput = {
+      ...options.input,
+      organizationId: options.organizationId,
+      workflowId,
+      triggerSource: options.triggerSource ?? options.input.triggerSource ?? "PROGRAMMATIC",
+      triggeredByUserId:
+        options.triggeredByUserId ?? options.input.triggeredByUserId ?? null,
+    };
+
+    const client = await this.connectionService.getClient();
+
+    if (!client) {
+      await this.persistRunRecord({
+        organizationId: options.organizationId,
+        workflowId,
+        runId: null,
+        workflowType: dbType,
+        taskQueue: settings.taskQueue,
+        entityType: options.entityType ?? null,
+        entityId: options.entityId ?? null,
+        triggerSource: payload.triggerSource ?? "PROGRAMMATIC",
+        triggeredByUserId: payload.triggeredByUserId ?? null,
+        status: WorkflowExecutionStatus.FALLBACK_EXECUTED,
+        input: payload as unknown as Record<string, unknown>,
+        completedAt: new Date(),
+        errorMessage:
+          "Global Temporal instance not connected; recorded fallback audit entry.",
+      });
+
+      return {
+        started: false,
+        fallback: true,
+        workflowId,
+        runId: null,
+        status: WorkflowExecutionStatus.FALLBACK_EXECUTED,
+      };
+    }
+
+    try {
+      const handle = await client.workflow.start(workflowName, {
+        taskQueue: settings.taskQueue,
+        workflowId,
+        args: [payload],
+        workflowIdReusePolicy: options.allowDuplicate
+          ? WorkflowIdReusePolicy.ALLOW_DUPLICATE
+          : WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+      });
+
+      const runId = handle.firstExecutionRunId;
+      await this.persistRunRecord({
+        organizationId: options.organizationId,
+        workflowId,
+        runId,
+        workflowType: dbType,
+        taskQueue: settings.taskQueue,
+        entityType: options.entityType ?? null,
+        entityId: options.entityId ?? null,
+        triggerSource: payload.triggerSource ?? "PROGRAMMATIC",
+        triggeredByUserId: payload.triggeredByUserId ?? null,
+        status: WorkflowExecutionStatus.RUNNING,
+        input: payload as unknown as Record<string, unknown>,
+      });
+
+      await this.prismaService.raw.organizationWorkflowPolicy.updateMany({
+        where: {
+          organizationId: options.organizationId,
+          workflowType: dbType,
+        },
+        data: {
+          lastTriggeredAt: new Date(),
+          lastStatus: WorkflowExecutionStatus.RUNNING,
+          lastError: null,
+        },
+      });
+
+      this.analyticsService.captureDomainEvent({
+        event: "workflow.started",
+        distinctId: payload.triggeredByUserId ?? null,
+        organizationId: options.organizationId,
+        properties: {
+          workflowType: options.workflowType,
+          workflowId,
+          triggerSource: payload.triggerSource,
+        },
+      });
+
+      return {
+        started: true,
+        fallback: false,
+        workflowId,
+        runId,
+        status: WorkflowExecutionStatus.RUNNING,
+      };
+    } catch (error) {
+      if (error instanceof WorkflowExecutionAlreadyStartedError) {
+        return {
+          started: true,
+          alreadyRunning: true,
+          fallback: false,
+          workflowId,
+          runId: null,
+          status: WorkflowExecutionStatus.RUNNING,
+        };
+      }
+
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to start Temporal workflow ${workflowId} (${options.workflowType}): ${message}`,
+      );
+
+      await this.persistRunRecord({
+        organizationId: options.organizationId,
+        workflowId,
+        runId: null,
+        workflowType: dbType,
+        taskQueue: settings.taskQueue,
+        entityType: options.entityType ?? null,
+        entityId: options.entityId ?? null,
+        triggerSource: payload.triggerSource ?? "PROGRAMMATIC",
+        triggeredByUserId: payload.triggeredByUserId ?? null,
+        status: WorkflowExecutionStatus.FAILED,
+        input: payload as unknown as Record<string, unknown>,
+        completedAt: new Date(),
+        errorMessage: message,
+      });
+
+      return {
+        started: false,
+        fallback: true,
+        workflowId,
+        runId: null,
+        status: WorkflowExecutionStatus.FAILED,
+        error: message,
+      };
+    }
+  }
+
+  private async persistRunRecord(params: {
+    organizationId: string;
+    workflowId: string;
+    runId: string | null;
+    workflowType: WorkflowAutomationType;
+    taskQueue: string;
+    entityType: string | null;
+    entityId: string | null;
+    triggerSource: string;
+    triggeredByUserId: string | null;
+    status: WorkflowExecutionStatus;
+    input: Record<string, unknown>;
+    completedAt?: Date | null;
+    errorMessage?: string | null;
+  }): Promise<void> {
+    try {
+      await this.prismaService.raw.organizationWorkflowRun.upsert({
+        where: { workflowId: params.workflowId },
+        create: {
+          organizationId: params.organizationId,
+          workflowId: params.workflowId,
+          runId: params.runId,
+          workflowType: params.workflowType,
+          taskQueue: params.taskQueue,
+          entityType: params.entityType,
+          entityId: params.entityId,
+          triggerSource: params.triggerSource,
+          triggeredByUserId: params.triggeredByUserId,
+          status: params.status,
+          input: params.input as Prisma.InputJsonValue,
+          completedAt: params.completedAt ?? null,
+          errorMessage: params.errorMessage ?? null,
+        },
+        update: {
+          runId: params.runId ?? undefined,
+          status: params.status,
+          completedAt: params.completedAt ?? undefined,
+          errorMessage: params.errorMessage ?? null,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not persist workflow run ${params.workflowId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  private async assertTenantWorkflowRun(
+    organizationId: string,
+    workflowId: string,
+  ) {
+    const expectedPrefix = `org:${organizationId}:`;
+    const run = await this.prismaService.raw.organizationWorkflowRun.findFirst({
+      where: {
+        organizationId,
+        workflowId,
+      },
+    });
+    if (!run && !workflowId.startsWith(expectedPrefix)) {
+      throw new NotFoundException(
+        `Workflow run (${workflowId}) was not found in the active organization.`,
+      );
+    }
+    return run;
+  }
+
+  async signalOrganizationWorkflow(
+    organizationId: string,
+    workflowId: string,
+    signalName: string,
+    payload?: unknown,
+  ) {
+    await this.assertTenantWorkflowRun(organizationId, workflowId);
+
+    const client = await this.connectionService.getClient();
+    if (!client) {
+      return {
+        signaled: false,
+        fallback: true,
+        workflowId,
+        signalName,
+      };
+    }
+
+    try {
+      const handle = client.workflow.getHandle(workflowId);
+      if (payload !== undefined) {
+        await handle.signal(signalName, payload);
+      } else {
+        await handle.signal(signalName);
+      }
+      return {
+        signaled: true,
+        fallback: false,
+        workflowId,
+        signalName,
+      };
+    } catch (error) {
+      if (error instanceof WorkflowNotFoundError) {
+        throw new NotFoundException(
+          `Temporal workflow execution (${workflowId}) was not found.`,
+        );
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to signal workflow ${workflowId} (${signalName}): ${message}`,
+      );
+      return {
+        signaled: false,
+        fallback: true,
+        workflowId,
+        signalName,
+        error: message,
+      };
+    }
+  }
+
+  async queryOrganizationWorkflow<TResult = unknown>(
+    organizationId: string,
+    workflowId: string,
+    queryName: string,
+    payload?: unknown,
+  ): Promise<{ available: boolean; workflowId: string; result: TResult | null }> {
+    await this.assertTenantWorkflowRun(organizationId, workflowId);
+
+    const client = await this.connectionService.getClient();
+    if (!client) {
+      return {
+        available: false,
+        workflowId,
+        result: null,
+      };
+    }
+
+    try {
+      const handle = client.workflow.getHandle(workflowId);
+      const result =
+        payload !== undefined
+          ? await handle.query<TResult, [unknown]>(queryName, payload)
+          : await handle.query<TResult>(queryName);
+      return {
+        available: true,
+        workflowId,
+        result,
+      };
+    } catch (error) {
+      if (error instanceof WorkflowNotFoundError) {
+        throw new NotFoundException(
+          `Temporal workflow execution (${workflowId}) was not found.`,
+        );
+      }
+      throw new BadRequestException(
+        `Failed to query workflow ${workflowId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  async cancelOrganizationWorkflow(
+    organizationId: string,
+    workflowId: string,
+  ) {
+    const existing = await this.assertTenantWorkflowRun(
+      organizationId,
+      workflowId,
+    );
+
+    const client = await this.connectionService.getClient();
+    if (client) {
+      try {
+        const handle = client.workflow.getHandle(workflowId);
+        await handle.cancel();
+      } catch (error) {
+        if (!(error instanceof WorkflowNotFoundError)) {
+          throw error;
+        }
+      }
+    }
+
+    if (existing) {
+      await this.prismaService.raw.organizationWorkflowRun.update({
+        where: { id: existing.id },
+        data: {
+          status: WorkflowExecutionStatus.CANCELLED,
+          completedAt: new Date(),
+        },
+      });
+    }
+
+    return {
+      cancelled: true,
+      workflowId,
+      status: WorkflowExecutionStatus.CANCELLED,
+    };
+  }
+
+  async listPolicies(organizationId: string) {
+    const existing =
+      await this.prismaService.raw.organizationWorkflowPolicy.findMany({
+        where: { organizationId },
+        orderBy: { workflowType: "asc" },
+      });
+
+    const byType = new Map(existing.map((p) => [p.workflowType, p]));
+
+    return WORKFLOW_CATALOG.map((catalog) => {
+      const saved = byType.get(catalog.workflowType as WorkflowAutomationType);
+      return {
+        workflowType: catalog.workflowType,
+        workflowName: catalog.workflowName,
+        title: catalog.title,
+        category: catalog.category,
+        description: catalog.description,
+        supportsSchedule: catalog.supportsSchedule,
+        isEnabled: saved?.isEnabled ?? true,
+        scheduleEnabled:
+          saved?.scheduleEnabled ?? catalog.defaultScheduleEnabled,
+        temporalScheduleId:
+          saved?.temporalScheduleId ??
+          (catalog.supportsSchedule
+            ? buildOrgScheduleId(organizationId, catalog.workflowType)
+            : null),
+        cronExpression:
+          saved?.cronExpression ?? catalog.defaultCronExpression,
+        intervalMinutes:
+          saved?.intervalMinutes ?? catalog.defaultIntervalMinutes,
+        timezone: saved?.timezone ?? "UTC",
+        config: (saved?.config as Record<string, unknown> | null) ?? null,
+        lastTriggeredAt: saved?.lastTriggeredAt?.toISOString() ?? null,
+        lastCompletedAt: saved?.lastCompletedAt?.toISOString() ?? null,
+        lastStatus: saved?.lastStatus ?? null,
+        lastError: saved?.lastError ?? null,
+        persisted: Boolean(saved),
+      };
+    });
+  }
+
+  async upsertPolicy(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+    input: UpsertWorkflowPolicyInput,
+    actorUserId?: string,
+  ) {
+    const dbType = this.resolveWorkflowType(workflowType);
+    const catalog = WORKFLOW_CATALOG.find(
+      (item) => item.workflowType === workflowType,
+    );
+    if (!catalog) {
+      throw new BadRequestException(
+        `Unknown workflow automation type: ${workflowType}`,
+      );
+    }
+
+    const existing =
+      await this.prismaService.raw.organizationWorkflowPolicy.findUnique({
+        where: {
+          organizationId_workflowType: {
+            organizationId,
+            workflowType: dbType,
+          },
+        },
+      });
+
+    const isEnabled = input.isEnabled ?? existing?.isEnabled ?? true;
+
+    if (input.scheduleEnabled === true && !catalog.supportsSchedule) {
+      throw new BadRequestException(
+        `Workflow type ${workflowType} is event-triggered and does not support recurring schedules.`,
+      );
+    }
+
+    const scheduleEnabled =
+      catalog.supportsSchedule &&
+      (input.scheduleEnabled ??
+        existing?.scheduleEnabled ??
+        catalog.defaultScheduleEnabled);
+
+    const cronExpression =
+      input.cronExpression !== undefined
+        ? input.cronExpression
+        : (existing?.cronExpression ?? catalog.defaultCronExpression);
+    const intervalMinutes =
+      input.intervalMinutes !== undefined
+        ? input.intervalMinutes
+        : (existing?.intervalMinutes ?? catalog.defaultIntervalMinutes);
+
+    if (scheduleEnabled && !cronExpression && !intervalMinutes) {
+      throw new BadRequestException(
+        "A cronExpression or intervalMinutes value is required when scheduleEnabled is true.",
+      );
+    }
+
+    const timezone = input.timezone ?? existing?.timezone ?? "UTC";
+    const scheduleId = catalog.supportsSchedule
+      ? (existing?.temporalScheduleId ??
+        buildOrgScheduleId(organizationId, workflowType))
+      : null;
+
+    const saved =
+      await this.prismaService.raw.organizationWorkflowPolicy.upsert({
+        where: {
+          organizationId_workflowType: {
+            organizationId,
+            workflowType: dbType,
+          },
+        },
+        create: {
+          organizationId,
+          workflowType: dbType,
+          isEnabled,
+          scheduleEnabled,
+          temporalScheduleId: scheduleId,
+          cronExpression,
+          intervalMinutes,
+          timezone,
+          config: (input.config ?? existing?.config ?? undefined) as
+            | Prisma.InputJsonValue
+            | undefined,
+          updatedByUserId: actorUserId ?? null,
+        },
+        update: {
+          isEnabled,
+          scheduleEnabled,
+          temporalScheduleId: scheduleId,
+          cronExpression,
+          intervalMinutes,
+          timezone,
+          ...(input.config !== undefined
+            ? {
+                config:
+                  input.config === null
+                    ? Prisma.JsonNull
+                    : (input.config as Prisma.InputJsonValue),
+              }
+            : {}),
+          updatedByUserId: actorUserId ?? null,
+        },
+      });
+
+    const syncResult = await this.syncPolicyScheduleWithTemporal(saved);
+    return {
+      policy: saved,
+      temporalSync: syncResult,
+    };
+  }
+
+  async pauseSchedule(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+    actorUserId?: string,
+  ) {
+    return this.upsertPolicy(
+      organizationId,
+      workflowType,
+      { scheduleEnabled: false },
+      actorUserId,
+    );
+  }
+
+  async resumeSchedule(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+    actorUserId?: string,
+  ) {
+    return this.upsertPolicy(
+      organizationId,
+      workflowType,
+      { isEnabled: true, scheduleEnabled: true },
+      actorUserId,
+    );
+  }
+
+  async triggerPolicyNow(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+    actorUserId?: string,
+  ) {
+    const dbType = this.resolveWorkflowType(workflowType);
+    const policy =
+      await this.prismaService.raw.organizationWorkflowPolicy.findUnique({
+        where: {
+          organizationId_workflowType: {
+            organizationId,
+            workflowType: dbType,
+          },
+        },
+      });
+
+    if (policy && !policy.isEnabled) {
+      throw new ConflictException(
+        `Workflow automation ${workflowType} is currently disabled for this organization.`,
+      );
+    }
+
+    const client = await this.connectionService.getClient();
+    if (client && policy?.temporalScheduleId && policy.scheduleEnabled) {
+      try {
+        const handle = client.schedule.getHandle(policy.temporalScheduleId);
+        await handle.trigger(ScheduleOverlapPolicy.ALLOW_ALL);
+        await this.prismaService.raw.organizationWorkflowPolicy.update({
+          where: { id: policy.id },
+          data: { lastTriggeredAt: new Date() },
+        });
+        return {
+          triggered: true,
+          via: "TEMPORAL_SCHEDULE",
+          scheduleId: policy.temporalScheduleId,
+        };
+      } catch (err) {
+        if (!(err instanceof ScheduleNotFoundError)) {
+          this.logger.warn(
+            `Schedule trigger fallback for ${policy.temporalScheduleId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+
+    const started = await this.startOrganizationWorkflow({
+      organizationId,
+      workflowType,
+      entityType: "OrganizationWorkflowPolicy",
+      entityId: policy?.id ?? workflowType,
+      triggerSource: "MANUAL_TRIGGER",
+      triggeredByUserId: actorUserId ?? null,
+      allowDuplicate: true,
+      input: {
+        organizationId,
+        triggeredByUserId: actorUserId ?? null,
+        triggerSource: "MANUAL_TRIGGER",
+      },
+    });
+
+    return {
+      triggered: started.started,
+      via: started.fallback ? "FALLBACK" : "DIRECT_WORKFLOW",
+      ...started,
+    };
+  }
+
+  async syncPolicyScheduleWithTemporal(policy: {
+    id: string;
+    organizationId: string;
+    workflowType: WorkflowAutomationType;
+    isEnabled: boolean;
+    scheduleEnabled: boolean;
+    temporalScheduleId: string | null;
+    cronExpression: string | null;
+    intervalMinutes: number | null;
+    timezone: string;
+  }) {
+    const client = await this.connectionService.getClient();
+    const scheduleId =
+      policy.temporalScheduleId ??
+      buildOrgScheduleId(policy.organizationId, policy.workflowType);
+
+    if (!client) {
+      return {
+        synced: false,
+        reason: "TEMPORAL_OFFLINE",
+        scheduleId,
+      };
+    }
+
+    const workflowName = TEMPORAL_WORKFLOW_NAMES[policy.workflowType];
+    const settings = this.connectionService.getSettings();
+    const paused = !policy.isEnabled || !policy.scheduleEnabled;
+
+    const spec = {
+      ...(policy.cronExpression
+        ? { cronExpressions: [policy.cronExpression] }
+        : {}),
+      ...(policy.intervalMinutes
+        ? { intervals: [{ every: `${policy.intervalMinutes}m` as const }] }
+        : {}),
+      timezone: policy.timezone || "UTC",
+    };
+
+    try {
+      const handle = client.schedule.getHandle(scheduleId);
+      await handle.describe();
+      await handle.update((prev) => ({
+        ...prev,
+        spec,
+        action: {
+          type: "startWorkflow",
+          workflowType: workflowName,
+          taskQueue: settings.taskQueue,
+          args: [
+            {
+              organizationId: policy.organizationId,
+              triggerSource: "SCHEDULE",
+            },
+          ],
+        },
+        policies: {
+          overlap: ScheduleOverlapPolicy.SKIP,
+        },
+        state: {
+          ...prev.state,
+          paused,
+          note: paused
+            ? "Paused via Scace organization workflow policy"
+            : "Active via Scace organization workflow policy",
+        },
+      }));
+
+      return { synced: true, action: "UPDATED", scheduleId, paused };
+    } catch (err) {
+      if (!(err instanceof ScheduleNotFoundError)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Failed updating Temporal schedule ${scheduleId}: ${msg}`,
+        );
+        return { synced: false, error: msg, scheduleId };
+      }
+
+      if (paused) {
+        return { synced: true, action: "SKIPPED_PAUSED", scheduleId, paused };
+      }
+
+      try {
+        await client.schedule.create({
+          scheduleId,
+          spec,
+          action: {
+            type: "startWorkflow",
+            workflowType: workflowName,
+            taskQueue: settings.taskQueue,
+            args: [
+              {
+                organizationId: policy.organizationId,
+                triggerSource: "SCHEDULE",
+              },
+            ],
+          },
+          policies: {
+            overlap: ScheduleOverlapPolicy.SKIP,
+          },
+          state: {
+            paused,
+          },
+        });
+        return { synced: true, action: "CREATED", scheduleId, paused };
+      } catch (createErr) {
+        if (createErr instanceof ScheduleAlreadyRunning) {
+          return { synced: true, action: "ALREADY_EXISTS", scheduleId, paused };
+        }
+        const msg =
+          createErr instanceof Error ? createErr.message : String(createErr);
+        return { synced: false, error: msg, scheduleId };
+      }
+    }
+  }
+
+  async ensureDefaultSchedulesForOrganization(
+    organizationId: string,
+    actorUserId?: string,
+  ) {
+    const results: Array<{
+      workflowType: WorkflowAutomationTypeValue;
+      synced: boolean;
+    }> = [];
+
+    for (const catalog of WORKFLOW_CATALOG) {
+      if (!catalog.supportsSchedule || !catalog.defaultScheduleEnabled) {
+        continue;
+      }
+      const res = await this.upsertPolicy(
+        organizationId,
+        catalog.workflowType,
+        {
+          isEnabled: true,
+          scheduleEnabled: true,
+          cronExpression: catalog.defaultCronExpression,
+          intervalMinutes: catalog.defaultIntervalMinutes,
+          timezone: "UTC",
+        },
+        actorUserId,
+      );
+      results.push({
+        workflowType: catalog.workflowType,
+        synced: res.temporalSync.synced,
+      });
+    }
+
+    return results;
+  }
+
+  async listRuns(organizationId: string, query: ListWorkflowRunsQuery) {
+    const where: Prisma.OrganizationWorkflowRunWhereInput = {
+      organizationId,
+      ...(query.workflowType ? { workflowType: query.workflowType } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.entityType ? { entityType: query.entityType } : {}),
+      ...(query.entityId ? { entityId: query.entityId } : {}),
+    };
+
+    const rows = await this.prismaService.raw.organizationWorkflowRun.findMany({
+      where,
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+      take: query.limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    });
+
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const nextCursor = hasMore ? items[items.length - 1]?.id ?? null : null;
+
+    return {
+      items,
+      nextCursor,
+    };
+  }
+
+  async getRun(organizationId: string, workflowId: string) {
+    const run = await this.prismaService.raw.organizationWorkflowRun.findFirst({
+      where: {
+        organizationId,
+        workflowId,
+      },
+    });
+    if (!run) {
+      throw new NotFoundException(
+        `Workflow run (${workflowId}) was not found in the active organization.`,
+      );
+    }
+
+    let liveStatus: Record<string, unknown> | null = null;
+    const client = await this.connectionService.getClient();
+    if (client && run.status === WorkflowExecutionStatus.RUNNING) {
+      try {
+        const desc = await client.workflow.getHandle(workflowId).describe();
+        liveStatus = {
+          statusName: desc.status.name,
+          runId: desc.runId,
+          startTime: desc.startTime?.toISOString() ?? null,
+          closeTime: desc.closeTime?.toISOString() ?? null,
+          historyLength: desc.historyLength,
+        };
+      } catch {
+        // Ignore if not found or archived in Temporal
+      }
+    }
+
+    return {
+      run,
+      temporalExecution: liveStatus,
+    };
+  }
+
+  // ==========================================
+  // Programmatic Domain Helpers
+  // ==========================================
+
+  triggerExpiryScan(
+    organizationId: string,
+    triggerMode: "SCHEDULED" | "MANUAL" = "MANUAL",
+    triggeredByUserId?: string | null,
+  ) {
+    return this.startOrganizationWorkflow<ExpiryScanWorkflowInput>({
+      organizationId,
+      workflowType: "EXPIRY_SCAN",
+      entityType: "StockExpiryPolicy",
+      entityId: organizationId,
+      allowDuplicate: true,
+      triggeredByUserId,
+      triggerSource: triggerMode,
+      input: {
+        organizationId,
+        triggerMode,
+        triggeredByUserId,
+      },
+    });
+  }
+
+  triggerScheduledReport(
+    organizationId: string,
+    scheduleId?: string | null,
+    triggerMode: "SCHEDULED" | "MANUAL" = "MANUAL",
+    triggeredByUserId?: string | null,
+  ) {
+    return this.startOrganizationWorkflow<ScheduledReportWorkflowInput>({
+      organizationId,
+      workflowType: "SCHEDULED_REPORTS",
+      entityType: "ReportSchedule",
+      entityId: scheduleId ?? organizationId,
+      allowDuplicate: true,
+      triggeredByUserId,
+      triggerSource: triggerMode,
+      input: {
+        organizationId,
+        scheduleId: scheduleId ?? null,
+        triggerMode,
+        triggeredByUserId,
+      },
+    });
+  }
+
+  triggerOutboxDispatch(
+    organizationId: string,
+    batchSize = 25,
+    triggeredByUserId?: string | null,
+  ) {
+    return this.startOrganizationWorkflow<CommunicationOutboxWorkflowInput>({
+      organizationId,
+      workflowType: "COMMUNICATION_OUTBOX",
+      entityType: "CommunicationOutboxEvent",
+      entityId: organizationId,
+      allowDuplicate: true,
+      triggeredByUserId,
+      input: {
+        organizationId,
+        batchSize,
+        triggeredByUserId,
+      },
+    });
+  }
+
+  startOrderFulfillmentWorkflow(input: OrderFulfillmentWorkflowInput) {
+    return this.startOrganizationWorkflow<OrderFulfillmentWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "ORDER_FULFILLMENT",
+      entityType: "Order",
+      entityId: input.orderId,
+      workflowId: buildOrgWorkflowId(
+        input.organizationId,
+        "ORDER_FULFILLMENT",
+        input.orderId,
+      ),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalOrderPaymentConfirmed(
+    organizationId: string,
+    orderId: string,
+    payload: { paymentMethod?: string; amountCents?: number } = {},
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "ORDER_FULFILLMENT", orderId),
+      "orderPaymentConfirmed",
+      payload,
+    );
+  }
+
+  signalOrderFulfillmentUpdated(
+    organizationId: string,
+    orderId: string,
+    status: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "ORDER_FULFILLMENT", orderId),
+      "fulfillmentUpdated",
+      { status },
+    );
+  }
+
+  startProcurementWorkflow(input: ProcurementLifecycleWorkflowInput) {
+    return this.startOrganizationWorkflow<ProcurementLifecycleWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "PROCUREMENT_LIFECYCLE",
+      entityType: "PurchaseOrder",
+      entityId: input.purchaseOrderId,
+      workflowId: buildOrgWorkflowId(
+        input.organizationId,
+        "PROCUREMENT_LIFECYCLE",
+        input.purchaseOrderId,
+      ),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalProcurementReceived(
+    organizationId: string,
+    purchaseOrderId: string,
+    receiptId?: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(
+        organizationId,
+        "PROCUREMENT_LIFECYCLE",
+        purchaseOrderId,
+      ),
+      "goodsReceived",
+      { receiptId },
+    );
+  }
+
+  startProductionBatchWorkflow(input: ProductionBatchWorkflowInput) {
+    return this.startOrganizationWorkflow<ProductionBatchWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "PRODUCTION_BATCH",
+      entityType: "ProductionBatch",
+      entityId: input.batchId,
+      workflowId: buildOrgWorkflowId(
+        input.organizationId,
+        "PRODUCTION_BATCH",
+        input.batchId,
+      ),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalProductionOperationCompleted(
+    organizationId: string,
+    batchId: string,
+    operationId: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PRODUCTION_BATCH", batchId),
+      "operationCompleted",
+      { operationId },
+    );
+  }
+
+  signalProductionBatchCompleted(organizationId: string, batchId: string) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PRODUCTION_BATCH", batchId),
+      "batchCompleted",
+    );
+  }
+
+  startBillingLifecycleWorkflow(input: BillingLifecycleWorkflowInput) {
+    return this.startOrganizationWorkflow<BillingLifecycleWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "BILLING_LIFECYCLE",
+      entityType: "OrganizationSubscription",
+      entityId: input.subscriptionId ?? input.organizationId,
+      allowDuplicate: true,
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalBillingPaymentReceived(
+    organizationId: string,
+    subscriptionOrInvoiceId: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(
+        organizationId,
+        "BILLING_LIFECYCLE",
+        subscriptionOrInvoiceId,
+      ),
+      "paymentReceived",
+    );
+  }
+
+  startOrganizationOnboardingWorkflow(input: OrganizationOnboardingWorkflowInput) {
+    return this.startOrganizationWorkflow<OrganizationOnboardingWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "ORGANIZATION_ONBOARDING",
+      entityType: "Organization",
+      entityId: input.organizationId,
+      workflowId: buildOrgWorkflowId(
+        input.organizationId,
+        "ORGANIZATION_ONBOARDING",
+        input.organizationId,
+      ),
+      triggeredByUserId: input.triggeredByUserId ?? input.ownerUserId,
+      input,
+    });
+  }
+
+  startStaffShiftAutomationWorkflow(input: StaffShiftAutomationWorkflowInput) {
+    return this.startOrganizationWorkflow<StaffShiftAutomationWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "STAFF_SHIFT_AUTOMATION",
+      entityType: "StaffShift",
+      entityId: input.shiftId ?? input.organizationId,
+      allowDuplicate: true,
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  startWorkItemSlaWorkflow(input: WorkItemSlaWorkflowInput) {
+    return this.startOrganizationWorkflow<WorkItemSlaWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "WORK_ITEM_SLA",
+      entityType: "WorkItem",
+      entityId: input.workItemId ?? input.organizationId,
+      workflowId: input.workItemId
+        ? buildOrgWorkflowId(
+            input.organizationId,
+            "WORK_ITEM_SLA",
+            input.workItemId,
+          )
+        : undefined,
+      allowDuplicate: !input.workItemId,
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalWorkItemCompleted(organizationId: string, workItemId: string) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "WORK_ITEM_SLA", workItemId),
+      "workItemCompleted",
+    );
+  }
+
+  startApprovalEscalationWorkflow(input: ApprovalEscalationWorkflowInput) {
+    const entityKey =
+      input.entityType && input.entityId
+        ? `${input.entityType}:${input.entityId}`
+        : input.organizationId;
+    return this.startOrganizationWorkflow<ApprovalEscalationWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "APPROVAL_ESCALATION",
+      entityType: input.entityType ?? "ManagerApproval",
+      entityId: input.entityId ?? input.organizationId,
+      workflowId:
+        input.entityType && input.entityId
+          ? buildOrgWorkflowId(
+              input.organizationId,
+              "APPROVAL_ESCALATION",
+              entityKey,
+            )
+          : undefined,
+      allowDuplicate: !(input.entityType && input.entityId),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalApprovalResolved(
+    organizationId: string,
+    entityType: ApprovalEscalationEntityType,
+    entityId: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(
+        organizationId,
+        "APPROVAL_ESCALATION",
+        `${entityType}:${entityId}`,
+      ),
+      "approvalResolved",
+    );
+  }
+
+  startCrmSyncWorkflow(input: CrmSyncWorkflowInput) {
+    return this.startOrganizationWorkflow<CrmSyncWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "CRM_SYNC",
+      entityType: "CrmConnection",
+      entityId: input.webhookEventId ?? input.organizationId,
+      allowDuplicate: true,
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+}

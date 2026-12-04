@@ -28,18 +28,12 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
-import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import {
   InventoryService,
   type SuggestLotsInput,
 } from "../locations/inventory.service.js";
 import { computeExpiresAtFromShelfLife } from "../locations/lot-allocation.utils.js";
-import {
-  allocateProducedStockToLinkedOrderInTx,
-  type LinkedOrderCompletionSyncResult,
-  markOrderLinkedBatchAttentionInTx,
-} from "../orders/order-stock.utils.js";
 import {
   type BulkQuantityInput,
 } from "../procurement/delivery-units.utils.js";
@@ -48,6 +42,13 @@ import {
   AttachmentsService,
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
+import {
+  allocateProducedStockToLinkedOrderInTx,
+  markOrderLinkedBatchAttentionInTx,
+  type LinkedOrderCompletionSyncResult,
+} from "../orders/order-stock.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
 import {
@@ -67,9 +68,6 @@ export interface CreateProductionBatchInput {
   useDefaultEngineering?: boolean;
   autoCreateSubAssemblyBatches?: boolean;
   parentBatchId?: string | null;
-  orderId?: string | null;
-  orderLineId?: string | null;
-  orderFulfillmentId?: string | null;
   plannedOutputQty?: number;
   priority?: ProductionPriority;
   requiresFinalQcRelease?: boolean;
@@ -147,6 +145,9 @@ export class ProductionService {
     private readonly executionService: ProductionExecutionService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
     @Optional()
     @Inject(FulfillmentNotificationsService)
     private readonly notificationsService?: FulfillmentNotificationsService,
@@ -491,9 +492,6 @@ export class ProductionService {
         bomId: bom?.id ?? null,
         routingId: routing?.id ?? null,
         parentBatchId: input.parentBatchId ?? null,
-        orderId: input.orderId ?? null,
-        orderLineId: input.orderLineId ?? null,
-        orderFulfillmentId: input.orderFulfillmentId ?? null,
         outputItemId: resolvedOutputItemId,
         plannedOutputQty,
         actualOutputQty: 0,
@@ -699,6 +697,17 @@ export class ProductionService {
         auto_scheduled: Boolean(input.autoSchedule && hasOperations),
       },
     });
+    void this.temporalService
+      ?.startProductionBatchWorkflow({
+        organizationId,
+        batchId: released.id,
+        batchNumber: released.batchNumber,
+        scheduledStartAt: released.scheduledStartAt?.toISOString() ?? null,
+        triggeredByUserId: tenant.userId,
+        triggerSource: "BATCH_RELEASED",
+      })
+      .catch(() => undefined);
+
     return released;
   }
 
@@ -1014,7 +1023,7 @@ export class ProductionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    const result = await this.prismaService.raw.$transaction(async (tx) => {
+    const { result, linkedOrderSync } = await this.prismaService.raw.$transaction(async (tx) => {
       const batch = await tx.productionBatch.findFirst({
         where: { id: batchId, organizationId },
         include: {
@@ -1201,19 +1210,19 @@ export class ProductionService {
         }
       }
 
-      const orderSync: LinkedOrderCompletionSyncResult = !holdForQc
-        ? await allocateProducedStockToLinkedOrderInTx(tx, {
-            organizationId,
-            batchId: batch.id,
-            actorUserId: tenant.userId,
-            now,
-          })
-        : { synced: false, allocatedBaseQty: 0 };
-
       const completed = await tx.productionBatch.findFirstOrThrow({
         where: { id: batch.id, organizationId },
         include: this.batchInclude(),
       });
+
+      const orderSync: LinkedOrderCompletionSyncResult | null = !holdForQc
+        ? await allocateProducedStockToLinkedOrderInTx(tx, {
+            organizationId,
+            batchId: completed.id,
+            actorUserId: tenant.userId,
+            now,
+          })
+        : null;
 
       await tx.auditLog.create({
         data: {
@@ -1231,42 +1240,32 @@ export class ProductionService {
             scrapQty,
             outputLotId,
             actualTotalCostCents: completed.actualTotalCostCents,
-            ...(orderSync.synced
-              ? {
-                  linkedOrderId: orderSync.orderId,
-                  allocatedBaseQty: orderSync.allocatedBaseQty,
-                  orderPlanningStatus: orderSync.planningStatus,
-                }
-              : {}),
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
       return {
-        batch: this.formatBatchResponse(completed),
-        orderSync,
+        result: this.formatBatchResponse(completed),
+        linkedOrderSync: orderSync,
       };
     });
 
     if (
-      result.orderSync.shouldNotifyPreorderReady &&
-      result.orderSync.fulfillmentId &&
-      this.notificationsService
+      linkedOrderSync?.shouldNotifyPreorderReady &&
+      linkedOrderSync.fulfillmentId
     ) {
-      try {
-        await this.notificationsService.dispatchFulfillmentNotification(
+      await this.notificationsService
+        ?.dispatchFulfillmentNotification(
           tenant,
           {
-            fulfillmentId: result.orderSync.fulfillmentId,
+            fulfillmentId: linkedOrderSync.fulfillmentId,
             eventType: NotificationEventType.PREORDER_READY,
             triggerSource: "AUTO",
           },
           ipAddress,
-        );
-      } catch {
-        // Non-blocking customer ready notification
-      }
+        )
+        .catch(() => undefined);
     }
 
     this.analyticsService.captureDomainEvent({
@@ -1274,16 +1273,20 @@ export class ProductionService {
       distinctId: tenant.userId,
       organizationId,
       properties: {
-        production_batch_id: result.batch.id,
-        batch_number: result.batch.batchNumber,
-        status: result.batch.status,
-        actual_output_qty: result.batch.actualOutputQty,
-        scrap_qty: result.batch.scrapQty,
-        actual_total_cost_cents: result.batch.actualTotalCostCents,
+        production_batch_id: result.id,
+        batch_number: result.batchNumber,
+        status: result.status,
+        actual_output_qty: result.actualOutputQty,
+        scrap_qty: result.scrapQty,
+        actual_total_cost_cents: result.actualTotalCostCents,
       },
     });
 
-    return result.batch;
+    void this.temporalService
+      ?.signalProductionBatchCompleted(organizationId, result.id)
+      .catch(() => undefined);
+
+    return result;
   }
 
   async cancelBatch(
@@ -1342,15 +1345,15 @@ export class ProductionService {
         );
       }
 
-      await markOrderLinkedBatchAttentionInTx(tx, {
-        organizationId,
-        batchId: existing.id,
-        actorUserId: tenant.userId,
-      });
-
       const cancelled = await tx.productionBatch.findFirstOrThrow({
         where: { id: batchId, organizationId },
         include: this.batchInclude(),
+      });
+
+      await markOrderLinkedBatchAttentionInTx(tx, {
+        organizationId,
+        batchId: cancelled.id,
+        actorUserId: tenant.userId,
       });
 
       await tx.auditLog.create({

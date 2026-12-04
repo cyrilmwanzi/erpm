@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import {
@@ -43,12 +44,9 @@ import {
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import type { PrintableReceiptDocument } from "../orders/document-renderer.utils.js";
-import {
-  OrdersService,
-  type OrderLineInput,
-} from "../orders/orders.service.js";
-import { releaseOrderCapacityReservationsInTx } from "../orders/order-stock.utils.js";
+import { OrdersService, type OrderLineInput } from "../orders/orders.service.js";
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   generateNumericOtp,
@@ -273,6 +271,9 @@ export class FulfillmentsService {
     private readonly notificationsService: FulfillmentNotificationsService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async getOrCreateSettings(tenant: AuthenticatedOrganization) {
@@ -1649,6 +1650,12 @@ export class FulfillmentsService {
     }
 
     const full = await this.getFulfillment(tenant, txResult.id);
+    if (full.orderId) {
+      void this.temporalService
+        ?.signalOrderFulfillmentUpdated(organizationId, full.orderId, full.status)
+        .catch(() => undefined);
+    }
+
     return {
       fulfillment: full,
       notification,
@@ -2362,6 +2369,16 @@ export class FulfillmentsService {
         status: delivered.status,
       },
     });
+
+    if (delivered.orderId) {
+      void this.temporalService
+        ?.signalOrderFulfillmentUpdated(
+          organizationId,
+          delivered.orderId,
+          delivered.status,
+        )
+        .catch(() => undefined);
+    }
 
     return {
       fulfillment: delivered,
@@ -3159,12 +3176,6 @@ export class FulfillmentsService {
           cancelledAt: now,
           updatedByUserId: tenant.userId,
         },
-      });
-
-      await releaseOrderCapacityReservationsInTx(tx, {
-        organizationId,
-        orderId: existing.orderId,
-        now,
       });
 
       await tx.orderFulfillment.update({
