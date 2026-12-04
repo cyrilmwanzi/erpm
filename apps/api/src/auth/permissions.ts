@@ -48,7 +48,7 @@ export const erpStatements = {
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
-  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  workflow: ["read", "trigger", "manage", "schedule"],
 } as const;
 
 export type ErpStatements = typeof erpStatements;
@@ -101,7 +101,7 @@ export const owner = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
-  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  workflow: ["read", "trigger", "manage", "schedule"],
 });
 
 export const admin = ac.newRole({
@@ -146,7 +146,7 @@ export const admin = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read", "manage"],
-  mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  workflow: ["read", "trigger", "manage", "schedule"],
 });
 
 export const manager = ac.newRole({
@@ -194,7 +194,7 @@ export const manager = ac.newRole({
   report: ["read", "export", "schedule"],
   communication: ["read", "manage", "dispatch"],
   billing: ["read"],
-  mcp: ["read", "execute", "stageDraft", "publish", "undo"],
+  workflow: ["read", "trigger", "schedule"],
 });
 
 export const member = ac.newRole({
@@ -238,7 +238,7 @@ export const member = ac.newRole({
   report: ["read", "export"],
   communication: ["read"],
   billing: ["read"],
-  mcp: ["read", "execute", "stageDraft"],
+  workflow: ["read", "trigger"],
 });
 
 export const viewer = ac.newRole({
@@ -285,7 +285,7 @@ export const viewer = ac.newRole({
   report: ["read"],
   communication: [],
   billing: [],
-  mcp: ["read"],
+  workflow: ["read"],
 });
 
 export const organizationRoles = {
@@ -409,7 +409,7 @@ export function getResolvedPermissionsForRole(
     report: new Set(),
     communication: new Set(),
     billing: new Set(),
-    mcp: new Set(),
+    workflow: new Set(),
   };
 
   for (const roleName of parseRoleNames(roleNameList(roleValue))) {
@@ -470,7 +470,7 @@ export function getResolvedPermissionsForRole(
     report: Array.from(resolved.report),
     communication: Array.from(resolved.communication),
     billing: Array.from(resolved.billing),
-    mcp: Array.from(resolved.mcp),
+    workflow: Array.from(resolved.workflow),
   };
 }
 

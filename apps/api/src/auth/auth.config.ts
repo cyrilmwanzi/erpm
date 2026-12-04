@@ -20,6 +20,27 @@ const env = getEnv();
 const passkeyRpId = resolvePasskeyRpId(env);
 const passkeyOrigins = resolvePasskeyOrigins(env);
 
+export type OrganizationCreatedHookPayload = {
+  organizationId: string;
+  organizationName: string;
+  organizationSlug: string | null;
+  ownerUserId: string;
+  ownerEmail: string;
+};
+
+const organizationCreatedHooks = new Set<
+  (payload: OrganizationCreatedHookPayload) => Promise<void> | void
+>();
+
+export function registerOrganizationCreatedHook(
+  hook: (payload: OrganizationCreatedHookPayload) => Promise<void> | void,
+): () => void {
+  organizationCreatedHooks.add(hook);
+  return () => {
+    organizationCreatedHooks.delete(hook);
+  };
+}
+
 function createAuthRedisClient(): Redis {
   if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
     console.warn("[AI Studio] REDIS_URL not configured — using in-memory Redis mock for auth");
@@ -479,6 +500,24 @@ export const auth = betterAuth({
             resourceId: org.id,
             metadata: { name: org.name, slug: org.slug },
           });
+
+          for (const hook of organizationCreatedHooks) {
+            void Promise.resolve(
+              hook({
+                organizationId: org.id,
+                organizationName: org.name,
+                organizationSlug: org.slug ?? null,
+                ownerUserId: user.id,
+                ownerEmail: user.email,
+              }),
+            ).catch((hookErr) => {
+              console.warn(
+                `[better-auth:org-hook] Organization created hook failed for ${org.id}: ${
+                  hookErr instanceof Error ? hookErr.message : String(hookErr)
+                }`,
+              );
+            });
+          }
         },
 
         async afterAddMember({ member, user, organization: org }) {

@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   CommunicationChannel,
@@ -20,6 +21,7 @@ import {
 import { CommunicationOutboxService } from "../communications/communication-outbox.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { CreditControlService } from "./credit-control.service.js";
 import type {
@@ -119,6 +121,9 @@ export class InvoicesPaymentsService {
     private readonly outboxService: CommunicationOutboxService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async createStandaloneInvoice(
@@ -1062,6 +1067,15 @@ export class InvoicesPaymentsService {
         invoice_status: result.invoice.status,
       },
     });
+
+    if (result.payment.orderId) {
+      void this.temporalService
+        ?.signalOrderPaymentConfirmed(organizationId, result.payment.orderId, {
+          paymentMethod: result.payment.method,
+          amountCents: result.payment.amountAppliedCents,
+        })
+        .catch(() => undefined);
+    }
 
     return result;
   }

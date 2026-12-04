@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   GoodsReceiptStatus,
@@ -19,6 +20,7 @@ import {
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { DeliveriesService } from "./deliveries.service.js";
 import { computePoLineCapacity, decomposeBaseToBulk } from "./delivery-units.utils.js";
@@ -106,6 +108,9 @@ export class PurchaseOrdersService {
     private readonly deliveriesService: DeliveriesService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async createPurchaseOrder(
@@ -738,6 +743,17 @@ export class PurchaseOrdersService {
       },
     });
 
+    void this.temporalService
+      ?.startProcurementWorkflow({
+        organizationId,
+        purchaseOrderId: submitted.id,
+        poNumber: submitted.poNumber,
+        expectedAt: submitted.expectedAt?.toISOString() ?? null,
+        triggeredByUserId: tenant.userId,
+        triggerSource: "PO_SUBMITTED",
+      })
+      .catch(() => undefined);
+
     return submitted;
   }
 
@@ -866,6 +882,18 @@ export class PurchaseOrdersService {
     const purchaseOrder = await this.prismaService.scoped.purchaseOrder.findUnique({
       where: { id: poId },
     });
+
+    if (purchaseOrder) {
+      void this.temporalService
+        ?.signalProcurementReceived(
+          tenant.organizationId,
+          poId,
+          typeof delivery === "object" && delivery && "id" in delivery
+            ? String((delivery as { id: string }).id)
+            : undefined,
+        )
+        .catch(() => undefined);
+    }
 
     return {
       receipt: delivery,

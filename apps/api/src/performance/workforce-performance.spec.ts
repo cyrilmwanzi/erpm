@@ -1515,7 +1515,7 @@ describe("Staff Scheduling, Work Items, Production Capacity & Performance Valuat
       title: "Roast Quality Checklist",
       assignedStaffId: "staff_1",
       estimatedMinutes: 60,
-      dueAt: "2026-12-02T17:00:00.000Z",
+      dueAt: "2026-12-14T17:00:00.000Z",
     });
     await h.workItemsService.logTime(admin, wi.id, {
       staffId: "staff_1",

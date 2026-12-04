@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
@@ -29,6 +30,7 @@ import {
 } from "../locations/lot-allocation.utils.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 
 export interface UpdateExpiryPolicyInput {
@@ -120,6 +122,9 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
     private readonly outboxService: CommunicationOutboxService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   onModuleInit(): void {
@@ -146,6 +151,9 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async runBackgroundScannerTick(): Promise<void> {
+    if (this.temporalService?.isTemporalActive()) {
+      return;
+    }
     if (this.isTickRunning) {
       return;
     }

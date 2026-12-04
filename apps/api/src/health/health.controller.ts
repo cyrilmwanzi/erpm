@@ -4,12 +4,14 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
+  Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
 import { PrismaService } from "../database/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { RustfsService } from "../storage/rustfs.service.js";
+import { TemporalConnectionService } from "../temporal/temporal-connection.service.js";
 
 @Controller("api/v1/health")
 export class HealthController {
@@ -17,6 +19,9 @@ export class HealthController {
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(RedisService) private readonly redisService: RedisService,
     @Inject(RustfsService) private readonly rustfsService: RustfsService,
+    @Optional()
+    @Inject(TemporalConnectionService)
+    private readonly temporalConnection?: TemporalConnectionService,
   ) {}
 
   @Get()
@@ -27,6 +32,7 @@ export class HealthController {
       postgres: "down" as "up" | "down",
       redis: "down" as "up" | "down",
       rustfs: "down" as "up" | "down",
+      temporal: "disabled" as "up" | "down" | "disabled",
     };
 
     try {
@@ -48,6 +54,14 @@ export class HealthController {
       checks.rustfs = ok ? "up" : "down";
     } catch {
       checks.rustfs = "down";
+    }
+
+    if (this.temporalConnection) {
+      const settings = this.temporalConnection.getSettings();
+      if (settings.enabled) {
+        const temporalOk = await this.temporalConnection.ping();
+        checks.temporal = temporalOk ? "up" : "down";
+      }
     }
 
     const healthy =

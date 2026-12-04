@@ -188,6 +188,47 @@ const envSchema = z.object({
   PASSKEY_RP_ID: z.string().optional(),
   PASSKEY_RP_NAME: z.string().trim().min(1).default("Scace"),
   PASSKEY_ALLOWED_ORIGINS: z.string().optional(),
+  TEMPORAL_ENABLED: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  TEMPORAL_ADDRESS: z.string().optional(),
+  TEMPORAL_NAMESPACE: z.string().trim().min(1).default("default"),
+  TEMPORAL_TASK_QUEUE: z.string().trim().min(1).default("scace-org-workflows"),
+  TEMPORAL_TLS_ENABLED: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  TEMPORAL_SERVER_NAME_OVERRIDE: z.string().optional(),
+  TEMPORAL_API_KEY: z.string().optional(),
+  TEMPORAL_CLIENT_CERT_PEM: z.string().optional(),
+  TEMPORAL_CLIENT_CERT_PATH: z.string().optional(),
+  TEMPORAL_CLIENT_KEY_PEM: z.string().optional(),
+  TEMPORAL_CLIENT_KEY_PATH: z.string().optional(),
+  TEMPORAL_ROOT_CA_PEM: z.string().optional(),
+  TEMPORAL_ROOT_CA_PATH: z.string().optional(),
+  TEMPORAL_EMBEDDED_WORKER_ENABLED: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  TEMPORAL_CONNECT_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(500)
+    .max(30000)
+    .default(3000),
+  TEMPORAL_MAX_CONCURRENT_ACTIVITIES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .default(25),
+  TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .default(25),
 });
 
 export type AppEnv = Omit<
@@ -232,6 +273,18 @@ export type AppEnv = Omit<
   | "ANDROID_ADDITIONAL_ASSET_LINKS"
   | "PASSKEY_RP_ID"
   | "PASSKEY_ALLOWED_ORIGINS"
+  | "TEMPORAL_ENABLED"
+  | "TEMPORAL_ADDRESS"
+  | "TEMPORAL_TLS_ENABLED"
+  | "TEMPORAL_SERVER_NAME_OVERRIDE"
+  | "TEMPORAL_API_KEY"
+  | "TEMPORAL_CLIENT_CERT_PEM"
+  | "TEMPORAL_CLIENT_CERT_PATH"
+  | "TEMPORAL_CLIENT_KEY_PEM"
+  | "TEMPORAL_CLIENT_KEY_PATH"
+  | "TEMPORAL_ROOT_CA_PEM"
+  | "TEMPORAL_ROOT_CA_PATH"
+  | "TEMPORAL_EMBEDDED_WORKER_ENABLED"
 > & {
   BETTER_AUTH_SECRET: string;
   CORS_ALLOWED_ORIGINS: string[];
@@ -275,6 +328,23 @@ export type AppEnv = Omit<
   PASSKEY_RP_ID: string | null;
   PASSKEY_RP_NAME: string;
   PASSKEY_ALLOWED_ORIGINS: string[];
+  TEMPORAL_ENABLED: boolean;
+  TEMPORAL_ADDRESS: string | null;
+  TEMPORAL_NAMESPACE: string;
+  TEMPORAL_TASK_QUEUE: string;
+  TEMPORAL_TLS_ENABLED: boolean;
+  TEMPORAL_SERVER_NAME_OVERRIDE: string | null;
+  TEMPORAL_API_KEY: string | null;
+  TEMPORAL_CLIENT_CERT_PEM: string | null;
+  TEMPORAL_CLIENT_CERT_PATH: string | null;
+  TEMPORAL_CLIENT_KEY_PEM: string | null;
+  TEMPORAL_CLIENT_KEY_PATH: string | null;
+  TEMPORAL_ROOT_CA_PEM: string | null;
+  TEMPORAL_ROOT_CA_PATH: string | null;
+  TEMPORAL_EMBEDDED_WORKER_ENABLED: boolean;
+  TEMPORAL_CONNECT_TIMEOUT_MS: number;
+  TEMPORAL_MAX_CONCURRENT_ACTIVITIES: number;
+  TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: number;
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -399,6 +469,35 @@ export function getEnv(): AppEnv {
       .split(",")
       .map((origin) => origin.trim().replace(/\/+$/, ""))
       .filter((origin) => origin.length > 0 && origin !== "*"),
+    TEMPORAL_ENABLED:
+      parsed.TEMPORAL_ENABLED ??
+      (trimOptional(parsed.TEMPORAL_ADDRESS) !== null &&
+        parsed.NODE_ENV !== "test"),
+    TEMPORAL_ADDRESS: trimOptional(parsed.TEMPORAL_ADDRESS),
+    TEMPORAL_NAMESPACE: parsed.TEMPORAL_NAMESPACE,
+    TEMPORAL_TASK_QUEUE: parsed.TEMPORAL_TASK_QUEUE,
+    TEMPORAL_TLS_ENABLED:
+      parsed.TEMPORAL_TLS_ENABLED ??
+      (trimOptional(parsed.TEMPORAL_API_KEY) !== null ||
+        trimOptional(parsed.TEMPORAL_CLIENT_CERT_PEM) !== null ||
+        trimOptional(parsed.TEMPORAL_CLIENT_CERT_PATH) !== null),
+    TEMPORAL_SERVER_NAME_OVERRIDE: trimOptional(
+      parsed.TEMPORAL_SERVER_NAME_OVERRIDE,
+    ),
+    TEMPORAL_API_KEY: trimOptional(parsed.TEMPORAL_API_KEY),
+    TEMPORAL_CLIENT_CERT_PEM: trimOptional(parsed.TEMPORAL_CLIENT_CERT_PEM),
+    TEMPORAL_CLIENT_CERT_PATH: trimOptional(parsed.TEMPORAL_CLIENT_CERT_PATH),
+    TEMPORAL_CLIENT_KEY_PEM: trimOptional(parsed.TEMPORAL_CLIENT_KEY_PEM),
+    TEMPORAL_CLIENT_KEY_PATH: trimOptional(parsed.TEMPORAL_CLIENT_KEY_PATH),
+    TEMPORAL_ROOT_CA_PEM: trimOptional(parsed.TEMPORAL_ROOT_CA_PEM),
+    TEMPORAL_ROOT_CA_PATH: trimOptional(parsed.TEMPORAL_ROOT_CA_PATH),
+    TEMPORAL_EMBEDDED_WORKER_ENABLED:
+      parsed.TEMPORAL_EMBEDDED_WORKER_ENABLED ?? true,
+    TEMPORAL_CONNECT_TIMEOUT_MS: parsed.TEMPORAL_CONNECT_TIMEOUT_MS,
+    TEMPORAL_MAX_CONCURRENT_ACTIVITIES:
+      parsed.TEMPORAL_MAX_CONCURRENT_ACTIVITIES,
+    TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS:
+      parsed.TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS,
   };
 
   return cachedEnv;

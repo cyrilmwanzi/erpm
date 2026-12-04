@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   OrganizationContext,
@@ -20,6 +21,7 @@ import {
   WorkItemStatus,
 } from "@scace/db";
 import { PrismaService } from "../database/prisma.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeTimeLogCosts,
@@ -226,6 +228,9 @@ function mapOperationStatusToWorkItem(
 export class WorkItemsService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -458,7 +463,7 @@ export class WorkItemsService {
       input.itemNumber?.trim() || generateWorkItemNumber()
     ).toUpperCase();
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const createdWorkItem = await this.prismaService.raw.$transaction(async (tx) => {
       await this.validateLinksTx(tx, organizationId, input);
       const createdByStaffId = await this.resolveStaffIdOptionalTx(
         tx,
@@ -580,6 +585,24 @@ export class WorkItemsService {
 
       return this.getWorkItemTx(tx, organizationId, workItem.id);
     });
+
+    if (createdWorkItem.dueAt) {
+      void this.temporalService
+        ?.startWorkItemSlaWorkflow({
+          organizationId,
+          workItemId: createdWorkItem.id,
+          title: createdWorkItem.title,
+          dueAt:
+            createdWorkItem.dueAt instanceof Date
+              ? createdWorkItem.dueAt.toISOString()
+              : String(createdWorkItem.dueAt),
+          triggeredByUserId: tenant.userId,
+          triggerSource: "WORK_ITEM_CREATED",
+        })
+        .catch(() => undefined);
+    }
+
+    return createdWorkItem;
   }
 
   async syncFromProductionOperation(
@@ -1137,7 +1160,7 @@ export class WorkItemsService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const updatedWorkItem = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.workItem.findFirst({
         where: { id: workItemId, organizationId },
         include: {
@@ -1261,6 +1284,17 @@ export class WorkItemsService {
 
       return this.getWorkItemTx(tx, organizationId, updated.id);
     });
+
+    if (
+      updatedWorkItem.status === WorkItemStatus.DONE ||
+      updatedWorkItem.status === WorkItemStatus.CANCELLED
+    ) {
+      void this.temporalService
+        ?.signalWorkItemCompleted(organizationId, updatedWorkItem.id)
+        .catch(() => undefined);
+    }
+
+    return updatedWorkItem;
   }
 
   async addDependency(
