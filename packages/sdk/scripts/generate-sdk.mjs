@@ -438,6 +438,7 @@ class TsTypeSerializer {
 
       const lines = [];
       const extraIndexIntersections = [];
+      const indexSignatures = new Map();
       for (const prop of props) {
         if (prop.name.startsWith("__@")) {
           continue;
@@ -460,10 +461,19 @@ class TsTypeSerializer {
         const keyStr = this.serialize(info.keyType, depth + 1, options);
         const valStr = this.serialize(info.valueType, depth + 1, options);
         if (keyStr === "string" || keyStr === "number" || keyStr === "symbol") {
-          lines.push(`[key: ${keyStr}]: ${valStr};`);
+          const valueTypes = indexSignatures.get(keyStr) ?? new Set();
+          valueTypes.add(valStr);
+          indexSignatures.set(keyStr, valueTypes);
         } else {
           extraIndexIntersections.push(`Record<${keyStr}, ${valStr}>`);
         }
+      }
+
+      for (const [keyStr, valueTypes] of indexSignatures) {
+        const values = Array.from(valueTypes, (value) =>
+          value.includes("|") ? `(${value})` : value,
+        );
+        lines.push(`[key: ${keyStr}]: ${values.join(" & ")};`);
       }
 
       if (lines.length === 0 && extraIndexIntersections.length === 0) {
@@ -548,6 +558,7 @@ class TsTypeSerializer {
         }
 
         const extraIndexIntersections = [];
+        const indexSignatures = new Map();
         for (const info of indexInfos) {
           const outInfo = this.checker.getIndexInfosOfType(outputType)[0];
           const keyStr = this.serialize(info.keyType, depth + 1);
@@ -557,10 +568,19 @@ class TsTypeSerializer {
             depth + 1,
           );
           if (keyStr === "string" || keyStr === "number" || keyStr === "symbol") {
-            lines.push(`[key: ${keyStr}]: ${valStr};`);
+            const valueTypes = indexSignatures.get(keyStr) ?? new Set();
+            valueTypes.add(valStr);
+            indexSignatures.set(keyStr, valueTypes);
           } else {
             extraIndexIntersections.push(`Record<${keyStr}, ${valStr}>`);
           }
+        }
+
+        for (const [keyStr, valueTypes] of indexSignatures) {
+          const values = Array.from(valueTypes, (value) =>
+            value.includes("|") ? `(${value})` : value,
+          );
+          lines.push(`[key: ${keyStr}]: ${values.join(" & ")};`);
         }
 
         if (lines.length === 0 && extraIndexIntersections.length > 0) {
