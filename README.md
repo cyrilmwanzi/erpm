@@ -72,4 +72,5 @@ Multi-organization backend monorepo powered by **Turborepo**, **pnpm**, **NestJS
 
 ## Documentation
 
+- [`docs/PRODUCTION_MODULE.md`](docs/PRODUCTION_MODULE.md) — Complete engineering, functional, and API reference for the Scace Production Module (all 52 endpoints, Zod schemas, state machines, FEFO/backflush mechanics, costing/variance formulas, QC gates, RBAC, and device branch-lock rules).
 - [`docs/PRODUCTION_UI_APPS_FLOW.md`](docs/PRODUCTION_UI_APPS_FLOW.md) — Complete architecture, `@scace/sdk` patterns, state machines, and screen-by-screen workflows for building the ERP, Workforce Load Board, Production & QC Kiosk, Fulfillment/Courier, and Customer Self-Service Portal UI applications.
