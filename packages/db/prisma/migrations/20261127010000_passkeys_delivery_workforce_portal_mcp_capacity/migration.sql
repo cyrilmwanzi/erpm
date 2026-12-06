@@ -1150,8 +1150,6 @@ CREATE UNIQUE INDEX "passkey_credentialID_key" ON "passkey"("credentialID");
 
 CREATE INDEX "passkey_userId_idx" ON "passkey"("userId");
 
-CREATE INDEX "stock_movement_organizationId_stockLotId_idx" ON "stock_movement"("organizationId", "stockLotId");
-
 CREATE INDEX "customer_purchase_order_organizationId_customerId_idx" ON "customer_purchase_order"("organizationId", "customerId");
 
 CREATE INDEX "customer_purchase_order_organizationId_poNumber_idx" ON "customer_purchase_order"("organizationId", "poNumber");
