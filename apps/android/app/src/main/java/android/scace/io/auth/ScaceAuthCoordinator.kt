@@ -19,6 +19,7 @@ data class AuthUiState(
     val activeOrganizationId: String? = null,
     val serverPasskeys: List<ServerPasskeyRecord> = emptyList(),
     val androidPasskeyConfig: AndroidPasskeyServerConfig? = null,
+    val deviceCheckIn: DeviceCheckInState? = null,
     val pendingVerificationEmail: String? = null,
     val otpSentToEmail: String? = null,
     val authError: String? = null,
@@ -36,6 +37,9 @@ class ScaceAuthCoordinator(
 ) {
     private val _state = MutableStateFlow(AuthUiState())
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
+
+    private val _deviceCheckInState = MutableStateFlow<DeviceCheckInState?>(null)
+    val deviceCheckInState: StateFlow<DeviceCheckInState?> = _deviceCheckInState.asStateFlow()
 
     fun setMockMode(enabled: Boolean) {
         _state.value = _state.value.copy(
@@ -62,14 +66,19 @@ class ScaceAuthCoordinator(
         val stored = tokenStore.loadSession() ?: return null
         if (!stored.keepSignedIn) {
             tokenStore.clearSession()
+            _deviceCheckInState.value = null
             return null
         }
+
+        val restoredDeviceCheckIn = tokenStore.loadDeviceCheckIn()
+        _deviceCheckInState.value = restoredDeviceCheckIn
 
         if (stored.isMockMode) {
             _state.value = _state.value.copy(
                 isMockMode = true,
                 activeSession = stored,
                 activeOrganizationId = stored.activeOrganizationId,
+                deviceCheckIn = restoredDeviceCheckIn,
                 isHydratingWorkspace = true
             )
             val fallbackUser = ScaceUserSummary(
@@ -87,13 +96,15 @@ class ScaceAuthCoordinator(
         val validSession = ensureFreshSession(stored)
         if (validSession == null) {
             tokenStore.clearSession()
-            _state.value = _state.value.copy(activeSession = null)
+            _deviceCheckInState.value = null
+            _state.value = _state.value.copy(activeSession = null, deviceCheckIn = null)
             return null
         }
 
         _state.value = _state.value.copy(
             activeSession = validSession,
             activeOrganizationId = validSession.activeOrganizationId,
+            deviceCheckIn = restoredDeviceCheckIn,
             isHydratingWorkspace = true
         )
 
@@ -105,12 +116,12 @@ class ScaceAuthCoordinator(
                     (api.fetchMe(refreshed.bearerToken, refreshed.activeOrganizationId) as? ApiCallResult.Success)?.data
                 } else {
                     tokenStore.clearSession()
+                    _deviceCheckInState.value = null
                     _state.value = AuthUiState(isMockMode = _state.value.isMockMode)
                     return null
                 }
             }
             is ApiCallResult.Error -> {
-                // Keep cached encrypted session if offline temporarily while still restoring profile from stored session
                 MeProfileResult(
                     user = ScaceUserSummary(
                         id = validSession.userId,
@@ -540,6 +551,7 @@ class ScaceAuthCoordinator(
             }
             when (res) {
                 is ApiCallResult.Success -> {
+                    clearDeviceCheckIn()
                     val updated = tokenStore.updateActiveOrganization(organizationId)
                         ?: session.copy(activeOrganizationId = organizationId)
                     val me = hydrateAfterSignIn(updated, fallbackUser = _state.value.meProfile?.user)
@@ -559,6 +571,12 @@ class ScaceAuthCoordinator(
         }
     }
 
+    suspend fun clearDeviceCheckIn() {
+        tokenStore.clearDeviceCheckIn()
+        _deviceCheckInState.value = null
+        _state.value = _state.value.copy(deviceCheckIn = null)
+    }
+
     suspend fun signOut() {
         val current = _state.value.activeSession ?: tokenStore.loadSession()
         val keepMockMode = _state.value.isMockMode
@@ -570,6 +588,7 @@ class ScaceAuthCoordinator(
         }
         tokenStore.clearSession()
         tokenStore.clearPendingPkce()
+        _deviceCheckInState.value = null
         _state.value = AuthUiState(isMockMode = keepMockMode)
     }
 
@@ -577,6 +596,496 @@ class ScaceAuthCoordinator(
         val session = _state.value.activeSession ?: tokenStore.loadSession() ?: return null
         return ensureFreshSession(session)
     }
+
+    private suspend fun <T> withValidToken(
+        mockBlock: suspend () -> ApiCallResult<T>,
+        liveBlock: suspend (bearerToken: String, organizationId: String?, deviceCheckInToken: String?) -> ApiCallResult<T>
+    ): ApiCallResult<T> {
+        val session = getValidBearerSession()
+            ?: return ApiCallResult.Unauthorized("No active Scace session.")
+        if (_state.value.isMockMode || session.isMockMode) {
+            return mockBlock()
+        }
+        val checkInToken = _deviceCheckInState.value?.checkInToken
+        return when (val first = liveBlock(session.bearerToken, session.activeOrganizationId, checkInToken)) {
+            is ApiCallResult.Unauthorized -> {
+                val refreshed = tryRefreshOAuthSession(session)
+                if (refreshed != null) {
+                    liveBlock(refreshed.bearerToken, refreshed.activeOrganizationId, checkInToken)
+                } else {
+                    first
+                }
+            }
+            else -> first
+        }
+    }
+
+    // ==========================================
+    // Staff & Devices
+    // ==========================================
+
+    suspend fun fetchStaffMe(): ApiCallResult<StaffProfileDto> = withValidToken(
+        mockBlock = { mockBackend.fetchStaffMe() },
+        liveBlock = { token, orgId, checkIn -> api.fetchStaffMe(token, orgId, checkIn) }
+    )
+
+    suspend fun updateStaffMe(
+        displayName: String? = null,
+        phone: String? = null,
+        timezone: String? = null,
+        emergencyContact: String? = null
+    ): ApiCallResult<StaffProfileDto> = withValidToken(
+        mockBlock = { mockBackend.updateStaffMe(displayName, phone) },
+        liveBlock = { token, orgId, checkIn ->
+            api.updateStaffMe(token, orgId, displayName, phone, timezone, emergencyContact, checkIn)
+        }
+    )
+
+    suspend fun listStaff(): ApiCallResult<List<StaffProfileDto>> = withValidToken(
+        mockBlock = { mockBackend.listStaff() },
+        liveBlock = { token, orgId, checkIn -> api.listStaff(token, orgId, 100, checkIn) }
+    )
+
+    suspend fun listDevices(): ApiCallResult<List<DeviceSummaryDto>> = withValidToken(
+        mockBlock = { mockBackend.listDevices() },
+        liveBlock = { token, orgId, checkIn -> api.listDevices(token, orgId, checkIn) }
+    )
+
+    suspend fun checkInDevice(
+        pin: String? = null,
+        badgeCode: String? = null,
+        deviceId: String? = null,
+        staffId: String? = null
+    ): ApiCallResult<DeviceCheckInState> {
+        val res = withValidToken(
+            mockBlock = { mockBackend.checkInDevice(deviceId) },
+            liveBlock = { token, orgId, checkIn ->
+                api.checkInDevice(token, orgId, pin, badgeCode, deviceId, staffId, checkIn)
+            }
+        )
+        if (res is ApiCallResult.Success) {
+            tokenStore.saveDeviceCheckIn(res.data)
+            _deviceCheckInState.value = res.data
+            _state.value = _state.value.copy(deviceCheckIn = res.data)
+        }
+        return res
+    }
+
+    suspend fun checkOutDevice(reason: String = "USER_CHECKOUT"): ApiCallResult<Unit> {
+        val res = withValidToken(
+            mockBlock = { mockBackend.checkOutDevice() },
+            liveBlock = { token, orgId, checkIn -> api.checkOutDevice(token, orgId, reason, checkIn) }
+        )
+        if (res is ApiCallResult.Success) {
+            clearDeviceCheckIn()
+        }
+        return res
+    }
+
+    suspend fun updateStaffDeviceCredential(staffId: String, pin: String): ApiCallResult<Unit> = withValidToken(
+        mockBlock = { mockBackend.updateStaffDeviceCredential() },
+        liveBlock = { token, orgId, checkIn -> api.updateStaffDeviceCredential(token, orgId, staffId, pin, checkIn) }
+    )
+
+    // ==========================================
+    // Shifts, Workspace, Attendance, Handovers & Swaps
+    // ==========================================
+
+    suspend fun fetchShiftWorkspace(): ApiCallResult<ShiftWorkspaceDto> = withValidToken(
+        mockBlock = { mockBackend.fetchShiftWorkspace() },
+        liveBlock = { token, orgId, checkIn -> api.fetchShiftWorkspace(token, orgId, checkIn) }
+    )
+
+    suspend fun listWorkShifts(): ApiCallResult<List<WorkShiftDto>> = withValidToken(
+        mockBlock = { mockBackend.listWorkShifts() },
+        liveBlock = { token, orgId, checkIn -> api.listWorkShifts(token, orgId, 100, checkIn) }
+    )
+
+    suspend fun claimWorkShift(shiftId: String, staffId: String? = null): ApiCallResult<WorkShiftDto> = withValidToken(
+        mockBlock = { mockBackend.claimWorkShift(shiftId) },
+        liveBlock = { token, orgId, checkIn -> api.claimWorkShift(token, orgId, shiftId, staffId, checkIn) }
+    )
+
+    suspend fun createShiftSwap(
+        shiftId: String,
+        requestType: String,
+        targetStaffId: String? = null,
+        reason: String? = null
+    ): ApiCallResult<ShiftSwapDto> = withValidToken(
+        mockBlock = { mockBackend.createShiftSwap(shiftId, requestType, targetStaffId, reason) },
+        liveBlock = { token, orgId, checkIn ->
+            api.createShiftSwap(token, orgId, shiftId, requestType, targetStaffId, reason, checkIn)
+        }
+    )
+
+    suspend fun clockInAttendance(
+        shiftId: String? = null,
+        locationId: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        verificationMethod: String = "GEO"
+    ): ApiCallResult<AttendanceLogDto> {
+        val currentDevice = _deviceCheckInState.value
+        return withValidToken(
+            mockBlock = { mockBackend.clockInAttendance(shiftId, locationId) },
+            liveBlock = { token, orgId, checkIn ->
+                api.clockInAttendance(
+                    bearerToken = token,
+                    organizationId = orgId,
+                    shiftId = shiftId,
+                    locationId = locationId,
+                    latitude = latitude,
+                    longitude = longitude,
+                    deviceId = currentDevice?.deviceId,
+                    deviceCheckInSessionId = currentDevice?.checkInSessionId,
+                    verificationMethod = verificationMethod,
+                    deviceCheckInToken = checkIn
+                )
+            }
+        )
+    }
+
+    suspend fun toggleAttendanceBreak(attendanceId: String, action: String): ApiCallResult<AttendanceLogDto> = withValidToken(
+        mockBlock = { mockBackend.toggleAttendanceBreak(attendanceId, action) },
+        liveBlock = { token, orgId, checkIn -> api.toggleAttendanceBreak(token, orgId, attendanceId, action, checkIn) }
+    )
+
+    suspend fun clockOutAttendance(
+        attendanceId: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        handoverNotes: String? = null,
+        handoverChecklist: List<HandoverChecklistItemDto> = emptyList(),
+        carryOverWorkItemIds: List<String> = emptyList(),
+        targetNextShiftId: String? = null,
+        reassignCarryOverToNextShift: Boolean = false
+    ): ApiCallResult<AttendanceLogDto> = withValidToken(
+        mockBlock = { mockBackend.clockOutAttendance(attendanceId) },
+        liveBlock = { token, orgId, checkIn ->
+            api.clockOutAttendance(
+                bearerToken = token,
+                organizationId = orgId,
+                attendanceId = attendanceId,
+                latitude = latitude,
+                longitude = longitude,
+                handoverNotes = handoverNotes,
+                handoverChecklist = handoverChecklist,
+                carryOverWorkItemIds = carryOverWorkItemIds,
+                targetNextShiftId = targetNextShiftId,
+                reassignCarryOverToNextShift = reassignCarryOverToNextShift,
+                deviceCheckInToken = checkIn
+            )
+        }
+    )
+
+    suspend fun acknowledgeHandover(
+        handoverId: String,
+        status: String = "ACKNOWLEDGED",
+        note: String? = null
+    ): ApiCallResult<ShiftHandoverDto> = withValidToken(
+        mockBlock = { mockBackend.acknowledgeHandover(handoverId, status, note) },
+        liveBlock = { token, orgId, checkIn -> api.acknowledgeHandover(token, orgId, handoverId, status, note, checkIn) }
+    )
+
+    // ==========================================
+    // Work Items, Timers & Storage Proof Upload
+    // ==========================================
+
+    suspend fun listWorkItems(myQueueOnly: Boolean = false): ApiCallResult<List<WorkItemDto>> = withValidToken(
+        mockBlock = { mockBackend.listWorkItems() },
+        liveBlock = { token, orgId, checkIn -> api.listWorkItems(token, orgId, myQueueOnly, 100, checkIn) }
+    )
+
+    suspend fun createWorkItem(
+        title: String,
+        description: String?,
+        priority: String,
+        assignedStaffId: String?,
+        staffShiftId: String?,
+        locationId: String?,
+        dueAtIso: String?,
+        checklist: List<WorkItemChecklistDto>
+    ): ApiCallResult<WorkItemDto> = withValidToken(
+        mockBlock = { mockBackend.createWorkItem(title, description, priority) },
+        liveBlock = { token, orgId, checkIn ->
+            api.createWorkItem(token, orgId, title, description, priority, assignedStaffId, staffShiftId, locationId, dueAtIso, checklist, checkIn)
+        }
+    )
+
+    suspend fun updateWorkItemChecklist(
+        workItemId: String,
+        checklist: List<WorkItemChecklistDto>
+    ): ApiCallResult<WorkItemDto> = withValidToken(
+        mockBlock = { mockBackend.updateWorkItemChecklist(workItemId, checklist) },
+        liveBlock = { token, orgId, checkIn -> api.updateWorkItemChecklist(token, orgId, workItemId, checklist, checkIn) }
+    )
+
+    suspend fun updateWorkItemStatus(
+        workItemId: String,
+        status: String,
+        completionNotes: String? = null
+    ): ApiCallResult<WorkItemDto> = withValidToken(
+        mockBlock = { mockBackend.updateWorkItemStatus(workItemId, status) },
+        liveBlock = { token, orgId, checkIn -> api.updateWorkItemStatus(token, orgId, workItemId, status, completionNotes, checkIn) }
+    )
+
+    suspend fun submitWorkItemForReview(
+        workItemId: String,
+        completionNotes: String? = null,
+        waiveChecklist: Boolean = false
+    ): ApiCallResult<WorkItemDto> = withValidToken(
+        mockBlock = { mockBackend.submitWorkItemForReview(workItemId) },
+        liveBlock = { token, orgId, checkIn ->
+            api.submitWorkItemForReview(token, orgId, workItemId, completionNotes, waiveChecklist, checkIn)
+        }
+    )
+
+    suspend fun reviewWorkItem(
+        workItemId: String,
+        decision: String,
+        note: String? = null,
+        targetStatus: String? = null
+    ): ApiCallResult<WorkItemDto> = withValidToken(
+        mockBlock = { mockBackend.reviewWorkItem(workItemId, decision, note) },
+        liveBlock = { token, orgId, checkIn -> api.reviewWorkItem(token, orgId, workItemId, decision, note, targetStatus, checkIn) }
+    )
+
+    suspend fun startWorkItemTimer(workItemId: String, notes: String? = null): ApiCallResult<WorkItemTimerDto> = withValidToken(
+        mockBlock = { mockBackend.startWorkItemTimer(workItemId) },
+        liveBlock = { token, orgId, checkIn -> api.startWorkItemTimer(token, orgId, workItemId, notes, checkIn) }
+    )
+
+    suspend fun stopWorkItemTimer(workItemId: String, entryId: String, notes: String? = null): ApiCallResult<WorkItemTimerDto> = withValidToken(
+        mockBlock = { mockBackend.stopWorkItemTimer(workItemId, entryId) },
+        liveBlock = { token, orgId, checkIn -> api.stopWorkItemTimer(token, orgId, workItemId, entryId, notes, checkIn) }
+    )
+
+    suspend fun uploadStorageObject(
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray,
+        entityType: String = "DELIVERY_PROOF",
+        entityId: String? = null
+    ): ApiCallResult<UploadedStorageObjectDto> = withValidToken(
+        mockBlock = { mockBackend.uploadStorageObject(filename, mimeType, bytes.size.toLong(), entityType, entityId) },
+        liveBlock = { token, orgId, checkIn ->
+            api.uploadStorageObject(token, orgId, filename, mimeType, bytes, entityType, entityId, checkIn)
+        }
+    )
+
+    // ==========================================
+    // Unified Manager Approvals & Leave Requests
+    // ==========================================
+
+    suspend fun syncFetchUnifiedApprovals(): ApiCallResult<List<RemoteApprovalDto>> {
+        val session = getValidBearerSession()
+            ?: return ApiCallResult.Unauthorized("No active Scace session.")
+        if (_state.value.isMockMode || session.isMockMode) {
+            return mockBackend.fetchApprovals()
+        }
+        val checkIn = _deviceCheckInState.value?.checkInToken
+        val managerRes = when (val first = api.fetchManagerApprovals(session.bearerToken, session.activeOrganizationId, 100, checkIn)) {
+            is ApiCallResult.Unauthorized -> {
+                val refreshed = tryRefreshOAuthSession(session)
+                if (refreshed != null) {
+                    api.fetchManagerApprovals(refreshed.bearerToken, refreshed.activeOrganizationId, 100, checkIn)
+                } else {
+                    first
+                }
+            }
+            else -> first
+        }
+        if (managerRes is ApiCallResult.Unauthorized) return managerRes
+
+        val activeTokenSession = getValidBearerSession() ?: session
+        val leaveRes = api.listTimeOff(
+            bearerToken = activeTokenSession.bearerToken,
+            organizationId = activeTokenSession.activeOrganizationId,
+            mineOnly = false,
+            status = "PENDING",
+            limit = 50,
+            deviceCheckInToken = checkIn
+        )
+
+        val combined = mutableListOf<RemoteApprovalDto>()
+        if (managerRes is ApiCallResult.Success) {
+            combined.addAll(managerRes.data)
+        }
+        if (leaveRes is ApiCallResult.Success) {
+            val orgId = activeTokenSession.activeOrganizationId.orEmpty()
+            leaveRes.data.forEach { leave ->
+                val who = leave.staffName.ifBlank { leave.staffId }
+                combined.add(
+                    RemoteApprovalDto(
+                        id = leave.id,
+                        title = "${leave.leaveType.lowercase().replaceFirstChar { it.uppercaseChar() }} Leave — $who",
+                        subtitle = "${leave.startDate.take(10)} → ${leave.endDate.take(10)}",
+                        category = "Leave Request",
+                        description = leave.reason.orEmpty(),
+                        status = leave.status,
+                        linkedEntityId = leave.id,
+                        requestedBy = who,
+                        organizationId = orgId,
+                        entityType = "TIME_OFF",
+                        staffId = leave.staffId
+                    )
+                )
+            }
+        }
+        if (managerRes is ApiCallResult.Error && leaveRes is ApiCallResult.Error) {
+            return managerRes
+        }
+        return ApiCallResult.Success(combined)
+    }
+
+    suspend fun syncDecideApprovalsUnified(
+        approvals: List<RemoteApprovalDto>,
+        decision: String,
+        note: String?,
+        reviewedBy: String
+    ): ApiCallResult<List<RemoteApprovalDto>> {
+        if (approvals.isEmpty()) return ApiCallResult.Success(emptyList())
+        val session = getValidBearerSession()
+            ?: return ApiCallResult.Unauthorized("No active Scace session.")
+        if (_state.value.isMockMode || session.isMockMode) {
+            return mockBackend.submitBulkApprovalDecisions(approvals.map { it.id }, decision, note, reviewedBy)
+        }
+
+        val approve = decision.equals("Approved", ignoreCase = true) || decision.equals("APPROVE", ignoreCase = true)
+        val wireDecision = if (approve) "APPROVE" else "REJECT"
+        val uiStatus = if (approve) "Approved" else "Rejected"
+
+        val managerItems = approvals.filter {
+            it.entityType in setOf("ATTENDANCE_APPROVAL", "WORK_ITEM_REVIEW", "SHIFT_SWAP", "SHIFT_HANDOVER")
+        }
+        val timeOffItems = approvals.filter { it.entityType == "TIME_OFF" }
+        val legacyItems = approvals.filter {
+            it.entityType.isBlank()
+        }
+
+        val updated = mutableListOf<RemoteApprovalDto>()
+        var lastError: ApiCallResult.Error? = null
+
+        if (managerItems.isNotEmpty()) {
+            val inputs = managerItems.map { item ->
+                BatchApprovalDecisionInput(
+                    entityType = item.entityType,
+                    entityId = item.id.ifBlank { item.linkedEntityId },
+                    decision = wireDecision,
+                    note = note
+                )
+            }
+            when (val res = withValidToken(
+                mockBlock = { ApiCallResult.Success(BatchApprovalDecisionResult()) },
+                liveBlock = { token, orgId, checkIn ->
+                    api.batchDecideManagerApprovals(token, orgId, inputs, continueOnError = true, deviceCheckInToken = checkIn)
+                }
+            )) {
+                is ApiCallResult.Success -> {
+                    val succeededSet = res.data.succeededIds.toSet()
+                    managerItems.forEach { item ->
+                        val eid = item.id.ifBlank { item.linkedEntityId }
+                        if (eid in succeededSet || res.data.failed == 0) {
+                            updated.add(item.copy(status = uiStatus, reviewedBy = reviewedBy, decisionNote = note))
+                        }
+                    }
+                    if (res.data.failed > 0 && res.data.failedMessages.isNotEmpty()) {
+                        lastError = ApiCallResult.Error(res.data.failedMessages.first())
+                    }
+                }
+                is ApiCallResult.Unauthorized -> return res
+                is ApiCallResult.Error -> lastError = res
+            }
+        }
+
+        for (item in timeOffItems) {
+            val eid = item.linkedEntityId.ifBlank { item.id }
+            when (val res = withValidToken(
+                mockBlock = { mockBackend.decideTimeOff(eid, approve, note) },
+                liveBlock = { token, orgId, checkIn ->
+                    api.decideTimeOff(token, orgId, eid, approve, note, checkIn)
+                }
+            )) {
+                is ApiCallResult.Success -> {
+                    updated.add(item.copy(status = uiStatus, reviewedBy = reviewedBy, decisionNote = note))
+                }
+                is ApiCallResult.Unauthorized -> return res
+                is ApiCallResult.Error -> lastError = res
+            }
+        }
+
+        if (legacyItems.isNotEmpty()) {
+            when (val res = syncBulkApprovalDecisions(legacyItems.map { it.id }, decision, note, reviewedBy)) {
+                is ApiCallResult.Success -> updated.addAll(res.data)
+                is ApiCallResult.Unauthorized -> return res
+                is ApiCallResult.Error -> lastError = res
+            }
+        }
+
+        return if (updated.isEmpty() && lastError != null) {
+            lastError
+        } else {
+            ApiCallResult.Success(updated)
+        }
+    }
+
+    suspend fun listMyTimeOff(): ApiCallResult<List<TimeOffDto>> = withValidToken(
+        mockBlock = { mockBackend.listTimeOff() },
+        liveBlock = { token, orgId, checkIn -> api.listTimeOff(token, orgId, mineOnly = true, status = null, limit = 50, deviceCheckInToken = checkIn) }
+    )
+
+    suspend fun createTimeOff(
+        leaveType: String,
+        startDate: String,
+        endDate: String,
+        reason: String? = null
+    ): ApiCallResult<TimeOffDto> = withValidToken(
+        mockBlock = { mockBackend.createTimeOff(leaveType, startDate, endDate, reason) },
+        liveBlock = { token, orgId, checkIn -> api.createTimeOff(token, orgId, leaveType, startDate, endDate, reason, checkIn) }
+    )
+
+    // ==========================================
+    // Locations (Branches) & Orders / Receipts / Invoices
+    // ==========================================
+
+    suspend fun listLocations(): ApiCallResult<List<LocationDto>> = withValidToken(
+        mockBlock = { mockBackend.listLocations() },
+        liveBlock = { token, orgId, checkIn -> api.listLocations(token, orgId, 100, checkIn) }
+    )
+
+    suspend fun updateLocationStatus(locationId: String, status: String): ApiCallResult<LocationDto> = withValidToken(
+        mockBlock = { mockBackend.updateLocationStatus(locationId, status) },
+        liveBlock = { token, orgId, checkIn -> api.updateLocationStatus(token, orgId, locationId, status, checkIn) }
+    )
+
+    suspend fun listOrders(): ApiCallResult<List<OrderDto>> = withValidToken(
+        mockBlock = { mockBackend.listOrders() },
+        liveBlock = { token, orgId, checkIn -> api.listOrders(token, orgId, 50, checkIn) }
+    )
+
+    suspend fun getOrder(orderId: String): ApiCallResult<OrderDto> = withValidToken(
+        mockBlock = { ApiCallResult.Success(OrderDto(id = orderId)) },
+        liveBlock = { token, orgId, checkIn -> api.getOrder(token, orgId, orderId, checkIn) }
+    )
+
+    suspend fun cancelOrder(orderId: String, reason: String? = "Cancelled from Scace Mobile"): ApiCallResult<OrderDto> = withValidToken(
+        mockBlock = { mockBackend.cancelOrder(orderId) },
+        liveBlock = { token, orgId, checkIn -> api.cancelOrder(token, orgId, orderId, reason, checkIn) }
+    )
+
+    suspend fun listReceipts(): ApiCallResult<List<ReceiptDto>> = withValidToken(
+        mockBlock = { mockBackend.listReceipts() },
+        liveBlock = { token, orgId, checkIn -> api.listReceipts(token, orgId, 50, checkIn) }
+    )
+
+    suspend fun voidInvoice(invoiceId: String, reason: String? = "Voided from Scace Mobile"): ApiCallResult<Unit> = withValidToken(
+        mockBlock = { mockBackend.voidInvoice() },
+        liveBlock = { token, orgId, checkIn -> api.voidInvoice(token, orgId, invoiceId, reason, checkIn) }
+    )
+
+    // ==========================================
+    // Legacy Approvals Endpoints (Kept for Compatibility & Unit Tests)
+    // ==========================================
 
     suspend fun syncFetchApprovals(): ApiCallResult<List<RemoteApprovalDto>> {
         val session = getValidBearerSession()

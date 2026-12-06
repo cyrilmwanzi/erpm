@@ -16,9 +16,14 @@ data class ShiftEntity(
     val branchName: String,
     val supervisor: String,
     val roleLabel: String,
-    val status: String, // "On Duty", "On Break", "Upcoming", "Confirmed", "Scheduled", "Completed"
+    val status: String, // "On Duty", "On Break", "Open", "Confirmed", "Scheduled", "Completed", "Draft", "Cancelled"
     val isCurrentActive: Boolean = false,
-    val elapsedMinutes: Int = 252
+    val elapsedMinutes: Int = 0,
+    val startAtIso: String = "",
+    val endAtIso: String = "",
+    val locationId: String = "",
+    val activeAttendanceId: String? = null,
+    val plannedWorkMinutes: Int = 480
 )
 
 @Entity(tableName = "team_members")
@@ -27,9 +32,12 @@ data class TeamMemberEntity(
     val name: String,
     val initials: String,
     val stationAndTime: String,
-    val status: String, // "On Duty", "On Break", "Upcoming"
+    val status: String, // "On Duty", "On Break", "Active", "Upcoming"
     val qualificationNote: String,
-    val avatarKey: String? = null
+    val avatarKey: String? = null,
+    val staffId: String = "",
+    val email: String = "",
+    val locationId: String? = null
 )
 
 @Entity(tableName = "tasks")
@@ -45,9 +53,16 @@ data class TaskEntity(
     val assignee: String,
     val linkedShiftId: String,
     val supervisorNote: String,
-    val status: String, // "In Progress", "Open", "Completed"
+    val status: String, // "Open", "In Progress", "In Review", "Rework", "Completed"
     val isDueToday: Boolean = true,
-    val photoProofUri: String? = null
+    val photoProofUri: String? = null,
+    val itemNumber: String = "",
+    val locationId: String? = null,
+    val assignedStaffId: String? = null,
+    val actualMinutes: Int = 0,
+    val reworkCount: Int = 0,
+    val runningTimerId: String? = null,
+    val runningTimerStartedAt: String? = null
 )
 
 @Entity(tableName = "task_checklist_items")
@@ -55,7 +70,8 @@ data class TaskChecklistItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val taskId: String,
     val label: String,
-    val isDone: Boolean
+    val isDone: Boolean,
+    val itemKey: String = ""
 )
 
 @Entity(tableName = "branches")
@@ -71,7 +87,10 @@ data class BranchEntity(
     val activeStaffCount: Int,
     val totalStaffCount: Int,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val id: String = "",
+    val organizationType: String = "RETAIL_STORE",
+    val geofenceRadiusMeters: Int = 150
 )
 
 @Entity(tableName = "sales")
@@ -82,13 +101,18 @@ data class SaleEntity(
     val posTerminal: String,
     val cashier: String,
     val customer: String,
-    val paymentMethod: String, // "M-Pesa", "Cash", "Card"
+    val paymentMethod: String,
     val paymentRef: String,
     val timestampLabel: String,
     val timeShort: String,
     val totalAmount: Int,
     val itemCount: Int,
-    val status: String // "Completed", "Refunded"
+    val status: String, // "Completed", "Refunded"
+    val orderNumber: String = "",
+    val locationId: String = "",
+    val currency: String = "KES",
+    val invoiceId: String? = null,
+    val receiptNumber: String? = null
 )
 
 @Entity(tableName = "sale_line_items")
@@ -105,7 +129,7 @@ data class ApprovalRequestEntity(
     @PrimaryKey val id: String,
     val title: String,
     val subtitle: String,
-    val category: String, // "Swap", "Leave", "Claim"
+    val category: String,
     val description: String,
     val status: String, // "Pending", "Approved", "Declined"
     val linkedEntityId: String = "",
@@ -114,7 +138,11 @@ data class ApprovalRequestEntity(
     val reviewedAt: String? = null,
     val decisionNote: String? = null,
     val organizationId: String = "",
-    val syncState: String = "SYNCED" // "SYNCED", "PENDING_SYNC"
+    val syncState: String = "SYNCED", // "SYNCED", "PENDING_SYNC"
+    val entityType: String = "",
+    val staffId: String? = null,
+    val isOverdue: Boolean = false,
+    val ageMinutes: Int = 0
 )
 
 @Entity(tableName = "leave_requests")
@@ -124,13 +152,15 @@ data class LeaveRequestEntity(
     val dateRange: String,
     val daysCount: Int,
     val status: String, // "Pending", "Approved", "Declined"
-    val decisionNote: String? = null
+    val decisionNote: String? = null,
+    val staffId: String = "",
+    val reason: String = ""
 )
 
 @Entity(tableName = "notifications")
 data class NotificationEntity(
     @PrimaryKey val id: String,
-    val category: String, // "Shift Swap", "High Priority", "Approval", "Inventory", "Security", "Schedule"
+    val category: String,
     val filterBucket: String, // "Shifts", "Tasks"
     val title: String,
     val body: String,
@@ -172,7 +202,7 @@ data class PasskeyEntity(
     @PrimaryKey val credentialId: String,
     val label: String,
     val providerName: String,
-    val rpId: String = "auth.scace.io",
+    val rpId: String = "scace.io",
     val userEmail: String,
     val staffId: String,
     val aaguid: String? = null,

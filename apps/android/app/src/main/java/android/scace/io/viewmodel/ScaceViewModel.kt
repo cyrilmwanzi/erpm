@@ -3,21 +3,28 @@ package android.scace.io.viewmodel
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import android.scace.io.auth.ApiCallResult
 import android.scace.io.auth.AuthUiState
+import android.scace.io.auth.DeviceCheckInState
+import android.scace.io.auth.DeviceSummaryDto
 import android.scace.io.auth.EmailOtpPurpose
 import android.scace.io.auth.EncryptedTokenStore
+import android.scace.io.auth.HandoverChecklistItemDto
 import android.scace.io.auth.MeProfileResult
 import android.scace.io.auth.OAuthCallbackBus
 import android.scace.io.auth.OAuthPkceHelper
 import android.scace.io.auth.OtpActionResult
+import android.scace.io.auth.RemoteApprovalDto
 import android.scace.io.auth.ScaceAuthApi
 import android.scace.io.auth.ScaceAuthCoordinator
 import android.scace.io.auth.ServerPasskeyRecord
+import android.scace.io.auth.ShiftWorkspaceDto
+import android.scace.io.auth.WorkItemChecklistDto
 import android.scace.io.data.local.ActiveSessionEntity
 import android.scace.io.data.local.ApprovalRequestEntity
 import android.scace.io.data.local.BranchEntity
@@ -46,6 +53,9 @@ import android.scace.io.ui.theme.TextSizeOption
 import android.scace.io.ui.theme.ThemeMode
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +64,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ClockOutHandoverState(
+    val shift: ShiftEntity,
+    val attendanceId: String,
+    val requiresHandover: Boolean = false,
+    val unclosedTimerWorkItemIds: List<String> = emptyList(),
+    val incompleteWorkItemIds: List<String> = emptyList(),
+    val errorMessage: String? = null
+)
 
 class ScaceViewModel(
     application: Application,
@@ -69,6 +89,7 @@ class ScaceViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
     val authState: StateFlow<AuthUiState> = authCoordinator.state
+    val deviceCheckIn: StateFlow<DeviceCheckInState?> = authCoordinator.deviceCheckInState
 
     val shifts: StateFlow<List<ShiftEntity>> = repository.shifts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -105,6 +126,18 @@ class ScaceViewModel(
 
     val passkeys: StateFlow<List<PasskeyEntity>> = repository.passkeys
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _shiftWorkspace = MutableStateFlow<ShiftWorkspaceDto?>(null)
+    val shiftWorkspace: StateFlow<ShiftWorkspaceDto?> = _shiftWorkspace.asStateFlow()
+
+    private val _availableDevices = MutableStateFlow<List<DeviceSummaryDto>>(emptyList())
+    val availableDevices: StateFlow<List<DeviceSummaryDto>> = _availableDevices.asStateFlow()
+
+    private val _clockOutDialogState = MutableStateFlow<ClockOutHandoverState?>(null)
+    val clockOutDialogState: StateFlow<ClockOutHandoverState?> = _clockOutDialogState.asStateFlow()
+
+    private val _isWorkspaceSyncing = MutableStateFlow(false)
+    val isWorkspaceSyncing: StateFlow<Boolean> = _isWorkspaceSyncing.asStateFlow()
 
     private val _geofenceStatus = MutableStateFlow<GeofenceCheckResult?>(null)
     val geofenceStatus: StateFlow<GeofenceCheckResult?> = _geofenceStatus.asStateFlow()
@@ -151,7 +184,8 @@ class ScaceViewModel(
                     trackSignInEvent = false
                 )
             } else if (prefs.isLoggedIn) {
-                prefsRepository.setLoggedIn(loggedIn = false, keepSignedIn = false)
+                prefsRepository.clearAuthenticatedUser()
+                repository.clearWorkspaceCache()
             }
         }
 
@@ -183,11 +217,21 @@ class ScaceViewModel(
         authCoordinator.resetOtpPrompt()
     }
 
+    fun dismissClockOutDialog() {
+        _clockOutDialogState.value = null
+    }
+
     fun setMockMode(enabled: Boolean) {
         authCoordinator.setMockMode(enabled)
         viewModelScope.launch(telemetryExceptionHandler) {
             prefsRepository.setMockMode(enabled)
             ScaceAnalytics.trackFeature("auth_mock_mode_toggled", mapOf("enabled" to enabled))
+        }
+    }
+
+    fun refreshWorkspace() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            syncWorkspaceFromServer(showBannerOnSuccess = true)
         }
     }
 
@@ -293,7 +337,12 @@ class ScaceViewModel(
     fun signOut() {
         viewModelScope.launch(telemetryExceptionHandler) {
             authCoordinator.signOut()
-            prefsRepository.setLoggedIn(loggedIn = false, keepSignedIn = false)
+            repository.clearWorkspaceCache()
+            prefsRepository.clearAuthenticatedUser()
+            _shiftWorkspace.value = null
+            _availableDevices.value = emptyList()
+            _clockOutDialogState.value = null
+            _geofenceStatus.value = null
             ScaceTelemetry.recordBreadcrumb("auth", "User signed out")
             ScaceTelemetry.clearUserContext()
             ScaceAnalytics.trackFeature("auth_sign_out")
@@ -305,6 +354,9 @@ class ScaceViewModel(
         viewModelScope.launch(telemetryExceptionHandler) {
             val result = authCoordinator.switchActiveOrganization(organizationId)
             result.onSuccess { me ->
+                repository.clearWorkspaceCache()
+                _shiftWorkspace.value = null
+                _availableDevices.value = emptyList()
                 val activeOrg = me.organizations.firstOrNull { it.id == (me.activeOrganizationId ?: organizationId) }
                 if (activeOrg != null) {
                     prefsRepository.setActiveOrganization(
@@ -344,11 +396,72 @@ class ScaceViewModel(
         }
     }
 
+    // ==========================================
+    // Registered Device Check-In / Out
+    // ==========================================
+
+    fun checkInDevice(pin: String? = null, badgeCode: String? = null, deviceId: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            val staffId = _shiftWorkspace.value?.staff?.id
+            when (val res = authCoordinator.checkInDevice(
+                pin = pin,
+                badgeCode = badgeCode,
+                deviceId = deviceId,
+                staffId = staffId
+            )) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Checked into ${res.data.deviceName.ifBlank { res.data.deviceCode.ifBlank { "device" } }}."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun checkOutDevice() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            when (val res = authCoordinator.checkOutDevice()) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Checked out of device."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    // ==========================================
+    // Shifts, Attendance, Handover & Swaps
+    // ==========================================
+
     fun toggleBreak(shift: ShiftEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(telemetryExceptionHandler) {
             val isBreaking = shift.status == "On Break"
             val newStatus = if (isBreaking) "On Duty" else "On Break"
-            repository.updateShiftStatus(shift, newStatus, isActive = true)
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            val attendanceId = shift.activeAttendanceId ?: _shiftWorkspace.value?.activeAttendance?.id
+
+            if (hasSession && !attendanceId.isNullOrBlank()) {
+                val action = if (isBreaking) "END" else "START"
+                when (val res = authCoordinator.toggleAttendanceBreak(attendanceId, action)) {
+                    is ApiCallResult.Success -> {
+                        refreshWorkspaceAndShiftsOnly()
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.updateShiftStatus(shift, newStatus, isActive = true)
+            }
+
             ScaceAnalytics.trackFeature(
                 "shift_break_toggled",
                 mapOf("shift_id" to shift.id, "station" to shift.station, "new_status" to newStatus)
@@ -358,7 +471,7 @@ class ScaceViewModel(
                     getApplication(),
                     NotificationHelper.CHANNEL_SHIFTS,
                     if (isBreaking) "Break Ended" else "Break Started",
-                    "${shift.id} · ${shift.station} is now $newStatus."
+                    "${shift.title} · ${shift.station} is now $newStatus."
                 )
             }
         }
@@ -367,41 +480,207 @@ class ScaceViewModel(
     fun toggleClockInOut(shift: ShiftEntity, qrVerified: Boolean = false) {
         viewModelScope.launch(telemetryExceptionHandler) {
             val isClockedIn = shift.isCurrentActive
-            val newStatus = if (isClockedIn) "Completed" else "On Duty"
-            repository.updateShiftStatus(shift, newStatus, isActive = !isClockedIn)
-            ScaceTelemetry.recordBreadcrumb(
-                category = "shift",
-                message = if (isClockedIn) "Clocked out of ${shift.id}" else "Clocked into ${shift.id}",
-                data = mapOf("qr_verified" to qrVerified, "station" to shift.station)
-            )
-            ScaceAnalytics.trackFeature(
-                eventName = if (isClockedIn) "shift_clock_out" else "shift_clock_in",
-                properties = mapOf(
-                    "shift_id" to shift.id,
-                    "station" to shift.station,
-                    "qr_verified" to qrVerified
-                )
-            )
-            val msg = if (isClockedIn) {
-                "Clocked out of ${shift.id} (${shift.station})."
-            } else if (qrVerified) {
-                "QR & GPS verified clock-in for ${shift.id}."
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            val currentBranches = branches.value.ifEmpty { repository.branches.first() }
+            val geoCheck = LocationHelper.checkNearestBranch(getApplication(), currentBranches)
+            if (geoCheck.hasPermission) {
+                _geofenceStatus.value = geoCheck
+            }
+            val coords = if (geoCheck.latitude != null && geoCheck.longitude != null) {
+                geoCheck.latitude to geoCheck.longitude
             } else {
-                "Clocked into ${shift.id} (${shift.station})."
+                LocationHelper.getCurrentCoordinates(getApplication())
             }
-            repository.addClockNotification(
-                title = if (isClockedIn) "Shift Clock-Out Recorded" else "Shift Clock-In Verified",
-                body = msg
+
+            if (hasSession) {
+                if (!isClockedIn) {
+                    val verificationMethod = when {
+                        qrVerified -> "QR"
+                        deviceCheckIn.value != null -> "PIN"
+                        coords != null -> "GEO"
+                        else -> "MANUAL"
+                    }
+                    val locationId = shift.locationId.ifBlank {
+                        geoCheck.nearestBranch?.id ?: branches.value.firstOrNull { it.code == preferences.value.defaultBranchCode }?.id.orEmpty()
+                    }.ifBlank { null }
+
+                    when (val res = authCoordinator.clockInAttendance(
+                        shiftId = shift.id,
+                        locationId = locationId,
+                        latitude = coords?.first,
+                        longitude = coords?.second,
+                        verificationMethod = verificationMethod
+                    )) {
+                        is ApiCallResult.Success -> {
+                            refreshWorkspaceAndShiftsOnly()
+                            val msg = if (qrVerified) {
+                                "QR & GPS verified clock-in for ${shift.title}."
+                            } else {
+                                "Clocked into ${shift.title} (${shift.station})."
+                            }
+                            recordClockEvent(isClockedIn = false, shift = shift, qrVerified = qrVerified, msg = msg)
+                        }
+                        is ApiCallResult.Error -> _bannerMessage.value = res.message
+                        is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+                    }
+                } else {
+                    val attendanceId = shift.activeAttendanceId ?: _shiftWorkspace.value?.activeAttendance?.id
+                    if (attendanceId.isNullOrBlank()) {
+                        repository.updateShiftStatus(shift, "Completed", isActive = false)
+                        _bannerMessage.value = "Clocked out of ${shift.title}."
+                        return@launch
+                    }
+
+                    when (val res = authCoordinator.clockOutAttendance(
+                        attendanceId = attendanceId,
+                        latitude = coords?.first,
+                        longitude = coords?.second
+                    )) {
+                        is ApiCallResult.Success -> {
+                            refreshWorkspaceAndShiftsOnly()
+                            val msg = "Clocked out of ${shift.title} (${shift.station})."
+                            recordClockEvent(isClockedIn = true, shift = shift, qrVerified = qrVerified, msg = msg)
+                        }
+                        is ApiCallResult.Error -> {
+                            if (res.errorCode == "UNCLOSED_WORK_ITEM_TIMERS" || res.errorCode == "SHIFT_HANDOVER_REQUIRED") {
+                                _clockOutDialogState.value = ClockOutHandoverState(
+                                    shift = shift,
+                                    attendanceId = attendanceId,
+                                    requiresHandover = res.errorCode == "SHIFT_HANDOVER_REQUIRED",
+                                    unclosedTimerWorkItemIds = if (res.errorCode == "UNCLOSED_WORK_ITEM_TIMERS") res.detailIds else emptyList(),
+                                    incompleteWorkItemIds = if (res.errorCode == "SHIFT_HANDOVER_REQUIRED") res.detailIds else emptyList(),
+                                    errorMessage = res.message
+                                )
+                            } else {
+                                _bannerMessage.value = res.message
+                            }
+                        }
+                        is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+                    }
+                }
+            } else {
+                val newStatus = if (isClockedIn) "Completed" else "On Duty"
+                repository.updateShiftStatus(shift, newStatus, isActive = !isClockedIn)
+                val msg = if (isClockedIn) {
+                    "Clocked out of ${shift.id} (${shift.station})."
+                } else if (qrVerified) {
+                    "QR & GPS verified clock-in for ${shift.id}."
+                } else {
+                    "Clocked into ${shift.id} (${shift.station})."
+                }
+                recordClockEvent(isClockedIn = isClockedIn, shift = shift, qrVerified = qrVerified, msg = msg)
+            }
+        }
+    }
+
+    fun submitClockOutWithHandover(
+        handoverNotes: String,
+        handoverChecklist: List<HandoverChecklistItemDto>,
+        carryOverWorkItemIds: List<String>,
+        targetNextShiftId: String? = null,
+        stopRunningTimersFirst: Boolean = false
+    ) {
+        val state = _clockOutDialogState.value ?: return
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (stopRunningTimersFirst) {
+                val runningItems = tasks.value.filter { it.runningTimerId != null }
+                for (task in runningItems) {
+                    val entryId = task.runningTimerId ?: continue
+                    authCoordinator.stopWorkItemTimer(task.id, entryId, "Stopped before shift clock-out")
+                }
+            }
+            val coords = LocationHelper.getCurrentCoordinates(getApplication())
+            when (val res = authCoordinator.clockOutAttendance(
+                attendanceId = state.attendanceId,
+                latitude = coords?.first,
+                longitude = coords?.second,
+                handoverNotes = handoverNotes.ifBlank { null },
+                handoverChecklist = handoverChecklist,
+                carryOverWorkItemIds = carryOverWorkItemIds,
+                targetNextShiftId = targetNextShiftId,
+                reassignCarryOverToNextShift = !targetNextShiftId.isNullOrBlank()
+            )) {
+                is ApiCallResult.Success -> {
+                    _clockOutDialogState.value = null
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                    val msg = "Shift clocked out & handover submitted."
+                    recordClockEvent(isClockedIn = true, shift = state.shift, qrVerified = false, msg = msg)
+                }
+                is ApiCallResult.Error -> {
+                    _clockOutDialogState.value = state.copy(errorMessage = res.message)
+                }
+                is ApiCallResult.Unauthorized -> {
+                    _bannerMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    private suspend fun recordClockEvent(
+        isClockedIn: Boolean,
+        shift: ShiftEntity,
+        qrVerified: Boolean,
+        msg: String
+    ) {
+        ScaceTelemetry.recordBreadcrumb(
+            category = "shift",
+            message = if (isClockedIn) "Clocked out of ${shift.id}" else "Clocked into ${shift.id}",
+            data = mapOf("qr_verified" to qrVerified, "station" to shift.station)
+        )
+        ScaceAnalytics.trackFeature(
+            eventName = if (isClockedIn) "shift_clock_out" else "shift_clock_in",
+            properties = mapOf(
+                "shift_id" to shift.id,
+                "station" to shift.station,
+                "qr_verified" to qrVerified
             )
-            if (preferences.value.shiftReminders) {
-                NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_SHIFTS,
-                    if (isClockedIn) "Clocked Out" else "Clocked In",
-                    msg
-                )
+        )
+        repository.addClockNotification(
+            title = if (isClockedIn) "Shift Clock-Out Recorded" else "Shift Clock-In Verified",
+            body = msg,
+            shiftId = shift.id,
+            station = shift.station,
+            staffName = preferences.value.fullName
+        )
+        if (preferences.value.shiftReminders) {
+            NotificationHelper.showNotification(
+                getApplication(),
+                NotificationHelper.CHANNEL_SHIFTS,
+                if (isClockedIn) "Clocked Out" else "Clocked In",
+                msg
+            )
+        }
+        _bannerMessage.value = msg
+    }
+
+    fun claimOpenShift(shift: ShiftEntity) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) {
+                repository.updateShiftStatus(shift, "Confirmed", isActive = false)
+                _bannerMessage.value = "Shift ${shift.title} claimed."
+                return@launch
             }
-            _bannerMessage.value = msg
+            when (val res = authCoordinator.claimWorkShift(shift.id)) {
+                is ApiCallResult.Success -> {
+                    refreshWorkspaceAndShiftsOnly()
+                    _bannerMessage.value = "Open shift ${res.data.shiftNumber.ifBlank { shift.title }} claimed."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun acknowledgeHandover(handoverId: String, note: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            when (val res = authCoordinator.acknowledgeHandover(handoverId, "ACKNOWLEDGED", note)) {
+                is ApiCallResult.Success -> {
+                    refreshWorkspaceAndShiftsOnly()
+                    _bannerMessage.value = "Shift handover acknowledged."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
         }
     }
 
@@ -435,9 +714,70 @@ class ScaceViewModel(
         }
     }
 
+    // ==========================================
+    // Work Items, Timers, Review & Proof Upload
+    // ==========================================
+
+    fun startTaskTimer(task: TaskEntity) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            when (val res = authCoordinator.startWorkItemTimer(task.id)) {
+                is ApiCallResult.Success -> {
+                    refreshWorkItemsOnly()
+                    _bannerMessage.value = "Timer started for ${task.itemNumber.ifBlank { task.title }}."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun stopTaskTimer(task: TaskEntity) {
+        val entryId = task.runningTimerId ?: return
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            when (val res = authCoordinator.stopWorkItemTimer(task.id, entryId)) {
+                is ApiCallResult.Success -> {
+                    refreshWorkItemsOnly()
+                    _bannerMessage.value = "Timer stopped (${res.data.durationMinutes}m logged)."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
     fun toggleTaskCompletion(task: TaskEntity, completed: Boolean) {
-        viewModelScope.launch {
-            repository.toggleTaskCompletion(task, completed)
+        viewModelScope.launch(telemetryExceptionHandler) {
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            if (hasSession) {
+                val requiresReview = _shiftWorkspace.value?.policy?.requireManagerApprovalForWorkItems == true
+                val res = if (completed && requiresReview) {
+                    authCoordinator.submitWorkItemForReview(task.id)
+                } else {
+                    val target = if (completed) "COMPLETED" else "IN_PROGRESS"
+                    authCoordinator.updateWorkItemStatus(task.id, target)
+                }
+                when (res) {
+                    is ApiCallResult.Success -> {
+                        refreshWorkItemsOnly()
+                        if (completed && requiresReview) {
+                            syncApprovalsInternal(showBannerOnSuccess = false)
+                            _bannerMessage.value = "${task.itemNumber.ifBlank { task.title }} submitted for manager review."
+                        }
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.toggleTaskCompletion(task, completed)
+            }
             ScaceAnalytics.trackFeature(
                 eventName = "task_toggled",
                 properties = mapOf(
@@ -450,28 +790,128 @@ class ScaceViewModel(
                 NotificationHelper.showNotification(
                     getApplication(),
                     NotificationHelper.CHANNEL_TASKS,
-                    "Task Completed",
+                    "Task Updated",
                     "${task.id}: ${task.title}"
                 )
             }
         }
     }
 
+    fun submitTaskForReview(task: TaskEntity, completionNotes: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) {
+                repository.toggleTaskCompletion(task, true)
+                return@launch
+            }
+            when (val res = authCoordinator.submitWorkItemForReview(task.id, completionNotes)) {
+                is ApiCallResult.Success -> {
+                    refreshWorkItemsOnly()
+                    syncApprovalsInternal(showBannerOnSuccess = false)
+                    _bannerMessage.value = "${task.itemNumber.ifBlank { task.title }} submitted for review."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun reviewWorkItem(task: TaskEntity, approve: Boolean, note: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            val decision = if (approve) "APPROVE" else "REJECT"
+            when (val res = authCoordinator.reviewWorkItem(
+                workItemId = task.id,
+                decision = decision,
+                note = note,
+                targetStatus = if (approve) "COMPLETED" else "REWORK"
+            )) {
+                is ApiCallResult.Success -> {
+                    refreshWorkItemsOnly()
+                    syncApprovalsInternal(showBannerOnSuccess = false)
+                    _bannerMessage.value = if (approve) {
+                        "${task.itemNumber.ifBlank { task.title }} approved."
+                    } else {
+                        "${task.itemNumber.ifBlank { task.title }} returned for rework."
+                    }
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
     fun attachTaskProof(task: TaskEntity, uri: Uri?) {
-        viewModelScope.launch {
-            val uriStr = uri?.toString() ?: "verified_camera_capture"
-            repository.attachTaskPhotoProof(task, uriStr)
+        viewModelScope.launch(telemetryExceptionHandler) {
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            var storedProofUrl = uri?.toString() ?: "verified_camera_capture"
+            if (hasSession && uri != null) {
+                val uploadBytes = readUriBytes(getApplication(), uri)
+                if (uploadBytes != null) {
+                    val (filename, mimeType, bytes) = uploadBytes
+                    when (val res = authCoordinator.uploadStorageObject(
+                        filename = filename,
+                        mimeType = mimeType,
+                        bytes = bytes,
+                        entityType = "DELIVERY_PROOF",
+                        entityId = task.id
+                    )) {
+                        is ApiCallResult.Success -> {
+                            storedProofUrl = res.data.contentUrl.ifBlank { storedProofUrl }
+                        }
+                        is ApiCallResult.Error -> {
+                            _bannerMessage.value = res.message
+                            return@launch
+                        }
+                        is ApiCallResult.Unauthorized -> {
+                            _bannerMessage.value = res.message
+                            return@launch
+                        }
+                    }
+                }
+            }
+            repository.attachTaskPhotoProof(task, storedProofUrl)
             ScaceAnalytics.trackFeature(
                 eventName = "task_photo_proof_attached",
                 properties = mapOf("task_id" to task.id, "has_uri" to (uri != null))
             )
-            _bannerMessage.value = "QA photo proof attached to ${task.id}."
+            _bannerMessage.value = "QA photo proof uploaded for ${task.itemNumber.ifBlank { task.id }}."
         }
     }
 
+    private suspend fun readUriBytes(context: Context, uri: Uri): Triple<String, String, ByteArray>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = context.contentResolver
+                val mimeType = resolver.getType(uri) ?: "image/jpeg"
+                var filename = "proof_${System.currentTimeMillis()}.jpg"
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { filename = it }
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+                Triple(filename, mimeType, bytes)
+            }.getOrNull()
+        }
+
     fun toggleChecklistItem(item: TaskChecklistItemEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(telemetryExceptionHandler) {
             repository.toggleChecklistItem(item)
+            if (authCoordinator.getValidBearerSession() != null) {
+                val allForTask = checklistItems.value.filter { it.taskId == item.taskId }
+                val updatedDtos = allForTask.mapIndexed { idx, entry ->
+                    val doneState = if (entry.id == item.id) !entry.isDone else entry.isDone
+                    WorkItemChecklistDto(
+                        id = entry.itemKey.ifBlank { "step_${idx + 1}" },
+                        label = entry.label,
+                        done = doneState
+                    )
+                }
+                when (val res = authCoordinator.updateWorkItemChecklist(item.taskId, updatedDtos)) {
+                    is ApiCallResult.Error -> _bannerMessage.value = res.message
+                    else -> Unit
+                }
+            }
             ScaceAnalytics.trackFeature(
                 eventName = "task_checklist_step_toggled",
                 properties = mapOf("task_id" to item.taskId, "completed" to !item.isDone)
@@ -488,20 +928,68 @@ class ScaceViewModel(
         linkedShiftId: String,
         dueDate: String,
         dueTime: String,
-        steps: List<String>
+        steps: List<String>,
+        assignedStaffId: String? = null,
+        locationId: String? = null
     ) {
-        viewModelScope.launch {
-            repository.createTask(
-                title = title,
-                priority = priority,
-                instructions = instructions,
-                assignee = assignee,
-                stationArea = stationArea,
-                linkedShiftId = linkedShiftId,
-                dueDate = dueDate,
-                dueTime = dueTime,
-                steps = steps
-            )
+        viewModelScope.launch(telemetryExceptionHandler) {
+            val prefs = preferences.value
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            if (hasSession) {
+                val wirePriority = when {
+                    priority.contains("High", ignoreCase = true) -> "HIGH"
+                    priority.contains("Medium", ignoreCase = true) -> "MEDIUM"
+                    else -> "NORMAL"
+                }
+                val resolvedStaffId = assignedStaffId ?: teamMembers.value.firstOrNull {
+                    it.name.equals(assignee.trim(), ignoreCase = true)
+                }?.staffId?.ifBlank { null }
+                val resolvedLocationId = locationId ?: branches.value.firstOrNull {
+                    it.code == prefs.defaultBranchCode || stationArea.contains(it.name, ignoreCase = true)
+                }?.id?.ifBlank { null }
+                val checklistDtos = steps.filter { it.isNotBlank() }.mapIndexed { idx, label ->
+                    WorkItemChecklistDto(id = "step_${idx + 1}", label = label.trim(), done = false)
+                }
+                val cleanDueDate = dueDate.trim().takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+                val cleanDueTime = dueTime.trim().takeIf { it.matches(Regex("\\d{2}:\\d{2}")) } ?: "17:00"
+                val dueAtIso = cleanDueDate?.let { "${it}T${cleanDueTime}:00Z" }
+
+                when (val res = authCoordinator.createWorkItem(
+                    title = title,
+                    description = instructions.ifBlank { null },
+                    priority = wirePriority,
+                    assignedStaffId = resolvedStaffId,
+                    staffShiftId = linkedShiftId.ifBlank { null },
+                    locationId = resolvedLocationId,
+                    dueAtIso = dueAtIso,
+                    checklist = checklistDtos
+                )) {
+                    is ApiCallResult.Success -> {
+                        refreshWorkItemsOnly()
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.createTask(
+                    title = title,
+                    priority = priority,
+                    instructions = instructions,
+                    assignee = assignee,
+                    stationArea = stationArea,
+                    linkedShiftId = linkedShiftId,
+                    dueDate = dueDate,
+                    dueTime = dueTime,
+                    steps = steps,
+                    assignedBy = prefs.fullName.ifBlank { "Supervisor" }
+                )
+            }
             ScaceAnalytics.trackFeature(
                 eventName = "task_created",
                 properties = mapOf(
@@ -510,7 +998,7 @@ class ScaceViewModel(
                     "step_count" to steps.size
                 )
             )
-            if (preferences.value.taskAssignments) {
+            if (prefs.taskAssignments) {
                 NotificationHelper.showNotification(
                     getApplication(),
                     NotificationHelper.CHANNEL_TASKS,
@@ -538,17 +1026,53 @@ class ScaceViewModel(
         }
     }
 
-    fun submitLeaveRequest(leaveType: String, startDate: String, endDate: String) {
-        viewModelScope.launch {
+    fun submitLeaveRequest(leaveType: String, startDate: String, endDate: String, reason: String = "") {
+        viewModelScope.launch(telemetryExceptionHandler) {
             val prefs = prefsRepository.preferencesFlow.first()
             val orgId = authState.value.activeOrganizationId ?: prefs.activeOrganizationId
-            repository.submitLeaveRequest(
-                leaveType = leaveType,
-                startDate = startDate,
-                endDate = endDate,
-                requestedBy = prefs.fullName,
-                organizationId = orgId
-            )
+            val hasSession = authCoordinator.getValidBearerSession() != null
+
+            if (hasSession) {
+                val wireLeaveType = when {
+                    leaveType.contains("Sick", ignoreCase = true) -> "SICK"
+                    leaveType.contains("Personal", ignoreCase = true) -> "PERSONAL"
+                    leaveType.contains("Unpaid", ignoreCase = true) -> "UNPAID"
+                    leaveType.contains("Parental", ignoreCase = true) -> "PARENTAL"
+                    else -> "VACATION"
+                }
+                when (val res = authCoordinator.createTimeOff(
+                    leaveType = wireLeaveType,
+                    startDate = startDate.trim(),
+                    endDate = endDate.trim(),
+                    reason = reason.ifBlank { null }
+                )) {
+                    is ApiCallResult.Success -> {
+                        val timeOffRes = authCoordinator.listMyTimeOff()
+                        if (timeOffRes is ApiCallResult.Success) {
+                            repository.reconcileTimeOffRequests(timeOffRes.data)
+                        }
+                        syncApprovalsInternal(showBannerOnSuccess = false)
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.submitLeaveRequest(
+                    leaveType = leaveType,
+                    startDate = startDate,
+                    endDate = endDate,
+                    requestedBy = prefs.fullName,
+                    organizationId = orgId,
+                    staffId = prefs.staffId,
+                    reason = reason
+                )
+            }
             ScaceAnalytics.trackFeature(
                 eventName = "leave_request_submitted",
                 properties = mapOf("leave_type" to leaveType)
@@ -566,17 +1090,50 @@ class ScaceViewModel(
     }
 
     fun submitShiftSwap(shiftId: String, mode: String, teammate: String, reason: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(telemetryExceptionHandler) {
             val prefs = prefsRepository.preferencesFlow.first()
             val orgId = authState.value.activeOrganizationId ?: prefs.activeOrganizationId
-            repository.submitShiftSwap(
-                shiftId = shiftId,
-                mode = mode,
-                teammate = teammate,
-                reason = reason,
-                requestedBy = prefs.fullName,
-                organizationId = orgId
-            )
+            val hasSession = authCoordinator.getValidBearerSession() != null
+            if (hasSession) {
+                val requestType = if (mode == "OpenPool") "OPEN_POOL" else "DIRECT_SWAP"
+                val targetStaffId = if (mode == "OpenPool") {
+                    null
+                } else {
+                    teamMembers.value.firstOrNull {
+                        it.name.equals(teammate.trim(), ignoreCase = true)
+                    }?.staffId?.ifBlank { null }
+                }
+                when (val res = authCoordinator.createShiftSwap(
+                    shiftId = shiftId,
+                    requestType = requestType,
+                    targetStaffId = targetStaffId,
+                    reason = reason.ifBlank { null }
+                )) {
+                    is ApiCallResult.Success -> {
+                        refreshWorkspaceAndShiftsOnly()
+                        syncApprovalsInternal(showBannerOnSuccess = false)
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                val station = shifts.value.firstOrNull { it.id == shiftId }?.station.orEmpty()
+                repository.submitShiftSwap(
+                    shiftId = shiftId,
+                    mode = mode,
+                    teammate = teammate,
+                    reason = reason,
+                    requestedBy = prefs.fullName,
+                    organizationId = orgId,
+                    station = station
+                )
+            }
             ScaceAnalytics.trackFeature(
                 eventName = "shift_swap_submitted",
                 properties = mapOf("shift_id" to shiftId, "mode" to mode)
@@ -703,29 +1260,13 @@ class ScaceViewModel(
 
         val hasSession = authCoordinator.getValidBearerSession() != null
         if (hasSession) {
-            val syncResult = if (updated.size == 1) {
-                when (val res = authCoordinator.syncSingleApprovalDecision(
-                    approvalId = updated.first().id,
-                    decision = decision,
-                    note = note,
-                    reviewedBy = reviewerName
-                )) {
-                    is ApiCallResult.Success -> ApiCallResult.Success(Unit)
-                    is ApiCallResult.Unauthorized -> res
-                    is ApiCallResult.Error -> res
-                }
-            } else {
-                when (val res = authCoordinator.syncBulkApprovalDecisions(
-                    approvalIds = updated.map { it.id },
-                    decision = decision,
-                    note = note,
-                    reviewedBy = reviewerName
-                )) {
-                    is ApiCallResult.Success -> ApiCallResult.Success(Unit)
-                    is ApiCallResult.Unauthorized -> res
-                    is ApiCallResult.Error -> res
-                }
-            }
+            val remoteTargets = updated.map { it.toRemoteDto() }
+            val syncResult = authCoordinator.syncDecideApprovalsUnified(
+                approvals = remoteTargets,
+                decision = decision,
+                note = note,
+                reviewedBy = reviewerName
+            )
 
             when (syncResult) {
                 is ApiCallResult.Success -> {
@@ -767,8 +1308,8 @@ class ScaceViewModel(
                     .groupBy { Triple(it.status, it.decisionNote, it.reviewedBy ?: preferences.value.fullName) }
                     .forEach { (key, items) ->
                         val (decision, note, reviewer) = key
-                        val res = authCoordinator.syncBulkApprovalDecisions(
-                            approvalIds = items.map { it.id },
+                        val res = authCoordinator.syncDecideApprovalsUnified(
+                            approvals = items.map { it.toRemoteDto() },
                             decision = decision,
                             note = note,
                             reviewedBy = reviewer
@@ -779,10 +1320,14 @@ class ScaceViewModel(
                     }
             }
 
-            when (val remoteRes = authCoordinator.syncFetchApprovals()) {
+            when (val remoteRes = authCoordinator.syncFetchUnifiedApprovals()) {
                 is ApiCallResult.Success -> {
                     val orgId = authState.value.activeOrganizationId ?: preferences.value.activeOrganizationId
-                    repository.reconcileRemoteApprovals(remoteRes.data, orgId)
+                    repository.reconcileRemoteApprovals(
+                        remoteApprovals = remoteRes.data,
+                        organizationId = orgId,
+                        clearSyncedWhenEmpty = true
+                    )
                     if (showBannerOnSuccess) {
                         _bannerMessage.value = "Approvals synced with Scace."
                     }
@@ -799,12 +1344,47 @@ class ScaceViewModel(
         }
     }
 
+    private fun ApprovalRequestEntity.toRemoteDto() = RemoteApprovalDto(
+        id = id,
+        title = title,
+        subtitle = subtitle,
+        category = category,
+        description = description,
+        status = status,
+        linkedEntityId = linkedEntityId,
+        requestedBy = requestedBy,
+        reviewedBy = reviewedBy,
+        reviewedAt = reviewedAt,
+        decisionNote = decisionNote,
+        organizationId = organizationId,
+        entityType = entityType,
+        staffId = staffId,
+        ageMinutes = ageMinutes,
+        isOverdue = isOverdue,
+        reviewNote = decisionNote
+    )
+
     fun toggleBranchRegister(branch: BranchEntity) {
         viewModelScope.launch(telemetryExceptionHandler) {
-            repository.toggleBranchRegister(branch)
+            if (authCoordinator.getValidBearerSession() != null && branch.id.isNotBlank()) {
+                val targetStatus = if (branch.isPaused) "ACTIVE" else "INACTIVE"
+                when (val res = authCoordinator.updateLocationStatus(branch.id, targetStatus)) {
+                    is ApiCallResult.Success -> repository.toggleBranchRegister(branch)
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.toggleBranchRegister(branch)
+            }
             ScaceTelemetry.recordBreadcrumb(
                 category = "admin",
-                message = "Branch register toggled for ${branch.code}",
+                message = "Branch status toggled for ${branch.code}",
                 data = mapOf("previously_paused" to branch.isPaused)
             )
             ScaceAnalytics.trackFeature(
@@ -816,10 +1396,31 @@ class ScaceViewModel(
 
     fun issueRefund(sale: SaleEntity) {
         viewModelScope.launch(telemetryExceptionHandler) {
-            repository.issueRefund(sale)
+            if (authCoordinator.getValidBearerSession() != null) {
+                val res: ApiCallResult<*> = if (!sale.invoiceId.isNullOrBlank()) {
+                    authCoordinator.voidInvoice(sale.invoiceId, "Voided from Scace Mobile")
+                } else {
+                    authCoordinator.cancelOrder(sale.id, "Cancelled from Scace Mobile")
+                }
+                when (res) {
+                    is ApiCallResult.Success -> {
+                        repository.issueRefund(sale)
+                    }
+                    is ApiCallResult.Error -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                    is ApiCallResult.Unauthorized -> {
+                        _bannerMessage.value = res.message
+                        return@launch
+                    }
+                }
+            } else {
+                repository.issueRefund(sale)
+            }
             ScaceTelemetry.recordBreadcrumb(
                 category = "sales",
-                message = "Refund issued for ${sale.id}",
+                message = "Void/cancel issued for ${sale.id}",
                 level = SentryLevel.WARNING,
                 data = mapOf("branch" to sale.branchCode, "amount" to sale.totalAmount)
             )
@@ -831,7 +1432,7 @@ class ScaceViewModel(
                     "amount" to sale.totalAmount
                 )
             )
-            _bannerMessage.value = "Refund issued for ${sale.id}."
+            _bannerMessage.value = "Void / cancellation processed for ${sale.orderNumber.ifBlank { sale.id }}."
         }
     }
 
@@ -879,6 +1480,17 @@ class ScaceViewModel(
     ) {
         viewModelScope.launch(telemetryExceptionHandler) {
             prefsRepository.updateAccountDetails(fullName, workEmail, phone, emergency, newPin)
+            if (authCoordinator.getValidBearerSession() != null) {
+                authCoordinator.updateStaffMe(
+                    displayName = fullName,
+                    phone = phone,
+                    emergencyContact = emergency
+                )
+                val staffUuid = _shiftWorkspace.value?.staff?.id
+                if (!newPin.isNullOrBlank() && newPin.length == 4 && !staffUuid.isNullOrBlank()) {
+                    authCoordinator.updateStaffDeviceCredential(staffUuid, newPin)
+                }
+            }
             ScaceAnalytics.trackFeature("settings_account_updated", mapOf("pin_updated" to !newPin.isNullOrBlank()))
             _bannerMessage.value = "Account details updated."
         }
@@ -1136,7 +1748,134 @@ class ScaceViewModel(
             )
         }
         viewModelScope.launch(telemetryExceptionHandler) {
+            syncWorkspaceFromServer(showBannerOnSuccess = false)
+        }
+    }
+
+    private suspend fun refreshWorkspaceAndShiftsOnly() {
+        val (workspaceRes, shiftsRes) = coroutineScope {
+            val w = async { authCoordinator.fetchShiftWorkspace() }
+            val s = async { authCoordinator.listWorkShifts() }
+            w.await() to s.await()
+        }
+        val workspace = (workspaceRes as? ApiCallResult.Success)?.data
+        if (workspace != null) {
+            _shiftWorkspace.value = workspace
+        }
+        val shiftsList = (shiftsRes as? ApiCallResult.Success)?.data.orEmpty()
+        if (workspace != null || shiftsRes is ApiCallResult.Success) {
+            repository.reconcileWorkspaceAndShifts(workspace, shiftsList)
+        }
+        if (workspace?.shiftWorkItems?.isNotEmpty() == true) {
+            val itemsRes = authCoordinator.listWorkItems(myQueueOnly = false)
+            val allItems = (itemsRes as? ApiCallResult.Success)?.data.orEmpty()
+            repository.reconcileWorkItems(allItems, workspace.shiftWorkItems)
+        }
+    }
+
+    private suspend fun refreshWorkItemsOnly() {
+        val (itemsRes, workspaceRes) = coroutineScope {
+            val i = async { authCoordinator.listWorkItems(myQueueOnly = false) }
+            val w = async { authCoordinator.fetchShiftWorkspace() }
+            i.await() to w.await()
+        }
+        val workspace = (workspaceRes as? ApiCallResult.Success)?.data
+        if (workspace != null) {
+            _shiftWorkspace.value = workspace
+        }
+        if (itemsRes is ApiCallResult.Success || workspace != null) {
+            val allItems = (itemsRes as? ApiCallResult.Success)?.data.orEmpty()
+            repository.reconcileWorkItems(allItems, workspace?.shiftWorkItems.orEmpty())
+        }
+    }
+
+    private suspend fun syncWorkspaceFromServer(showBannerOnSuccess: Boolean = false) {
+        if (authCoordinator.getValidBearerSession() == null) return
+        _isWorkspaceSyncing.value = true
+        try {
+            coroutineScope {
+                val staffMeDeferred = async { authCoordinator.fetchStaffMe() }
+                val staffDirDeferred = async { authCoordinator.listStaff() }
+                val devicesDeferred = async { authCoordinator.listDevices() }
+                val locationsDeferred = async { authCoordinator.listLocations() }
+                val workspaceDeferred = async { authCoordinator.fetchShiftWorkspace() }
+                val shiftsDeferred = async { authCoordinator.listWorkShifts() }
+                val workItemsDeferred = async { authCoordinator.listWorkItems(myQueueOnly = false) }
+                val myTimeOffDeferred = async { authCoordinator.listMyTimeOff() }
+                val ordersDeferred = async { authCoordinator.listOrders() }
+                val receiptsDeferred = async { authCoordinator.listReceipts() }
+
+                val staffMeRes = staffMeDeferred.await()
+                val staffDirRes = staffDirDeferred.await()
+                val devicesRes = devicesDeferred.await()
+                val locationsRes = locationsDeferred.await()
+                val workspaceRes = workspaceDeferred.await()
+                val shiftsRes = shiftsDeferred.await()
+                val workItemsRes = workItemsDeferred.await()
+                val myTimeOffRes = myTimeOffDeferred.await()
+                val ordersRes = ordersDeferred.await()
+                val receiptsRes = receiptsDeferred.await()
+
+                val workspace = (workspaceRes as? ApiCallResult.Success)?.data
+                if (workspace != null) {
+                    _shiftWorkspace.value = workspace
+                }
+
+                val staffProfile = (staffMeRes as? ApiCallResult.Success)?.data ?: workspace?.staff
+                if (staffProfile != null) {
+                    val prefs = prefsRepository.preferencesFlow.first()
+                    prefsRepository.updateAccountDetails(
+                        fullName = staffProfile.displayName.ifBlank { prefs.fullName },
+                        workEmail = staffProfile.workEmail.ifBlank { prefs.workEmail },
+                        phone = staffProfile.phone.ifBlank { prefs.phoneNumber },
+                        emergency = prefs.emergencyContact,
+                        newPin = null
+                    )
+                }
+
+                if (staffDirRes is ApiCallResult.Success) {
+                    repository.reconcileStaffDirectory(staffDirRes.data)
+                }
+                if (devicesRes is ApiCallResult.Success) {
+                    _availableDevices.value = devicesRes.data
+                }
+                if (workspace != null || shiftsRes is ApiCallResult.Success) {
+                    val shiftsList = (shiftsRes as? ApiCallResult.Success)?.data.orEmpty()
+                    repository.reconcileWorkspaceAndShifts(workspace, shiftsList)
+                }
+                if (workItemsRes is ApiCallResult.Success || workspace != null) {
+                    val workItemsList = (workItemsRes as? ApiCallResult.Success)?.data.orEmpty()
+                    repository.reconcileWorkItems(workItemsList, workspace?.shiftWorkItems.orEmpty())
+                }
+                if (myTimeOffRes is ApiCallResult.Success) {
+                    repository.reconcileTimeOffRequests(myTimeOffRes.data)
+                }
+                if (ordersRes is ApiCallResult.Success || receiptsRes is ApiCallResult.Success) {
+                    val ordersList = (ordersRes as? ApiCallResult.Success)?.data.orEmpty()
+                    val receiptsList = (receiptsRes as? ApiCallResult.Success)?.data.orEmpty()
+                    repository.reconcileOrdersAndReceipts(ordersList, receiptsList)
+                }
+                if (locationsRes is ApiCallResult.Success) {
+                    val currentSales = repository.sales.first()
+                    repository.reconcileLocations(locationsRes.data, currentSales)
+                    val staffLocId = staffProfile?.locationId
+                    val prefs = prefsRepository.preferencesFlow.first()
+                    if (prefs.defaultBranchCode.isBlank()) {
+                        val matchedLoc = locationsRes.data.firstOrNull { it.id == staffLocId }
+                            ?: locationsRes.data.firstOrNull { it.isDefault }
+                            ?: locationsRes.data.firstOrNull()
+                        if (matchedLoc != null) {
+                            prefsRepository.setDefaultBranch(matchedLoc.code.ifBlank { matchedLoc.id.take(8) }, prefs.autoSwitchGeofence)
+                        }
+                    }
+                }
+            }
             syncApprovalsInternal(showBannerOnSuccess = false)
+            if (showBannerOnSuccess) {
+                _bannerMessage.value = "Workspace synced with Scace."
+            }
+        } finally {
+            _isWorkspaceSyncing.value = false
         }
     }
 

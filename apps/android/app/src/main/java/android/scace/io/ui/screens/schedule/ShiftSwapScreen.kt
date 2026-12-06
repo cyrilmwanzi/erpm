@@ -1,7 +1,6 @@
 package android.scace.io.ui.screens.schedule
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,15 +57,11 @@ fun ShiftSwapScreen(
 ) {
     val ext = LocalScaceExtended.current
     var swapMode by remember { mutableStateOf("Teammate") }
-    val eligible = remember(teamMembers) {
-        teamMembers.filter { it.name == "Samuel Kiprop" || it.name == "Amina Hassan" }
-            .ifEmpty { teamMembers }
-    }
-    var selectedTeammate by remember(eligible) { mutableStateOf(eligible.firstOrNull()?.name ?: "Samuel Kiprop") }
+    var selectedTeammate by remember(teamMembers) { mutableStateOf(teamMembers.firstOrNull()?.name ?: "") }
     var reason by remember { mutableStateOf("") }
     var sentBanner by remember { mutableStateOf(false) }
 
-    val shiftId = shift?.id ?: "SHF-8849"
+    val shiftId = shift?.id.orEmpty()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -93,14 +88,17 @@ fun ShiftSwapScreen(
                     ) {
                         Button(
                             onClick = {
-                                onSendSwap(
-                                    shiftId,
-                                    swapMode,
-                                    if (swapMode == "Teammate") selectedTeammate else "Open Pool",
-                                    reason
-                                )
-                                sentBanner = true
+                                if (shiftId.isNotBlank()) {
+                                    onSendSwap(
+                                        shiftId,
+                                        swapMode,
+                                        if (swapMode == "Teammate") selectedTeammate else "Open Pool",
+                                        reason
+                                    )
+                                    sentBanner = true
+                                }
                             },
+                            enabled = shiftId.isNotBlank() && (swapMode == "OpenPool" || selectedTeammate.isNotBlank()),
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
                                 .adaptiveContentWidth()
@@ -136,7 +134,6 @@ fun ShiftSwapScreen(
                     )
                 }
 
-                // Selected Shift Card
                 item {
                     ScaceCard {
                         Row(
@@ -149,25 +146,24 @@ fun ShiftSwapScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = shiftId,
+                                text = shiftId.ifBlank { "No shift selected" },
                                 style = ext.monoStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
-                            text = "${shift?.dateLabel ?: "Fri, Nov 28"} · ${shift?.timeRange ?: "08:00 – 16:30 EAT"}",
+                            text = "${shift?.dateLabel ?: "—"} · ${shift?.timeRange ?: "—"}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${shift?.station ?: "Line B · Central Hub"} · ${shift?.roleLabel ?: "QA Lead"}",
+                            text = "${shift?.station ?: "Assigned Station"} · ${shift?.roleLabel ?: shift?.title ?: ""}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Swap Mode Toggle
                 item {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -206,7 +202,6 @@ fun ShiftSwapScreen(
                     }
                 }
 
-                // Eligible Teammates
                 if (swapMode == "Teammate") {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,38 +216,47 @@ fun ShiftSwapScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column {
-                                    eligible.forEachIndexed { idx, member ->
-                                        val isSelected = selectedTeammate == member.name
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { selectedTeammate = member.name }
-                                                .padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
+                                if (teamMembers.isEmpty()) {
+                                    Text(
+                                        text = "No teammates available. Switch to Drop to Open Pool if needed.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                } else {
+                                    Column {
+                                        teamMembers.forEachIndexed { idx, member ->
+                                            val isSelected = selectedTeammate == member.name
                                             Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { selectedTeammate = member.name }
+                                                    .padding(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f)
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                RadioButton(
-                                                    selected = isSelected,
-                                                    onClick = { selectedTeammate = member.name }
-                                                )
-                                                Column {
-                                                    Text(member.name, style = MaterialTheme.typography.titleMedium)
-                                                    Text(member.qualificationNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    RadioButton(
+                                                        selected = isSelected,
+                                                        onClick = { selectedTeammate = member.name }
+                                                    )
+                                                    Column {
+                                                        Text(member.name, style = MaterialTheme.typography.titleMedium)
+                                                        Text(member.qualificationNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
                                                 }
+                                                StatusPill(
+                                                    text = member.status,
+                                                    tone = if (member.status == "Active" || member.status == "On Duty") StatusTone.SUCCESS else StatusTone.INFO
+                                                )
                                             }
-                                            StatusPill(
-                                                text = if (member.name == "Samuel Kiprop") "Available" else "Trade",
-                                                tone = if (member.name == "Samuel Kiprop") StatusTone.SUCCESS else StatusTone.INFO
-                                            )
-                                        }
-                                        if (idx < eligible.lastIndex) {
-                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                            if (idx < teamMembers.lastIndex) {
+                                                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                            }
                                         }
                                     }
                                 }
@@ -261,7 +265,6 @@ fun ShiftSwapScreen(
                     }
                 }
 
-                // Reason
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Reason for Swap", style = MaterialTheme.typography.labelMedium)

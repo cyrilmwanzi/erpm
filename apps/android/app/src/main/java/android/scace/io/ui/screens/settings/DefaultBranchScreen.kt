@@ -155,51 +155,60 @@ fun DefaultBranchScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
-                                filteredBranches.forEachIndexed { idx, branch ->
-                                    val selected = selectedCode == branch.code
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { selectedCode = branch.code }
-                                            .padding(horizontal = 12.dp, vertical = 12.dp)
-                                            .testTag("branch_radio_${branch.code}"),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                            if (filteredBranches.isEmpty()) {
+                                Text(
+                                    text = "No matching locations synced yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            } else {
+                                Column {
+                                    filteredBranches.forEachIndexed { idx, branch ->
+                                        val selected = selectedCode == branch.code
                                         Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedCode = branch.code }
+                                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                                .testTag("branch_radio_${branch.code}"),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            RadioButton(
-                                                selected = selected,
-                                                onClick = { selectedCode = branch.code }
-                                            )
-                                            Column {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = branch.name,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    if (branch.code == preferences.defaultBranchCode) {
-                                                        StatusPill(text = "Current", tone = StatusTone.SUCCESS)
-                                                    }
-                                                }
-                                                Text(
-                                                    text = "${branch.code} · ${branch.address}",
-                                                    style = ext.monoStyle,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                RadioButton(
+                                                    selected = selected,
+                                                    onClick = { selectedCode = branch.code }
                                                 )
+                                                Column {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = branch.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (branch.code == preferences.defaultBranchCode) {
+                                                            StatusPill(text = "Current", tone = StatusTone.SUCCESS)
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "${branch.code} · ${branch.address}",
+                                                        style = ext.monoStyle,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    if (idx < filteredBranches.lastIndex) {
-                                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        if (idx < filteredBranches.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
                                     }
                                 }
                             }

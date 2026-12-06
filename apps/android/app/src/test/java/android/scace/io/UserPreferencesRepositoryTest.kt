@@ -50,7 +50,9 @@ class UserPreferencesRepositoryTest {
         assertEquals(TextSizeOption.DEFAULT, defaults.textSize)
         assertTrue(defaults.highContrastBadges)
         assertFalse(defaults.reduceMotion)
-        assertEquals("BR-001", defaults.defaultBranchCode)
+        assertEquals("", defaults.defaultBranchCode)
+        assertFalse(defaults.isSupervisorMode)
+        assertEquals("", defaults.fullName)
         assertTrue(defaults.autoSwitchGeofence)
         assertEquals("en-KE", defaults.appLanguage)
         assertTrue(defaults.use24HourClock)
@@ -145,5 +147,36 @@ class UserPreferencesRepositoryTest {
         assertEquals("marcus@scace.io", updated.workEmail)
         assertEquals("+254 700 000 000", updated.phoneNumber)
         assertEquals("9876", updated.staffPin)
+    }
+
+    @Test
+    fun testClearAuthenticatedUser() = runBlocking {
+        repository.applyAuthenticatedUser(
+            staffId = "stf_01",
+            fullName = "Amara Okafor",
+            workEmail = "amara@scace.io",
+            organizationId = "org_01",
+            organizationName = "Central Hub",
+            organizationRole = "manager",
+            keepSignedIn = true
+        )
+        repository.setDefaultBranch("BR-01", autoGeofence = true)
+
+        val signedIn = repository.preferencesFlow.first()
+        assertTrue(signedIn.isLoggedIn)
+        assertEquals("org_01", signedIn.activeOrganizationId)
+        assertEquals("BR-01", signedIn.defaultBranchCode)
+
+        repository.clearAuthenticatedUser()
+        val cleared = repository.preferencesFlow.first()
+        assertFalse(cleared.isLoggedIn)
+        assertEquals("", cleared.staffId)
+        assertEquals("", cleared.fullName)
+        assertEquals("", cleared.workEmail)
+        assertEquals("", cleared.activeOrganizationId)
+        assertEquals("", cleared.activeOrganizationName)
+        assertEquals("", cleared.activeOrganizationRole)
+        assertEquals("", cleared.defaultBranchCode)
+        assertFalse(cleared.isSupervisorMode)
     }
 }

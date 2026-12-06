@@ -45,9 +45,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import android.scace.io.data.local.BranchEntity
+import android.scace.io.data.local.ShiftEntity
+import android.scace.io.data.local.TeamMemberEntity
+import android.scace.io.data.preferences.UserPreferences
 import android.scace.io.ui.components.ScaceCard
 import android.scace.io.ui.components.ScaceContextualTopBar
 import android.scace.io.ui.components.adaptiveContentWidth
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,27 +70,34 @@ fun CreateTaskScreen(
         dueDate: String,
         dueTime: String,
         steps: List<String>
-    ) -> Unit
+    ) -> Unit,
+    teamMembers: List<TeamMemberEntity> = emptyList(),
+    shifts: List<ShiftEntity> = emptyList(),
+    branches: List<BranchEntity> = emptyList(),
+    preferences: UserPreferences = UserPreferences()
 ) {
+    val todayDefault = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    val assignees = remember(teamMembers, preferences.fullName) {
+        teamMembers.map { "${it.name} (${it.stationAndTime})" }
+            .ifEmpty { listOf(preferences.fullName.ifBlank { "Unassigned" }) }
+    }
+    val areas = remember(branches) {
+        branches.map { it.name }.ifEmpty { listOf("Operations Floor", "Inventory", "POS", "Maintenance") }
+    }
+    val shiftOptions = remember(shifts) {
+        shifts.map { "${it.id} (${it.dateLabel})" } + "No linked shift"
+    }
+
     var title by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("High Priority") }
     var instructions by remember { mutableStateOf("") }
-    var assignee by remember { mutableStateOf("Elena Rostova (QA Lead)") }
-    var stationArea by remember { mutableStateOf("Production · Line B") }
-    var linkedShift by remember { mutableStateOf("SHF-8842 (Today)") }
-    var dueDate by remember { mutableStateOf("2026-11-27") }
-    var dueTime by remember { mutableStateOf("15:00 EAT") }
+    var assignee by remember(assignees) { mutableStateOf(assignees.first()) }
+    var stationArea by remember(areas) { mutableStateOf(areas.first()) }
+    var linkedShift by remember(shiftOptions) { mutableStateOf(shiftOptions.first()) }
+    var dueDate by remember { mutableStateOf(todayDefault) }
+    var dueTime by remember { mutableStateOf("17:00") }
     val steps = remember { mutableStateListOf("Verify calibration tag on station", "") }
     var titleError by remember { mutableStateOf(false) }
-
-    val assignees = listOf(
-        "Elena Rostova (QA Lead)",
-        "Samuel Kiprop (Packaging Line A)",
-        "Amina Hassan (POS Counter 02)",
-        "Johnstone Otieno (Dispatch Bay)"
-    )
-    val areas = listOf("Production · Line B", "Inventory · Bay 2", "POS · Counter 02", "Maintenance")
-    val shifts = listOf("SHF-8842 (Today)", "SHF-8849 (Fri)", "No linked shift")
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -118,13 +132,14 @@ fun CreateTaskScreen(
                                 if (title.isBlank()) {
                                     titleError = true
                                 } else {
+                                    val cleanShift = if (linkedShift.startsWith("No ")) "" else linkedShift.substringBefore(" ")
                                     onCreateTask(
                                         title.trim(),
                                         priority,
                                         instructions.trim(),
                                         assignee.substringBefore(" ("),
                                         stationArea,
-                                        linkedShift.substringBefore(" "),
+                                        cleanShift,
                                         dueDate,
                                         dueTime,
                                         steps.toList()
@@ -167,7 +182,7 @@ fun CreateTaskScreen(
                                 titleError = false
                             },
                             isError = titleError,
-                            placeholder = { Text("e.g. Inspect Packaging Line B Seals") },
+                            placeholder = { Text("e.g. Inspect Packaging Line Seals") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -243,10 +258,10 @@ fun CreateTaskScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
-                                DropdownSelector("Module / Area", stationArea, areas) { stationArea = it }
+                                DropdownSelector("Location / Area", stationArea, areas) { stationArea = it }
                             }
                             Box(modifier = Modifier.weight(1f)) {
-                                DropdownSelector("Linked Shift", linkedShift, shifts) { linkedShift = it }
+                                DropdownSelector("Linked Shift", linkedShift, shiftOptions) { linkedShift = it }
                             }
                         }
                         Row(

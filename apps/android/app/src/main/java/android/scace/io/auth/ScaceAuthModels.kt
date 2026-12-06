@@ -48,6 +48,21 @@ data class StoredAuthSession(
 )
 
 @Serializable
+data class DeviceCheckInState(
+    val checkInSessionId: String,
+    val checkInToken: String,
+    val deviceId: String,
+    val deviceName: String = "",
+    val deviceCode: String = "",
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val staffId: String = "",
+    val staffDisplayName: String = "",
+    val employeeCode: String = "",
+    val expiresAt: String = ""
+)
+
+@Serializable
 data class PendingPkceState(
     val codeVerifier: String,
     val state: String,
@@ -128,7 +143,309 @@ data class RemoteApprovalDto(
     val reviewedBy: String? = null,
     val reviewedAt: String? = null,
     val decisionNote: String? = null,
-    val organizationId: String = ""
+    val organizationId: String = "",
+    val entityType: String = "",
+    val staffId: String? = null,
+    val locationId: String? = null,
+    val ageMinutes: Int = 0,
+    val isOverdue: Boolean = false,
+    val reviewNote: String? = null
+)
+
+data class StaffProfileDto(
+    val id: String,
+    val employeeCode: String = "",
+    val displayName: String,
+    val firstName: String = "",
+    val lastName: String = "",
+    val workEmail: String = "",
+    val phone: String = "",
+    val jobTitle: String = "",
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val departmentId: String? = null,
+    val status: String = "ACTIVE",
+    val timezone: String = "",
+    val skills: List<String> = emptyList(),
+    val managerStaffId: String? = null,
+    val managerName: String? = null
+)
+
+data class DeviceSummaryDto(
+    val id: String,
+    val name: String,
+    val deviceCode: String = "",
+    val deviceType: String = "ANDROID",
+    val status: String = "ACTIVE",
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val workCenterId: String? = null,
+    val workCenterName: String? = null,
+    val requireUserCheckIn: Boolean = false
+)
+
+data class ShiftAttendancePolicyDto(
+    val earlyCheckInWindowMinutes: Int = 30,
+    val lateCheckInCutoffMinutes: Int = 120,
+    val requireScheduledShiftForClockIn: Boolean = false,
+    val requireLocationMatch: Boolean = true,
+    val geofenceEnforcementMode: String = "OFF",
+    val defaultGeofenceRadiusMeters: Int = 150,
+    val requireRegisteredDeviceCheckIn: Boolean = false,
+    val requireActiveClockInForWorkItems: Boolean = false,
+    val requireChecklistCompletionForReview: Boolean = true,
+    val requireManagerApprovalForWorkItems: Boolean = false,
+    val unclosedTimerBehavior: String = "BLOCK",
+    val requireHandoverOnIncompleteShift: Boolean = true,
+    val lateApprovalThresholdMinutes: Int = 15,
+    val overtimeApprovalThresholdMinutes: Int = 0,
+    val requireManagerApprovalForExceptions: Boolean = true,
+    val approvalEscalationMinutes: Int = 240
+)
+
+data class WorkShiftDto(
+    val id: String,
+    val shiftNumber: String = "",
+    val title: String = "",
+    val staffId: String? = null,
+    val staffDisplayName: String? = null,
+    val supervisorName: String? = null,
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val workCenterId: String? = null,
+    val workCenterName: String? = null,
+    val shiftDate: String = "",
+    val startAt: String = "",
+    val endAt: String = "",
+    val plannedWorkMinutes: Int = 480,
+    val plannedBreakMinutes: Int = 30,
+    val status: String = "PUBLISHED",
+    val notes: String? = null
+)
+
+data class AttendanceLogDto(
+    val id: String,
+    val shiftId: String? = null,
+    val staffId: String = "",
+    val locationId: String? = null,
+    val workCenterId: String? = null,
+    val status: String = "CLOCKED_IN",
+    val approvalStatus: String = "AUTO_APPROVED",
+    val clockInAt: String = "",
+    val clockOutAt: String? = null,
+    val workedMinutes: Int = 0,
+    val totalBreakMinutes: Int = 0,
+    val lateMinutes: Int = 0,
+    val earlyLeaveMinutes: Int = 0,
+    val overtimeMinutes: Int = 0,
+    val geofenceStatus: String? = null,
+    val verificationMethod: String? = null,
+    val notes: String? = null
+)
+
+data class HandoverChecklistItemDto(
+    val id: String,
+    val label: String,
+    val done: Boolean
+)
+
+data class ShiftHandoverDto(
+    val id: String,
+    val shiftId: String,
+    val shiftNumber: String = "",
+    val submittedByStaffId: String = "",
+    val submittedByName: String = "",
+    val targetNextShiftId: String? = null,
+    val status: String = "SUBMITTED",
+    val openWorkItemsCount: Int = 0,
+    val carryOverWorkItemIds: List<String> = emptyList(),
+    val notes: String? = null,
+    val createdAt: String = ""
+)
+
+data class CheckInReadinessDto(
+    val canClockIn: Boolean = true,
+    val reasons: List<String> = emptyList(),
+    val windowOpensAt: String? = null,
+    val windowClosesAt: String? = null,
+    val geofenceRequired: Boolean = false,
+    val deviceCheckInRequired: Boolean = false,
+    val activeDeviceSessionId: String? = null,
+    val activeDeviceName: String? = null
+)
+
+data class WorkItemChecklistDto(
+    val id: String,
+    val label: String,
+    val done: Boolean
+)
+
+data class WorkItemTimerDto(
+    val id: String,
+    val workItemId: String,
+    val workItemTitle: String = "",
+    val workItemNumber: String = "",
+    val startedAt: String = "",
+    val endedAt: String? = null,
+    val durationMinutes: Int = 0,
+    val isRunning: Boolean = false
+)
+
+data class WorkItemDto(
+    val id: String,
+    val itemNumber: String = "",
+    val title: String,
+    val description: String = "",
+    val sourceType: String = "GENERAL",
+    val status: String = "TODO",
+    val priority: String = "NORMAL",
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val assignedStaffId: String? = null,
+    val assignedStaffName: String? = null,
+    val createdByName: String? = null,
+    val staffShiftId: String? = null,
+    val workCenterName: String? = null,
+    val dueAt: String? = null,
+    val estimatedMinutes: Int = 0,
+    val actualMinutes: Int = 0,
+    val reworkCount: Int = 0,
+    val checklist: List<WorkItemChecklistDto> = emptyList(),
+    val runningTimerId: String? = null,
+    val runningTimerStartedAt: String? = null,
+    val photoProofUrl: String? = null,
+    val supervisorNote: String? = null
+)
+
+data class ShiftWorkspaceDto(
+    val staff: StaffProfileDto? = null,
+    val policy: ShiftAttendancePolicyDto = ShiftAttendancePolicyDto(),
+    val activeAttendance: AttendanceLogDto? = null,
+    val runningTimer: WorkItemTimerDto? = null,
+    val activeOrUpcomingShift: WorkShiftDto? = null,
+    val checkInReadiness: CheckInReadinessDto = CheckInReadinessDto(),
+    val shiftWorkItems: List<WorkItemDto> = emptyList(),
+    val incomingHandovers: List<ShiftHandoverDto> = emptyList()
+)
+
+data class ShiftSwapDto(
+    val id: String,
+    val shiftId: String,
+    val shiftNumber: String = "",
+    val requestType: String = "DIRECT_SWAP",
+    val requesterStaffId: String = "",
+    val requesterName: String = "",
+    val targetStaffId: String? = null,
+    val targetName: String? = null,
+    val status: String = "PENDING_APPROVAL",
+    val reason: String? = null,
+    val createdAt: String = ""
+)
+
+data class TimeOffDto(
+    val id: String,
+    val staffId: String = "",
+    val staffName: String = "",
+    val leaveType: String = "VACATION",
+    val startDate: String = "",
+    val endDate: String = "",
+    val totalMinutes: Int = 0,
+    val status: String = "PENDING",
+    val reason: String? = null,
+    val reviewNote: String? = null
+)
+
+data class LocationDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val type: String = "RETAIL_STORE",
+    val status: String = "ACTIVE",
+    val addressLine1: String? = null,
+    val city: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val geofenceRadiusMeters: Int? = null,
+    val isDefault: Boolean = false
+)
+
+data class OrderLineDto(
+    val id: String = "",
+    val itemId: String = "",
+    val description: String = "",
+    val quantity: Int = 1,
+    val unitPriceCents: Int = 0
+)
+
+data class OrderDto(
+    val id: String,
+    val orderNumber: String = "",
+    val channel: String = "POS",
+    val status: String = "COMPLETED",
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val customerName: String = "",
+    val paymentMethod: String = "CASH",
+    val paymentRef: String = "",
+    val currency: String = "KES",
+    val totalCents: Int = 0,
+    val itemCount: Int = 0,
+    val createdAt: String = "",
+    val cashierName: String = "",
+    val invoiceId: String? = null,
+    val lines: List<OrderLineDto> = emptyList()
+)
+
+data class ReceiptDto(
+    val id: String,
+    val receiptNumber: String = "",
+    val orderId: String? = null,
+    val orderNumber: String? = null,
+    val salesInvoiceId: String? = null,
+    val invoiceNumber: String? = null,
+    val customerName: String? = null,
+    val paymentMethod: String? = null,
+    val paymentNumber: String? = null,
+    val currency: String = "KES",
+    val totalCents: Int = 0,
+    val issuedAt: String = ""
+)
+
+data class InvoiceDto(
+    val id: String,
+    val invoiceNumber: String = "",
+    val orderId: String? = null,
+    val status: String = "ISSUED",
+    val totalCents: Int = 0,
+    val customerName: String = "",
+    val issuedAt: String = ""
+)
+
+data class UploadedStorageObjectDto(
+    val id: String,
+    val filename: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val entityType: String = "",
+    val entityId: String? = null,
+    val contentUrl: String = ""
+)
+
+data class BatchApprovalDecisionInput(
+    val entityType: String,
+    val entityId: String,
+    val decision: String,
+    val note: String? = null,
+    val approvedOvertimeMinutes: Int? = null,
+    val targetStatus: String? = null
+)
+
+data class BatchApprovalDecisionResult(
+    val totalRequested: Int = 0,
+    val succeeded: Int = 0,
+    val failed: Int = 0,
+    val succeededIds: List<String> = emptyList(),
+    val failedMessages: List<String> = emptyList()
 )
 
 data class ApprovalSyncOutcome(
@@ -139,5 +456,10 @@ data class ApprovalSyncOutcome(
 sealed interface ApiCallResult<out T> {
     data class Success<T>(val data: T) : ApiCallResult<T>
     data class Unauthorized(val message: String) : ApiCallResult<Nothing>
-    data class Error(val message: String, val statusCode: Int = 0) : ApiCallResult<Nothing>
+    data class Error(
+        val message: String,
+        val statusCode: Int = 0,
+        val errorCode: String? = null,
+        val detailIds: List<String> = emptyList()
+    ) : ApiCallResult<Nothing>
 }

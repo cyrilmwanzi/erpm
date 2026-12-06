@@ -45,7 +45,7 @@ import android.scace.io.ui.components.ScaceSectionHeader
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
-import android.scace.io.ui.components.formatKsh
+import android.scace.io.ui.components.formatCurrency
 import android.scace.io.ui.theme.LocalScaceExtended
 
 @Composable
@@ -55,6 +55,7 @@ fun AdminHubScreen(
     sales: List<SaleEntity>,
     teamMembers: List<TeamMemberEntity>,
     canManageApprovals: Boolean = true,
+    activeOrganizationName: String = "",
     onBack: () -> Unit,
     onOpenCreateTask: () -> Unit,
     onOpenApprovals: () -> Unit,
@@ -64,18 +65,21 @@ fun AdminHubScreen(
 ) {
     val ext = LocalScaceExtended.current
     val pendingApprovals = approvals.count { it.status == "Pending" }
-    val onShiftCount = teamMembers.count { it.status == "On Duty" || it.status == "On Break" }
+    val onShiftCount = teamMembers.count { it.status == "On Duty" || it.status == "On Break" || it.status == "Active" }
     val openBranchesCount = branches.count { !it.isPaused && it.status != "Paused" }
     val totalSalesToday = branches.sumOf { it.todaySalesAmount }.takeIf { it > 0 }
-        ?: sales.filter { it.status == "Completed" }.sumOf { it.totalAmount }
-    val salesShort = if (totalSalesToday >= 1000) "Ksh ${totalSalesToday / 1000}k" else formatKsh(totalSalesToday)
+        ?: sales.filter { it.status != "Refunded" }.sumOf { it.totalAmount }
+    val activeCurrency = sales.firstOrNull()?.currency?.ifBlank { "KES" } ?: "KES"
+    val currencyPrefix = if (activeCurrency.equals("KES", ignoreCase = true)) "Ksh" else activeCurrency.uppercase()
+    val salesShort = if (totalSalesToday >= 1000) "$currencyPrefix ${totalSalesToday / 1000}k" else formatCurrency(totalSalesToday, activeCurrency)
+    val hubLabel = activeOrganizationName.ifBlank { branches.firstOrNull()?.name ?: "Workspace" }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             ScaceContextualTopBar(
                 title = "Admin Hub",
-                subtitle = if (canManageApprovals) "Central Hub · Supervisor" else "Central Hub · Read Only",
+                subtitle = if (canManageApprovals) "$hubLabel · Supervisor" else "$hubLabel · Read Only",
                 onBack = onBack,
                 actions = {
                     StatusPill(
@@ -128,7 +132,7 @@ fun AdminHubScreen(
                         )
                         KpiTile(
                             label = "On Shift",
-                            value = "${onShiftCount.coerceAtLeast(1)}/4",
+                            value = "$onShiftCount/${teamMembers.size}",
                             valueColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
@@ -262,7 +266,7 @@ fun AdminHubScreen(
                                         )
                                     }
                                     StatusPill(
-                                        text = "+12.4%",
+                                        text = "${sales.size} Orders",
                                         tone = StatusTone.INFO
                                     )
                                 }

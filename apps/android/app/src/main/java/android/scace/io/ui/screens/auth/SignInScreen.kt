@@ -77,8 +77,6 @@ import android.scace.io.data.preferences.UserPreferences
 import android.scace.io.platform.ScacePasskeyManager
 import android.scace.io.ui.theme.LocalScaceExtended
 
-private const val DEFAULT_TEMPLATE_EMAIL = "elena.rostova@vektor.co.ke"
-
 @Composable
 fun SignInScreen(
     preferences: UserPreferences,
@@ -94,21 +92,13 @@ fun SignInScreen(
     val context = LocalContext.current
 
     var identifier by rememberSaveable {
-        mutableStateOf(
-            if (preferences.workEmail == DEFAULT_TEMPLATE_EMAIL && preferences.activeOrganizationId.isBlank()) {
-                ""
-            } else {
-                preferences.workEmail
-            }
-        )
+        mutableStateOf(preferences.workEmail)
     }
     var otpCode by rememberSaveable { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(preferences.workEmail, preferences.activeOrganizationId) {
-        val hasSavedUserEmail = preferences.workEmail.isNotBlank() &&
-            (preferences.workEmail != DEFAULT_TEMPLATE_EMAIL || preferences.activeOrganizationId.isNotBlank())
-        if (identifier.isBlank() && hasSavedUserEmail) {
+        if (identifier.isBlank() && preferences.workEmail.isNotBlank()) {
             identifier = preferences.workEmail
         }
     }

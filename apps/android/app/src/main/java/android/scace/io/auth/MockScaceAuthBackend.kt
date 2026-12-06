@@ -7,9 +7,8 @@ import android.scace.io.platform.ServerPasskeyAuthOutcome
 import java.util.UUID
 
 /**
- * In-memory offline mock implementation of Scace Auth & Scace API for testing
- * Email OTP, Passkeys, multi-organization workspaces, and admin approval syncing
- * without making live network calls.
+ * In-memory offline mock implementation of Scace Auth & Scace API for explicit
+ * offline demos and unit testing without making live network calls.
  */
 class MockScaceAuthBackend {
     private val lock = Any()
@@ -44,6 +43,62 @@ class MockScaceAuthBackend {
     private var activeOrganizationId: String = defaultOrganizations.first().id
     private val serverPasskeys = mutableListOf<ServerPasskeyRecord>()
     private val syncedApprovals = mutableMapOf<String, RemoteApprovalDto>()
+    private var activeDeviceSession: DeviceCheckInState? = null
+    private var activeAttendance: AttendanceLogDto? = null
+    private val workShifts = mutableListOf(
+        WorkShiftDto(
+            id = "shift_mock_01",
+            shiftNumber = "SHF-1001",
+            title = "Morning Operations Shift",
+            staffId = "staff_mock_01",
+            staffDisplayName = "Elena Rostova",
+            locationId = "loc_mock_01",
+            locationName = "Central Hub",
+            workCenterName = "Dispatch Bay A",
+            shiftDate = "2026-12-06T00:00:00.000Z",
+            startAt = "2026-12-06T08:00:00.000Z",
+            endAt = "2026-12-06T16:30:00.000Z",
+            plannedWorkMinutes = 480,
+            plannedBreakMinutes = 30,
+            status = "PUBLISHED"
+        )
+    )
+    private val workItems = mutableListOf(
+        WorkItemDto(
+            id = "wi_mock_01",
+            itemNumber = "WI-1001",
+            title = "Morning Dock Readiness Check",
+            description = "Inspect bay seals and scanner battery docks",
+            status = "TODO",
+            priority = "HIGH",
+            locationId = "loc_mock_01",
+            locationName = "Central Hub",
+            assignedStaffId = "staff_mock_01",
+            assignedStaffName = "Elena Rostova",
+            staffShiftId = "shift_mock_01",
+            estimatedMinutes = 30,
+            checklist = listOf(
+                WorkItemChecklistDto("step_1", "Inspect loading dock safety latches", false),
+                WorkItemChecklistDto("step_2", "Verify handheld scanner sync", false)
+            )
+        )
+    )
+    private val locations = mutableListOf(
+        LocationDto(
+            id = "loc_mock_01",
+            code = "BR-001",
+            name = "Central Hub",
+            type = "WAREHOUSE",
+            status = "ACTIVE",
+            addressLine1 = "Industrial Area Rd",
+            city = "Nairobi",
+            geofenceRadiusMeters = 150,
+            isDefault = true
+        )
+    )
+    private val orders = mutableListOf<OrderDto>()
+    private val receipts = mutableListOf<ReceiptDto>()
+    private val timeOffRequests = mutableListOf<TimeOffDto>()
 
     fun sendVerificationOtp(email: String, purpose: EmailOtpPurpose): OtpActionResult {
         val normalized = email.trim()
@@ -242,6 +297,342 @@ class MockScaceAuthBackend {
         }
         return ApiCallResult.Success(results)
     }
+
+    fun fetchStaffMe(): ApiCallResult<StaffProfileDto> = synchronized(lock) {
+        ApiCallResult.Success(
+            StaffProfileDto(
+                id = "staff_mock_01",
+                employeeCode = currentUser.id,
+                displayName = currentUser.name,
+                workEmail = currentUser.email,
+                locationId = "loc_mock_01",
+                locationName = "Central Hub"
+            )
+        )
+    }
+
+    fun updateStaffMe(displayName: String?, phone: String?): ApiCallResult<StaffProfileDto> = synchronized(lock) {
+        if (!displayName.isNullOrBlank()) {
+            currentUser = currentUser.copy(name = displayName.trim())
+        }
+        ApiCallResult.Success(
+            StaffProfileDto(
+                id = "staff_mock_01",
+                employeeCode = currentUser.id,
+                displayName = currentUser.name,
+                workEmail = currentUser.email,
+                phone = phone.orEmpty(),
+                locationId = "loc_mock_01",
+                locationName = "Central Hub"
+            )
+        )
+    }
+
+    fun listStaff(): ApiCallResult<List<StaffProfileDto>> = synchronized(lock) {
+        ApiCallResult.Success(
+            listOf(
+                StaffProfileDto(
+                    id = "staff_mock_01",
+                    employeeCode = currentUser.id,
+                    displayName = currentUser.name,
+                    workEmail = currentUser.email,
+                    jobTitle = "Operations Lead",
+                    locationId = "loc_mock_01",
+                    locationName = "Central Hub"
+                )
+            )
+        )
+    }
+
+    fun listDevices(): ApiCallResult<List<DeviceSummaryDto>> = ApiCallResult.Success(
+        listOf(
+            DeviceSummaryDto(
+                id = "dev_mock_01",
+                name = "Dispatch Scanner #1",
+                deviceCode = "DEV-001",
+                deviceType = "ANDROID",
+                locationId = "loc_mock_01",
+                locationName = "Central Hub"
+            )
+        )
+    )
+
+    fun checkInDevice(deviceId: String?): ApiCallResult<DeviceCheckInState> = synchronized(lock) {
+        val state = DeviceCheckInState(
+            checkInSessionId = "chk_${UUID.randomUUID().toString().take(8)}",
+            checkInToken = "mock_chk_${UUID.randomUUID().toString().take(8)}",
+            deviceId = deviceId ?: "dev_mock_01",
+            deviceName = "Dispatch Scanner #1",
+            deviceCode = "DEV-001",
+            locationId = "loc_mock_01",
+            locationName = "Central Hub",
+            staffId = "staff_mock_01",
+            staffDisplayName = currentUser.name,
+            employeeCode = currentUser.id
+        )
+        activeDeviceSession = state
+        ApiCallResult.Success(state)
+    }
+
+    fun checkOutDevice(): ApiCallResult<Unit> = synchronized(lock) {
+        activeDeviceSession = null
+        ApiCallResult.Success(Unit)
+    }
+
+    fun updateStaffDeviceCredential(): ApiCallResult<Unit> = ApiCallResult.Success(Unit)
+
+    fun fetchShiftWorkspace(): ApiCallResult<ShiftWorkspaceDto> = synchronized(lock) {
+        ApiCallResult.Success(
+            ShiftWorkspaceDto(
+                staff = (fetchStaffMe() as ApiCallResult.Success).data,
+                policy = ShiftAttendancePolicyDto(),
+                activeAttendance = activeAttendance,
+                activeOrUpcomingShift = workShifts.firstOrNull(),
+                shiftWorkItems = workItems.toList()
+            )
+        )
+    }
+
+    fun listWorkShifts(): ApiCallResult<List<WorkShiftDto>> = synchronized(lock) {
+        ApiCallResult.Success(workShifts.toList())
+    }
+
+    fun claimWorkShift(shiftId: String): ApiCallResult<WorkShiftDto> = synchronized(lock) {
+        val idx = workShifts.indexOfFirst { it.id == shiftId }
+        val updated = (workShifts.getOrNull(idx) ?: WorkShiftDto(id = shiftId)).copy(
+            staffId = "staff_mock_01",
+            staffDisplayName = currentUser.name,
+            status = "PUBLISHED"
+        )
+        if (idx >= 0) workShifts[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun createShiftSwap(shiftId: String, requestType: String, targetStaffId: String?, reason: String?): ApiCallResult<ShiftSwapDto> =
+        ApiCallResult.Success(
+            ShiftSwapDto(
+                id = "swap_${UUID.randomUUID().toString().take(8)}",
+                shiftId = shiftId,
+                requestType = requestType,
+                requesterStaffId = "staff_mock_01",
+                requesterName = currentUser.name,
+                targetStaffId = targetStaffId,
+                status = "PENDING_APPROVAL",
+                reason = reason
+            )
+        )
+
+    fun clockInAttendance(shiftId: String?, locationId: String?): ApiCallResult<AttendanceLogDto> = synchronized(lock) {
+        val log = AttendanceLogDto(
+            id = "att_${UUID.randomUUID().toString().take(8)}",
+            shiftId = shiftId ?: workShifts.firstOrNull()?.id,
+            staffId = "staff_mock_01",
+            locationId = locationId ?: "loc_mock_01",
+            status = "CLOCKED_IN",
+            clockInAt = "2026-12-06T08:00:00.000Z"
+        )
+        activeAttendance = log
+        ApiCallResult.Success(log)
+    }
+
+    fun toggleAttendanceBreak(attendanceId: String, action: String): ApiCallResult<AttendanceLogDto> = synchronized(lock) {
+        val nextStatus = if (action == "START") "ON_BREAK" else "CLOCKED_IN"
+        val updated = (activeAttendance ?: AttendanceLogDto(id = attendanceId)).copy(status = nextStatus)
+        activeAttendance = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun clockOutAttendance(attendanceId: String): ApiCallResult<AttendanceLogDto> = synchronized(lock) {
+        val running = workItems.filter { it.runningTimerId != null }
+        if (running.isNotEmpty()) {
+            return@synchronized ApiCallResult.Error(
+                message = "Stop running work item timers before clocking out.",
+                statusCode = 409,
+                errorCode = "UNCLOSED_WORK_ITEM_TIMERS",
+                detailIds = running.map { it.id }
+            )
+        }
+        val completed = (activeAttendance ?: AttendanceLogDto(id = attendanceId)).copy(
+            status = "CLOCKED_OUT",
+            clockOutAt = "2026-12-06T16:30:00.000Z"
+        )
+        activeAttendance = null
+        ApiCallResult.Success(completed)
+    }
+
+    fun acknowledgeHandover(handoverId: String, status: String, note: String?): ApiCallResult<ShiftHandoverDto> =
+        ApiCallResult.Success(
+            ShiftHandoverDto(
+                id = handoverId,
+                shiftId = workShifts.firstOrNull()?.id.orEmpty(),
+                status = status,
+                notes = note
+            )
+        )
+
+    fun listWorkItems(): ApiCallResult<List<WorkItemDto>> = synchronized(lock) {
+        ApiCallResult.Success(workItems.toList())
+    }
+
+    fun createWorkItem(title: String, description: String?, priority: String): ApiCallResult<WorkItemDto> = synchronized(lock) {
+        val item = WorkItemDto(
+            id = "wi_${UUID.randomUUID().toString().take(8)}",
+            itemNumber = "WI-${1000 + workItems.size + 1}",
+            title = title,
+            description = description.orEmpty(),
+            status = "TODO",
+            priority = priority,
+            locationId = "loc_mock_01",
+            locationName = "Central Hub",
+            assignedStaffId = "staff_mock_01",
+            assignedStaffName = currentUser.name
+        )
+        workItems.add(0, item)
+        ApiCallResult.Success(item)
+    }
+
+    fun updateWorkItemChecklist(workItemId: String, checklist: List<WorkItemChecklistDto>): ApiCallResult<WorkItemDto> = synchronized(lock) {
+        val idx = workItems.indexOfFirst { it.id == workItemId }
+        val updated = (workItems.getOrNull(idx) ?: WorkItemDto(id = workItemId, title = "Work Item")).copy(checklist = checklist)
+        if (idx >= 0) workItems[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun updateWorkItemStatus(workItemId: String, status: String): ApiCallResult<WorkItemDto> = synchronized(lock) {
+        val idx = workItems.indexOfFirst { it.id == workItemId }
+        val updated = (workItems.getOrNull(idx) ?: WorkItemDto(id = workItemId, title = "Work Item")).copy(status = status)
+        if (idx >= 0) workItems[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun submitWorkItemForReview(workItemId: String): ApiCallResult<WorkItemDto> =
+        updateWorkItemStatus(workItemId, "IN_REVIEW")
+
+    fun reviewWorkItem(workItemId: String, decision: String, note: String?): ApiCallResult<WorkItemDto> = synchronized(lock) {
+        val targetStatus = if (decision == "APPROVE") "COMPLETED" else "REWORK"
+        val idx = workItems.indexOfFirst { it.id == workItemId }
+        val existing = workItems.getOrNull(idx) ?: WorkItemDto(id = workItemId, title = "Work Item")
+        val updated = existing.copy(
+            status = targetStatus,
+            supervisorNote = note ?: existing.supervisorNote,
+            reworkCount = if (decision == "REJECT") existing.reworkCount + 1 else existing.reworkCount
+        )
+        if (idx >= 0) workItems[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun startWorkItemTimer(workItemId: String): ApiCallResult<WorkItemTimerDto> = synchronized(lock) {
+        val timerId = "tmr_${UUID.randomUUID().toString().take(8)}"
+        val idx = workItems.indexOfFirst { it.id == workItemId }
+        if (idx >= 0) {
+            workItems[idx] = workItems[idx].copy(
+                runningTimerId = timerId,
+                runningTimerStartedAt = "2026-12-06T09:00:00.000Z",
+                status = "IN_PROGRESS"
+            )
+        }
+        ApiCallResult.Success(
+            WorkItemTimerDto(
+                id = timerId,
+                workItemId = workItemId,
+                startedAt = "2026-12-06T09:00:00.000Z",
+                isRunning = true
+            )
+        )
+    }
+
+    fun stopWorkItemTimer(workItemId: String, entryId: String): ApiCallResult<WorkItemTimerDto> = synchronized(lock) {
+        val idx = workItems.indexOfFirst { it.id == workItemId }
+        if (idx >= 0) {
+            workItems[idx] = workItems[idx].copy(
+                runningTimerId = null,
+                runningTimerStartedAt = null,
+                actualMinutes = workItems[idx].actualMinutes + 15
+            )
+        }
+        ApiCallResult.Success(
+            WorkItemTimerDto(
+                id = entryId,
+                workItemId = workItemId,
+                endedAt = "2026-12-06T09:15:00.000Z",
+                durationMinutes = 15,
+                isRunning = false
+            )
+        )
+    }
+
+    fun uploadStorageObject(filename: String, mimeType: String, sizeBytes: Long, entityType: String, entityId: String?): ApiCallResult<UploadedStorageObjectDto> {
+        val id = "obj_${UUID.randomUUID().toString().take(8)}"
+        return ApiCallResult.Success(
+            UploadedStorageObjectDto(
+                id = id,
+                filename = filename,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                entityType = entityType,
+                entityId = entityId,
+                contentUrl = "mock://storage/$id"
+            )
+        )
+    }
+
+    fun listTimeOff(): ApiCallResult<List<TimeOffDto>> = synchronized(lock) {
+        ApiCallResult.Success(timeOffRequests.toList())
+    }
+
+    fun createTimeOff(leaveType: String, startDate: String, endDate: String, reason: String?): ApiCallResult<TimeOffDto> = synchronized(lock) {
+        val req = TimeOffDto(
+            id = "to_${UUID.randomUUID().toString().take(8)}",
+            staffId = "staff_mock_01",
+            staffName = currentUser.name,
+            leaveType = leaveType,
+            startDate = startDate,
+            endDate = endDate,
+            status = "PENDING",
+            reason = reason
+        )
+        timeOffRequests.add(0, req)
+        ApiCallResult.Success(req)
+    }
+
+    fun decideTimeOff(requestId: String, approve: Boolean, reviewNote: String?): ApiCallResult<TimeOffDto> = synchronized(lock) {
+        val idx = timeOffRequests.indexOfFirst { it.id == requestId }
+        val status = if (approve) "APPROVED" else "REJECTED"
+        val updated = (timeOffRequests.getOrNull(idx) ?: TimeOffDto(id = requestId)).copy(
+            status = status,
+            reviewNote = reviewNote
+        )
+        if (idx >= 0) timeOffRequests[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun listLocations(): ApiCallResult<List<LocationDto>> = synchronized(lock) {
+        ApiCallResult.Success(locations.toList())
+    }
+
+    fun updateLocationStatus(locationId: String, status: String): ApiCallResult<LocationDto> = synchronized(lock) {
+        val idx = locations.indexOfFirst { it.id == locationId }
+        val updated = (locations.getOrNull(idx) ?: LocationDto(id = locationId, code = "BR", name = "Branch")).copy(status = status)
+        if (idx >= 0) locations[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun listOrders(): ApiCallResult<List<OrderDto>> = synchronized(lock) {
+        ApiCallResult.Success(orders.toList())
+    }
+
+    fun listReceipts(): ApiCallResult<List<ReceiptDto>> = synchronized(lock) {
+        ApiCallResult.Success(receipts.toList())
+    }
+
+    fun cancelOrder(orderId: String): ApiCallResult<OrderDto> = synchronized(lock) {
+        val idx = orders.indexOfFirst { it.id == orderId }
+        val updated = (orders.getOrNull(idx) ?: OrderDto(id = orderId)).copy(status = "CANCELLED")
+        if (idx >= 0) orders[idx] = updated
+        ApiCallResult.Success(updated)
+    }
+
+    fun voidInvoice(): ApiCallResult<Unit> = ApiCallResult.Success(Unit)
 
     private fun ensureDefaultPasskeySeededLocked() {
         if (serverPasskeys.isEmpty()) {

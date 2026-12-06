@@ -24,7 +24,9 @@ data class GeofenceCheckResult(
     val nearestBranch: BranchEntity?,
     val distanceMeters: Int?,
     val message: String,
-    val isVerified: Boolean
+    val isVerified: Boolean,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 )
 
 object LocationHelper {
@@ -32,6 +34,13 @@ object LocationHelper {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun getCurrentCoordinates(context: Context): Pair<Double, Double>? {
+        if (!hasLocationPermission(context)) return null
+        val location = resolveFusedLocation(context) ?: return null
+        return location.latitude to location.longitude
     }
 
     @SuppressLint("MissingPermission")
@@ -45,8 +54,57 @@ object LocationHelper {
                 isVerified = false
             )
         }
+        val location = resolveFusedLocation(context)
+        if (location == null || branches.isEmpty()) {
+            return GeofenceCheckResult(
+                hasPermission = true,
+                nearestBranch = branches.firstOrNull(),
+                distanceMeters = null,
+                message = "GPS signal unavailable on device; using assigned branch.",
+                isVerified = location != null || branches.isEmpty(),
+                latitude = location?.latitude,
+                longitude = location?.longitude
+            )
+        }
+
+        var closest: BranchEntity? = null
+        var minMeters = Double.MAX_VALUE
+        for (branch in branches) {
+            val meters = haversineMeters(location.latitude, location.longitude, branch.latitude, branch.longitude)
+            if (meters < minMeters) {
+                minMeters = meters
+                closest = branch
+            }
+        }
+
+        val roundedMeters = minMeters.roundToInt()
+        val distanceText = if (roundedMeters >= 1000) {
+            "${String.format("%.1f", roundedMeters / 1000.0)} km"
+        } else {
+            "${roundedMeters} m"
+        }
+        val allowedRadius = closest?.geofenceRadiusMeters ?: 150
+        val withinRadius = roundedMeters <= allowedRadius
+
+        return GeofenceCheckResult(
+            hasPermission = true,
+            nearestBranch = closest,
+            distanceMeters = roundedMeters,
+            message = if (withinRadius) {
+                "GPS verified near ${closest?.name ?: "Branch"} ($distanceText away)."
+            } else {
+                "Located $distanceText from ${closest?.name ?: "Branch"} (geofence radius ${allowedRadius}m)."
+            },
+            isVerified = withinRadius,
+            latitude = location.latitude,
+            longitude = location.longitude
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun resolveFusedLocation(context: Context): Location? = runCatching {
         val client = LocationServices.getFusedLocationProviderClient(context)
-        val location = suspendCancellableCoroutine<Location?> { cont ->
+        suspendCancellableCoroutine<Location?> { cont ->
             val cts = CancellationTokenSource()
             cont.invokeOnCancellation { cts.cancel() }
             client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
@@ -72,42 +130,7 @@ object LocationHelper {
                         }
                 }
         }
-
-        if (location == null || branches.isEmpty()) {
-            return GeofenceCheckResult(
-                hasPermission = true,
-                nearestBranch = branches.firstOrNull(),
-                distanceMeters = null,
-                message = "GPS signal unavailable on device; using assigned branch.",
-                isVerified = true
-            )
-        }
-
-        var closest: BranchEntity? = null
-        var minMeters = Double.MAX_VALUE
-        for (branch in branches) {
-            val meters = haversineMeters(location.latitude, location.longitude, branch.latitude, branch.longitude)
-            if (meters < minMeters) {
-                minMeters = meters
-                closest = branch
-            }
-        }
-
-        val roundedMeters = minMeters.roundToInt()
-        val distanceText = if (roundedMeters >= 1000) {
-            "${String.format("%.1f", roundedMeters / 1000.0)} km"
-        } else {
-            "${roundedMeters} m"
-        }
-
-        return GeofenceCheckResult(
-            hasPermission = true,
-            nearestBranch = closest,
-            distanceMeters = roundedMeters,
-            message = "GPS verified near ${closest?.name ?: "Branch"} ($distanceText away).",
-            isVerified = true
-        )
-    }
+    }.getOrNull()
 
     private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val r = 6371000.0

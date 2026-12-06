@@ -301,10 +301,109 @@ class ScaceDaoTest {
     fun testEnsureSeededPopulatesInitialData() = runBlocking {
         assertEquals(0, dao.countShifts())
         database.ensureSeeded()
-        assertTrue(dao.countShifts() > 0)
-        assertTrue(dao.observeTeamMembers().first().isNotEmpty())
-        assertTrue(dao.observeBranches().first().isNotEmpty())
-        assertTrue(dao.observeSales().first().isNotEmpty())
+        assertEquals(0, dao.countShifts())
+        assertTrue(dao.observeTeamMembers().first().isEmpty())
+        assertTrue(dao.observeBranches().first().isEmpty())
+        assertTrue(dao.observeSales().first().isEmpty())
+    }
+
+    @Test
+    fun testClearWorkspaceCache() = runBlocking {
+        dao.insertShifts(
+            listOf(
+                ShiftEntity(
+                    id = "SHF-CLR-01",
+                    title = "Line A",
+                    dateLabel = "Today",
+                    dayNumber = 1,
+                    dayShort = "Mon",
+                    timeRange = "08:00 – 16:00",
+                    hoursLabel = "8.0h",
+                    station = "Line A",
+                    branchName = "Central Hub",
+                    supervisor = "Lead",
+                    roleLabel = "Operator",
+                    status = "Confirmed",
+                    isCurrentActive = false,
+                    elapsedMinutes = 0
+                )
+            )
+        )
+        dao.insertBranches(
+            listOf(
+                BranchEntity(
+                    code = "BR-CLR",
+                    shortCode = "CLR",
+                    name = "Clear Branch",
+                    address = "Road 1",
+                    terminalsSummary = "1 Terminal",
+                    status = "Open",
+                    isPaused = false,
+                    todaySalesAmount = 1000,
+                    activeStaffCount = 1,
+                    totalStaffCount = 1,
+                    latitude = -1.2,
+                    longitude = 36.8
+                )
+            )
+        )
+        dao.insertSales(
+            listOf(
+                SaleEntity(
+                    id = "ORD-CLR",
+                    branchCode = "BR-CLR",
+                    branchName = "Clear Branch",
+                    posTerminal = "POS",
+                    cashier = "Cashier",
+                    customer = "Walk-in",
+                    paymentMethod = "Cash",
+                    paymentRef = "REF",
+                    timestampLabel = "Today",
+                    timeShort = "10:00",
+                    totalAmount = 500,
+                    itemCount = 1,
+                    status = "Completed"
+                )
+            )
+        )
+        dao.insertApprovals(
+            listOf(
+                ApprovalRequestEntity(
+                    id = "APR-CLR",
+                    title = "Approval",
+                    subtitle = "Sub",
+                    category = "Leave",
+                    description = "Desc",
+                    status = "Pending"
+                )
+            )
+        )
+        dao.insertTasks(
+            listOf(
+                TaskEntity(
+                    id = "TSK-CLR",
+                    title = "Task",
+                    description = "Desc",
+                    priority = "Normal",
+                    dueTime = "12:00",
+                    dueDate = "2026-12-01",
+                    stationArea = "Line A",
+                    assignedBy = "Lead",
+                    assignee = "Staff",
+                    linkedShiftId = "SHF-CLR-01",
+                    supervisorNote = "",
+                    status = "Open",
+                    isDueToday = true
+                )
+            )
+        )
+
+        dao.clearWorkspaceCache()
+        assertEquals(0, dao.countShifts())
+        assertTrue(dao.observeBranches().first().isEmpty())
+        assertTrue(dao.observeSales().first().isEmpty())
+        assertTrue(dao.observeApprovals().first().isEmpty())
+        assertTrue(dao.observeTasks().first().isEmpty())
     }
 
     @Test

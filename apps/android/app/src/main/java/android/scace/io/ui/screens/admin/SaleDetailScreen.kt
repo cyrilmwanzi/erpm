@@ -47,8 +47,8 @@ import android.scace.io.ui.components.ScaceFeedbackBanner
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
-import android.scace.io.ui.components.formatKsh
-import android.scace.io.ui.components.formatKshDecimal
+import android.scace.io.ui.components.formatCurrency
+import android.scace.io.ui.components.formatCurrencyDecimal
 import android.scace.io.ui.theme.LocalScaceExtended
 
 @Composable
@@ -79,12 +79,18 @@ fun SaleDetailScreen(
     val isRefunded = sale.status == "Refunded"
     val subtotal = sale.totalAmount / 1.16
     val vat = sale.totalAmount - subtotal
+    val displayNumber = sale.orderNumber.ifBlank { sale.id }
+    val actionLabel = when {
+        isRefunded -> " Voided / Cancelled"
+        !sale.invoiceId.isNullOrBlank() -> " Void Invoice"
+        else -> " Void / Cancel Order"
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             ScaceContextualTopBar(
-                title = sale.id,
+                title = displayNumber,
                 subtitle = sale.timestampLabel,
                 onBack = onBack,
                 actions = {
@@ -129,21 +135,24 @@ fun SaleDetailScreen(
                                 .testTag("issue_refund_button")
                         ) {
                             Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(if (isRefunded) " Refunded" else " Issue Refund", style = MaterialTheme.typography.labelMedium)
+                            Text(actionLabel, style = MaterialTheme.typography.labelMedium)
                         }
                         Button(
                             onClick = {
                                 val receiptText = buildString {
-                                    appendLine("Scace Workforce POS Receipt — ${sale.id}")
+                                    appendLine("Scace Workforce POS Receipt — $displayNumber")
+                                    if (!sale.receiptNumber.isNullOrBlank()) {
+                                        appendLine("Receipt #: ${sale.receiptNumber}")
+                                    }
                                     appendLine("Branch: ${sale.branchName} (${sale.posTerminal})")
                                     appendLine("Customer: ${sale.customer}")
                                     appendLine("Payment: ${sale.paymentMethod} · Ref ${sale.paymentRef}")
-                                    appendLine("Total Paid: ${formatKshDecimal(sale.totalAmount.toDouble())}")
+                                    appendLine("Total Paid: ${formatCurrencyDecimal(sale.totalAmount.toDouble(), sale.currency)}")
                                     appendLine("Status: ${sale.status}")
                                 }
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Scace Receipt ${sale.id}")
+                                    putExtra(Intent.EXTRA_SUBJECT, "Scace Receipt $displayNumber")
                                     putExtra(Intent.EXTRA_TEXT, receiptText)
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share Receipt"))
@@ -176,7 +185,7 @@ fun SaleDetailScreen(
                 item {
                     ScaceFeedbackBanner(
                         visible = refundBanner || isRefunded,
-                        message = "Receipt ${sale.id} marked as Refunded."
+                        message = "Order $displayNumber marked as Voided / Refunded."
                     )
                 }
 
@@ -192,12 +201,15 @@ fun SaleDetailScreen(
                             StatusPill(text = sale.paymentMethod, tone = StatusTone.INFO)
                         }
                         Text(
-                            text = formatKshDecimal(sale.totalAmount.toDouble()),
+                            text = formatCurrencyDecimal(sale.totalAmount.toDouble(), sale.currency),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                         SaleMetaRow("Branch / POS", "${sale.branchName} · ${sale.posTerminal}")
+                        if (!sale.receiptNumber.isNullOrBlank()) {
+                            SaleMetaRow("Receipt #", sale.receiptNumber, mono = true)
+                        }
                         SaleMetaRow("Cashier", sale.cashier)
                         SaleMetaRow("Customer", sale.customer)
                         SaleMetaRow("Payment Ref", sale.paymentRef, mono = true)
@@ -209,42 +221,50 @@ fun SaleDetailScreen(
                     ScaceCard {
                         Text("Line Items (${lineItems.size})", style = MaterialTheme.typography.titleMedium)
                         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        lineItems.forEachIndexed { idx, li ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(li.productName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        if (lineItems.isEmpty()) {
+                            Text(
+                                text = "No itemized line breakdown synced for this order.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            lineItems.forEachIndexed { idx, li ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(li.productName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                        Text(
+                                            text = "${li.quantity} × ${formatCurrency(li.unitPrice, sale.currency)}",
+                                            style = ext.monoStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        text = "${li.quantity} × ${formatKsh(li.unitPrice)}",
-                                        style = ext.monoStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = formatCurrency(li.quantity * li.unitPrice, sale.currency),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                Text(
-                                    text = formatKsh(li.quantity * li.unitPrice),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            if (idx < lineItems.lastIndex) {
-                                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                if (idx < lineItems.lastIndex) {
+                                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                }
                             }
                         }
                         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        SaleMetaRow("Subtotal", formatKshDecimal(subtotal), mono = true)
-                        SaleMetaRow("VAT (16%)", formatKshDecimal(vat), mono = true)
+                        SaleMetaRow("Subtotal", formatCurrencyDecimal(subtotal, sale.currency), mono = true)
+                        SaleMetaRow("VAT (16%)", formatCurrencyDecimal(vat, sale.currency), mono = true)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Total", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = formatKshDecimal(sale.totalAmount.toDouble()),
+                                text = formatCurrencyDecimal(sale.totalAmount.toDouble(), sale.currency),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )

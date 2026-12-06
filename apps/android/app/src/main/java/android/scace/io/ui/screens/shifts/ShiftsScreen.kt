@@ -4,7 +4,6 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,21 +27,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +60,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import android.scace.io.auth.DeviceCheckInState
+import android.scace.io.auth.DeviceSummaryDto
+import android.scace.io.auth.HandoverChecklistItemDto
+import android.scace.io.auth.ShiftWorkspaceDto
 import android.scace.io.data.local.BranchEntity
 import android.scace.io.data.local.ShiftEntity
 import android.scace.io.data.local.TeamMemberEntity
@@ -75,6 +83,7 @@ import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
 import android.scace.io.ui.theme.LocalScaceExtended
+import android.scace.io.viewmodel.ClockOutHandoverState
 
 @Composable
 fun ShiftsScreen(
@@ -92,19 +101,47 @@ fun ShiftsScreen(
     onVerifyLocationGeofence: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenProfile: () -> Unit,
-    onOpenFullRoster: () -> Unit
+    onOpenFullRoster: () -> Unit,
+    shiftWorkspace: ShiftWorkspaceDto? = null,
+    deviceCheckIn: DeviceCheckInState? = null,
+    availableDevices: List<DeviceSummaryDto> = emptyList(),
+    clockOutDialogState: ClockOutHandoverState? = null,
+    onCheckInDevice: (pin: String?, badgeCode: String?, deviceId: String?) -> Unit = { _, _, _ -> },
+    onCheckOutDevice: () -> Unit = {},
+    onDismissClockOutDialog: () -> Unit = {},
+    onSubmitClockOutWithHandover: (
+        handoverNotes: String,
+        checklist: List<HandoverChecklistItemDto>,
+        carryOverIds: List<String>,
+        nextShiftId: String?,
+        stopTimersFirst: Boolean
+    ) -> Unit = { _, _, _, _, _ -> },
+    onAcknowledgeHandover: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = LocalScaceExtended.current
 
     val activeShift = shifts.firstOrNull { it.isCurrentActive }
-        ?: shifts.firstOrNull { it.id == "SHF-8842" }
+        ?: shifts.firstOrNull { it.status == "Confirmed" || it.status == "Scheduled" || it.status == "On Duty" }
         ?: shifts.firstOrNull()
 
     val currentBranch = branches.firstOrNull { it.code == preferences.defaultBranchCode }
         ?: branches.firstOrNull()
 
+    val userInitials = remember(preferences.fullName) {
+        preferences.fullName.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "SC" }
+    }
+
     var showQrCamera by remember { mutableStateOf(false) }
+    var showDeviceCheckInDialog by remember { mutableStateOf(false) }
+    var devicePinInput by remember { mutableStateOf("") }
+    var selectedDeviceId by remember(availableDevices) { mutableStateOf(availableDevices.firstOrNull()?.id) }
+
     var hasNotifPerm by remember { mutableStateOf(NotificationHelper.hasNotificationPermission(context)) }
     var hasLocPerm by remember { mutableStateOf(LocationHelper.hasLocationPermission(context)) }
 
@@ -143,7 +180,6 @@ fun ShiftsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Top App Bar
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             tonalElevation = 2.dp,
@@ -182,7 +218,8 @@ fun ShiftsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = currentBranch?.name ?: "Central Hub · Nairobi",
+                                text = currentBranch?.name
+                                    ?: preferences.activeOrganizationName.ifBlank { "Assigned Workspace" },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -232,8 +269,8 @@ fun ShiftsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             StaffAvatar(
-                                avatarKey = "elena",
-                                initials = "ER",
+                                avatarKey = null,
+                                initials = userInitials,
                                 size = 34.dp
                             )
                         }
@@ -243,7 +280,6 @@ fun ShiftsScreen(
             }
         }
 
-        // Scrollable Body
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
@@ -263,7 +299,6 @@ fun ShiftsScreen(
                     }
                 }
 
-                // Permission Prompt Strip if Location or Notifications missing
                 if (!hasLocPerm || !hasNotifPerm) {
                     item {
                         ScaceCard(
@@ -313,7 +348,112 @@ fun ShiftsScreen(
                     }
                 }
 
-                // Active Shift Hero Card
+                // Registered Device Session Strip (Enterprise Device Check-In)
+                val showDeviceCard = deviceCheckIn != null ||
+                    shiftWorkspace?.policy?.requireRegisteredDeviceCheckIn == true ||
+                    availableDevices.isNotEmpty()
+                if (showDeviceCard) {
+                    item {
+                        ScaceCard(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Devices,
+                                        contentDescription = "Terminal Device",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (deviceCheckIn != null) {
+                                                "Checked into ${deviceCheckIn.deviceName.ifBlank { deviceCheckIn.deviceCode }}"
+                                            } else {
+                                                "Floor Terminal Device Check-In"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (deviceCheckIn != null) {
+                                                "${deviceCheckIn.locationName ?: "Branch"} · Staff ${deviceCheckIn.employeeCode}"
+                                            } else if (shiftWorkspace?.policy?.requireRegisteredDeviceCheckIn == true) {
+                                                "Required by org policy before clocking in"
+                                            } else {
+                                                "${availableDevices.size} registered terminal(s) available"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (deviceCheckIn != null) {
+                                    OutlinedButton(onClick = onCheckOutDevice) {
+                                        Text("Check Out")
+                                    }
+                                } else {
+                                    Button(onClick = { showDeviceCheckInDialog = true }) {
+                                        Text("Device PIN")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Incoming Handovers Strip
+                val pendingHandovers = shiftWorkspace?.incomingHandovers
+                    ?.filter { it.status == "SUBMITTED" }
+                    .orEmpty()
+                if (pendingHandovers.isNotEmpty()) {
+                    item {
+                        pendingHandovers.forEach { handover ->
+                            ScaceCard(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                borderColor = MaterialTheme.colorScheme.outline
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Incoming Shift Handover · ${handover.shiftNumber}",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = "From ${handover.submittedByName.ifBlank { "Previous Shift" }} · ${handover.openWorkItemsCount} carry-over item(s)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (!handover.notes.isNullOrBlank()) {
+                                            Text(
+                                                text = handover.notes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(onClick = { onAcknowledgeHandover(handover.id) }) {
+                                        Text("Acknowledge")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (activeShift != null) {
                     item {
                         val isOnBreak = activeShift.status == "On Break"
@@ -380,12 +520,12 @@ fun ShiftsScreen(
                                             color = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                         Text(
-                                            text = activeShift.timeRange,
+                                            text = activeShift.timeRange.ifBlank { activeShift.dateLabel },
                                             style = MaterialTheme.typography.headlineMedium,
                                             color = MaterialTheme.colorScheme.onPrimary
                                         )
                                         Text(
-                                            text = activeShift.roleLabel,
+                                            text = activeShift.roleLabel.ifBlank { activeShift.title },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
@@ -406,7 +546,15 @@ fun ShiftsScreen(
                                     }
                                 }
 
-                                // Geofence GPS check strip
+                                val readiness = shiftWorkspace?.checkInReadiness
+                                if (!isActive && readiness != null && !readiness.canClockIn && readiness.reasons.isNotEmpty()) {
+                                    Text(
+                                        text = readiness.reasons.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
@@ -438,7 +586,8 @@ fun ShiftsScreen(
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
-                                            text = geofenceStatus?.message ?: "Tap to verify GPS geofence at ${currentBranch?.name ?: "Central Hub"}",
+                                            text = geofenceStatus?.message
+                                                ?: "Tap to verify GPS geofence at ${currentBranch?.name ?: preferences.activeOrganizationName.ifBlank { "branch" }}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
@@ -513,11 +662,24 @@ fun ShiftsScreen(
                             }
                         }
                     }
+                } else {
+                    item {
+                        ScaceCard {
+                            Text(
+                                text = "No Active Shift Scheduled",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Check Weekly Schedule to view upcoming assignments or claim open pool shifts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
-                // Today's Quick KPIs
                 item {
-                    val activeCount = teamMembers.count { it.status == "On Duty" }
+                    val activeCount = teamMembers.count { it.status == "On Duty" || it.status == "Active" }
                     val breakCount = teamMembers.count { it.status == "On Break" }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -525,12 +687,12 @@ fun ShiftsScreen(
                     ) {
                         KpiTile(
                             label = "Team Active",
-                            value = "${12 + activeCount} / 16",
+                            value = "$activeCount / ${teamMembers.size}",
                             modifier = Modifier.weight(1f)
                         )
                         KpiTile(
                             label = "On Break",
-                            value = "${1 + breakCount}",
+                            value = "$breakCount",
                             modifier = Modifier.weight(1f)
                         )
                         KpiTile(
@@ -541,7 +703,6 @@ fun ShiftsScreen(
                     }
                 }
 
-                // Team On Shift Today
                 item {
                     ScaceSectionHeader(
                         title = "Team On Shift Today",
@@ -557,48 +718,57 @@ fun ShiftsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
-                            teamMembers.forEachIndexed { index, member ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
+                        if (teamMembers.isEmpty()) {
+                            Text(
+                                text = "Staff directory will appear here once synced.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        } else {
+                            Column {
+                                teamMembers.forEachIndexed { index, member ->
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier.weight(1f)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        StaffAvatar(
-                                            avatarKey = member.avatarKey,
-                                            initials = member.initials,
-                                            size = 38.dp
-                                        )
-                                        Column {
-                                            Text(
-                                                text = member.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            StaffAvatar(
+                                                avatarKey = member.avatarKey,
+                                                initials = member.initials,
+                                                size = 38.dp
                                             )
-                                            Text(
-                                                text = member.stationAndTime,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Column {
+                                                Text(
+                                                    text = member.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = member.stationAndTime,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        val tone = when (member.status) {
+                                            "On Duty", "Active" -> StatusTone.SUCCESS
+                                            "On Break" -> StatusTone.WARNING
+                                            else -> StatusTone.INFO
+                                        }
+                                        StatusPill(text = member.status, tone = tone)
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    val tone = when (member.status) {
-                                        "On Duty" -> StatusTone.SUCCESS
-                                        "On Break" -> StatusTone.WARNING
-                                        else -> StatusTone.INFO
+                                    if (index < teamMembers.lastIndex) {
+                                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                                     }
-                                    StatusPill(text = member.status, tone = tone)
-                                }
-                                if (index < teamMembers.lastIndex) {
-                                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                                 }
                             }
                         }
@@ -615,6 +785,148 @@ fun ShiftsScreen(
             onCaptured = {
                 showQrCamera = false
                 onToggleClockInOut(activeShift, true)
+            }
+        )
+    }
+
+    if (showDeviceCheckInDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeviceCheckInDialog = false },
+            title = { Text("Device Check-In") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your 4-digit staff PIN to bind this terminal session.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (availableDevices.isNotEmpty()) {
+                        availableDevices.take(4).forEach { dev ->
+                            val isSelected = selectedDeviceId == dev.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { selectedDeviceId = dev.id }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${if (isSelected) "●" else "○"} ${dev.name} (${dev.deviceCode})",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = devicePinInput,
+                        onValueChange = { if (it.length <= 6) devicePinInput = it },
+                        label = { Text("Staff PIN") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeviceCheckInDialog = false
+                        onCheckInDevice(devicePinInput.ifBlank { null }, null, selectedDeviceId)
+                        devicePinInput = ""
+                    }
+                ) {
+                    Text("Check In")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeviceCheckInDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (clockOutDialogState != null) {
+        var handoverNotes by remember(clockOutDialogState) { mutableStateOf("") }
+        var stepSafetyChecked by remember(clockOutDialogState) { mutableStateOf(true) }
+        var stepStationChecked by remember(clockOutDialogState) { mutableStateOf(true) }
+        var stopTimersChecked by remember(clockOutDialogState) {
+            mutableStateOf(clockOutDialogState.unclosedTimerWorkItemIds.isNotEmpty())
+        }
+
+        AlertDialog(
+            onDismissRequest = onDismissClockOutDialog,
+            title = { Text("Shift Handover & Clock-Out") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!clockOutDialogState.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = clockOutDialogState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (clockOutDialogState.unclosedTimerWorkItemIds.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { stopTimersChecked = !stopTimersChecked }
+                        ) {
+                            Checkbox(
+                                checked = stopTimersChecked,
+                                onCheckedChange = { stopTimersChecked = it }
+                            )
+                            Text(
+                                text = "Stop ${clockOutDialogState.unclosedTimerWorkItemIds.size} running timer(s) automatically",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { stepSafetyChecked = !stepSafetyChecked }
+                    ) {
+                        Checkbox(checked = stepSafetyChecked, onCheckedChange = { stepSafetyChecked = it })
+                        Text("Equipment & safety checks verified", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { stepStationChecked = !stepStationChecked }
+                    ) {
+                        Checkbox(checked = stepStationChecked, onCheckedChange = { stepStationChecked = it })
+                        Text("Carry-over work items documented", style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedTextField(
+                        value = handoverNotes,
+                        onValueChange = { handoverNotes = it },
+                        label = { Text("Handover Notes") },
+                        placeholder = { Text("Note open tasks or station conditions...") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSubmitClockOutWithHandover(
+                            handoverNotes,
+                            listOf(
+                                HandoverChecklistItemDto("safety", "Equipment & safety checks verified", stepSafetyChecked),
+                                HandoverChecklistItemDto("carryover", "Carry-over work items documented", stepStationChecked)
+                            ),
+                            clockOutDialogState.incompleteWorkItemIds,
+                            null,
+                            stopTimersChecked
+                        )
+                    }
+                ) {
+                    Text("Submit & Clock Out")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissClockOutDialog) {
+                    Text("Cancel")
+                }
             }
         )
     }

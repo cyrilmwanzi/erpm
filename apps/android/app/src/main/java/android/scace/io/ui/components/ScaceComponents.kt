@@ -454,15 +454,21 @@ fun Modifier.adaptiveContentWidth(): Modifier = this
     .widthIn(max = 620.dp)
     .fillMaxWidth()
 
-fun formatKsh(amount: Int): String {
+fun formatKsh(amount: Int): String = formatCurrency(amount, "KES")
+
+fun formatKshDecimal(amount: Double): String = formatCurrencyDecimal(amount, "KES")
+
+fun formatCurrency(amount: Int, currency: String = "KES"): String {
     val nf = NumberFormat.getNumberInstance(Locale.US)
-    return "Ksh ${nf.format(amount)}"
+    val prefix = if (currency.equals("KES", ignoreCase = true) || currency.isBlank()) "Ksh" else currency.uppercase()
+    return "$prefix ${nf.format(amount)}"
 }
 
-fun formatKshDecimal(amount: Double): String {
+fun formatCurrencyDecimal(amount: Double, currency: String = "KES"): String {
     val nf = NumberFormat.getNumberInstance(Locale.US).apply {
         minimumFractionDigits = 2
         maximumFractionDigits = 2
     }
-    return "Ksh ${nf.format(amount)}"
+    val prefix = if (currency.equals("KES", ignoreCase = true) || currency.isBlank()) "Ksh" else currency.uppercase()
+    return "$prefix ${nf.format(amount)}"
 }

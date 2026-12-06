@@ -135,6 +135,10 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val isPasskeyBusy by viewModel.isPasskeyBusy.collectAsStateWithLifecycle()
     val canManageApprovals by viewModel.canManageApprovals.collectAsStateWithLifecycle()
     val isApprovalsSyncing by viewModel.isApprovalsSyncing.collectAsStateWithLifecycle()
+    val shiftWorkspace by viewModel.shiftWorkspace.collectAsStateWithLifecycle()
+    val deviceCheckIn by viewModel.deviceCheckIn.collectAsStateWithLifecycle()
+    val availableDevices by viewModel.availableDevices.collectAsStateWithLifecycle()
+    val clockOutDialogState by viewModel.clockOutDialogState.collectAsStateWithLifecycle()
 
     ScaceTheme(
         themeMode = preferences.themeMode,
@@ -327,7 +331,16 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onVerifyLocationGeofence = { viewModel.verifyLocationGeofence(false) },
                                 onOpenNotifications = { navController.navigate(NotificationsRoute) },
                                 onOpenProfile = { navController.navigate(ProfileRoute) },
-                                onOpenFullRoster = { navigateTab(ScheduleRoute) }
+                                onOpenFullRoster = { navigateTab(ScheduleRoute) },
+                                shiftWorkspace = shiftWorkspace,
+                                deviceCheckIn = deviceCheckIn,
+                                availableDevices = availableDevices,
+                                clockOutDialogState = clockOutDialogState,
+                                onCheckInDevice = viewModel::checkInDevice,
+                                onCheckOutDevice = viewModel::checkOutDevice,
+                                onDismissClockOutDialog = viewModel::dismissClockOutDialog,
+                                onSubmitClockOutWithHandover = viewModel::submitClockOutWithHandover,
+                                onAcknowledgeHandover = { handoverId -> viewModel.acknowledgeHandover(handoverId) }
                             )
                         }
 
@@ -338,7 +351,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onRequestSwap = { shiftId ->
                                     navController.navigate(ShiftSwapRoute(shiftId))
                                 },
-                                onOpenShiftTasks = { navigateTab(TasksRoute) }
+                                onOpenShiftTasks = { navigateTab(TasksRoute) },
+                                onClaimShift = viewModel::claimOpenShift
                             )
                         }
 
@@ -428,7 +442,12 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onBack = { navController.popBackStack() },
                                 onToggleChecklistItem = viewModel::toggleChecklistItem,
                                 onAttachPhotoProof = viewModel::attachTaskProof,
-                                onCompleteTask = viewModel::toggleTaskCompletion
+                                onCompleteTask = viewModel::toggleTaskCompletion,
+                                canManageApprovals = canManageApprovals,
+                                onStartTimer = viewModel::startTaskTimer,
+                                onStopTimer = viewModel::stopTaskTimer,
+                                onSubmitForReview = viewModel::submitTaskForReview,
+                                onReviewWorkItem = viewModel::reviewWorkItem
                             )
                         }
 
@@ -448,7 +467,11 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                         steps = steps
                                     )
                                     navController.popBackStack()
-                                }
+                                },
+                                teamMembers = teamMembers,
+                                shifts = shifts,
+                                branches = branches,
+                                preferences = preferences
                             )
                         }
 
@@ -470,6 +493,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 sales = sales,
                                 teamMembers = teamMembers,
                                 canManageApprovals = canManageApprovals,
+                                activeOrganizationName = preferences.activeOrganizationName,
                                 onBack = { navController.popBackStack() },
                                 onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
                                 onOpenApprovals = { navController.navigate(ApprovalsRoute) },
@@ -497,7 +521,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onBack = { navController.popBackStack() },
                                 onOpenAllSales = { navController.navigate(BranchSalesRoute("ALL")) },
                                 onOpenBranchSales = { code -> navController.navigate(BranchSalesRoute(code)) },
-                                onToggleBranchRegister = viewModel::toggleBranchRegister
+                                onToggleBranchRegister = viewModel::toggleBranchRegister,
+                                currency = sales.firstOrNull()?.currency ?: "KES"
                             )
                         }
 

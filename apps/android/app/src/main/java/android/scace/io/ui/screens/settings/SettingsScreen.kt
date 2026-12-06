@@ -62,7 +62,16 @@ fun SettingsScreen(
     onSignOut: () -> Unit
 ) {
     val ext = LocalScaceExtended.current
-    val branchName = branches.firstOrNull { it.code == preferences.defaultBranchCode }?.name ?: "Central Hub · Nairobi"
+    val branchName = branches.firstOrNull { it.code == preferences.defaultBranchCode }?.name
+        ?: branches.firstOrNull()?.name
+        ?: preferences.activeOrganizationName.ifBlank { "No branch selected" }
+    val userInitials = preferences.fullName.trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+        .take(2)
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+        .joinToString("")
+        .ifBlank { "SC" }
     val themeSummary = when (preferences.themeMode) {
         ThemeMode.SYSTEM -> "System Default (Discord Dark / Light)"
         ThemeMode.DARK -> "Discord Dark"
@@ -139,15 +148,15 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                StaffAvatar(avatarKey = "elena", initials = "ER", size = 44.dp)
+                                StaffAvatar(avatarKey = null, initials = userInitials, size = 44.dp)
                                 Column {
                                     Text(
-                                        text = preferences.fullName,
+                                        text = preferences.fullName.ifBlank { "Signed-In Staff" },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = preferences.workEmail,
+                                        text = preferences.workEmail.ifBlank { "Account synced" },
                                         style = ext.monoStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -270,7 +279,11 @@ fun SettingsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Two-Factor Auth (Scace Auth)", style = MaterialTheme.typography.titleMedium)
-                                        Text("SMS +254 •••• 419", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = preferences.phoneNumber.ifBlank { "Email OTP & Passkeys active" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     StatusPill(text = "Enabled", tone = StatusTone.SUCCESS)
                                 }
@@ -288,7 +301,7 @@ fun SettingsScreen(
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                                 SettingsNavRow(
                                     title = "Change Password & Staff PIN",
-                                    subtitle = "Last updated 42 days ago",
+                                    subtitle = if (preferences.staffPin.isNotBlank()) "4-digit terminal PIN set" else "Configure password & terminal PIN",
                                     onClick = onOpenAccountSettings,
                                     testTag = "nav_change_pin"
                                 )

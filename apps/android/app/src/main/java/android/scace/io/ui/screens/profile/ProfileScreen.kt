@@ -60,6 +60,9 @@ import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
 import android.scace.io.ui.theme.LocalScaceExtended
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,9 +81,17 @@ fun ProfileScreen(
     onSignOut: () -> Unit
 ) {
     val ext = LocalScaceExtended.current
+    val (defaultStartDate, defaultEndDate) = remember {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 7) }
+        val start = fmt.format(cal.time)
+        cal.add(Calendar.DAY_OF_MONTH, 4)
+        val end = fmt.format(cal.time)
+        start to end
+    }
     var leaveType by remember { mutableStateOf("Annual Leave") }
-    var startDate by remember { mutableStateOf("2026-12-14") }
-    var endDate by remember { mutableStateOf("2026-12-18") }
+    var startDate by remember { mutableStateOf(defaultStartDate) }
+    var endDate by remember { mutableStateOf(defaultEndDate) }
     var leaveMenuExpanded by remember { mutableStateOf(false) }
     var submittedBanner by remember { mutableStateOf(false) }
 
@@ -144,14 +155,14 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            StaffAvatar(avatarKey = "elena", initials = initials, size = 56.dp)
+                            StaffAvatar(avatarKey = null, initials = initials, size = 56.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = preferences.fullName,
+                                        text = preferences.fullName.ifBlank { "Signed-In Staff" },
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -161,12 +172,18 @@ fun ProfileScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${preferences.staffId} · ${preferences.activeOrganizationRole}",
+                                    text = listOfNotNull(
+                                        preferences.staffId.takeIf { it.isNotBlank() },
+                                        preferences.activeOrganizationRole.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ").ifBlank { "Staff Member" },
                                     style = ext.monoStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "${preferences.activeOrganizationName} · ${preferences.workEmail}",
+                                    text = listOfNotNull(
+                                        preferences.activeOrganizationName.takeIf { it.isNotBlank() },
+                                        preferences.workEmail.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ").ifBlank { "Workspace connected" },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -200,7 +217,7 @@ fun ProfileScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Active: ${preferences.activeOrganizationName}",
+                                        text = "Active: ${preferences.activeOrganizationName.ifBlank { "Workspace" }}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -213,7 +230,8 @@ fun ProfileScreen(
                                 )
                             } else {
                                 StatusPill(
-                                    text = preferences.activeOrganizationRole.replaceFirstChar { it.uppercase() },
+                                    text = preferences.activeOrganizationRole.ifBlank { "staff" }
+                                        .replaceFirstChar { it.uppercase() },
                                     tone = StatusTone.INFO
                                 )
                             }
@@ -229,7 +247,7 @@ fun ProfileScreen(
 
                         if (organizations.isEmpty()) {
                             Text(
-                                text = "Connected to ${preferences.activeOrganizationName}. Additional organization workspaces appear here when assigned to your Scace account.",
+                                text = "Connected to ${preferences.activeOrganizationName.ifBlank { "your Scace workspace" }}. Additional organization workspaces appear here when assigned to your Scace account.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -381,15 +399,16 @@ fun ProfileScreen(
                     }
                 }
 
-                // Leave Balances
+                // Leave Summary
                 item {
+                    val approvedDays = leaveRequests.filter { it.status == "Approved" }.sumOf { it.daysCount }
                     val pendingCount = leaveRequests.count { it.status == "Pending" }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        KpiTile(label = "Annual", value = "14d", modifier = Modifier.weight(1f))
-                        KpiTile(label = "Sick", value = "6d", modifier = Modifier.weight(1f))
+                        KpiTile(label = "Approved", value = "${approvedDays}d", modifier = Modifier.weight(1f))
+                        KpiTile(label = "Requests", value = "${leaveRequests.size}", modifier = Modifier.weight(1f))
                         KpiTile(label = "Pending", value = "$pendingCount", modifier = Modifier.weight(1f))
                     }
                 }
@@ -483,54 +502,63 @@ fun ProfileScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
-                                leaveRequests.forEachIndexed { idx, req ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
+                            if (leaveRequests.isEmpty()) {
+                                Text(
+                                    text = "No time-off requests submitted yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            } else {
+                                Column {
+                                    leaveRequests.forEachIndexed { idx, req ->
+                                        Row(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "${req.leaveType} · ${req.daysCount} ${if (req.daysCount == 1) "day" else "days"}",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Text(
-                                                text = req.dateRange,
-                                                style = ext.monoStyle,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (!req.decisionNote.isNullOrBlank()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Text(
-                                                    text = "Note: ${req.decisionNote}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (req.status == "Declined") {
-                                                        MaterialTheme.colorScheme.error
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                    modifier = Modifier.testTag("leave_note_${req.id}")
+                                                    text = "${req.leaveType} · ${req.daysCount} ${if (req.daysCount == 1) "day" else "days"}",
+                                                    style = MaterialTheme.typography.titleMedium
                                                 )
+                                                Text(
+                                                    text = req.dateRange,
+                                                    style = ext.monoStyle,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                if (!req.decisionNote.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Note: ${req.decisionNote}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (req.status == "Declined") {
+                                                            MaterialTheme.colorScheme.error
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.testTag("leave_note_${req.id}")
+                                                    )
+                                                }
                                             }
+                                            StatusPill(
+                                                text = req.status,
+                                                tone = when (req.status) {
+                                                    "Approved" -> StatusTone.SUCCESS
+                                                    "Declined" -> StatusTone.ERROR
+                                                    else -> StatusTone.WARNING
+                                                }
+                                            )
                                         }
-                                        StatusPill(
-                                            text = req.status,
-                                            tone = when (req.status) {
-                                                "Approved" -> StatusTone.SUCCESS
-                                                "Declined" -> StatusTone.ERROR
-                                                else -> StatusTone.WARNING
-                                            }
-                                        )
-                                    }
-                                    if (idx < leaveRequests.lastIndex) {
-                                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        if (idx < leaveRequests.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
                                     }
                                 }
                             }

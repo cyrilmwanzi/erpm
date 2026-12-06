@@ -51,10 +51,15 @@ import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
 import android.scace.io.ui.theme.LocalScaceExtended
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class WeekDayItem(
     val shortName: String,
     val dayNumber: Int,
+    val isoDate: String,
     val fullTitle: String,
     val dotTone: StatusTone?
 )
@@ -64,32 +69,89 @@ fun ScheduleScreen(
     shifts: List<ShiftEntity>,
     openTasksCount: Int,
     onRequestSwap: (String) -> Unit,
-    onOpenShiftTasks: () -> Unit
+    onOpenShiftTasks: () -> Unit,
+    onClaimShift: (ShiftEntity) -> Unit = {}
 ) {
     val ext = LocalScaceExtended.current
     var weekOffset by remember { mutableIntStateOf(0) }
-    val weekDays = remember(weekOffset) {
-        listOf(
-            WeekDayItem("Mon", 24 + weekOffset * 7, "Monday, Nov ${24 + weekOffset * 7}", StatusTone.NEUTRAL),
-            WeekDayItem("Tue", 25 + weekOffset * 7, "Tuesday, Nov ${25 + weekOffset * 7}", StatusTone.NEUTRAL),
-            WeekDayItem("Wed", 26 + weekOffset * 7, "Wednesday, Nov ${26 + weekOffset * 7}", StatusTone.NEUTRAL),
-            WeekDayItem("Thu", 27 + weekOffset * 7, "Thursday, Nov ${27 + weekOffset * 7}", StatusTone.SUCCESS),
-            WeekDayItem("Fri", 28 + weekOffset * 7, "Fri, Nov ${28 + weekOffset * 7}", StatusTone.INFO),
-            WeekDayItem("Sat", 29 + weekOffset * 7, "Saturday, Nov ${29 + weekOffset * 7}", null),
-            WeekDayItem("Sun", 30 + weekOffset * 7, "Sunday, Nov ${30 + weekOffset * 7}", null)
-        )
+
+    val weekBundle = remember(weekOffset, shifts) {
+        val cal = Calendar.getInstance()
+        cal.firstDayOfWeek = Calendar.MONDAY
+        cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        cal.add(Calendar.WEEK_OF_YEAR, weekOffset)
+
+        val shortFmt = SimpleDateFormat("EEE", Locale.US)
+        val fullFmt = SimpleDateFormat("EEEE, MMM dd", Locale.US)
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val headerFmt = SimpleDateFormat("MMM dd", Locale.US)
+        val yearFmt = SimpleDateFormat("yyyy", Locale.US)
+
+        val mondayStr = headerFmt.format(cal.time)
+        val days = buildList {
+            for (i in 0 until 7) {
+                val iso = isoFmt.format(cal.time)
+                val dayNum = cal.get(Calendar.DAY_OF_MONTH)
+                val dayShift = shifts.firstOrNull {
+                    it.startAtIso.startsWith(iso) || (it.startAtIso.isBlank() && it.dayNumber == dayNum)
+                }
+                val tone = when (dayShift?.status) {
+                    "On Duty", "On Break", "Completed" -> StatusTone.SUCCESS
+                    "Confirmed", "Open", "Scheduled" -> StatusTone.INFO
+                    null -> null
+                    else -> StatusTone.NEUTRAL
+                }
+                add(
+                    WeekDayItem(
+                        shortName = shortFmt.format(cal.time),
+                        dayNumber = dayNum,
+                        isoDate = iso,
+                        fullTitle = fullFmt.format(cal.time),
+                        dotTone = tone
+                    )
+                )
+                cal.add(Calendar.DAY_OF_MONTH, 1)
+            }
+        }
+        cal.add(Calendar.DAY_OF_MONTH, -1)
+        val sundayStr = "${headerFmt.format(cal.time)}, ${yearFmt.format(cal.time)}"
+        Triple("$mondayStr – $sundayStr", days, Unit)
     }
 
-    var selectedIndex by remember { mutableIntStateOf(3) } // Thu 27 selected by default
-    val selectedDay = weekDays[selectedIndex]
-    val selectedShift = shifts.firstOrNull { it.dayNumber == selectedDay.dayNumber }
+    val weekLabel = weekBundle.first
+    val weekDays = weekBundle.second
+
+    val initialSelectedIndex = remember(weekDays, shifts) {
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+        weekDays.indexOfFirst { it.isoDate == todayIso }.takeIf { it >= 0 }
+            ?: weekDays.indexOfFirst { d -> shifts.any { it.startAtIso.startsWith(d.isoDate) || it.dayNumber == d.dayNumber } }
+                .takeIf { it >= 0 }
+            ?: 0
+    }
+    var selectedIndex by remember(weekOffset) { mutableIntStateOf(initialSelectedIndex) }
+    val selectedDay = weekDays.getOrElse(selectedIndex) { weekDays.first() }
+    val selectedShift = shifts.firstOrNull {
+        it.startAtIso.startsWith(selectedDay.isoDate) || (it.startAtIso.isBlank() && it.dayNumber == selectedDay.dayNumber)
+    }
+
+    val weekShifts = remember(weekDays, shifts) {
+        val isoSet = weekDays.map { it.isoDate }.toSet()
+        val dayNums = weekDays.map { it.dayNumber }.toSet()
+        shifts.filter {
+            (it.startAtIso.isNotBlank() && it.startAtIso.take(10) in isoSet) ||
+                (it.startAtIso.isBlank() && it.dayNumber in dayNums)
+        }
+    }
+    val scheduledHours = remember(weekShifts) {
+        val mins = weekShifts.sumOf { it.plannedWorkMinutes }
+        ((mins / 60.0) * 10.0).roundToInt() / 10.0
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Top Bar
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             tonalElevation = 2.dp,
@@ -110,14 +172,14 @@ fun ScheduleScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (weekOffset == 0) "Nov 24 – Nov 30, 2026" else "Dec 1 – Dec 7, 2026",
+                            text = weekLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(
-                            onClick = { if (weekOffset > 0) weekOffset-- },
+                            onClick = { if (weekOffset > -4) weekOffset-- },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(36.dp)
@@ -129,7 +191,7 @@ fun ScheduleScreen(
                             Icon(Icons.Default.ChevronLeft, contentDescription = "Previous week", modifier = Modifier.size(18.dp))
                         }
                         IconButton(
-                            onClick = { if (weekOffset < 1) weekOffset++ },
+                            onClick = { if (weekOffset < 4) weekOffset++ },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(36.dp)
@@ -155,7 +217,6 @@ fun ScheduleScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 7-Day Horizontal Strip
                 item {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -212,19 +273,19 @@ fun ScheduleScreen(
                     }
                 }
 
-                // Weekly Hours Summary
                 item {
+                    val shiftCount = weekShifts.size
+                    val daysOff = (7 - shiftCount).coerceAtLeast(0)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        KpiTile(label = "Scheduled", value = "40.0h", modifier = Modifier.weight(1f))
-                        KpiTile(label = "Shifts", value = "5", modifier = Modifier.weight(1f))
-                        KpiTile(label = "Days Off", value = "2", modifier = Modifier.weight(1f))
+                        KpiTile(label = "Scheduled", value = "${scheduledHours}h", modifier = Modifier.weight(1f))
+                        KpiTile(label = "Shifts", value = "$shiftCount", modifier = Modifier.weight(1f))
+                        KpiTile(label = "Days Off", value = "$daysOff", modifier = Modifier.weight(1f))
                     }
                 }
 
-                // Selected Day Shift Card
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -246,7 +307,7 @@ fun ScheduleScreen(
                                     ) {
                                         val pillTone = when (selectedShift.status) {
                                             "On Duty", "In Progress", "Completed" -> StatusTone.SUCCESS
-                                            "Confirmed" -> StatusTone.INFO
+                                            "Confirmed", "Open" -> StatusTone.INFO
                                             else -> StatusTone.NEUTRAL
                                         }
                                         StatusPill(
@@ -259,7 +320,7 @@ fun ScheduleScreen(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${selectedShift.timeRange} (${selectedShift.hoursLabel})",
+                                            text = "${selectedShift.timeRange} (${selectedShift.hoursLabel})".trim(),
                                             style = ext.monoStyle,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -280,12 +341,14 @@ fun ScheduleScreen(
                                     Text("Station", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(selectedShift.station, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Supervisor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(selectedShift.supervisor, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                if (selectedShift.supervisor.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Supervisor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(selectedShift.supervisor, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    }
                                 }
 
                                 Row(
@@ -294,15 +357,25 @@ fun ScheduleScreen(
                                         .padding(top = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedButton(
-                                        onClick = { onRequestSwap(selectedShift.id) },
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("request_swap_button")
-                                    ) {
-                                        Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Text(" Request Swap", style = MaterialTheme.typography.labelMedium)
+                                    if (selectedShift.status == "Open") {
+                                        Button(
+                                            onClick = { onClaimShift(selectedShift) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Claim Open Shift", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { onRequestSwap(selectedShift.id) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("request_swap_button")
+                                        ) {
+                                            Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text(" Request Swap", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                     Button(
                                         onClick = onOpenShiftTasks,
@@ -333,12 +406,11 @@ fun ScheduleScreen(
                     }
                 }
 
-                // Upcoming Shifts
                 item {
-                    val upcoming = shifts.filter { it.status == "Confirmed" || it.status == "Scheduled" }
+                    val upcoming = shifts.filter { it.status == "Confirmed" || it.status == "Scheduled" || it.status == "Open" }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Upcoming Shifts",
+                            text = "Upcoming & Open Shifts",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -348,35 +420,47 @@ fun ScheduleScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
-                                upcoming.forEachIndexed { index, shift ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onRequestSwap(shift.id) }
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${shift.dateLabel} · ${shift.timeRange.removeSuffix(" EAT")}",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "${shift.station} · ${shift.roleLabel}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (upcoming.isEmpty()) {
+                                Text(
+                                    text = "No upcoming shifts on roster.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            } else {
+                                Column {
+                                    upcoming.forEachIndexed { index, shift ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    if (shift.status == "Open") onClaimShift(shift)
+                                                    else onRequestSwap(shift.id)
+                                                }
+                                                .padding(14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${shift.dateLabel} · ${shift.timeRange}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${shift.station} · ${shift.roleLabel}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            StatusPill(
+                                                text = shift.status,
+                                                tone = if (shift.status == "Confirmed" || shift.status == "Open") StatusTone.INFO else StatusTone.NEUTRAL
                                             )
                                         }
-                                        StatusPill(
-                                            text = shift.status,
-                                            tone = if (shift.status == "Confirmed") StatusTone.INFO else StatusTone.NEUTRAL
-                                        )
-                                    }
-                                    if (index < upcoming.lastIndex) {
-                                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        if (index < upcoming.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
                                     }
                                 }
                             }

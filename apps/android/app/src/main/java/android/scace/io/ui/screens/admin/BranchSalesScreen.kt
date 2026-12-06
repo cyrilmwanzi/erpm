@@ -42,7 +42,7 @@ import android.scace.io.ui.components.ScaceSectionHeader
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
-import android.scace.io.ui.components.formatKsh
+import android.scace.io.ui.components.formatCurrency
 import android.scace.io.ui.theme.LocalScaceExtended
 
 @Composable
@@ -62,10 +62,29 @@ fun BranchSalesScreen(
     val filteredSales = remember(sales, selectedBranchCode) {
         if (selectedBranchCode == "ALL") sales else sales.filter { it.branchCode == selectedBranchCode }
     }
-    val grossSales = filteredBranches.sumOf { it.todaySalesAmount }
-    val mpesaShare = (grossSales * 0.62).toInt()
-    val cashShare = (grossSales * 0.24).toInt()
-    val cardShare = (grossSales - mpesaShare - cashShare).coerceAtLeast(0)
+    val activeSales = remember(filteredSales) {
+        filteredSales.filter { it.status != "Refunded" }
+    }
+    val grossSales = remember(filteredBranches, activeSales) {
+        activeSales.sumOf { it.totalAmount }.takeIf { it > 0 }
+            ?: filteredBranches.sumOf { it.todaySalesAmount }
+    }
+    val currency = remember(filteredSales) {
+        filteredSales.firstOrNull()?.currency?.ifBlank { "KES" } ?: "KES"
+    }
+    val mpesaShare = remember(activeSales) {
+        activeSales.filter {
+            it.paymentMethod.contains("mpesa", ignoreCase = true) ||
+                it.paymentMethod.contains("m-pesa", ignoreCase = true) ||
+                it.paymentMethod.contains("mobile", ignoreCase = true)
+        }.sumOf { it.totalAmount }
+    }
+    val cashShare = remember(activeSales) {
+        activeSales.filter { it.paymentMethod.contains("cash", ignoreCase = true) }.sumOf { it.totalAmount }
+    }
+    val cardShare = remember(activeSales, mpesaShare, cashShare) {
+        (activeSales.sumOf { it.totalAmount } - mpesaShare - cashShare).coerceAtLeast(0)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -96,7 +115,7 @@ fun BranchSalesScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val chipOptions = listOf("ALL" to "All") + branches.take(3).map {
+                        val chipOptions = listOf("ALL" to "All") + branches.map {
                             it.code to it.name.substringBefore(" ·")
                         }
                         chipOptions.forEach { (code, label) ->
@@ -132,14 +151,14 @@ fun BranchSalesScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "GROSS SALES TODAY",
+                                    text = "GROSS SALES",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                StatusPill(text = "+12.4% vs avg", tone = StatusTone.SUCCESS)
+                                StatusPill(text = "${activeSales.size} Orders", tone = StatusTone.SUCCESS)
                             }
                             Text(
-                                text = formatKsh(grossSales),
+                                text = formatCurrency(grossSales, currency),
                                 style = MaterialTheme.typography.headlineLarge,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -149,16 +168,16 @@ fun BranchSalesScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("M-Pesa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-                                    Text(formatKsh(mpesaShare), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Mobile / M-Pesa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                                    Text(formatCurrency(mpesaShare, currency), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                 }
                                 Column {
                                     Text("Cash", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-                                    Text(formatKsh(cashShare), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text(formatCurrency(cashShare, currency), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Card", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-                                    Text(formatKsh(cardShare), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Card / Other", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                                    Text(formatCurrency(cardShare, currency), style = ext.monoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                 }
                             }
                         }
@@ -200,7 +219,7 @@ fun BranchSalesScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(sale.id, style = ext.monoStyle, color = MaterialTheme.colorScheme.primary)
+                                                    Text(sale.orderNumber.ifBlank { sale.id }, style = ext.monoStyle, color = MaterialTheme.colorScheme.primary)
                                                     StatusPill(text = sale.status, tone = tone)
                                                 }
                                                 Text(
@@ -220,7 +239,7 @@ fun BranchSalesScreen(
                                             ) {
                                                 Column(horizontalAlignment = Alignment.End) {
                                                     Text(
-                                                        text = formatKsh(sale.totalAmount),
+                                                        text = formatCurrency(sale.totalAmount, sale.currency),
                                                         style = MaterialTheme.typography.titleMedium,
                                                         color = MaterialTheme.colorScheme.onSurface
                                                     )

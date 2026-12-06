@@ -34,7 +34,7 @@ import android.scace.io.ui.components.ScaceContextualTopBar
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
-import android.scace.io.ui.components.formatKsh
+import android.scace.io.ui.components.formatCurrency
 import android.scace.io.ui.theme.LocalScaceExtended
 
 @Composable
@@ -43,14 +43,16 @@ fun BranchesScreen(
     onBack: () -> Unit,
     onOpenAllSales: () -> Unit,
     onOpenBranchSales: (String) -> Unit,
-    onToggleBranchRegister: (BranchEntity) -> Unit
+    onToggleBranchRegister: (BranchEntity) -> Unit,
+    currency: String = "KES"
 ) {
     val ext = LocalScaceExtended.current
     val activeCount = branches.count { !it.isPaused && it.status != "Paused" }
     val totalSales = branches.sumOf { it.todaySalesAmount }
     val totalActiveStaff = branches.sumOf { it.activeStaffCount }
     val totalStaff = branches.sumOf { it.totalStaffCount }
-    val salesShort = if (totalSales >= 1000) "Ksh ${totalSales / 1000}k" else formatKsh(totalSales)
+    val currencyPrefix = if (currency.equals("KES", ignoreCase = true) || currency.isBlank()) "Ksh" else currency.uppercase()
+    val salesShort = if (totalSales >= 1000) "$currencyPrefix ${totalSales / 1000}k" else formatCurrency(totalSales, currency)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -92,6 +94,23 @@ fun BranchesScreen(
                     }
                 }
 
+                if (branches.isEmpty()) {
+                    item {
+                        ScaceCard {
+                            Text(
+                                text = "No Locations Synced",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Locations assigned to your active organization will appear here after workspace sync.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 items(branches, key = { it.code }) { branch ->
                     val statusTone = when {
                         branch.isPaused || branch.status == "Paused" -> StatusTone.ERROR
@@ -128,7 +147,10 @@ fun BranchesScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = branch.address,
+                                        text = listOfNotNull(
+                                            branch.address.takeIf { it.isNotBlank() },
+                                            branch.organizationType.takeIf { it.isNotBlank() }?.replace('_', ' ')
+                                        ).joinToString(" · ").ifBlank { branch.code },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -152,7 +174,7 @@ fun BranchesScreen(
                             ) {
                                 Column {
                                     Text("Today Sales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(formatKsh(branch.todaySalesAmount), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(formatCurrency(branch.todaySalesAmount, currency), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("Staff Duty", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

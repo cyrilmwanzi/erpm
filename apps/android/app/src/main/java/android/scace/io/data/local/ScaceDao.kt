@@ -25,11 +25,29 @@ interface ScaceDao {
     @Update
     suspend fun updateShift(shift: ShiftEntity)
 
+    @Query("DELETE FROM shifts")
+    suspend fun deleteAllShifts()
+
+    @Transaction
+    suspend fun replaceShifts(shifts: List<ShiftEntity>) {
+        deleteAllShifts()
+        if (shifts.isNotEmpty()) insertShifts(shifts)
+    }
+
     @Query("SELECT * FROM team_members")
     fun observeTeamMembers(): Flow<List<TeamMemberEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTeamMembers(members: List<TeamMemberEntity>)
+
+    @Query("DELETE FROM team_members")
+    suspend fun deleteAllTeamMembers()
+
+    @Transaction
+    suspend fun replaceTeamMembers(members: List<TeamMemberEntity>) {
+        deleteAllTeamMembers()
+        if (members.isNotEmpty()) insertTeamMembers(members)
+    }
 
     @Query("SELECT * FROM tasks ORDER BY CASE WHEN status = 'Completed' THEN 1 ELSE 0 END, id DESC")
     fun observeTasks(): Flow<List<TaskEntity>>
@@ -43,6 +61,9 @@ interface ScaceDao {
     @Update
     suspend fun updateTask(task: TaskEntity)
 
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAllTasks()
+
     @Query("SELECT * FROM task_checklist_items")
     fun observeAllChecklistItems(): Flow<List<TaskChecklistItemEntity>>
 
@@ -51,6 +72,17 @@ interface ScaceDao {
 
     @Update
     suspend fun updateChecklistItem(item: TaskChecklistItemEntity)
+
+    @Query("DELETE FROM task_checklist_items")
+    suspend fun deleteAllChecklistItems()
+
+    @Transaction
+    suspend fun replaceWorkItems(tasks: List<TaskEntity>, checklistItems: List<TaskChecklistItemEntity>) {
+        deleteAllChecklistItems()
+        deleteAllTasks()
+        if (tasks.isNotEmpty()) insertTasks(tasks)
+        if (checklistItems.isNotEmpty()) insertChecklistItems(checklistItems)
+    }
 
     @Query("SELECT * FROM branches ORDER BY code ASC")
     fun observeBranches(): Flow<List<BranchEntity>>
@@ -61,6 +93,15 @@ interface ScaceDao {
     @Update
     suspend fun updateBranch(branch: BranchEntity)
 
+    @Query("DELETE FROM branches")
+    suspend fun deleteAllBranches()
+
+    @Transaction
+    suspend fun replaceBranches(branches: List<BranchEntity>) {
+        deleteAllBranches()
+        if (branches.isNotEmpty()) insertBranches(branches)
+    }
+
     @Query("SELECT * FROM sales ORDER BY id DESC")
     fun observeSales(): Flow<List<SaleEntity>>
 
@@ -70,11 +111,25 @@ interface ScaceDao {
     @Update
     suspend fun updateSale(sale: SaleEntity)
 
+    @Query("DELETE FROM sales")
+    suspend fun deleteAllSales()
+
     @Query("SELECT * FROM sale_line_items")
     fun observeSaleLineItems(): Flow<List<SaleLineItemEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSaleLineItems(items: List<SaleLineItemEntity>)
+
+    @Query("DELETE FROM sale_line_items")
+    suspend fun deleteAllSaleLineItems()
+
+    @Transaction
+    suspend fun replaceSales(sales: List<SaleEntity>, lineItems: List<SaleLineItemEntity>) {
+        deleteAllSaleLineItems()
+        deleteAllSales()
+        if (sales.isNotEmpty()) insertSales(sales)
+        if (lineItems.isNotEmpty()) insertSaleLineItems(lineItems)
+    }
 
     @Query("SELECT * FROM approval_requests ORDER BY CASE WHEN status = 'Pending' THEN 0 ELSE 1 END, id ASC")
     fun observeApprovals(): Flow<List<ApprovalRequestEntity>>
@@ -97,6 +152,12 @@ interface ScaceDao {
     @Query("UPDATE approval_requests SET syncState = :syncState WHERE id IN (:ids)")
     suspend fun updateApprovalsSyncState(ids: List<String>, syncState: String)
 
+    @Query("DELETE FROM approval_requests WHERE syncState = 'SYNCED'")
+    suspend fun deleteSyncedApprovals()
+
+    @Query("DELETE FROM approval_requests")
+    suspend fun deleteAllApprovals()
+
     @Query("SELECT * FROM leave_requests ORDER BY id DESC")
     fun observeLeaveRequests(): Flow<List<LeaveRequestEntity>>
 
@@ -111,6 +172,15 @@ interface ScaceDao {
 
     @Query("UPDATE leave_requests SET status = :status, decisionNote = :decisionNote WHERE id = :id")
     suspend fun updateLeaveStatusById(id: String, status: String, decisionNote: String?)
+
+    @Query("DELETE FROM leave_requests")
+    suspend fun deleteAllLeaveRequests()
+
+    @Transaction
+    suspend fun replaceLeaveRequests(requests: List<LeaveRequestEntity>) {
+        deleteAllLeaveRequests()
+        if (requests.isNotEmpty()) insertLeaveRequests(requests)
+    }
 
     @Query("SELECT * FROM notifications ORDER BY isToday DESC, id DESC")
     fun observeNotifications(): Flow<List<NotificationEntity>>
@@ -127,6 +197,9 @@ interface ScaceDao {
     @Query("UPDATE notifications SET isUnread = 0")
     suspend fun markAllNotificationsRead()
 
+    @Query("DELETE FROM notifications")
+    suspend fun deleteAllNotifications()
+
     @Query("SELECT * FROM active_sessions ORDER BY isCurrentDevice DESC")
     fun observeSessions(): Flow<List<ActiveSessionEntity>>
 
@@ -136,6 +209,9 @@ interface ScaceDao {
     @Update
     suspend fun updateSession(session: ActiveSessionEntity)
 
+    @Query("DELETE FROM active_sessions")
+    suspend fun deleteAllSessions()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertShiftSwap(swap: ShiftSwapRequestEntity)
 
@@ -144,6 +220,25 @@ interface ScaceDao {
 
     @Query("UPDATE shift_swap_requests SET status = :status WHERE approvalId = :approvalId")
     suspend fun updateShiftSwapStatusByApprovalId(approvalId: String, status: String)
+
+    @Query("DELETE FROM shift_swap_requests")
+    suspend fun deleteAllShiftSwaps()
+
+    @Transaction
+    suspend fun clearWorkspaceCache() {
+        deleteAllChecklistItems()
+        deleteAllTasks()
+        deleteAllShifts()
+        deleteAllTeamMembers()
+        deleteAllBranches()
+        deleteAllSaleLineItems()
+        deleteAllSales()
+        deleteAllApprovals()
+        deleteAllLeaveRequests()
+        deleteAllShiftSwaps()
+        deleteAllNotifications()
+        deleteAllSessions()
+    }
 
     @Transaction
     suspend fun applyApprovalDecisionsTransaction(

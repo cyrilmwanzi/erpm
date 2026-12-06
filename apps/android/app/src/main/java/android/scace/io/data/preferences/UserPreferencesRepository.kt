@@ -21,7 +21,7 @@ data class UserPreferences(
     val textSize: TextSizeOption = TextSizeOption.DEFAULT,
     val highContrastBadges: Boolean = true,
     val reduceMotion: Boolean = false,
-    val defaultBranchCode: String = "BR-001",
+    val defaultBranchCode: String = "",
     val autoSwitchGeofence: Boolean = true,
     val appLanguage: String = "en-KE",
     val timeZone: String = "EAT · UTC+3 (Africa/Nairobi)",
@@ -32,17 +32,17 @@ data class UserPreferences(
     val swapLeaveUpdates: Boolean = true,
     val biometricUnlock: Boolean = true,
     val isLoggedIn: Boolean = false,
-    val isSupervisorMode: Boolean = true,
-    val fullName: String = "Elena Rostova",
-    val staffId: String = "EMP-0419",
-    val workEmail: String = "elena.rostova@vektor.co.ke",
-    val phoneNumber: String = "+254 712 409 419",
-    val emergencyContact: String = "Marcus Rostov · +254 722 811 094",
-    val staffPin: String = "4819",
+    val isSupervisorMode: Boolean = false,
+    val fullName: String = "",
+    val staffId: String = "",
+    val workEmail: String = "",
+    val phoneNumber: String = "",
+    val emergencyContact: String = "",
+    val staffPin: String = "",
     val keepSignedIn: Boolean = true,
     val activeOrganizationId: String = "",
-    val activeOrganizationName: String = "Central Hub",
-    val activeOrganizationRole: String = "Supervisor",
+    val activeOrganizationName: String = "",
+    val activeOrganizationRole: String = "",
     val isMockMode: Boolean = false
 )
 
@@ -88,7 +88,7 @@ class UserPreferencesRepository(
             textSize = runCatching { TextSizeOption.valueOf(p[Keys.TEXT_SIZE] ?: TextSizeOption.DEFAULT.name) }.getOrDefault(TextSizeOption.DEFAULT),
             highContrastBadges = p[Keys.HIGH_CONTRAST_BADGES] ?: true,
             reduceMotion = p[Keys.REDUCE_MOTION] ?: false,
-            defaultBranchCode = p[Keys.DEFAULT_BRANCH] ?: "BR-001",
+            defaultBranchCode = p[Keys.DEFAULT_BRANCH] ?: "",
             autoSwitchGeofence = p[Keys.AUTO_GEOFENCE] ?: true,
             appLanguage = p[Keys.APP_LANGUAGE] ?: "en-KE",
             timeZone = p[Keys.TIME_ZONE] ?: "EAT · UTC+3 (Africa/Nairobi)",
@@ -99,17 +99,17 @@ class UserPreferencesRepository(
             swapLeaveUpdates = p[Keys.NOTIF_SWAPS] ?: true,
             biometricUnlock = p[Keys.BIOMETRIC] ?: true,
             isLoggedIn = p[Keys.IS_LOGGED_IN] ?: false,
-            isSupervisorMode = p[Keys.IS_SUPERVISOR] ?: true,
-            fullName = p[Keys.FULL_NAME] ?: "Elena Rostova",
-            staffId = p[Keys.STAFF_ID] ?: "EMP-0419",
-            workEmail = p[Keys.WORK_EMAIL] ?: "elena.rostova@vektor.co.ke",
-            phoneNumber = p[Keys.PHONE] ?: "+254 712 409 419",
-            emergencyContact = p[Keys.EMERGENCY] ?: "Marcus Rostov · +254 722 811 094",
-            staffPin = p[Keys.STAFF_PIN] ?: "4819",
+            isSupervisorMode = p[Keys.IS_SUPERVISOR] ?: false,
+            fullName = p[Keys.FULL_NAME] ?: "",
+            staffId = p[Keys.STAFF_ID] ?: "",
+            workEmail = p[Keys.WORK_EMAIL] ?: "",
+            phoneNumber = p[Keys.PHONE] ?: "",
+            emergencyContact = p[Keys.EMERGENCY] ?: "",
+            staffPin = p[Keys.STAFF_PIN] ?: "",
             keepSignedIn = p[Keys.KEEP_SIGNED_IN] ?: true,
             activeOrganizationId = p[Keys.ACTIVE_ORG_ID] ?: "",
-            activeOrganizationName = p[Keys.ACTIVE_ORG_NAME] ?: "Central Hub",
-            activeOrganizationRole = p[Keys.ACTIVE_ORG_ROLE] ?: "Supervisor",
+            activeOrganizationName = p[Keys.ACTIVE_ORG_NAME] ?: "",
+            activeOrganizationRole = p[Keys.ACTIVE_ORG_ROLE] ?: "",
             isMockMode = p[Keys.IS_MOCK_MODE] ?: false
         )
     }
@@ -227,6 +227,23 @@ class UserPreferencesRepository(
             if (!newPin.isNullOrBlank() && newPin.length == 4) {
                 it[Keys.STAFF_PIN] = newPin
             }
+        }
+    }
+
+    suspend fun clearAuthenticatedUser() {
+        dataStore.edit {
+            it[Keys.IS_LOGGED_IN] = false
+            it[Keys.IS_SUPERVISOR] = false
+            it.remove(Keys.FULL_NAME)
+            it.remove(Keys.STAFF_ID)
+            it.remove(Keys.WORK_EMAIL)
+            it.remove(Keys.PHONE)
+            it.remove(Keys.EMERGENCY)
+            it.remove(Keys.STAFF_PIN)
+            it.remove(Keys.ACTIVE_ORG_ID)
+            it.remove(Keys.ACTIVE_ORG_NAME)
+            it.remove(Keys.ACTIVE_ORG_ROLE)
+            it.remove(Keys.DEFAULT_BRANCH)
         }
     }
 }

@@ -164,10 +164,31 @@ fun TasksScreen(
                     }
                 }
 
+                if (filteredTasks.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "No work items match the selected filter.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+
                 items(filteredTasks, key = { it.id }) { task ->
                     val isDone = task.status == "Completed"
+                    val isReviewOrRework = task.status == "In Review" || task.status == "Rework"
                     val pillTone = when {
                         isDone -> StatusTone.SUCCESS
+                        task.status == "Rework" -> StatusTone.ERROR
+                        task.status == "In Review" -> StatusTone.WARNING
                         task.priority == "High Priority" -> StatusTone.ERROR
                         task.priority == "Medium" -> StatusTone.WARNING
                         else -> StatusTone.INFO
@@ -202,12 +223,21 @@ fun TasksScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    StatusPill(
-                                        text = if (isDone) "Completed" else task.priority,
-                                        tone = pillTone
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StatusPill(
+                                            text = when {
+                                                isDone -> "Completed"
+                                                isReviewOrRework -> task.status
+                                                else -> task.priority
+                                            },
+                                            tone = pillTone
+                                        )
+                                        if (task.runningTimerId != null) {
+                                            StatusPill(text = "Timer Running", tone = StatusTone.INFO)
+                                        }
+                                    }
                                     Text(
-                                        text = task.dueTime,
+                                        text = task.dueTime.ifBlank { task.itemNumber },
                                         style = ext.monoStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -220,11 +250,17 @@ fun TasksScreen(
                                     color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                 )
                                 if (!isDone) {
-                                    Text(
-                                        text = "${task.stationArea} · Assigned by ${task.assignedBy}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    val subParts = listOfNotNull(
+                                        task.stationArea.takeIf { it.isNotBlank() },
+                                        task.assignedBy.takeIf { it.isNotBlank() }?.let { "Assigned by $it" }
                                     )
+                                    if (subParts.isNotEmpty()) {
+                                        Text(
+                                            text = subParts.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }

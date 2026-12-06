@@ -101,7 +101,7 @@ fun AccountSettingsScreen(
                                 )
                                 newPin = ""
                                 confirmPin = ""
-                                feedbackMessage = "Account details saved to device."
+                                feedbackMessage = "Account details & PIN synced."
                             }
                         },
                         shape = RoundedCornerShape(6.dp),
@@ -300,57 +300,66 @@ fun AccountSettingsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
-                                sessions.forEachIndexed { idx, session ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                            if (sessions.isEmpty()) {
+                                Text(
+                                    text = "Current session is secured via Scace Encrypted Token Store.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            } else {
+                                Column {
+                                    sessions.forEachIndexed { idx, session ->
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Devices,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = session.deviceName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = session.locationAndTime,
-                                                    style = ext.monoStyle,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        when {
-                                            session.isCurrentDevice -> StatusPill(text = "This Device", tone = StatusTone.SUCCESS)
-                                            session.isRevoked -> StatusPill(text = "Revoked", tone = StatusTone.ERROR)
-                                            else -> OutlinedButton(
-                                                onClick = {
-                                                    onRevokeSession(session)
-                                                    feedbackMessage = "Revoked session on ${session.deviceName}."
-                                                },
-                                                shape = RoundedCornerShape(6.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("revoke_session_${session.id}")
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
                                             ) {
-                                                Text("Revoke", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                                Icon(
+                                                    imageVector = Icons.Default.Devices,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = session.deviceName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = session.locationAndTime,
+                                                        style = ext.monoStyle,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            when {
+                                                session.isCurrentDevice -> StatusPill(text = "This Device", tone = StatusTone.SUCCESS)
+                                                session.isRevoked -> StatusPill(text = "Revoked", tone = StatusTone.ERROR)
+                                                else -> OutlinedButton(
+                                                    onClick = {
+                                                        onRevokeSession(session)
+                                                        feedbackMessage = "Revoked session on ${session.deviceName}."
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.testTag("revoke_session_${session.id}")
+                                                ) {
+                                                    Text("Revoke", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                                }
                                             }
                                         }
-                                    }
-                                    if (idx < sessions.lastIndex) {
-                                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        if (idx < sessions.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
                                     }
                                 }
                             }

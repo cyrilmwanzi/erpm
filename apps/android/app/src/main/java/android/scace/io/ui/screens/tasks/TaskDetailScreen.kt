@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,7 +71,12 @@ fun TaskDetailScreen(
     onBack: () -> Unit,
     onToggleChecklistItem: (TaskChecklistItemEntity) -> Unit,
     onAttachPhotoProof: (TaskEntity, Uri?) -> Unit,
-    onCompleteTask: (TaskEntity, Boolean) -> Unit
+    onCompleteTask: (TaskEntity, Boolean) -> Unit,
+    canManageApprovals: Boolean = false,
+    onStartTimer: (TaskEntity) -> Unit = {},
+    onStopTimer: (TaskEntity) -> Unit = {},
+    onSubmitForReview: (TaskEntity, String?) -> Unit = { _, _ -> },
+    onReviewWorkItem: (TaskEntity, Boolean, String?) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val ext = LocalScaceExtended.current
@@ -106,6 +113,7 @@ fun TaskDetailScreen(
     }
 
     val isCompleted = task.status == "Completed"
+    val isInReview = task.status == "In Review"
     val doneCount = checklistItems.count { it.isDone }
 
     Scaffold(
@@ -113,7 +121,7 @@ fun TaskDetailScreen(
         topBar = {
             ScaceContextualTopBar(
                 title = "Task Detail",
-                subtitle = task.id,
+                subtitle = task.itemNumber.ifBlank { task.id },
                 onBack = onBack,
                 actions = {
                     StatusPill(
@@ -141,19 +149,63 @@ fun TaskDetailScreen(
                             .padding(16.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Button(
-                            onClick = { onCompleteTask(task, !isCompleted) },
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier
-                                .adaptiveContentWidth()
-                                .height(48.dp)
-                                .testTag("complete_task_button")
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = if (isCompleted) " Completed (Tap to Reopen)" else " Mark Task Complete",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                        if (isInReview && canManageApprovals) {
+                            Row(
+                                modifier = Modifier.adaptiveContentWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onReviewWorkItem(task, false, "Rework requested on mobile") },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Text("Request Rework", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Button(
+                                    onClick = { onReviewWorkItem(task, true, null) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("complete_task_button")
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text(" Approve", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.adaptiveContentWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (!isCompleted && !isInReview) {
+                                    OutlinedButton(
+                                        onClick = { onSubmitForReview(task, null) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                    ) {
+                                        Text("Submit Review", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                Button(
+                                    onClick = { onCompleteTask(task, !isCompleted) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("complete_task_button")
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (isCompleted) " Reopen" else " Mark Complete",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -171,7 +223,6 @@ fun TaskDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Header Card
                 item {
                     ScaceCard {
                         Row(
@@ -181,10 +232,18 @@ fun TaskDetailScreen(
                         ) {
                             StatusPill(
                                 text = task.status,
-                                tone = if (isCompleted) StatusTone.SUCCESS else StatusTone.INFO
+                                tone = when (task.status) {
+                                    "Completed" -> StatusTone.SUCCESS
+                                    "Rework" -> StatusTone.ERROR
+                                    "In Review" -> StatusTone.WARNING
+                                    else -> StatusTone.INFO
+                                }
                             )
                             Text(
-                                text = "Due ${task.dueDate}, ${task.dueTime}",
+                                text = listOfNotNull(
+                                    task.dueDate.takeIf { it.isNotBlank() },
+                                    task.dueTime.takeIf { it.isNotBlank() }
+                                ).joinToString(", ").let { if (it.isNotBlank()) "Due $it" else "No due date" },
                                 style = ext.monoStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -195,21 +254,72 @@ fun TaskDetailScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = task.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (task.description.isNotBlank()) {
+                            Text(
+                                text = task.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
                         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                        MetaRow("Station", task.stationArea)
-                        MetaRow("Assigned By", task.assignedBy)
-                        MetaRow("Linked Shift", task.linkedShiftId, isMono = true)
+                        MetaRow("Station", task.stationArea.ifBlank { "—" })
+                        MetaRow("Assigned By", task.assignedBy.ifBlank { "—" })
+                        MetaRow("Linked Shift", task.linkedShiftId.ifBlank { "—" }, isMono = true)
+                        if (task.reworkCount > 0) {
+                            MetaRow("Rework Count", "${task.reworkCount}", isMono = true)
+                        }
                     }
                 }
 
-                // Checklist
+                // Live Work Timer Card
+                item {
+                    val isTimerRunning = !task.runningTimerId.isNullOrBlank()
+                    ScaceCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Work Item Timer", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (isTimerRunning) {
+                                        "Active timer running · ${task.actualMinutes}m logged"
+                                    } else {
+                                        "Total logged: ${task.actualMinutes}m"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isTimerRunning) {
+                                Button(
+                                    onClick = { onStopTimer(task) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(" Stop Timer")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onStartTimer(task) },
+                                    enabled = !isCompleted,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(" Start Timer")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     ScaceCard {
                         Row(
@@ -262,7 +372,6 @@ fun TaskDetailScreen(
                     }
                 }
 
-                // Camera QA Photo Proof Card
                 item {
                     ScaceCard {
                         Row(
@@ -332,28 +441,29 @@ fun TaskDetailScreen(
                     }
                 }
 
-                // Supervisor Note
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                if (task.supervisorNote.isNotBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "SUPERVISOR NOTE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = task.supervisorNote,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "SUPERVISOR NOTE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = task.supervisorNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }

@@ -58,6 +58,8 @@ private enum class ApprovalFilter(val label: String) {
     PENDING("Pending"),
     SWAPS("Swaps & Claims"),
     LEAVE("Leave"),
+    ATTENDANCE("Attendance"),
+    WORK_REVIEW("Work Review"),
     ALL("All")
 }
 
@@ -83,8 +85,24 @@ fun ApprovalsScreen(
     val filtered = remember(approvals, filter) {
         when (filter) {
             ApprovalFilter.PENDING -> approvals.filter { it.status == "Pending" }
-            ApprovalFilter.SWAPS -> approvals.filter { it.category == "Swap" || it.category == "Claim" }
-            ApprovalFilter.LEAVE -> approvals.filter { it.category == "Leave" }
+            ApprovalFilter.SWAPS -> approvals.filter {
+                it.category.equals("Swap", ignoreCase = true) ||
+                    it.category.equals("Claim", ignoreCase = true) ||
+                    it.category.equals("Shift Swap", ignoreCase = true) ||
+                    it.category.equals("Handover", ignoreCase = true)
+            }
+            ApprovalFilter.LEAVE -> approvals.filter {
+                it.category.equals("Leave", ignoreCase = true) ||
+                    it.category.equals("Leave Request", ignoreCase = true)
+            }
+            ApprovalFilter.ATTENDANCE -> approvals.filter {
+                it.category.equals("Attendance", ignoreCase = true) ||
+                    it.category.equals("Overtime", ignoreCase = true) ||
+                    it.category.equals("Timesheet", ignoreCase = true)
+            }
+            ApprovalFilter.WORK_REVIEW -> approvals.filter {
+                it.category.equals("Work Review", ignoreCase = true)
+            }
             ApprovalFilter.ALL -> approvals
         }
     }
@@ -339,8 +357,9 @@ fun ApprovalsScreen(
                 } else {
                     items(filtered, key = { it.id }) { item ->
                         val catTone = when (item.category) {
-                            "Swap" -> StatusTone.INFO
-                            "Leave" -> StatusTone.WARNING
+                            "Swap", "Shift Swap", "Claim" -> StatusTone.INFO
+                            "Leave", "Leave Request" -> StatusTone.WARNING
+                            "Attendance", "Overtime", "Work Review", "Handover" -> StatusTone.PRIMARY
                             else -> StatusTone.PRIMARY
                         }
                         val statusTone = when (item.status) {
@@ -374,6 +393,9 @@ fun ApprovalsScreen(
                                     }
                                     StatusPill(text = item.category, tone = catTone)
                                     StatusPill(text = item.status, tone = statusTone)
+                                    if (item.isOverdue && item.status == "Pending") {
+                                        StatusPill(text = "Overdue", tone = StatusTone.ERROR)
+                                    }
                                     if (item.status != "Pending" || item.syncState == "PENDING_SYNC") {
                                         StatusPill(
                                             text = if (item.syncState == "PENDING_SYNC") "Queued" else "Synced",

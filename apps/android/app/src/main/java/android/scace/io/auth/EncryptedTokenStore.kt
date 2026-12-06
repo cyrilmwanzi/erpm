@@ -101,6 +101,7 @@ class EncryptedTokenStore(
     private object Keys {
         val ENCRYPTED_SESSION = stringPreferencesKey("encrypted_auth_session")
         val ENCRYPTED_PKCE = stringPreferencesKey("encrypted_pkce_state")
+        val ENCRYPTED_DEVICE_CHECKIN = stringPreferencesKey("encrypted_device_checkin")
     }
 
     private val json = Json {
@@ -135,6 +136,30 @@ class EncryptedTokenStore(
     suspend fun clearSession() {
         dataStore.edit { prefs ->
             prefs.remove(Keys.ENCRYPTED_SESSION)
+            prefs.remove(Keys.ENCRYPTED_DEVICE_CHECKIN)
+        }
+    }
+
+    suspend fun saveDeviceCheckIn(state: DeviceCheckInState) {
+        val serialized = json.encodeToString(DeviceCheckInState.serializer(), state)
+        val encrypted = cipher.encrypt(serialized)
+        dataStore.edit { prefs ->
+            prefs[Keys.ENCRYPTED_DEVICE_CHECKIN] = encrypted
+        }
+    }
+
+    suspend fun loadDeviceCheckIn(): DeviceCheckInState? {
+        val prefs = dataStore.data.first()
+        val encrypted = prefs[Keys.ENCRYPTED_DEVICE_CHECKIN] ?: return null
+        val decrypted = cipher.decrypt(encrypted) ?: return null
+        return runCatching {
+            json.decodeFromString(DeviceCheckInState.serializer(), decrypted)
+        }.getOrNull()
+    }
+
+    suspend fun clearDeviceCheckIn() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.ENCRYPTED_DEVICE_CHECKIN)
         }
     }
 
