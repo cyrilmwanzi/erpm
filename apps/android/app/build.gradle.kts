@@ -71,10 +71,10 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use the monorepo root .env and .env.example files
+// Use the monorepo root .env for overrides and the Android-specific example for safe defaults.
 secrets {
   propertiesFileName = "../../.env"
-  defaultPropertiesFileName = "../../.env.example"
+  defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
