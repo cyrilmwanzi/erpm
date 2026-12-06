@@ -18,7 +18,17 @@ const repoRoot = resolve(__dirname, "..");
 const changesetDir = resolve(repoRoot, ".changeset");
 const sdkDir = resolve(repoRoot, "packages/sdk");
 const sdkPkgPath = resolve(sdkDir, "package.json");
+const rootPkgPath = resolve(repoRoot, "package.json");
+const androidGradlePropsPath = resolve(repoRoot, "apps/android/gradle.properties");
 const NPM_REGISTRY_URL = "https://registry.npmjs.org/";
+
+const UNIFIED_PACKAGE_PATHS = [
+  "packages/db/package.json",
+  "packages/sdk/package.json",
+  "apps/api/package.json",
+  "apps/auth/package.json",
+  "apps/docs/package.json",
+];
 
 function findChangesetFiles() {
   if (!existsSync(changesetDir)) {
@@ -106,6 +116,94 @@ function runPnpm(args, extraEnv = {}) {
   runCommand(pnpmBin, args, extraEnv);
 }
 
+function parseSemver(versionStr) {
+  const match = String(versionStr || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemver(aStr, bStr) {
+  const a = parseSemver(aStr);
+  const b = parseSemver(bStr);
+  if (!a || !b) return 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] > b[i]) return 1;
+    if (a[i] < b[i]) return -1;
+  }
+  return 0;
+}
+
+function isVersionAtLeast(current, minimum) {
+  return compareSemver(current, minimum) >= 0;
+}
+
+function computeAndroidVersionCode(versionStr) {
+  const parsed = parseSemver(versionStr);
+  if (!parsed) return 1;
+  const [major, minor, patch] = parsed;
+  return major * 10000 + minor * 100 + patch;
+}
+
+function getUnifiedVersion() {
+  let highest = "1.0.0";
+  for (const relPath of UNIFIED_PACKAGE_PATHS) {
+    const absPath = resolve(repoRoot, relPath);
+    if (!existsSync(absPath)) continue;
+    const pkg = JSON.parse(readFileSync(absPath, "utf8"));
+    if (pkg.version && compareSemver(pkg.version, highest) > 0) {
+      highest = pkg.version;
+    }
+  }
+  return highest;
+}
+
+function syncUnifiedVersions(targetVersion) {
+  const versionCode = computeAndroidVersionCode(targetVersion);
+
+  for (const relPath of ["package.json", ...UNIFIED_PACKAGE_PATHS]) {
+    const absPath = resolve(repoRoot, relPath);
+    if (!existsSync(absPath)) continue;
+    const pkg = JSON.parse(readFileSync(absPath, "utf8"));
+    if (pkg.version !== targetVersion) {
+      pkg.version = targetVersion;
+      writeFileSync(absPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
+      console.log(`[release] Synced ${relPath} -> ${targetVersion}`);
+    }
+  }
+
+  if (existsSync(androidGradlePropsPath)) {
+    let props = readFileSync(androidGradlePropsPath, "utf8");
+    if (/^versionName=.*$/m.test(props)) {
+      props = props.replace(/^versionName=.*$/m, `versionName=${targetVersion}`);
+    } else {
+      props = `${props.trimEnd()}\nversionName=${targetVersion}\n`;
+    }
+    if (/^versionCode=.*$/m.test(props)) {
+      props = props.replace(/^versionCode=.*$/m, `versionCode=${versionCode}`);
+    } else {
+      props = `${props.trimEnd()}\nversionCode=${versionCode}\n`;
+    }
+    writeFileSync(androidGradlePropsPath, props, "utf8");
+    console.log(
+      `[release] Synced apps/android/gradle.properties -> versionName=${targetVersion}, versionCode=${versionCode}`,
+    );
+  }
+
+  return { version: targetVersion, versionCode };
+}
+
+function ensureUnifiedGitTag(version) {
+  const tagName = `v${version}`;
+  const existsRes = runCapture("git", ["rev-parse", "--verify", `refs/tags/${tagName}`]);
+  if (existsRes.status === 0) {
+    return;
+  }
+  const tagRes = runCapture("git", ["tag", tagName]);
+  if (tagRes.status === 0) {
+    console.log(`New tag: ${tagName}`);
+  }
+}
+
 function runChangesetWithTagOutput(changesetArgs) {
   const tmpDir = mkdtempSync(join(tmpdir(), "scace-changeset-"));
   const outputFile = join(tmpDir, "events.jsonl");
@@ -134,23 +232,6 @@ function runChangesetWithTagOutput(changesetArgs) {
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
-}
-
-function parseSemver(versionStr) {
-  const match = String(versionStr || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function isVersionAtLeast(current, minimum) {
-  const a = parseSemver(current);
-  const b = parseSemver(minimum);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] > b[i]) return true;
-    if (a[i] < b[i]) return false;
-  }
-  return true;
 }
 
 function hasGithubOidcEnvironment() {
@@ -188,8 +269,6 @@ function resolveSdkPublishAuthMode(flags) {
     return { mode: token ? "token" : "none", oidcAvailable, token };
   }
 
-  // auto mode: prefer GitHub OIDC when OIDC request env is active and OIDC isn't disabled,
-  // or when no NPM_TOKEN is configured.
   if (oidcAvailable && (oidcPreference || !token)) {
     return { mode: "oidc", oidcAvailable, token };
   }
@@ -289,7 +368,6 @@ function publishSdkPackage({ flags }) {
     runPnpm(["--filter", "@scace/sdk", "build"]);
     runCommand("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
 
-    // Align repository URL in packed manifest with GitHub Actions repository claim for OIDC provenance
     const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
     if (ghRepo) {
       const ghServer = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
@@ -367,7 +445,6 @@ function publishSdkPackage({ flags }) {
 
     return { published: !dryRun, skipped: false, version: pkgVersion, mode };
   } finally {
-    // Always restore original packages/sdk/package.json so git working tree stays clean
     writeFileSync(sdkPkgPath, originalPkgRaw, "utf8");
     rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -389,6 +466,8 @@ switch (command) {
       ? detectConsumedChangesetsInHeadCommit()
       : { consumed: false, deletedChangesets: [] };
     const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
+    const currentVersion = getUnifiedVersion();
+    const androidVersionCode = computeAndroidVersionCode(currentVersion);
 
     if (hasChangesets) {
       console.log(
@@ -396,11 +475,11 @@ switch (command) {
       );
     } else if (consumedInfo.consumed) {
       console.log(
-        `[release] HEAD commit consumed ${consumedInfo.deletedChangesets.length} changeset file(s) (${consumedInfo.deletedChangesets.join(", ")}); proceeding with post-version tag/publish.`,
+        `[release] HEAD commit consumed ${consumedInfo.deletedChangesets.length} changeset file(s) (${consumedInfo.deletedChangesets.join(", ")}); proceeding with v${currentVersion} release.`,
       );
     } else if (forceRelease) {
       console.log(
-        "[release] Force release requested; proceeding with SDK publish check.",
+        `[release] Force release requested for v${currentVersion}.`,
       );
     } else {
       console.log("[release] No changeset files found in .changeset/.");
@@ -410,8 +489,11 @@ switch (command) {
       has_changesets: String(hasChangesets),
       consumed_changesets: String(consumedInfo.consumed),
       should_release: String(shouldRelease),
+      docker_tag_version: String(consumedInfo.consumed),
       changeset_count: String(pendingFiles.length),
       changeset_files: pendingFiles.join(","),
+      current_version: currentVersion,
+      android_version_code: String(androidVersionCode),
     });
 
     if (requireChangesets && !hasChangesets) {
@@ -432,6 +514,8 @@ switch (command) {
       `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
     );
     runPnpm(["exec", "changeset", "version"]);
+    const nextVersion = getUnifiedVersion();
+    syncUnifiedVersions(nextVersion);
     break;
   }
 
@@ -458,12 +542,15 @@ switch (command) {
     }
 
     runPnpm(["exec", "changeset", "version"]);
+    const nextVersion = getUnifiedVersion();
+    syncUnifiedVersions(nextVersion);
 
     if (flags.has("--publish")) {
       publishSdkPackage({ flags });
     }
     if (!flags.has("--no-tag")) {
       runChangesetWithTagOutput(["tag"]);
+      ensureUnifiedGitTag(nextVersion);
     }
     break;
   }
@@ -483,6 +570,7 @@ switch (command) {
       process.exit(0);
     }
 
+    const currentVersion = getUnifiedVersion();
     const sdkPublishEnabled =
       (process.env.SDK_PUBLISH_ENABLED ?? "true").trim().toLowerCase() !== "false";
 
@@ -494,6 +582,7 @@ switch (command) {
 
     if (!flags.has("--no-tag")) {
       runChangesetWithTagOutput(["tag"]);
+      ensureUnifiedGitTag(currentVersion);
     }
     break;
   }

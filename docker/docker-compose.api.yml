@@ -1,0 +1,70 @@
+name: scace-api
+
+services:
+  api:
+    image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-api:${SCACE_VERSION:-latest}
+    container_name: scace-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-scace:}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-in-production-0123456789abcdef}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3002}
+      APP_URL: ${APP_URL:-http://localhost:3002}
+      AUTH_PORTAL_URL: ${AUTH_PORTAL_URL:-http://localhost:3001}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001,http://localhost:3002}
+      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_PUBLIC_ENDPOINT: ${RUSTFS_PUBLIC_ENDPOINT:-http://localhost:9000}
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
+      RUSTFS_BUCKET_PREFIX: ${RUSTFS_BUCKET_PREFIX:-scace-org-}
+      TEMPORAL_ENABLED: ${TEMPORAL_ENABLED:-false}
+      TEMPORAL_ADDRESS: ${TEMPORAL_ADDRESS:-temporal:7233}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-scace-org-workflows}
+    ports:
+      - "${API_PORT:-3002}:3000"
+    networks:
+      - scace-network
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  worker:
+    image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-api:${SCACE_VERSION:-latest}
+    container_name: scace-worker
+    profiles: ["worker"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      SKIP_DB_MIGRATIONS: "true"
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-scace:}
+      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_REGION: ${RUSTFS_REGION:-us-east-1}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
+      TEMPORAL_ENABLED: "true"
+      TEMPORAL_ADDRESS: ${TEMPORAL_ADDRESS:-temporal:7233}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-scace-org-workflows}
+    command: ["node", "apps/api/dist/temporal/worker.js"]
+    networks:
+      - scace-network
+
+networks:
+  scace-network:
+    name: scace-network
+    driver: bridge

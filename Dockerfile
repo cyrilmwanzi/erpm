@@ -49,5 +49,8 @@ USER scace
 
 EXPOSE 3000
 
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "apps/api/dist/main.js"]

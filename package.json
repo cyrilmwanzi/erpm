@@ -22,6 +22,8 @@
     "db:generate": "pnpm --filter @scace/db db:generate",
     "db:push": "pnpm --filter @scace/db db:push",
     "db:migrate": "pnpm --filter @scace/db db:migrate",
+    "db:migrate:deploy": "pnpm --filter @scace/db db:migrate:deploy",
+    "db:migrate:status": "pnpm --filter @scace/db db:migrate:status",
     "changeset": "changeset",
     "changeset:status": "changeset status",
     "release:check": "node scripts/release.mjs check",

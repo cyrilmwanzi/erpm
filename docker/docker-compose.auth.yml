@@ -1,0 +1,27 @@
+name: scace-auth
+
+services:
+  auth:
+    image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-auth:${SCACE_VERSION:-latest}
+    container_name: scace-auth
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      SCACE_API_URL: ${SCACE_API_URL:-http://api:3000}
+    ports:
+      - "${AUTH_PORT:-3001}:3001"
+    networks:
+      - scace-network
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+networks:
+  scace-network:
+    name: scace-network
+    driver: bridge

@@ -6,8 +6,8 @@ on:
     tags:
       - "v*"
       - "@scace/api@*"
+      - "@scace/auth@*"
       - "@scace/docs@*"
-      - "@scace/sitename@*"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -23,12 +23,49 @@ permissions:
 env:
   REGISTRY: ghcr.io
   API_IMAGE_NAME: ${{ github.repository_owner }}/scace-api
+  AUTH_IMAGE_NAME: ${{ github.repository_owner }}/scace-auth
   DOCS_IMAGE_NAME: ${{ github.repository_owner }}/scace-docs
-  SITE_IMAGE_NAME: ${{ github.repository_owner }}/scace-sitename
 
 jobs:
-  build-and-push:
+  prepare-version:
+    name: Resolve Changeset Version Tags
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      major_minor: ${{ steps.version.outputs.major_minor }}
+      should_tag_version: ${{ steps.version.outputs.should_tag_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changeset release state
+        id: detect
+        run: node scripts/release.mjs check --github-commit
+
+      - name: Compute Docker version tag eligibility
+        id: version
+        run: |
+          VERSION="${{ steps.detect.outputs.current_version }}"
+          MAJOR_MINOR="$(echo "$VERSION" | cut -d. -f1,2)"
+          SHOULD_TAG="false"
+
+          # Only tag Docker images with a semantic version when changesets were consumed
+          # in this commit or when an explicit release tag was pushed.
+          if [ "${{ steps.detect.outputs.docker_tag_version }}" = "true" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            SHOULD_TAG="true"
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
+          echo "should_tag_version=$SHOULD_TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$VERSION major_minor=$MAJOR_MINOR should_tag_version=$SHOULD_TAG"
+
+  build-and-push-api:
     name: Build & Push Scace API Image
+    needs: prepare-version
     runs-on: ubuntu-latest
 
     steps:
@@ -54,13 +91,13 @@ jobs:
           tags: |
             type=ref,event=branch
             type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=match,pattern=@scace/api@(.*),group=1
+            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build and push Docker image
+      - name: Build and push API Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -71,8 +108,54 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  build-and-push-auth:
+    name: Build & Push Scace Auth Image
+    needs: prepare-version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.AUTH_IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Auth Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/auth/Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   build-and-push-docs:
     name: Build & Push Scace Docs Image
+    needs: prepare-version
     runs-on: ubuntu-latest
 
     steps:
@@ -98,9 +181,9 @@ jobs:
           tags: |
             type=ref,event=branch
             type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=match,pattern=@scace/docs@(.*),group=1
+            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
@@ -112,54 +195,5 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  build-and-push-site:
-    name: Build & Push Scace Site Image
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.SITE_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=match,pattern=@scace/sitename@(.*),group=1
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Site Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./apps/site
-          file: apps/site/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            APP_URL=${{ vars.APP_URL || 'https://scace.io' }}
-            VITE_SANITY_PROJECT_ID=${{ vars.VITE_SANITY_PROJECT_ID || '' }}
-            VITE_SANITY_DATASET=${{ vars.VITE_SANITY_DATASET || 'production' }}
-            VITE_SANITY_API_VERSION=${{ vars.VITE_SANITY_API_VERSION || '2025-02-01' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
