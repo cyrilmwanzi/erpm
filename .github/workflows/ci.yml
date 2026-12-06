@@ -172,10 +172,18 @@ jobs:
           SCACE_OAUTH_CLIENT_ID: ${{ secrets.SCACE_OAUTH_CLIENT_ID }}
         run: |
           : > ../../.env
-          [ -n "$SENTRY_DSN" ] && echo "SENTRY_DSN=$SENTRY_DSN" >> ../../.env
-          [ -n "$POSTHOG_API_KEY" ] && echo "POSTHOG_API_KEY=$POSTHOG_API_KEY" >> ../../.env
-          [ -n "$POSTHOG_HOST" ] && echo "POSTHOG_HOST=$POSTHOG_HOST" >> ../../.env
-          [ -n "$SCACE_OAUTH_CLIENT_ID" ] && echo "SCACE_OAUTH_CLIENT_ID=$SCACE_OAUTH_CLIENT_ID" >> ../../.env
+          if [ -n "$SENTRY_DSN" ]; then
+            echo "SENTRY_DSN=$SENTRY_DSN" >> ../../.env
+          fi
+          if [ -n "$POSTHOG_API_KEY" ]; then
+            echo "POSTHOG_API_KEY=$POSTHOG_API_KEY" >> ../../.env
+          fi
+          if [ -n "$POSTHOG_HOST" ]; then
+            echo "POSTHOG_HOST=$POSTHOG_HOST" >> ../../.env
+          fi
+          if [ -n "$SCACE_OAUTH_CLIENT_ID" ]; then
+            echo "SCACE_OAUTH_CLIENT_ID=$SCACE_OAUTH_CLIENT_ID" >> ../../.env
+          fi
 
       - name: Configure google-services.json (if set)
         env:
