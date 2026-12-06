@@ -1,6 +1,6 @@
 # Scace Docker Compose Deployment Suite
 
-Deploy individual Scace applications or the full platform using pre-built container images from GitHub Container Registry (`ghcr.io`).
+Deploy individual Scace applications or the full platform using pre-built container images from GitHub Container Registry (`ghcr.io`) and the unified root `.env` file.
 
 ## Compose Files
 
@@ -12,38 +12,40 @@ Deploy individual Scace applications or the full platform using pre-built contai
 
 ## Configuration
 
-Copy `docker/.env.example` to `docker/.env` (or pass `--env-file`) and adjust values as needed:
+All applications and Compose files share the single `.env` file at the repository root:
 
 ```bash
-cp docker/.env.example docker/.env
+cp .env.example .env
 ```
 
 Pin a specific release version or override the GHCR namespace:
 
 ```bash
-SCACE_VERSION=1.1.0 docker compose --env-file docker/.env -f docker/docker-compose.full.yml up -d
+SCACE_VERSION=1.1.0 docker compose -f docker/docker-compose.full.yml up -d
 ```
 
 ## Usage Examples
 
+Run commands from the repository root so Docker Compose automatically picks up `.env` (or pass `--env-file .env`):
+
 ### Full System
 ```bash
-docker compose --env-file docker/.env -f docker/docker-compose.full.yml up -d
+docker compose -f docker/docker-compose.full.yml up -d
 ```
 
 With Temporal workflow server and worker enabled:
 ```bash
-TEMPORAL_ENABLED=true docker compose --env-file docker/.env -f docker/docker-compose.full.yml --profile temporal --profile worker up -d
+TEMPORAL_ENABLED=true docker compose -f docker/docker-compose.full.yml --profile temporal --profile worker up -d
 ```
 
 ### Individual Services (using external DB/API or combined with `docker-compose.infra.yml`)
 ```bash
 # Infrastructure + API only
-docker compose --env-file docker/.env -f docker/docker-compose.infra.yml -f docker/docker-compose.api.yml up -d
+docker compose -f docker/docker-compose.infra.yml -f docker/docker-compose.api.yml up -d
 
-# Auth portal only (set SCACE_API_URL in .env)
-docker compose --env-file docker/.env -f docker/docker-compose.auth.yml up -d
+# Auth portal only (set SCACE_API_URL in root .env)
+docker compose -f docker/docker-compose.auth.yml up -d
 
-# Docs portal only (set SCACE_API_URL in .env)
-docker compose --env-file docker/.env -f docker/docker-compose.docs.yml up -d
+# Docs portal only (set SCACE_API_URL in root .env)
+docker compose -f docker/docker-compose.docs.yml up -d
 ```

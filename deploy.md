@@ -1,0 +1,100 @@
+# Scace Enterprise ERP & Workforce Platform - Deployment Guide
+
+This guide covers production deployment architectures, Docker Compose suites, automated database migrations, and unified root environment configuration for the Scace platform.
+
+---
+
+## 1. Architecture Overview
+
+Scace is composed of the following decoupled services:
+- **`scace-api`**: NestJS enterprise backend API handling core ERP logic, inventory, multi-organization tenants, billing, M-Pesa payments, and Temporal orchestration workflows. Includes automatic Prisma migration execution on startup.
+- **`scace-auth`**: TanStack Start authentication portal (`@scace/auth`) for sign-in, passkeys, multi-factor auth, and organization workspace management.
+- **`scace-docs`**: TanStack Start API reference & developer portal (`@scace/docs`).
+- **`postgres`**: PostgreSQL 18 relational database.
+- **`redis`**: Redis 7 caching and queue engine.
+- **`rustfs`**: S3-compatible object storage for organization document and photo attachments.
+- **`temporal`** (Optional): Temporal workflow engine and UI for long-running automated enterprise processes.
+
+---
+
+## 2. Unified Root Environment Configuration
+
+Every application (`apps/api`, `apps/auth`, `apps/docs`, `apps/android`, `packages/db`) and every Docker Compose manifest reads directly from the **single `.env` file at the repository root**.
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` at the repository root to configure database credentials, secrets (`BETTER_AUTH_SECRET`), domain URLs (`APP_URL`, `AUTH_PORTAL_URL`), `SCACE_VERSION`, and optional third-party integrations.
+
+---
+
+## 3. Quick Start with Docker Compose (GHCR Images)
+
+Operators can deploy the complete stack or individual components using pre-built container images published to GitHub Container Registry (`ghcr.io/cyrilmwanzi`). Run all commands from the repository root so Docker Compose loads `.env` automatically (or pass `--env-file .env`).
+
+### Step 1: Deploy Full Stack
+To launch PostgreSQL, Redis, RustFS, Scace API, Scace Auth, and Scace Docs with healthchecks and automatic database migrations:
+
+```bash
+docker compose -f docker/docker-compose.full.yml up -d
+```
+
+To deploy a specific pinned release version:
+
+```bash
+SCACE_VERSION=1.1.0 docker compose -f docker/docker-compose.full.yml up -d
+```
+
+### Step 2: Verify Deployment
+Check service health and container logs:
+
+```bash
+docker compose -f docker/docker-compose.full.yml ps
+docker compose -f docker/docker-compose.full.yml logs -f api
+```
+
+API Health Endpoint: `http://localhost:3002/api/v1/health`
+
+---
+
+## 4. Modular Deployment Options
+
+The `docker/` folder contains dedicated compose files for granular deployments, all wired to the root `.env`:
+
+- **Infrastructure Only**:
+  ```bash
+  docker compose -f docker/docker-compose.infra.yml up -d
+  ```
+- **API Service**:
+  ```bash
+  docker compose -f docker/docker-compose.api.yml up -d
+  ```
+- **Auth Portal**:
+  ```bash
+  docker compose -f docker/docker-compose.auth.yml up -d
+  ```
+- **Docs Portal**:
+  ```bash
+  docker compose -f docker/docker-compose.docs.yml up -d
+  ```
+
+---
+
+## 5. Automated Database Migrations
+
+- The `scace-api` container includes an entrypoint script (`docker-entrypoint.sh`) that automatically checks PostgreSQL connectivity and runs `prisma migrate deploy` prior to starting the NestJS process.
+- **Retry Logic**: If the database is starting up concurrently, the entrypoint automatically retries up to 5 times with backoff before failing safely.
+- **Manual Migration Command**: Operators can also execute migrations manually via pnpm:
+  ```bash
+  pnpm db:migrate:deploy
+  pnpm db:migrate:status
+  ```
+
+---
+
+## 6. CI/CD & Version Tagging
+
+- **Changeset Versioning**: All monorepo packages and apps (`@scace/api`, `@scace/auth`, `@scace/docs`, `@scace/db`, `@scace/sdk`, and `apps/android`) share a unified version configured in `.changeset/config.json` (`"fixed"`).
+- **Docker Image Tagging**: GitHub Actions workflow (`.github/workflows/cd.yml`) automatically builds and pushes images to `ghcr.io` tagged with `:latest` on `main` pushes and `:<version>` / `v<version>` when changeset releases are published.
+- **Android APK Releases**: Release workflows automatically compile the Android application (`apps/android`) with matching version numbers and attach the APK to the GitHub Release.

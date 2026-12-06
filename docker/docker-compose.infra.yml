@@ -5,6 +5,9 @@ services:
     image: postgres:18-alpine
     container_name: scace-postgres
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-scace}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scace_dev_password}
@@ -25,6 +28,9 @@ services:
     image: redis:7-alpine
     container_name: scace-redis
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -42,6 +48,9 @@ services:
     image: rustfs/rustfs:latest
     container_name: scace-rustfs
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
       RUSTFS_ADDRESS: 0.0.0.0:9000
@@ -67,6 +76,9 @@ services:
     container_name: scace-temporal
     profiles: ["temporal"]
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,6 +99,9 @@ services:
     container_name: scace-temporal-ui
     profiles: ["temporal"]
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     depends_on:
       - temporal
     environment:

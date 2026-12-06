@@ -5,11 +5,14 @@ services:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-auth:${SCACE_VERSION:-latest}
     container_name: scace-auth
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
-      SCACE_API_URL: ${SCACE_API_URL:-http://api:3000}
+      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-http://api:3000}
     ports:
       - "${AUTH_PORT:-3001}:3001"
     networks:

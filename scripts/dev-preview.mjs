@@ -3,6 +3,24 @@ import fs from "node:fs";
 import path from "node:path";
 
 const rootDir = process.cwd();
+const rootEnvPath = path.join(rootDir, ".env");
+if (fs.existsSync(rootEnvPath)) {
+  for (const rawLine of fs.readFileSync(rootEnvPath, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let val = line.slice(eqIndex + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (key && !(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
 const localPnpm = path.join(rootDir, "node_modules/.bin/pnpm");
 const pnpmBin = fs.existsSync(localPnpm) ? localPnpm : "pnpm";
 
@@ -19,11 +37,11 @@ function resolveDocsPort() {
   if (rawPort && (!process.env.NGINX_PORT || rawPort !== process.env.NGINX_PORT)) {
     return rawPort;
   }
-  return process.env.DEFAULT_APP_PORT || "3000";
+  return process.env.DOCS_PORT || process.env.DEFAULT_APP_PORT || "3000";
 }
 
-const apiPort = process.env.SCACE_API_PORT || "3002";
-const authPort = process.env.SCACE_AUTH_PORT || "3001";
+const apiPort = process.env.SCACE_API_PORT || process.env.API_PORT || "3002";
+const authPort = process.env.SCACE_AUTH_PORT || process.env.AUTH_PORT || "3001";
 const docsPort = resolveDocsPort();
 const apiHost = process.env.SCACE_API_HOST || "127.0.0.1";
 const apiUrl = `http://${apiHost}:${apiPort}`;
