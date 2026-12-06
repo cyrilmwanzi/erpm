@@ -1602,6 +1602,7 @@ describe("Customer Authentication & Customer Portal API", () => {
       url: "/api/v1/customer-auth/refresh",
       headers: {
         origin: "http://localhost:3001",
+        host: "localhost:3001",
         cookie: `scace_cust_rt=${encodeURIComponent(primaryCookieToken)}`,
       },
       payload: {},
