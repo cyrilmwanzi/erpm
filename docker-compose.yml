@@ -34,7 +34,7 @@ services:
 
   rustfs:
     image: rustfs/rustfs:latest
-    container_name: scace-rustfs
+    container_name: scace-storage
     restart: unless-stopped
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
