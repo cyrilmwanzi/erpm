@@ -3,7 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 const rootDir = process.cwd();
-const pnpmBin = path.join(rootDir, "node_modules/.bin/pnpm");
+const localPnpm = path.join(rootDir, "node_modules/.bin/pnpm");
+const pnpmBin = fs.existsSync(localPnpm) ? localPnpm : "pnpm";
+
+function resolveBin(workspaceRelDir, binName) {
+  const localBin = path.join(rootDir, workspaceRelDir, "node_modules/.bin", binName);
+  if (fs.existsSync(localBin)) return localBin;
+  const hoistedBin = path.join(rootDir, "node_modules/.bin", binName);
+  if (fs.existsSync(hoistedBin)) return hoistedBin;
+  return null;
+}
 
 function resolveDocsPort() {
   const rawPort = process.env.PORT;
@@ -80,15 +89,15 @@ if (!fs.existsSync(path.join(rootDir, "apps/docs/src/generated/api-catalog.json"
   );
 }
 
-const tsxBin = path.join(rootDir, "apps/api/node_modules/.bin/tsx");
-const authViteBin = path.join(rootDir, "apps/auth/node_modules/.bin/vite");
-const docsViteBin = path.join(rootDir, "apps/docs/node_modules/.bin/vite");
+const tsxBin = resolveBin("apps/api", "tsx");
+const authViteBin = resolveBin("apps/auth", "vite");
+const docsViteBin = resolveBin("apps/docs", "vite");
 
 const apiProc = spawn(
-  fs.existsSync(tsxBin) ? tsxBin : pnpmBin,
-  fs.existsSync(tsxBin) ? ["watch", "src/main.ts"] : ["--filter", "@scace/api", "dev"],
+  tsxBin ?? pnpmBin,
+  tsxBin ? ["watch", "src/main.ts"] : ["--filter", "@scace/api", "dev"],
   {
-    cwd: fs.existsSync(tsxBin) ? path.join(rootDir, "apps/api") : rootDir,
+    cwd: tsxBin ? path.join(rootDir, "apps/api") : rootDir,
     stdio: "inherit",
     env: {
       ...process.env,
@@ -101,12 +110,12 @@ const apiProc = spawn(
 );
 
 const authProc = spawn(
-  fs.existsSync(authViteBin) ? authViteBin : pnpmBin,
-  fs.existsSync(authViteBin)
+  authViteBin ?? pnpmBin,
+  authViteBin
     ? ["dev", "--port", authPort, "--host", "0.0.0.0"]
     : ["--filter", "@scace/auth", "exec", "vite", "dev", "--port", authPort, "--host", "0.0.0.0"],
   {
-    cwd: fs.existsSync(authViteBin) ? path.join(rootDir, "apps/auth") : rootDir,
+    cwd: authViteBin ? path.join(rootDir, "apps/auth") : rootDir,
     stdio: "inherit",
     env: {
       ...process.env,
@@ -119,12 +128,12 @@ const authProc = spawn(
 );
 
 const docsProc = spawn(
-  fs.existsSync(docsViteBin) ? docsViteBin : pnpmBin,
-  fs.existsSync(docsViteBin)
+  docsViteBin ?? pnpmBin,
+  docsViteBin
     ? ["dev", "--port", docsPort, "--host", "0.0.0.0"]
     : ["--filter", "@scace/docs", "exec", "vite", "dev", "--port", docsPort, "--host", "0.0.0.0"],
   {
-    cwd: fs.existsSync(docsViteBin) ? path.join(rootDir, "apps/docs") : rootDir,
+    cwd: docsViteBin ? path.join(rootDir, "apps/docs") : rootDir,
     stdio: "inherit",
     env: {
       ...process.env,
