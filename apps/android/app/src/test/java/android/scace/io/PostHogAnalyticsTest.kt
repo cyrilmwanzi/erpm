@@ -22,8 +22,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,32 +146,106 @@ class PostHogAnalyticsTest {
         assertTrue(capturedEvents.any { it.type == "reset" })
     }
 
+    private fun jsonResponse(body: String, code: Int = 200): MockResponse =
+        MockResponse()
+            .setResponseCode(code)
+            .addHeader("Content-Type", "application/json")
+            .setBody(body.trimIndent())
+
     @Test
     fun testViewModelActionsEmitFeatureUsageEvents(): Unit = runBlocking {
-        mockWebServer.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "token": "tok_ph_123",
-                  "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" }
+        mockWebServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val pathOnly = request.path.orEmpty().substringBefore('?')
+                val method = request.method.orEmpty().uppercase()
+                return when {
+                    pathOnly == "/api/auth/sign-in/email" && method == "POST" ->
+                        jsonResponse(
+                            """
+                            {
+                              "token": "tok_ph_123",
+                              "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" }
+                            }
+                            """
+                        )
+
+                    pathOnly == "/api/v1/me" ->
+                        jsonResponse(
+                            """
+                            {
+                              "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" },
+                              "activeOrganizationId": "org_ph",
+                              "organizations": [
+                                { "id": "org_ph", "name": "Central Hub", "slug": "central-hub", "role": "supervisor" }
+                              ]
+                            }
+                            """
+                        )
+
+                    pathOnly == "/api/v1/auth/passkeys" ->
+                        jsonResponse("""{ "passkeys": [] }""")
+
+                    pathOnly == "/api/v1/staff/me" ->
+                        jsonResponse(
+                            """
+                            {
+                              "id": "stf_ph",
+                              "employeeCode": "EMP-PH",
+                              "displayName": "Amina",
+                              "workEmail": "amina@scace.io",
+                              "status": "ACTIVE"
+                            }
+                            """
+                        )
+
+                    pathOnly == "/api/v1/work-shifts/my-workspace" ->
+                        jsonResponse(
+                            """
+                            {
+                              "staff": {
+                                "id": "stf_ph",
+                                "employeeCode": "EMP-PH",
+                                "displayName": "Amina",
+                                "workEmail": "amina@scace.io",
+                                "status": "ACTIVE"
+                              },
+                              "policy": {},
+                              "activeAttendance": null,
+                              "runningTimer": null,
+                              "activeOrUpcomingShift": null,
+                              "checkInReadiness": { "canClockIn": true, "reasons": [] },
+                              "shiftWorkItems": [],
+                              "incomingHandovers": []
+                            }
+                            """
+                        )
+
+                    pathOnly == "/api/v1/work-items" && method == "POST" ->
+                        jsonResponse(
+                            """
+                            {
+                              "id": "wi_ph_01",
+                              "itemNumber": "WI-PH-01",
+                              "title": "PostHog QA Check",
+                              "description": "Verify cold storage",
+                              "status": "TODO",
+                              "priority": "HIGH",
+                              "staffShiftId": "SHF-PH-01"
+                            }
+                            """
+                        )
+
+                    pathOnly == "/api/v1/approvals" && method == "GET" ->
+                        jsonResponse("""{ "approvals": [] }""")
+
+                    method == "GET" ->
+                        jsonResponse("""{ "items": [] }""")
+
+                    else ->
+                        jsonResponse("""{ "ok": true }""")
                 }
-                """.trimIndent()
-            )
-        )
-        mockWebServer.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" },
-                  "activeOrganizationId": "org_ph",
-                  "organizations": [
-                    { "id": "org_ph", "name": "Central Hub", "slug": "central-hub", "role": "supervisor" }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "passkeys": [] }"""))
+            }
+        }
 
         viewModel.signInWithEmailPassword("amina@scace.io", "ScacePass2026!", keepSignedIn = true)
         waitForEvent { it.type == "identify" }

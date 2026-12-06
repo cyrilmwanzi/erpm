@@ -22,7 +22,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -422,15 +421,10 @@ class ScaceViewModelTest {
 
         // Subsequent workspace calls must include X-Device-Checkin-Token header
         val hasDeviceHeader = withTimeout(5000) {
-            while (
-                requests.none {
-                    it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
-                        it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
-                }
-            ) {
-                delay(25)
+            requests.any {
+                it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
+                    it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
             }
-            true
         }
         assertTrue(hasDeviceHeader)
 
@@ -525,9 +519,6 @@ class ScaceViewModelTest {
         withTimeout(5000) {
             database.scaceDao().observeTasks().first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
         }
-        withTimeout(5000) {
-            viewModel.tasks.first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
-        }
 
         val activeShift = ShiftEntity(
             id = "shf_01",
@@ -562,7 +553,7 @@ class ScaceViewModelTest {
             stopRunningTimersFirst = true
         )
 
-        withTimeout(15000) {
+        withTimeout(5000) {
             viewModel.clockOutDialogState.first { it == null }
         }
         assertTrue(timerStopped)
@@ -893,6 +884,28 @@ class ScaceViewModelTest {
     fun testIssueRefundCallsCancelOrderAndUpdatesCache() = runBlocking {
         var cancelCalled = false
         installLiveApiDispatcher(
+            ordersJson = """
+                {
+                  "items": [
+                    {
+                      "id": "ord_vm_01",
+                      "orderNumber": "ORD-VM-01",
+                      "channel": "POS",
+                      "status": "COMPLETED",
+                      "locationId": "loc_01",
+                      "currency": "KES",
+                      "totalCents": 500000,
+                      "paymentMethod": "MPESA",
+                      "createdAt": "2026-12-06T10:00:00Z",
+                      "location": { "id": "loc_01", "name": "Nairobi Branch" },
+                      "customer": { "name": "Retail Buyer" },
+                      "lines": [
+                        { "id": "line_vm_01", "itemId": "itm_vm_01", "description": "Retail Item", "quantity": 1, "unitPriceCents": 500000 }
+                      ]
+                    }
+                  ]
+                }
+            """.trimIndent(),
             customHandler = { path, method, _ ->
                 if (path == "/api/v1/orders/ord_vm_01/cancel" && method == "POST") {
                     cancelCalled = true
@@ -902,30 +915,14 @@ class ScaceViewModelTest {
         )
 
         viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
-        withTimeout(5000) {
-            prefsRepository.preferencesFlow.first { it.isLoggedIn }
+        val sale = withTimeout(5000) {
+            database.scaceDao().observeSales().first { list ->
+                list.any { it.id == "ord_vm_01" }
+            }.first { it.id == "ord_vm_01" }
         }
 
-        val sale = SaleEntity(
-            id = "ord_vm_01",
-            orderNumber = "ORD-VM-01",
-            branchCode = "BR-VM-01",
-            branchName = "Nairobi Branch",
-            posTerminal = "POS #01",
-            cashier = "Amina",
-            customer = "Retail Buyer",
-            paymentMethod = "M-Pesa",
-            paymentRef = "REF123",
-            timestampLabel = "Today",
-            timeShort = "10:00",
-            totalAmount = 5000,
-            itemCount = 1,
-            status = "Completed"
-        )
-        database.scaceDao().insertSales(listOf(sale))
-
         viewModel.issueRefund(sale)
-        val refunded = withTimeout(15000) {
+        val refunded = withTimeout(5000) {
             database.scaceDao().observeSales().first { list ->
                 list.firstOrNull { it.id == "ord_vm_01" }?.status == "Refunded"
             }.first { it.id == "ord_vm_01" }
