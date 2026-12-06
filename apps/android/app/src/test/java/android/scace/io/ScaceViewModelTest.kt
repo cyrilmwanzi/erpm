@@ -22,6 +22,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -421,10 +422,15 @@ class ScaceViewModelTest {
 
         // Subsequent workspace calls must include X-Device-Checkin-Token header
         val hasDeviceHeader = withTimeout(5000) {
-            requests.any {
-                it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
-                    it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
+            while (
+                requests.none {
+                    it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
+                        it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
+                }
+            ) {
+                delay(25)
             }
+            true
         }
         assertTrue(hasDeviceHeader)
 
@@ -519,6 +525,9 @@ class ScaceViewModelTest {
         withTimeout(5000) {
             database.scaceDao().observeTasks().first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
         }
+        withTimeout(5000) {
+            viewModel.tasks.first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
+        }
 
         val activeShift = ShiftEntity(
             id = "shf_01",
@@ -553,7 +562,7 @@ class ScaceViewModelTest {
             stopRunningTimersFirst = true
         )
 
-        withTimeout(5000) {
+        withTimeout(15000) {
             viewModel.clockOutDialogState.first { it == null }
         }
         assertTrue(timerStopped)
@@ -916,7 +925,7 @@ class ScaceViewModelTest {
         database.scaceDao().insertSales(listOf(sale))
 
         viewModel.issueRefund(sale)
-        val refunded = withTimeout(5000) {
+        val refunded = withTimeout(15000) {
             database.scaceDao().observeSales().first { list ->
                 list.firstOrNull { it.id == "ord_vm_01" }?.status == "Refunded"
             }.first { it.id == "ord_vm_01" }

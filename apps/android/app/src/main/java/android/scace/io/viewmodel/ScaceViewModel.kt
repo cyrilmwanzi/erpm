@@ -527,7 +527,8 @@ class ScaceViewModel(
                     val attendanceId = shift.activeAttendanceId ?: _shiftWorkspace.value?.activeAttendance?.id
                     if (attendanceId.isNullOrBlank()) {
                         repository.updateShiftStatus(shift, "Completed", isActive = false)
-                        _bannerMessage.value = "Clocked out of ${shift.title}."
+                        val msg = "Clocked out of ${shift.title}."
+                        recordClockEvent(isClockedIn = true, shift = shift, qrVerified = qrVerified, msg = msg)
                         return@launch
                     }
 
