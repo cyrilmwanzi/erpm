@@ -459,4 +459,94 @@ class ScaceDaoTest {
         val pendingSync = dao.getApprovalsPendingSync()
         assertEquals(2, pendingSync.size)
     }
+
+    @Test
+    fun testV5DaoOperationsForSwapsSessionsOrderDetailsAndNotifications() = runBlocking {
+        val sale = SaleEntity(
+            id = "ORD-DETAIL-TEST",
+            branchCode = "BR-01",
+            branchName = "Central Hub",
+            posTerminal = "POS",
+            cashier = "Cashier",
+            customer = "Walk-in",
+            paymentMethod = "MPESA",
+            paymentRef = "REF1",
+            timestampLabel = "Today",
+            timeShort = "10:00",
+            totalAmount = 400,
+            itemCount = 2,
+            status = "Completed",
+            orderNumber = "ORD-400"
+        )
+        dao.upsertSaleWithLines(
+            sale,
+            listOf(SaleLineItemEntity(saleId = sale.id, productName = "Tea 500g", quantity = 2, unitPrice = 200))
+        )
+        assertEquals("ORD-400", dao.getSaleById("ORD-DETAIL-TEST")?.orderNumber)
+        assertEquals(1, dao.observeSaleLineItems().first().count { it.saleId == "ORD-DETAIL-TEST" })
+
+        val repo = ScaceRepository(database, dao)
+        repo.reconcileShiftSwaps(
+            listOf(
+                android.scace.io.auth.ShiftSwapDto(
+                    id = "swp_1",
+                    shiftId = "shf_1",
+                    shiftNumber = "SHF-10",
+                    requestType = "DIRECT_SWAP",
+                    status = "PENDING",
+                    reason = "Clinic",
+                    requesterStaffId = "s1",
+                    requesterName = "Amina",
+                    targetStaffId = "s2",
+                    targetName = "Samuel"
+                )
+            )
+        )
+        val swaps = dao.observeShiftSwaps().first()
+        assertEquals(1, swaps.size)
+        assertEquals("swp_1", swaps.first().serverId)
+        dao.updateShiftSwapStatusByApprovalId("swp_1", "Approved")
+        assertEquals("Approved", dao.observeShiftSwaps().first().first().status)
+
+        repo.reconcileSessions(
+            listOf(
+                android.scace.io.auth.AuthSessionDto(
+                    id = "s1",
+                    token = "tok_1",
+                    userAgent = "Android",
+                    ipAddress = "10.0.0.1",
+                    updatedAt = "2026-12-07T08:00:00Z"
+                )
+            ),
+            currentBearerToken = "tok_1"
+        )
+        val sessions = dao.observeSessions().first()
+        assertEquals(1, sessions.size)
+        assertTrue(sessions.first().isCurrentDevice)
+        assertEquals("tok_1", sessions.first().token)
+
+        dao.insertNotifications(
+            listOf(
+                NotificationEntity(
+                    id = "INV-1",
+                    category = "Invite",
+                    filterBucket = "Shifts",
+                    title = "Join",
+                    body = "Body",
+                    fullMessage = "Full",
+                    timeAgo = "Now",
+                    timestampFull = "Today",
+                    referenceId = "inv_1",
+                    referenceStation = "HQ",
+                    requestedBy = "Admin",
+                    coveringStaff = "staff",
+                    isUnread = true,
+                    isToday = true,
+                    targetType = "INVITATION"
+                )
+            )
+        )
+        dao.deleteNotificationById("INV-1")
+        assertTrue(dao.getAllNotifications().none { it.id == "INV-1" })
+    }
 }

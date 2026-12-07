@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShiftSwapRequestEntity::class,
         PasskeyEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ScaceDatabase : RoomDatabase() {
@@ -122,13 +122,27 @@ abstract class ScaceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `active_sessions` ADD COLUMN `token` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `active_sessions` ADD COLUMN `ipAddress` TEXT")
+
+                db.execSQL("ALTER TABLE `shift_swap_requests` ADD COLUMN `serverId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `shift_swap_requests` ADD COLUMN `requesterStaffId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `shift_swap_requests` ADD COLUMN `requesterName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `shift_swap_requests` ADD COLUMN `targetStaffId` TEXT")
+                db.execSQL("ALTER TABLE `shift_swap_requests` ADD COLUMN `shiftNumber` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): ScaceDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ScaceDatabase::class.java,
                     "scace_workforce.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }
             }

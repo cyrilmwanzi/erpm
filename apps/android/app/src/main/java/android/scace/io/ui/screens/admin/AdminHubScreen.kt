@@ -56,6 +56,7 @@ fun AdminHubScreen(
     teamMembers: List<TeamMemberEntity>,
     canManageApprovals: Boolean = true,
     activeOrganizationName: String = "",
+    defaultCurrency: String = "KES",
     onBack: () -> Unit,
     onOpenCreateTask: () -> Unit,
     onOpenApprovals: () -> Unit,
@@ -65,12 +66,18 @@ fun AdminHubScreen(
 ) {
     val ext = LocalScaceExtended.current
     val pendingApprovals = approvals.count { it.status == "Pending" }
-    val onShiftCount = teamMembers.count { it.status == "On Duty" || it.status == "On Break" || it.status == "Active" }
+    val branchActiveStaff = branches.sumOf { it.activeStaffCount }
+    val branchTotalStaff = branches.sumOf { it.totalStaffCount }
+    val onShiftCount = maxOf(
+        teamMembers.count { it.status == "On Duty" || it.status == "On Break" || it.status == "Active" },
+        branchActiveStaff
+    )
+    val totalStaffCount = maxOf(teamMembers.size, branchTotalStaff)
     val openBranchesCount = branches.count { !it.isPaused && it.status != "Paused" }
     val totalSalesToday = branches.sumOf { it.todaySalesAmount }.takeIf { it > 0 }
         ?: sales.filter { it.status != "Refunded" }.sumOf { it.totalAmount }
-    val activeCurrency = sales.firstOrNull()?.currency?.ifBlank { "KES" } ?: "KES"
-    val currencyPrefix = if (activeCurrency.equals("KES", ignoreCase = true)) "Ksh" else activeCurrency.uppercase()
+    val activeCurrency = sales.firstOrNull()?.currency?.ifBlank { defaultCurrency } ?: defaultCurrency
+    val currencyPrefix = if (activeCurrency.equals("KES", ignoreCase = true) || activeCurrency.isBlank()) "Ksh" else activeCurrency.uppercase()
     val salesShort = if (totalSalesToday >= 1000) "$currencyPrefix ${totalSalesToday / 1000}k" else formatCurrency(totalSalesToday, activeCurrency)
     val hubLabel = activeOrganizationName.ifBlank { branches.firstOrNull()?.name ?: "Workspace" }
 
@@ -132,7 +139,7 @@ fun AdminHubScreen(
                         )
                         KpiTile(
                             label = "On Shift",
-                            value = "$onShiftCount/${teamMembers.size}",
+                            value = "$onShiftCount/$totalStaffCount",
                             valueColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )

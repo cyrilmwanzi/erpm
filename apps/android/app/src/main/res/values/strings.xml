@@ -26,7 +26,4 @@
     <string name="signin_otp_resend_button">Resend Code</string>
     <string name="signin_otp_change_email">Change email</string>
     <string name="signin_passkey_checking">Checking passkeys…</string>
-    <string name="signin_mock_mode_title">Mock Mode (Testing)</string>
-    <string name="signin_mock_mode_subtitle">Test Email OTP, passkeys &amp; features offline without calling the API</string>
-    <string name="signin_mock_mode_active_hint">Mock Mode active: no API calls will be made. Enter any 6-digit code (e.g. 123456) or use Passkey.</string>
 </resources>

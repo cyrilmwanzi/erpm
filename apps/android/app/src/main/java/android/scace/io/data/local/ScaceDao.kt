@@ -123,11 +123,24 @@ interface ScaceDao {
     @Query("DELETE FROM sale_line_items")
     suspend fun deleteAllSaleLineItems()
 
+    @Query("SELECT * FROM sales WHERE id = :saleId LIMIT 1")
+    suspend fun getSaleById(saleId: String): SaleEntity?
+
+    @Query("DELETE FROM sale_line_items WHERE saleId = :saleId")
+    suspend fun deleteSaleLineItemsBySaleId(saleId: String)
+
     @Transaction
     suspend fun replaceSales(sales: List<SaleEntity>, lineItems: List<SaleLineItemEntity>) {
         deleteAllSaleLineItems()
         deleteAllSales()
         if (sales.isNotEmpty()) insertSales(sales)
+        if (lineItems.isNotEmpty()) insertSaleLineItems(lineItems)
+    }
+
+    @Transaction
+    suspend fun upsertSaleWithLines(sale: SaleEntity, lineItems: List<SaleLineItemEntity>) {
+        insertSales(listOf(sale))
+        deleteSaleLineItemsBySaleId(sale.id)
         if (lineItems.isNotEmpty()) insertSaleLineItems(lineItems)
     }
 
@@ -197,8 +210,20 @@ interface ScaceDao {
     @Query("UPDATE notifications SET isUnread = 0")
     suspend fun markAllNotificationsRead()
 
+    @Query("SELECT * FROM notifications ORDER BY isToday DESC, id DESC")
+    suspend fun getAllNotifications(): List<NotificationEntity>
+
+    @Query("DELETE FROM notifications WHERE id = :id")
+    suspend fun deleteNotificationById(id: String)
+
     @Query("DELETE FROM notifications")
     suspend fun deleteAllNotifications()
+
+    @Transaction
+    suspend fun replaceNotifications(notifications: List<NotificationEntity>) {
+        deleteAllNotifications()
+        if (notifications.isNotEmpty()) insertNotifications(notifications)
+    }
 
     @Query("SELECT * FROM active_sessions ORDER BY isCurrentDevice DESC")
     fun observeSessions(): Flow<List<ActiveSessionEntity>>
@@ -212,17 +237,32 @@ interface ScaceDao {
     @Query("DELETE FROM active_sessions")
     suspend fun deleteAllSessions()
 
+    @Transaction
+    suspend fun replaceSessions(sessions: List<ActiveSessionEntity>) {
+        deleteAllSessions()
+        if (sessions.isNotEmpty()) insertSessions(sessions)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertShiftSwap(swap: ShiftSwapRequestEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertShiftSwaps(swaps: List<ShiftSwapRequestEntity>)
 
     @Query("SELECT * FROM shift_swap_requests ORDER BY createdAt DESC")
     fun observeShiftSwaps(): Flow<List<ShiftSwapRequestEntity>>
 
-    @Query("UPDATE shift_swap_requests SET status = :status WHERE approvalId = :approvalId")
+    @Query("UPDATE shift_swap_requests SET status = :status WHERE approvalId = :approvalId OR serverId = :approvalId")
     suspend fun updateShiftSwapStatusByApprovalId(approvalId: String, status: String)
 
     @Query("DELETE FROM shift_swap_requests")
     suspend fun deleteAllShiftSwaps()
+
+    @Transaction
+    suspend fun replaceShiftSwaps(swaps: List<ShiftSwapRequestEntity>) {
+        deleteAllShiftSwaps()
+        if (swaps.isNotEmpty()) insertShiftSwaps(swaps)
+    }
 
     @Transaction
     suspend fun clearWorkspaceCache() {

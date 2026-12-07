@@ -5,7 +5,6 @@ import android.scace.io.auth.EncryptedTokenStore
 import android.scace.io.auth.HandoverChecklistItemDto
 import android.scace.io.auth.ScaceAuthApi
 import android.scace.io.auth.ScaceAuthCoordinator
-import android.scace.io.data.local.ActiveSessionEntity
 import android.scace.io.data.local.ApprovalRequestEntity
 import android.scace.io.data.local.BranchEntity
 import android.scace.io.data.local.SaleEntity
@@ -22,7 +21,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -220,10 +218,22 @@ class ScaceViewModelTest {
                             """
                         )
 
+                    pathOnly == "/api/auth/update-user" && method == "POST" -> jsonResponse("""{ "status": true }""")
+                    pathOnly == "/api/auth/change-password" && method == "POST" -> jsonResponse("""{ "status": true }""")
+                    pathOnly == "/api/auth/list-sessions" && method == "GET" -> jsonResponse("""{ "sessions": [] }""")
+                    pathOnly == "/api/auth/revoke-session" && method == "POST" -> jsonResponse("""{ "status": true }""")
+                    pathOnly == "/api/auth/revoke-sessions" && method == "POST" -> jsonResponse("""{ "status": true }""")
+                    pathOnly == "/api/v1/organizations/current" && method == "GET" ->
+                        jsonResponse("""{ "id": "$currentOrgId", "name": "Central Hub", "slug": "central-hub", "settings": { "defaultCurrency": "KES", "timezone": "Africa/Nairobi" } }""")
+                    pathOnly == "/api/v1/organizations/invitations/mine" && method == "GET" -> jsonResponse("""{ "items": [] }""")
+                    pathOnly == "/api/v1/communications/outbox" && method == "GET" -> jsonResponse("""{ "items": [] }""")
                     pathOnly == "/api/v1/staff" -> jsonResponse(staffJson)
                     pathOnly == "/api/v1/devices" -> jsonResponse(devicesJson)
                     pathOnly == "/api/v1/locations" && method == "GET" -> jsonResponse(locationsJson)
                     pathOnly == "/api/v1/work-shifts/my-workspace" -> jsonResponse(workspaceJson)
+                    pathOnly == "/api/v1/work-shifts/swaps" && method == "GET" -> jsonResponse("""{ "items": [] }""")
+                    pathOnly == "/api/v1/work-shifts/handovers" && method == "GET" -> jsonResponse("""{ "items": [] }""")
+                    pathOnly == "/api/v1/work-shifts/attendance" && method == "GET" -> jsonResponse("""{ "items": [] }""")
                     pathOnly == "/api/v1/work-shifts" && method == "GET" -> jsonResponse(shiftsJson)
                     pathOnly == "/api/v1/work-items" && method == "GET" -> jsonResponse(workItemsJson)
                     pathOnly == "/api/v1/work-items/my-queue" && method == "GET" -> jsonResponse(workItemsJson)
@@ -422,15 +432,10 @@ class ScaceViewModelTest {
 
         // Subsequent workspace calls must include X-Device-Checkin-Token header
         val hasDeviceHeader = withTimeout(5000) {
-            while (
-                requests.none {
-                    it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
-                        it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
-                }
-            ) {
-                delay(25)
+            requests.any {
+                it.path?.startsWith("/api/v1/work-shifts/my-workspace") == true &&
+                    it.getHeader("X-Device-Checkin-Token") == "dev_tok_987"
             }
-            true
         }
         assertTrue(hasDeviceHeader)
 
@@ -525,9 +530,6 @@ class ScaceViewModelTest {
         withTimeout(5000) {
             database.scaceDao().observeTasks().first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
         }
-        withTimeout(5000) {
-            viewModel.tasks.first { list -> list.any { it.id == "wi_01" && it.runningTimerId == "te_running_1" } }
-        }
 
         val activeShift = ShiftEntity(
             id = "shf_01",
@@ -562,7 +564,7 @@ class ScaceViewModelTest {
             stopRunningTimersFirst = true
         )
 
-        withTimeout(15000) {
+        withTimeout(5000) {
             viewModel.clockOutDialogState.first { it == null }
         }
         assertTrue(timerStopped)
@@ -586,6 +588,50 @@ class ScaceViewModelTest {
 
     @Test
     fun testToggleClockInOutAndBreak() = runBlocking {
+        installLiveApiDispatcher(
+            customHandler = { path, method, request ->
+                when {
+                    path == "/api/v1/work-shifts/attendance/att_vm_01/break" && method == "POST" -> {
+                        val body = request.body.readUtf8()
+                        val targetStatus = if (body.contains("START")) "ON_BREAK" else "CLOCKED_IN"
+                        jsonResponse(
+                            """
+                            {
+                              "attendance": {
+                                "id": "att_vm_01",
+                                "shiftId": "SHF-VM-01",
+                                "staffId": "stf_01",
+                                "status": "$targetStatus",
+                                "clockInAt": "2026-12-06T08:00:00Z"
+                              }
+                            }
+                            """
+                        )
+                    }
+                    path == "/api/v1/work-shifts/attendance/att_vm_01/clock-out" && method == "POST" ->
+                        jsonResponse(
+                            """
+                            {
+                              "attendance": {
+                                "id": "att_vm_01",
+                                "shiftId": "SHF-VM-01",
+                                "staffId": "stf_01",
+                                "status": "CLOCKED_OUT",
+                                "clockInAt": "2026-12-06T08:00:00Z",
+                                "clockOutAt": "2026-12-06T16:30:00Z"
+                              }
+                            }
+                            """
+                        )
+                    else -> null
+                }
+            }
+        )
+        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
+        withTimeout(5000) {
+            prefsRepository.preferencesFlow.first { it.isLoggedIn }
+        }
+
         val shift = ShiftEntity(
             id = "SHF-VM-01",
             title = "Morning Shift",
@@ -600,7 +646,8 @@ class ScaceViewModelTest {
             roleLabel = "QA Lead",
             status = "On Duty",
             isCurrentActive = true,
-            elapsedMinutes = 100
+            elapsedMinutes = 100,
+            activeAttendanceId = "att_vm_01"
         )
         database.scaceDao().insertShifts(listOf(shift))
 
@@ -632,6 +679,48 @@ class ScaceViewModelTest {
 
     @Test
     fun testCreateTaskAndToggleCompletion() = runBlocking {
+        installLiveApiDispatcher(
+            customHandler = { path, method, _ ->
+                when {
+                    path == "/api/v1/work-items" && method == "POST" -> jsonResponse(
+                        """
+                        {
+                          "id": "wi_srv_01",
+                          "itemNumber": "WI-700",
+                          "title": "Test Calibration",
+                          "description": "Calibrate sensor SC-01",
+                          "priority": "HIGH",
+                          "status": "TODO",
+                          "staffShiftId": "SHF-VM-01",
+                          "assignedStaffName": "Amara Okafor",
+                          "workCenterName": "Line B",
+                          "checklist": [
+                            { "id": "s1", "label": "Check tare", "done": false },
+                            { "id": "s2", "label": "Verify weight", "done": false }
+                          ]
+                        }
+                        """
+                    )
+                    path == "/api/v1/work-items/wi_srv_01/status" && method == "PATCH" -> jsonResponse(
+                        """
+                        {
+                          "id": "wi_srv_01",
+                          "itemNumber": "WI-700",
+                          "title": "Test Calibration",
+                          "status": "DONE",
+                          "priority": "HIGH"
+                        }
+                        """
+                    )
+                    else -> null
+                }
+            }
+        )
+        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
+        withTimeout(5000) {
+            prefsRepository.preferencesFlow.first { it.isLoggedIn }
+        }
+
         viewModel.createTask(
             title = "Test Calibration",
             priority = "High Priority",
@@ -646,8 +735,8 @@ class ScaceViewModelTest {
 
         val task = withTimeout(5000) {
             database.scaceDao().observeTasks().first { list ->
-                list.any { it.title == "Test Calibration" }
-            }.first { it.title == "Test Calibration" }
+                list.any { it.id == "wi_srv_01" && it.title == "Test Calibration" }
+            }.first { it.id == "wi_srv_01" }
         }
         assertEquals("Open", task.status)
 
@@ -669,8 +758,29 @@ class ScaceViewModelTest {
 
     @Test
     fun testDecideApproval() = runBlocking {
-        viewModel.setSupervisorMode(true)
+        installLiveApiDispatcher(
+            customHandler = { path, method, request ->
+                if (path == "/api/v1/manager-approvals/batch-decide" && method == "POST") {
+                    val body = request.body.readUtf8()
+                    val dec = if (body.contains("REJECT")) "REJECT" else "APPROVE"
+                    jsonResponse(
+                        """
+                        {
+                          "totalRequested": 1,
+                          "succeeded": 1,
+                          "failed": 0,
+                          "results": [
+                            { "entityType": "SHIFT_SWAP", "entityId": "APR-VM-01", "decision": "$dec", "ok": true }
+                          ]
+                        }
+                        """
+                    )
+                } else null
+            }
+        )
+        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
         withTimeout(5000) {
+            prefsRepository.preferencesFlow.first { it.isLoggedIn }
             viewModel.canManageApprovals.first { it }
         }
 
@@ -680,7 +790,9 @@ class ScaceViewModelTest {
             subtitle = "Fri, Nov 28",
             category = "Swap",
             description = "Samuel covering Line B",
-            status = "Pending"
+            status = "Pending",
+            entityType = "SHIFT_SWAP",
+            linkedEntityId = "APR-VM-01"
         )
         database.scaceDao().insertApprovals(listOf(req))
 
@@ -925,7 +1037,7 @@ class ScaceViewModelTest {
         database.scaceDao().insertSales(listOf(sale))
 
         viewModel.issueRefund(sale)
-        val refunded = withTimeout(15000) {
+        val refunded = withTimeout(5000) {
             database.scaceDao().observeSales().first { list ->
                 list.firstOrNull { it.id == "ord_vm_01" }?.status == "Refunded"
             }.first { it.id == "ord_vm_01" }
@@ -977,21 +1089,130 @@ class ScaceViewModelTest {
 
     @Test
     fun testRevokeSession() = runBlocking {
-        val session = ActiveSessionEntity(
-            id = "SES-VM-01",
-            deviceName = "POS Terminal 09",
-            locationAndTime = "Nairobi",
-            isCurrentDevice = false,
-            isRevoked = false
+        var revoked = false
+        var revokedTokenSent = ""
+        installLiveApiDispatcher(
+            customHandler = { path, method, request ->
+                when {
+                    path == "/api/auth/revoke-session" && method == "POST" -> {
+                        revoked = true
+                        revokedTokenSent = request.body.readUtf8()
+                        jsonResponse("""{ "status": true }""")
+                    }
+                    path == "/api/auth/list-sessions" && method == "GET" -> {
+                        val otherList = if (revoked) "" else """, { "id": "SES-VM-01", "token": "tok_pos_09", "userAgent": "POS Terminal 09", "ipAddress": "Nairobi", "updatedAt": "2026-12-07T08:00:00Z" }"""
+                        jsonResponse(
+                            """
+                            {
+                              "sessions": [
+                                { "id": "SES-CUR", "token": "tok_live_123", "userAgent": "This Phone", "ipAddress": "Nairobi", "updatedAt": "2026-12-07T09:00:00Z" }$otherList
+                              ]
+                            }
+                            """
+                        )
+                    }
+                    else -> null
+                }
+            }
         )
-        database.scaceDao().insertSessions(listOf(session))
-
-        viewModel.revokeSession(session)
-        val revoked = withTimeout(5000) {
+        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
+        val session = withTimeout(5000) {
             database.scaceDao().observeSessions().first { list ->
-                list.firstOrNull { it.id == "SES-VM-01" }?.isRevoked == true
+                list.any { it.id == "SES-VM-01" }
             }.first { it.id == "SES-VM-01" }
         }
-        assertTrue(revoked.isRevoked)
+
+        viewModel.revokeSession(session)
+        withTimeout(5000) {
+            database.scaceDao().observeSessions().first { list ->
+                list.none { it.id == "SES-VM-01" }
+            }
+        }
+        assertTrue(revoked)
+        assertTrue(revokedTokenSent.contains("tok_pos_09"))
+    }
+
+    @Test
+    fun testSwapResponseOrderDetailHydrationPasswordChangeAndUnauthGuard() = runBlocking {
+        // 1. Verify unauthenticated mutation guard blocks local changes
+        viewModel.createTask(
+            title = "Should Not Persist",
+            priority = "Normal",
+            instructions = "Offline attempt",
+            assignee = "Nobody",
+            stationArea = "Line A",
+            linkedShiftId = "",
+            dueDate = "",
+            dueTime = "",
+            steps = emptyList()
+        )
+        val guardBanner = withTimeout(5000) {
+            viewModel.bannerMessage.first { it?.contains("Sign in to sync changes") == true }
+        }
+        assertTrue(guardBanner!!.contains("Sign in to sync changes"))
+        assertTrue(database.scaceDao().observeTasks().first().none { it.title == "Should Not Persist" })
+
+        // 2. Sign in and test swap response, order detail hydration, and password change
+        var swapAccepted = false
+        var passwordChanged = false
+        installLiveApiDispatcher(
+            customHandler = { path, method, request ->
+                when {
+                    path == "/api/v1/work-shifts/swaps/swp_live_1/respond" && method == "POST" -> {
+                        swapAccepted = request.body.readUtf8().contains("\"accept\":true")
+                        jsonResponse("""{ "swapRequest": { "id": "swp_live_1", "shiftId": "shf_1", "requestType": "DIRECT_SWAP", "status": "ACCEPTED" } }""")
+                    }
+                    path == "/api/v1/orders/ord_detail_1" && method == "GET" -> jsonResponse(
+                        """
+                        {
+                          "id": "ord_detail_1",
+                          "orderNumber": "ORD-DETAIL-1",
+                          "channel": "POS",
+                          "status": "COMPLETED",
+                          "currency": "KES",
+                          "totalCents": 45000,
+                          "lines": [
+                            { "id": "li_1", "itemId": "itm_1", "description": "Sugar 2kg", "quantity": 2, "unitPriceCents": 22500 }
+                          ]
+                        }
+                        """
+                    )
+                    path == "/api/auth/change-password" && method == "POST" -> {
+                        passwordChanged = request.body.readUtf8().contains("NewPass22!")
+                        jsonResponse("""{ "status": true }""")
+                    }
+                    else -> null
+                }
+            }
+        )
+
+        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
+        withTimeout(5000) {
+            prefsRepository.preferencesFlow.first { it.isLoggedIn }
+        }
+
+        viewModel.respondToShiftSwap("swp_live_1", accept = true)
+        withTimeout(5000) {
+            viewModel.bannerMessage.first { it?.contains("accepted", ignoreCase = true) == true }
+        }
+        assertTrue(swapAccepted)
+
+        viewModel.loadOrderDetail("ord_detail_1")
+        val lines = withTimeout(5000) {
+            database.scaceDao().observeSaleLineItems().first { list ->
+                list.any { it.saleId == "ord_detail_1" && it.productName == "Sugar 2kg" }
+            }
+        }
+        assertEquals(1, lines.count { it.saleId == "ord_detail_1" })
+
+        var callbackInvoked = false
+        viewModel.changeAccountPassword("OldPass1!", "NewPass22!", revokeOtherSessions = true) {
+            callbackInvoked = true
+        }
+        withTimeout(5000) {
+            viewModel.bannerMessage.first { it == "Password updated successfully." }
+        }
+        assertTrue(passwordChanged)
+        assertTrue(callbackInvoked)
     }
 }

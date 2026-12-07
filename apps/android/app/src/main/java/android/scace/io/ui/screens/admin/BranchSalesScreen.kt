@@ -50,6 +50,7 @@ fun BranchSalesScreen(
     initialBranchFilter: String,
     branches: List<BranchEntity>,
     sales: List<SaleEntity>,
+    defaultCurrency: String = "KES",
     onBack: () -> Unit,
     onOpenSaleDetail: (String) -> Unit
 ) {
@@ -69,8 +70,8 @@ fun BranchSalesScreen(
         activeSales.sumOf { it.totalAmount }.takeIf { it > 0 }
             ?: filteredBranches.sumOf { it.todaySalesAmount }
     }
-    val currency = remember(filteredSales) {
-        filteredSales.firstOrNull()?.currency?.ifBlank { "KES" } ?: "KES"
+    val currency = remember(filteredSales, defaultCurrency) {
+        filteredSales.firstOrNull()?.currency?.ifBlank { defaultCurrency } ?: defaultCurrency
     }
     val mpesaShare = remember(activeSales) {
         activeSales.filter {

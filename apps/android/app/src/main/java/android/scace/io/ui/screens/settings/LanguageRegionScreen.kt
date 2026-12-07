@@ -43,7 +43,12 @@ import android.scace.io.ui.components.ScaceSectionHeader
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
+import android.scace.io.ui.components.formatCurrencyDecimal
 import android.scace.io.ui.theme.LocalScaceExtended
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 private data class LanguageChoice(val code: String, val label: String, val region: String)
 
@@ -63,11 +68,18 @@ fun LanguageRegionScreen(
     var weekExpanded by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf(false) }
 
-    val languages = remember {
+    val currencyPrefix = remember(preferences.defaultCurrency) {
+        if (preferences.defaultCurrency.equals("KES", ignoreCase = true) || preferences.defaultCurrency.isBlank()) {
+            "Ksh"
+        } else {
+            preferences.defaultCurrency.uppercase(Locale.US)
+        }
+    }
+    val languages = remember(currencyPrefix) {
         listOf(
-            LanguageChoice("en-KE", "English (Kenya)", "Ksh · EAT UTC+3"),
-            LanguageChoice("sw-KE", "Kiswahili", "Ksh · Saa za Afrika Mashariki"),
-            LanguageChoice("en-GB", "English (UK)", "International · Metric")
+            LanguageChoice("en-KE", "English (Kenya)", "$currencyPrefix · EAT UTC+3"),
+            LanguageChoice("sw-KE", "Kiswahili", "$currencyPrefix · Saa za Afrika Mashariki"),
+            LanguageChoice("en-GB", "English (UK)", "$currencyPrefix · International")
         )
     }
     val timeZones = remember {
@@ -262,6 +274,33 @@ fun LanguageRegionScreen(
 
                 // Currency & Format Preview
                 item {
+                    val sampleCurrency = remember(preferences.defaultCurrency) {
+                        formatCurrencyDecimal(1250.0, preferences.defaultCurrency)
+                    }
+                    val tzId = remember(timeZone) {
+                        when {
+                            timeZone.contains("Africa/Kampala") -> "Africa/Kampala"
+                            timeZone.contains("Africa/Nairobi") -> "Africa/Nairobi"
+                            timeZone.startsWith("UTC") -> "UTC"
+                            else -> TimeZone.getDefault().id
+                        }
+                    }
+                    val previewLocale = remember(selectedLang) {
+                        Locale.forLanguageTag(selectedLang.ifBlank { "en-KE" })
+                    }
+                    val nowSample = remember { Date() }
+                    val dateSample = remember(previewLocale, tzId) {
+                        SimpleDateFormat("MMM dd, yyyy", previewLocale).apply {
+                            this.timeZone = TimeZone.getTimeZone(tzId)
+                        }.format(nowSample)
+                    }
+                    val timeSample = remember(use24Hour, previewLocale, tzId) {
+                        val pattern = if (use24Hour) "HH:mm z" else "hh:mm a z"
+                        SimpleDateFormat(pattern, previewLocale).apply {
+                            this.timeZone = TimeZone.getTimeZone(tzId)
+                        }.format(nowSample)
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ScaceSectionHeader(title = "Currency & Format Preview")
                         ScaceCard {
@@ -270,14 +309,14 @@ fun LanguageRegionScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Currency Sample", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Ksh 1,250.00", style = ext.monoStyle, color = MaterialTheme.colorScheme.onSurface)
+                                Text(sampleCurrency, style = ext.monoStyle, color = MaterialTheme.colorScheme.onSurface)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Date Sample", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Nov 30, 2026", style = ext.monoStyle, color = MaterialTheme.colorScheme.onSurface)
+                                Text(dateSample, style = ext.monoStyle, color = MaterialTheme.colorScheme.onSurface)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -285,7 +324,7 @@ fun LanguageRegionScreen(
                             ) {
                                 Text("Shift Time Sample", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    text = if (use24Hour) "14:30 EAT" else "02:30 PM EAT",
+                                    text = timeSample,
                                     style = ext.monoStyle,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

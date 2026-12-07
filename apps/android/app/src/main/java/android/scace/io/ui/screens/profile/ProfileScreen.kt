@@ -167,9 +167,6 @@ fun ProfileScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     StatusPill(text = "Active", tone = StatusTone.SUCCESS)
-                                    if (preferences.isMockMode) {
-                                        StatusPill(text = "Mock Mode", tone = StatusTone.WARNING)
-                                    }
                                 }
                                 Text(
                                     text = listOfNotNull(

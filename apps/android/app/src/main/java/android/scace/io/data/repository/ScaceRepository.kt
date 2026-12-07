@@ -1,9 +1,15 @@
 package android.scace.io.data.repository
 
+import android.scace.io.auth.AttendanceLogDto
+import android.scace.io.auth.AuthSessionDto
+import android.scace.io.auth.CommunicationOutboxEventDto
 import android.scace.io.auth.LocationDto
 import android.scace.io.auth.OrderDto
+import android.scace.io.auth.OrganizationInvitationDto
 import android.scace.io.auth.ReceiptDto
 import android.scace.io.auth.RemoteApprovalDto
+import android.scace.io.auth.ShiftHandoverDto
+import android.scace.io.auth.ShiftSwapDto
 import android.scace.io.auth.ShiftWorkspaceDto
 import android.scace.io.auth.StaffProfileDto
 import android.scace.io.auth.TimeOffDto
@@ -47,6 +53,7 @@ class ScaceRepository(
     val leaveRequests: Flow<List<LeaveRequestEntity>> = dao.observeLeaveRequests()
     val notifications: Flow<List<NotificationEntity>> = dao.observeNotifications()
     val sessions: Flow<List<ActiveSessionEntity>> = dao.observeSessions()
+    val shiftSwaps: Flow<List<ShiftSwapRequestEntity>> = dao.observeShiftSwaps()
     val passkeys: Flow<List<PasskeyEntity>> = dao.observePasskeys()
 
     suspend fun initialize() {
@@ -454,13 +461,28 @@ class ScaceRepository(
         dao.replaceTeamMembers(entities)
     }
 
-    suspend fun reconcileLocations(locations: List<LocationDto>, salesSnapshot: List<SaleEntity> = emptyList()) {
+    suspend fun reconcileLocations(
+        locations: List<LocationDto>,
+        salesSnapshot: List<SaleEntity> = emptyList(),
+        staffList: List<StaffProfileDto> = emptyList(),
+        shiftsList: List<WorkShiftDto> = emptyList(),
+        attendanceList: List<AttendanceLogDto> = emptyList()
+    ) {
         val entities = locations.map { loc ->
             val codeKey = loc.code.ifBlank { loc.id.take(8) }
             val paused = loc.status != "ACTIVE"
             val branchSales = salesSnapshot.filter {
                 it.locationId == loc.id || it.branchCode == codeKey
             }.sumOf { it.totalAmount }
+            val totalAtLoc = staffList.count { it.locationId == loc.id }
+            val activeAttendanceCount = attendanceList.count {
+                it.locationId == loc.id && it.status in setOf("CLOCKED_IN", "ON_BREAK")
+            }
+            val activeFromShifts = if (attendanceList.isEmpty()) {
+                shiftsList.count { it.locationId == loc.id && it.status == "IN_PROGRESS" }
+            } else {
+                activeAttendanceCount
+            }
             BranchEntity(
                 code = codeKey,
                 shortCode = codeKey.take(6),
@@ -470,8 +492,8 @@ class ScaceRepository(
                 status = if (paused) "Paused" else "Open",
                 isPaused = paused,
                 todaySalesAmount = branchSales,
-                activeStaffCount = 0,
-                totalStaffCount = 0,
+                activeStaffCount = activeFromShifts,
+                totalStaffCount = totalAtLoc.coerceAtLeast(activeFromShifts),
                 latitude = loc.latitude ?: 0.0,
                 longitude = loc.longitude ?: 0.0,
                 id = loc.id,
@@ -695,6 +717,47 @@ class ScaceRepository(
         dao.replaceSales(saleEntities, lineEntities)
     }
 
+    suspend fun upsertOrderDetail(order: OrderDto, receipts: List<ReceiptDto> = emptyList()) {
+        val existing = dao.getSaleById(order.id)
+        val matchedReceipt = receipts.firstOrNull { it.orderId == order.id }
+        val created = parseIsoDate(order.createdAt)
+        val timestampLabel = created?.let { SALE_LABEL_FMT.format(it) } ?: order.createdAt
+        val timeShort = created?.let { TIME_HM_FMT.format(it) }.orEmpty()
+        val statusLabel = when (order.status.uppercase(Locale.US)) {
+            "CANCELLED", "VOID", "REFUNDED" -> "Refunded"
+            else -> "Completed"
+        }
+        val saleEntity = SaleEntity(
+            id = order.id,
+            branchCode = order.locationId.orEmpty().ifBlank { existing?.branchCode.orEmpty() },
+            branchName = order.locationName.orEmpty().ifBlank { existing?.branchName.orEmpty() },
+            posTerminal = order.channel,
+            cashier = order.cashierName.ifBlank { existing?.cashier.orEmpty() },
+            customer = order.customerName.ifBlank { existing?.customer.orEmpty().ifBlank { "Walk-in Customer" } },
+            paymentMethod = order.paymentMethod.ifBlank { matchedReceipt?.paymentMethod ?: existing?.paymentMethod.orEmpty().ifBlank { "POS" } },
+            paymentRef = order.paymentRef.ifBlank { matchedReceipt?.receiptNumber ?: existing?.paymentRef.orEmpty().ifBlank { order.orderNumber } },
+            timestampLabel = timestampLabel.ifBlank { existing?.timestampLabel.orEmpty() },
+            timeShort = timeShort.ifBlank { existing?.timeShort.orEmpty() },
+            totalAmount = order.totalCents / 100,
+            itemCount = order.itemCount.coerceAtLeast(order.lines.size),
+            status = statusLabel,
+            orderNumber = order.orderNumber.ifBlank { existing?.orderNumber.orEmpty() },
+            locationId = order.locationId.orEmpty().ifBlank { existing?.locationId.orEmpty() },
+            currency = order.currency.ifBlank { existing?.currency ?: "KES" },
+            invoiceId = order.invoiceId ?: matchedReceipt?.salesInvoiceId ?: existing?.invoiceId,
+            receiptNumber = matchedReceipt?.receiptNumber ?: existing?.receiptNumber
+        )
+        val lineEntities = order.lines.map { line ->
+            SaleLineItemEntity(
+                saleId = order.id,
+                productName = line.description.ifBlank { line.itemId },
+                quantity = line.quantity,
+                unitPrice = line.unitPriceCents / 100
+            )
+        }
+        dao.upsertSaleWithLines(saleEntity, lineEntities)
+    }
+
     suspend fun reconcileTimeOffRequests(requests: List<TimeOffDto>) {
         val entities = requests.map { r ->
             val mappedStatus = when (r.status.uppercase(Locale.US)) {
@@ -785,8 +848,191 @@ class ScaceRepository(
         )
     }
 
+    suspend fun deleteNotificationById(id: String) {
+        dao.deleteNotificationById(id)
+    }
+
+    suspend fun reconcileSessions(sessions: List<AuthSessionDto>, currentToken: String?) {
+        val entities = sessions.map { s ->
+            val deviceLabel = summarizeUserAgent(s.userAgent)
+            val timeDate = parseIsoDate(s.updatedAt) ?: parseIsoDate(s.createdAt)
+            val timePart = timeDate?.let { SALE_LABEL_FMT.format(it) } ?: s.createdAt.take(16)
+            val ipPart = s.ipAddress?.takeIf { it.isNotBlank() } ?: "Unknown IP"
+            ActiveSessionEntity(
+                id = s.id,
+                deviceName = deviceLabel,
+                locationAndTime = "$ipPart · $timePart",
+                isCurrentDevice = !currentToken.isNullOrBlank() && s.token == currentToken,
+                isRevoked = false,
+                token = s.token,
+                ipAddress = s.ipAddress
+            )
+        }
+        dao.replaceSessions(entities)
+    }
+
+    suspend fun reconcileShiftSwaps(swaps: List<ShiftSwapDto>) {
+        val entities = swaps.map { s ->
+            val mappedStatus = when (s.status.uppercase(Locale.US)) {
+                "APPROVED" -> "Approved"
+                "REJECTED", "DECLINED", "CANCELLED" -> "Declined"
+                "PENDING_PEER" -> "Pending Peer"
+                else -> "Pending"
+            }
+            val mode = if (s.requestType == "OPEN_POOL" || s.requestType == "OPEN_OFFER") "OpenPool" else "Teammate"
+            ShiftSwapRequestEntity(
+                shiftId = s.shiftId,
+                mode = mode,
+                targetTeammate = s.targetName?.takeIf { it.isNotBlank() }
+                    ?: if (mode == "OpenPool") "Open Pool" else (s.targetStaffId ?: "Teammate"),
+                reason = s.reason.orEmpty(),
+                status = mappedStatus,
+                approvalId = s.id,
+                createdAt = parseIsoDate(s.createdAt)?.time ?: System.currentTimeMillis(),
+                serverId = s.id,
+                requesterStaffId = s.requesterStaffId,
+                requesterName = s.requesterName,
+                targetStaffId = s.targetStaffId,
+                shiftNumber = s.shiftNumber
+            )
+        }
+        dao.replaceShiftSwaps(entities)
+    }
+
+    suspend fun reconcileNotificationsFromServer(
+        invitations: List<OrganizationInvitationDto>,
+        outboxEvents: List<CommunicationOutboxEventDto>,
+        handovers: List<ShiftHandoverDto>,
+        swaps: List<ShiftSwapDto>,
+        myStaffId: String?
+    ) {
+        val existingById = dao.getAllNotifications().associateBy { it.id }
+        val built = mutableListOf<NotificationEntity>()
+
+        invitations.filter { it.status.equals("pending", ignoreCase = true) }.forEach { inv ->
+            val id = "INV-${inv.id}"
+            val ts = parseIsoDate(inv.expiresAt)?.let { SALE_LABEL_FMT.format(it) } ?: inv.expiresAt.take(16)
+            built.add(
+                NotificationEntity(
+                    id = id,
+                    category = "Invitation",
+                    filterBucket = "Shifts",
+                    title = "Workspace Invite: ${inv.organizationName.ifBlank { inv.organizationId }}",
+                    body = "Invited as ${inv.role}${inv.inviterName?.let { " by $it" } ?: ""}",
+                    fullMessage = "You have a pending invitation to join ${inv.organizationName} as ${inv.role}. Expires $ts.",
+                    timeAgo = "Pending",
+                    timestampFull = ts.ifBlank { "Active Invitation" },
+                    referenceId = inv.id,
+                    referenceStation = inv.organizationName,
+                    requestedBy = inv.inviterName ?: "Workspace Admin",
+                    coveringStaff = inv.role,
+                    isUnread = existingById[id]?.isUnread ?: true,
+                    isToday = true,
+                    targetType = "INVITATION"
+                )
+            )
+        }
+
+        swaps.filter {
+            it.status.equals("PENDING_PEER", ignoreCase = true) &&
+                !myStaffId.isNullOrBlank() &&
+                it.targetStaffId == myStaffId
+        }.forEach { swap ->
+            val id = "SWP-${swap.id}"
+            val ts = parseIsoDate(swap.createdAt)?.let { SALE_LABEL_FMT.format(it) } ?: "Today"
+            val who = swap.requesterName.ifBlank { "Teammate" }
+            val shiftRef = swap.shiftNumber.ifBlank { swap.shiftId }
+            built.add(
+                NotificationEntity(
+                    id = id,
+                    category = "Shift Swap",
+                    filterBucket = "Shifts",
+                    title = "Swap Request from $who",
+                    body = "$shiftRef — ${swap.reason?.ifBlank { null } ?: "Tap Schedule to accept or decline."}",
+                    fullMessage = "$who requested a shift swap for $shiftRef. ${swap.reason.orEmpty()}",
+                    timeAgo = "Action Needed",
+                    timestampFull = ts,
+                    referenceId = swap.shiftId,
+                    referenceStation = shiftRef,
+                    requestedBy = who,
+                    coveringStaff = swap.targetName ?: "You",
+                    isUnread = existingById[id]?.isUnread ?: true,
+                    isToday = true,
+                    targetType = "SWAP"
+                )
+            )
+        }
+
+        handovers.filter { it.status.equals("SUBMITTED", ignoreCase = true) }.forEach { h ->
+            val id = "HND-${h.id}"
+            val ts = parseIsoDate(h.createdAt)?.let { SALE_LABEL_FMT.format(it) } ?: "Today"
+            val shiftRef = h.shiftNumber.ifBlank { h.shiftId }
+            val who = h.submittedByName.ifBlank { "Outgoing Staff" }
+            built.add(
+                NotificationEntity(
+                    id = id,
+                    category = "Handover",
+                    filterBucket = "Shifts",
+                    title = "Shift Handover ($shiftRef)",
+                    body = "${h.openWorkItemsCount} carry-over item(s) · Submitted by $who",
+                    fullMessage = h.notes?.ifBlank { null } ?: "$who submitted shift handover for $shiftRef with ${h.openWorkItemsCount} open work item(s).",
+                    timeAgo = "Recent",
+                    timestampFull = ts,
+                    referenceId = h.shiftId,
+                    referenceStation = shiftRef,
+                    requestedBy = who,
+                    coveringStaff = "",
+                    isUnread = existingById[id]?.isUnread ?: true,
+                    isToday = true,
+                    targetType = "NONE"
+                )
+            )
+        }
+
+        outboxEvents.forEach { ev ->
+            val id = "OUT-${ev.id}"
+            val ts = parseIsoDate(ev.createdAt)?.let { SALE_LABEL_FMT.format(it) } ?: "Today"
+            val unread = ev.acknowledgedAt == null && (existingById[id]?.isUnread ?: true)
+            built.add(
+                NotificationEntity(
+                    id = id,
+                    category = ev.severity,
+                    filterBucket = "Tasks",
+                    title = ev.title,
+                    body = ev.message,
+                    fullMessage = "${ev.message}\nChannel: ${ev.channel} · Status: ${ev.deliveryStatus}",
+                    timeAgo = ev.deliveryStatus.lowercase().replaceFirstChar { it.uppercaseChar() },
+                    timestampFull = ts,
+                    referenceId = ev.id,
+                    referenceStation = ev.channel,
+                    requestedBy = ev.eventType,
+                    coveringStaff = ev.target.orEmpty(),
+                    isUnread = unread,
+                    isToday = true,
+                    targetType = "NONE"
+                )
+            )
+        }
+
+        dao.replaceNotifications(built)
+    }
+
     suspend fun revokeSession(session: ActiveSessionEntity) {
         dao.updateSession(session.copy(isRevoked = true))
+    }
+
+    private fun summarizeUserAgent(ua: String?): String {
+        val raw = ua?.trim().orEmpty()
+        if (raw.isBlank()) return "Scace Device Session"
+        return when {
+            raw.contains("Scace", ignoreCase = true) || raw.contains("okhttp", ignoreCase = true) -> "Scace Android App"
+            raw.contains("Android", ignoreCase = true) -> "Android Browser"
+            raw.contains("iPhone", ignoreCase = true) || raw.contains("iPad", ignoreCase = true) -> "iOS Device"
+            raw.contains("Chrome", ignoreCase = true) -> "Chrome Web"
+            raw.contains("Firefox", ignoreCase = true) -> "Firefox Web"
+            raw.contains("Safari", ignoreCase = true) -> "Safari Web"
+            else -> raw.take(36)
+        }
     }
 
     suspend fun savePasskey(passkey: PasskeyEntity) {

@@ -43,7 +43,7 @@ data class UserPreferences(
     val activeOrganizationId: String = "",
     val activeOrganizationName: String = "",
     val activeOrganizationRole: String = "",
-    val isMockMode: Boolean = false
+    val defaultCurrency: String = "KES"
 )
 
 class UserPreferencesRepository(
@@ -78,7 +78,7 @@ class UserPreferencesRepository(
         val ACTIVE_ORG_ID = stringPreferencesKey("active_org_id")
         val ACTIVE_ORG_NAME = stringPreferencesKey("active_org_name")
         val ACTIVE_ORG_ROLE = stringPreferencesKey("active_org_role")
-        val IS_MOCK_MODE = booleanPreferencesKey("is_mock_mode")
+        val DEFAULT_CURRENCY = stringPreferencesKey("default_currency")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { p ->
@@ -110,7 +110,7 @@ class UserPreferencesRepository(
             activeOrganizationId = p[Keys.ACTIVE_ORG_ID] ?: "",
             activeOrganizationName = p[Keys.ACTIVE_ORG_NAME] ?: "",
             activeOrganizationRole = p[Keys.ACTIVE_ORG_ROLE] ?: "",
-            isMockMode = p[Keys.IS_MOCK_MODE] ?: false
+            defaultCurrency = p[Keys.DEFAULT_CURRENCY] ?: "KES"
         )
     }
 
@@ -169,8 +169,11 @@ class UserPreferencesRepository(
         dataStore.edit { it[Keys.IS_SUPERVISOR] = enabled }
     }
 
-    suspend fun setMockMode(enabled: Boolean) {
-        dataStore.edit { it[Keys.IS_MOCK_MODE] = enabled }
+    suspend fun applyOrgSettings(currency: String, timezone: String?) {
+        dataStore.edit {
+            if (currency.isNotBlank()) it[Keys.DEFAULT_CURRENCY] = currency.uppercase()
+            if (!timezone.isNullOrBlank()) it[Keys.TIME_ZONE] = timezone
+        }
     }
 
     suspend fun applyAuthenticatedUser(
@@ -244,6 +247,7 @@ class UserPreferencesRepository(
             it.remove(Keys.ACTIVE_ORG_NAME)
             it.remove(Keys.ACTIVE_ORG_ROLE)
             it.remove(Keys.DEFAULT_BRANCH)
+            it.remove(Keys.DEFAULT_CURRENCY)
         }
     }
 }

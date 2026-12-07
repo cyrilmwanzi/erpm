@@ -676,6 +676,210 @@ class ScaceAuthApi(
         ApiCallResult.Error(error.message ?: "Network error switching organization.")
     }
 
+    suspend fun updateAuthUser(
+        bearerToken: String,
+        name: String
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("name", name.trim())
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/auth/update-user"))
+            .withAuthHeaders(bearerToken)
+            .post(payload)
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to update account name (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating account name.") }
+
+    suspend fun changePassword(
+        bearerToken: String,
+        currentPassword: String,
+        newPassword: String,
+        revokeOtherSessions: Boolean = false
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("currentPassword", currentPassword)
+            put("newPassword", newPassword)
+            put("revokeOtherSessions", revokeOtherSessions)
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/auth/change-password"))
+            .withAuthHeaders(bearerToken)
+            .post(payload)
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to change password (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error changing password.") }
+
+    suspend fun listAuthSessions(
+        bearerToken: String
+    ): ApiCallResult<List<AuthSessionDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/auth/list-sessions"))
+            .withAuthHeaders(bearerToken)
+            .get()
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "sessions", "items", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseAuthSession(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load active sessions (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading active sessions.") }
+
+    suspend fun revokeAuthSession(
+        bearerToken: String,
+        sessionToken: String
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("token", sessionToken)
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/auth/revoke-session"))
+            .withAuthHeaders(bearerToken)
+            .post(payload)
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to revoke session (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error revoking session.") }
+
+    suspend fun revokeAllAuthSessions(
+        bearerToken: String
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/auth/revoke-sessions"))
+            .withAuthHeaders(bearerToken)
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to revoke all sessions (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error revoking all sessions.") }
+
+    suspend fun getCurrentOrganization(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<OrganizationOverviewDto> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/organizations/current"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            ApiCallResult.Success(parseOrganizationOverview(JSONObject(body)))
+        } else {
+            extractErrorResult(code, body, "Failed to load organization overview (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading organization overview.") }
+
+    suspend fun listMyInvitations(
+        bearerToken: String
+    ): ApiCallResult<List<OrganizationInvitationDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/organizations/invitations/mine"))
+            .withAuthHeaders(bearerToken)
+            .get()
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "invitations", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseOrganizationInvitation(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load invitations (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading invitations.") }
+
+    suspend fun respondToInvitation(
+        bearerToken: String,
+        invitationId: String,
+        accept: Boolean
+    ): ApiCallResult<Unit> = runCatching {
+        val action = if (accept) "accept" else "reject"
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/organizations/invitations/${enc(invitationId)}/$action"))
+            .withAuthHeaders(bearerToken)
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to $action invitation (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error responding to invitation.") }
+
+    suspend fun listCommunicationOutbox(
+        bearerToken: String,
+        organizationId: String?,
+        limit: Int = 25,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<CommunicationOutboxEventDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/communications/outbox?limit=$limit"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "events", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseOutboxEvent(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load notifications outbox (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading notifications outbox.") }
+
+    suspend fun acknowledgeCommunicationOutbox(
+        bearerToken: String,
+        organizationId: String?,
+        eventId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("status", "ACKNOWLEDGED")
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/communications/outbox/${enc(eventId)}/acknowledge"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to acknowledge notification (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error acknowledging notification.") }
+
     // ==========================================
     // Staff Profiles & Directory
     // ==========================================
@@ -977,6 +1181,118 @@ class ScaceAuthApi(
             extractErrorResult(code, body, "Failed to create shift swap request (HTTP $code).")
         }
     }.getOrElse { ApiCallResult.Error(it.message ?: "Network error creating shift swap request.") }
+
+    suspend fun listShiftSwaps(
+        bearerToken: String,
+        organizationId: String?,
+        status: String? = null,
+        limit: Int = 50,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<ShiftSwapDto>> = runCatching {
+        val query = buildString {
+            append("?limit=$limit")
+            if (!status.isNullOrBlank()) append("&status=${enc(status)}")
+        }
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/swaps$query"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "swaps", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseShiftSwap(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load shift swaps (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading shift swaps.") }
+
+    suspend fun respondToShiftSwap(
+        bearerToken: String,
+        organizationId: String?,
+        swapId: String,
+        accept: Boolean,
+        note: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<ShiftSwapDto> = runCatching {
+        val payload = JSONObject().apply {
+            put("accept", accept)
+            if (!note.isNullOrBlank()) put("note", note.trim())
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/swaps/${enc(swapId)}/respond"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(parseShiftSwap(root.optJSONObject("swapRequest") ?: root))
+        } else {
+            extractErrorResult(code, body, "Failed to respond to shift swap (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error responding to shift swap.") }
+
+    suspend fun listShiftHandovers(
+        bearerToken: String,
+        organizationId: String?,
+        limit: Int = 50,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<ShiftHandoverDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/handovers?limit=$limit"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "handovers", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseShiftHandover(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load shift handovers (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading shift handovers.") }
+
+    suspend fun listAttendanceLogs(
+        bearerToken: String,
+        organizationId: String?,
+        status: String? = null,
+        limit: Int = 50,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<AttendanceLogDto>> = runCatching {
+        val query = buildString {
+            append("?limit=$limit")
+            if (!status.isNullOrBlank()) append("&status=${enc(status)}")
+        }
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/attendance$query"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "attendance", "data")
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseAttendanceLog(it)) }
+                }
+            }
+            ApiCallResult.Success(list)
+        } else {
+            extractErrorResult(code, body, "Failed to load attendance logs (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading attendance logs.") }
 
     suspend fun clockInAttendance(
         bearerToken: String,
@@ -2388,6 +2704,73 @@ class ScaceAuthApi(
             backedUp = obj.optBoolean("backedUp", true),
             createdAt = obj.optString("createdAt").ifBlank { "Just now" },
             lastUsedAt = obj.optString("lastUsedAt").takeIf { it.isNotBlank() }
+        )
+    }
+
+    private fun parseAuthSession(obj: JSONObject): AuthSessionDto {
+        return AuthSessionDto(
+            id = obj.optString("id"),
+            token = obj.optString("token"),
+            ipAddress = optStringOrNull(obj, "ipAddress"),
+            userAgent = optStringOrNull(obj, "userAgent"),
+            createdAt = obj.optString("createdAt"),
+            updatedAt = obj.optString("updatedAt"),
+            expiresAt = obj.optString("expiresAt")
+        )
+    }
+
+    private fun parseOrganizationOverview(root: JSONObject): OrganizationOverviewDto {
+        val org = root.optJSONObject("organization") ?: root
+        val settings = root.optJSONObject("settings")
+        return OrganizationOverviewDto(
+            id = org.optString("id"),
+            name = org.optString("name"),
+            slug = org.optString("slug"),
+            defaultCurrency = settings?.optString("defaultCurrency")?.ifBlank { "KES" } ?: "KES",
+            timezone = settings?.optString("timezone")?.ifBlank { "Africa/Nairobi" } ?: "Africa/Nairobi"
+        )
+    }
+
+    private fun parseOrganizationInvitation(obj: JSONObject): OrganizationInvitationDto {
+        val org = obj.optJSONObject("organization")
+        val inviter = obj.optJSONObject("inviter") ?: obj.optJSONObject("user")
+        return OrganizationInvitationDto(
+            id = obj.optString("id"),
+            organizationId = optStringOrNull(obj, "organizationId") ?: org?.optString("id").orEmpty(),
+            organizationName = org?.optString("name").orEmpty().ifBlank { obj.optString("organizationName") },
+            organizationSlug = org?.optString("slug").orEmpty(),
+            email = obj.optString("email"),
+            role = obj.optString("role").ifBlank { "member" },
+            status = obj.optString("status").ifBlank { "pending" },
+            expiresAt = obj.optString("expiresAt"),
+            inviterName = optStringOrNull(inviter, "name")
+        )
+    }
+
+    private fun parseOutboxEvent(obj: JSONObject): CommunicationOutboxEventDto {
+        val payload = obj.optJSONObject("payload")
+        val channelsArr = obj.optJSONArray("channelHints")
+        val firstChannel = channelsArr?.optString(0)?.takeIf { it.isNotBlank() }
+        val eventType = obj.optString("eventType").ifBlank { "ALERT" }
+        val payloadTitle = optStringOrNull(payload, "title")
+            ?: optStringOrNull(payload, "subject")
+            ?: optStringOrNull(payload, "itemName")
+            ?: eventType.lowercase().replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+        val payloadBody = optStringOrNull(payload, "message")
+            ?: optStringOrNull(payload, "body")
+            ?: optStringOrNull(payload, "summary")
+            ?: obj.optString("lastError").ifBlank { "Event $eventType (${obj.optString("deliveryStatus")})" }
+        return CommunicationOutboxEventDto(
+            id = obj.optString("id"),
+            eventType = eventType,
+            severity = obj.optString("severity").ifBlank { "INFO" },
+            channel = obj.optString("channel").ifBlank { firstChannel ?: "IN_APP" },
+            deliveryStatus = obj.optString("deliveryStatus").ifBlank { "PENDING" },
+            title = obj.optString("title").ifBlank { payloadTitle },
+            message = obj.optString("message").ifBlank { payloadBody },
+            target = optStringOrNull(obj, "target"),
+            createdAt = obj.optString("createdAt"),
+            acknowledgedAt = optStringOrNull(obj, "acknowledgedAt")
         )
     }
 }

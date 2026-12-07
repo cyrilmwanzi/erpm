@@ -18,7 +18,6 @@ import android.scace.io.auth.ScaceAuthApi
 import android.scace.io.auth.ScaceAuthCoordinator
 import android.scace.io.auth.StoredAuthSession
 import android.scace.io.data.preferences.UserPreferences
-import android.scace.io.platform.PasskeyRegistrationResult
 import android.scace.io.ui.screens.auth.SignInScreen
 import android.scace.io.ui.screens.profile.ProfileScreen
 import android.scace.io.ui.theme.ScaceTheme
@@ -486,73 +485,129 @@ class ScaceAuthTest {
     }
 
     @Test
-    fun testMockModeSupportsOtpPasskeyWorkspacesAndApprovalsWithoutCallingApi() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        coordinator.setMockMode(true)
-        assertTrue(coordinator.state.value.isMockMode)
+    fun testLiveAccountOrgSwapAndOutboxApiEndpointsWithMockWebServer() = runBlocking {
+        // 1. Account user update & change password
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "status": true }"""))
+        assertTrue(api.updateAuthUser("t_live", "Updated Lead") is ApiCallResult.Success)
+        val userReq = mockServer.takeRequest()
+        assertEquals("/api/auth/update-user", userReq.path)
+        assertEquals("Updated Lead", JSONObject(userReq.body.readUtf8()).getString("name"))
 
-        // 1. Mock Email OTP send + sign-in
-        val otpSent = coordinator.sendEmailOtp("tester.user@scace.io", EmailOtpPurpose.SIGN_IN)
-        assertTrue(otpSent is OtpActionResult.Success)
-        assertEquals("tester.user@scace.io", coordinator.state.value.otpSentToEmail)
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "status": true }"""))
+        assertTrue(api.changePassword("t_live", "OldPass1!", "NewPass22!", revokeOtherSessions = true) is ApiCallResult.Success)
+        val pwdReq = mockServer.takeRequest()
+        assertEquals("/api/auth/change-password", pwdReq.path)
+        assertTrue(JSONObject(pwdReq.body.readUtf8()).getBoolean("revokeOtherSessions"))
 
-        val otpSignIn = coordinator.signInWithEmailOtp("tester.user@scace.io", "123456")
-        assertTrue(otpSignIn.isSuccess)
-        val profile = otpSignIn.getOrThrow()
-        assertEquals("tester.user@scace.io", profile.user.email)
-        assertEquals(3, profile.organizations.size)
-
-        // 2. Mock Workspace switch + session restore
-        val switched = coordinator.switchActiveOrganization("org_mombasa_depot")
-        assertTrue(switched.isSuccess)
-        assertEquals("org_mombasa_depot", coordinator.state.value.activeOrganizationId)
-
-        val restored = coordinator.restoreSessionOnLaunch()
-        assertNotNull(restored)
-        assertEquals("org_mombasa_depot", restored?.activeOrganizationId)
-
-        // 3. Mock Passkey registration, rename, delete & passkey sign-in
-        val registered = coordinator.registerPasskey(
-            activityContext = context,
-            passkeyLabel = "Pixel Test Key",
-            staffId = profile.user.id,
-            userEmail = profile.user.email
+        // 2. Auth sessions list, single revoke, revoke all
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "sessions": [
+                    { "id": "s1", "token": "t_live", "userAgent": "Pixel 9 Android", "ipAddress": "10.0.0.1", "updatedAt": "2026-12-07T08:00:00Z" },
+                    { "id": "s2", "token": "t_other", "userAgent": "Web Chrome", "ipAddress": "10.0.0.2", "updatedAt": "2026-12-06T12:00:00Z" }
+                  ]
+                }
+                """.trimIndent()
+            )
         )
-        assertTrue(registered is PasskeyRegistrationResult.Success)
-        val createdEntity = (registered as PasskeyRegistrationResult.Success).passkey
-        assertTrue(coordinator.state.value.serverPasskeys.any { it.credentialId == createdEntity.credentialId })
+        val sessRes = api.listAuthSessions("t_live")
+        assertTrue(sessRes is ApiCallResult.Success)
+        assertEquals(2, (sessRes as ApiCallResult.Success).data.size)
+        assertEquals("t_other", sessRes.data[1].token)
+        assertEquals("/api/auth/list-sessions", mockServer.takeRequest().path)
 
-        val serverRecord = coordinator.state.value.serverPasskeys.first { it.credentialId == createdEntity.credentialId }
-        assertTrue(coordinator.renameServerPasskey(serverRecord.id, "Renamed Key").isSuccess)
-        assertTrue(coordinator.deleteServerPasskey(serverRecord.id).isSuccess)
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "status": true }"""))
+        assertTrue(api.revokeAuthSession("t_live", "t_other") is ApiCallResult.Success)
+        val revReq = mockServer.takeRequest()
+        assertEquals("/api/auth/revoke-session", revReq.path)
+        assertEquals("t_other", JSONObject(revReq.body.readUtf8()).getString("token"))
 
-        coordinator.signOut()
-        assertTrue(coordinator.state.value.isMockMode)
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "status": true }"""))
+        assertTrue(api.revokeAllAuthSessions("t_live") is ApiCallResult.Success)
+        assertEquals("/api/auth/revoke-sessions", mockServer.takeRequest().path)
 
-        val passkeyLogin = coordinator.signInWithPasskey(context, "passkey.tester@scace.io")
-        assertTrue(passkeyLogin.isSuccess)
-        assertEquals("passkey.tester@scace.io", passkeyLogin.getOrNull()?.user?.email)
-
-        // 4. Mock Approval sync
-        val singleSync = coordinator.syncSingleApprovalDecision(
-            approvalId = "APR-1",
-            decision = "Approved",
-            note = "Tested offline",
-            reviewedBy = "Passkey Tester"
+        // 3. Current organization & invitations
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "id": "org_1", "name": "Central Hub", "slug": "central-hub", "settings": { "defaultCurrency": "UGX", "timezone": "Africa/Kampala" } }"""
+            )
         )
-        assertTrue(singleSync is ApiCallResult.Success)
-        val bulkSync = coordinator.syncBulkApprovalDecisions(
-            approvalIds = listOf("APR-2", "APR-3"),
-            decision = "Declined",
-            note = "Bulk mock note",
-            reviewedBy = "Passkey Tester"
-        )
-        assertTrue(bulkSync is ApiCallResult.Success)
-        val fetched = coordinator.syncFetchApprovals()
-        assertTrue(fetched is ApiCallResult.Success)
-        assertEquals(3, (fetched as ApiCallResult.Success).data.size)
+        val orgRes = api.getCurrentOrganization("t_live", "org_1")
+        assertTrue(orgRes is ApiCallResult.Success)
+        assertEquals("UGX", (orgRes as ApiCallResult.Success).data.defaultCurrency)
+        assertEquals("Africa/Kampala", orgRes.data.timezone)
+        assertEquals("/api/v1/organizations/current", mockServer.takeRequest().path)
 
-        // Zero HTTP requests were sent to MockWebServer across the entire flow
-        assertEquals(0, mockServer.requestCount)
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "items": [ { "id": "inv_1", "organizationId": "org_2", "organizationName": "Mombasa Depot", "role": "supervisor", "status": "PENDING" } ] }"""
+            )
+        )
+        val invRes = api.listMyInvitations("t_live")
+        assertTrue(invRes is ApiCallResult.Success)
+        assertEquals("Mombasa Depot", (invRes as ApiCallResult.Success).data.first().organizationName)
+        assertEquals("/api/v1/organizations/invitations/mine", mockServer.takeRequest().path)
+
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "ok": true }"""))
+        assertTrue(api.respondToInvitation("t_live", "inv_1", accept = true) is ApiCallResult.Success)
+        assertEquals("/api/v1/organizations/invitations/inv_1/accept", mockServer.takeRequest().path)
+
+        // 4. Communications outbox, swaps, and order detail
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "items": [ { "id": "out_1", "channel": "IN_APP", "deliveryStatus": "SENT", "title": "Shift Reminder", "message": "Starts in 30m", "createdAt": "2026-12-07T07:30:00Z" } ] }"""
+            )
+        )
+        val outRes = api.listCommunicationOutbox("t_live", "org_1")
+        assertTrue(outRes is ApiCallResult.Success)
+        assertEquals("Shift Reminder", (outRes as ApiCallResult.Success).data.first().title)
+        assertTrue(mockServer.takeRequest().path?.startsWith("/api/v1/communications/outbox") == true)
+
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "ok": true }"""))
+        assertTrue(api.acknowledgeCommunicationOutbox("t_live", "org_1", "out_1") is ApiCallResult.Success)
+        assertEquals("/api/v1/communications/outbox/out_1/acknowledge", mockServer.takeRequest().path)
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "items": [ { "id": "swp_1", "shiftId": "shf_1", "requestType": "DIRECT_SWAP", "status": "PENDING", "reason": "Doctor", "requesterStaff": { "id": "s1", "displayName": "Amina" }, "shift": { "shiftNumber": "SHF-10" } } ] }"""
+            )
+        )
+        val swapListRes = api.listShiftSwaps("t_live", "org_1")
+        assertTrue(swapListRes is ApiCallResult.Success)
+        assertEquals("swp_1", (swapListRes as ApiCallResult.Success).data.first().id)
+        assertTrue(mockServer.takeRequest().path?.startsWith("/api/v1/work-shifts/swaps") == true)
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "swapRequest": { "id": "swp_1", "shiftId": "shf_1", "requestType": "DIRECT_SWAP", "status": "ACCEPTED" } }"""
+            )
+        )
+        val swapRespRes = api.respondToShiftSwap("t_live", "org_1", "swp_1", accept = true)
+        assertTrue(swapRespRes is ApiCallResult.Success)
+        assertEquals("/api/v1/work-shifts/swaps/swp_1/respond", mockServer.takeRequest().path)
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "id": "ord_99",
+                  "orderNumber": "ORD-99",
+                  "channel": "POS",
+                  "status": "COMPLETED",
+                  "currency": "KES",
+                  "totalCents": 25000,
+                  "lines": [
+                    { "id": "l1", "itemId": "itm_1", "description": "Coffee 500g", "quantity": 1, "unitPriceCents": 25000 }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        val orderRes = api.getOrder("t_live", "org_1", "ord_99")
+        assertTrue(orderRes is ApiCallResult.Success)
+        assertEquals(1, (orderRes as ApiCallResult.Success).data.lines.size)
+        assertEquals("/api/v1/orders/ord_99", mockServer.takeRequest().path)
     }
 }

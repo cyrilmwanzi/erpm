@@ -43,8 +43,7 @@ data class StoredAuthSession(
     val userId: String = "",
     val userEmail: String = "",
     val userName: String = "",
-    val keepSignedIn: Boolean = true,
-    val isMockMode: Boolean = false
+    val keepSignedIn: Boolean = true
 )
 
 @Serializable
@@ -463,3 +462,46 @@ sealed interface ApiCallResult<out T> {
         val detailIds: List<String> = emptyList()
     ) : ApiCallResult<Nothing>
 }
+
+data class AuthSessionDto(
+    val id: String,
+    val token: String = "",
+    val ipAddress: String? = null,
+    val userAgent: String? = null,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+    val expiresAt: String = ""
+)
+
+data class OrganizationOverviewDto(
+    val id: String,
+    val name: String,
+    val slug: String = "",
+    val defaultCurrency: String = "KES",
+    val timezone: String = "Africa/Nairobi"
+)
+
+data class OrganizationInvitationDto(
+    val id: String,
+    val organizationId: String,
+    val organizationName: String,
+    val organizationSlug: String = "",
+    val email: String = "",
+    val role: String = "member",
+    val status: String = "pending",
+    val expiresAt: String = "",
+    val inviterName: String? = null
+)
+
+data class CommunicationOutboxEventDto(
+    val id: String,
+    val eventType: String = "",
+    val severity: String = "INFO",
+    val channel: String = "IN_APP",
+    val deliveryStatus: String = "PENDING",
+    val title: String = "",
+    val message: String = "",
+    val target: String? = null,
+    val createdAt: String = "",
+    val acknowledgedAt: String? = null
+)

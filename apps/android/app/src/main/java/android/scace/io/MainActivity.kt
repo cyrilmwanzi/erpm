@@ -129,6 +129,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val leaveRequests by viewModel.leaveRequests.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val shiftSwaps by viewModel.shiftSwaps.collectAsStateWithLifecycle()
     val passkeys by viewModel.passkeys.collectAsStateWithLifecycle()
     val geofenceStatus by viewModel.geofenceStatus.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
@@ -309,7 +310,6 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                         onError = onError
                                     )
                                 },
-                                onToggleMockMode = viewModel::setMockMode,
                                 onResetOtpPrompt = viewModel::resetOtpPrompt,
                                 onClearAuthMessages = viewModel::clearAuthMessages
                             )
@@ -352,7 +352,12 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                     navController.navigate(ShiftSwapRoute(shiftId))
                                 },
                                 onOpenShiftTasks = { navigateTab(TasksRoute) },
-                                onClaimShift = viewModel::claimOpenShift
+                                onClaimShift = viewModel::claimOpenShift,
+                                shiftSwaps = shiftSwaps,
+                                currentStaffId = preferences.staffId,
+                                onRespondToShiftSwap = { swapId, accept ->
+                                    viewModel.respondToShiftSwap(swapId, accept)
+                                }
                             )
                         }
 
@@ -428,7 +433,15 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onToggleReadState = viewModel::toggleNotificationRead,
                                 onOpenApprovals = { navController.navigate(ApprovalsRoute) },
                                 onOpenShiftSwap = { shiftId -> navController.navigate(ShiftSwapRoute(shiftId)) },
-                                onOpenTaskDetail = { taskId -> navController.navigate(TaskDetailRoute(taskId)) }
+                                onOpenTaskDetail = { taskId -> navController.navigate(TaskDetailRoute(taskId)) },
+                                onAcceptInvitation = { invitationId, notificationId ->
+                                    viewModel.acceptOrganizationInvitation(invitationId, notificationId)
+                                    navController.popBackStack()
+                                },
+                                onDeclineInvitation = { invitationId, notificationId ->
+                                    viewModel.declineOrganizationInvitation(invitationId, notificationId)
+                                    navController.popBackStack()
+                                }
                             )
                         }
 
@@ -494,6 +507,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 teamMembers = teamMembers,
                                 canManageApprovals = canManageApprovals,
                                 activeOrganizationName = preferences.activeOrganizationName,
+                                defaultCurrency = preferences.defaultCurrency,
                                 onBack = { navController.popBackStack() },
                                 onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
                                 onOpenApprovals = { navController.navigate(ApprovalsRoute) },
@@ -522,7 +536,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenAllSales = { navController.navigate(BranchSalesRoute("ALL")) },
                                 onOpenBranchSales = { code -> navController.navigate(BranchSalesRoute(code)) },
                                 onToggleBranchRegister = viewModel::toggleBranchRegister,
-                                currency = sales.firstOrNull()?.currency ?: "KES"
+                                currency = sales.firstOrNull()?.currency ?: preferences.defaultCurrency
                             )
                         }
 
@@ -532,6 +546,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 initialBranchFilter = route.branchFilter,
                                 branches = branches,
                                 sales = sales,
+                                defaultCurrency = preferences.defaultCurrency,
                                 onBack = { navController.popBackStack() },
                                 onOpenSaleDetail = { saleId -> navController.navigate(SaleDetailRoute(saleId)) }
                             )
@@ -539,6 +554,9 @@ fun ScaceApp(viewModel: ScaceViewModel) {
 
                         composable<SaleDetailRoute> { entry ->
                             val route = entry.toRoute<SaleDetailRoute>()
+                            LaunchedEffect(route.saleId) {
+                                viewModel.loadOrderDetail(route.saleId)
+                            }
                             val sale = sales.firstOrNull { it.id == route.saleId }
                             val lineItems = saleLineItems.filter { it.saleId == route.saleId }
                             SaleDetailScreen(
@@ -554,12 +572,14 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 preferences = preferences,
                                 sessions = sessions,
                                 passkeyCount = effectivePasskeyCount,
+                                bannerMessage = bannerMessage,
                                 onBack = { navController.popBackStack() },
                                 onOpenPasskeys = { navController.navigate(PasskeysRoute) },
                                 onSaveAccount = viewModel::saveAccountSettings,
+                                onChangePassword = viewModel::changeAccountPassword,
                                 onRevokeSession = viewModel::revokeSession,
                                 onSignOutAllDevices = {
-                                    viewModel.signOut()
+                                    viewModel.signOut(revokeAllDevices = true)
                                     navController.navigateToSignIn()
                                 }
                             )

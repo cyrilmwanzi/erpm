@@ -182,7 +182,9 @@ data class ActiveSessionEntity(
     val deviceName: String,
     val locationAndTime: String,
     val isCurrentDevice: Boolean,
-    val isRevoked: Boolean = false
+    val isRevoked: Boolean = false,
+    val token: String = "",
+    val ipAddress: String? = null
 )
 
 @Entity(tableName = "shift_swap_requests")
@@ -194,7 +196,12 @@ data class ShiftSwapRequestEntity(
     val reason: String,
     val status: String = "Pending",
     val approvalId: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val serverId: String = "",
+    val requesterStaffId: String = "",
+    val requesterName: String = "",
+    val targetStaffId: String? = null,
+    val shiftNumber: String = ""
 )
 
 @Entity(tableName = "registered_passkeys")

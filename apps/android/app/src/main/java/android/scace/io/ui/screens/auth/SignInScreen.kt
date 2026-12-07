@@ -46,7 +46,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -85,7 +84,6 @@ fun SignInScreen(
     onSendEmailOtp: (email: String, purpose: EmailOtpPurpose) -> Unit = { _, _ -> },
     onSignInEmailOtp: (email: String, otp: String) -> Unit = { _, _ -> },
     onSignInPasskey: (Context, emailHint: String?, onError: (String) -> Unit) -> Unit = { _, _, _ -> },
-    onToggleMockMode: (Boolean) -> Unit = {},
     onResetOtpPrompt: () -> Unit = {},
     onClearAuthMessages: () -> Unit = {}
 ) {
@@ -105,7 +103,6 @@ fun SignInScreen(
 
     val otpEmail = authState.otpSentToEmail
     val isOtpStep = otpEmail != null
-    val isMockMode = authState.isMockMode || preferences.isMockMode
     val effectiveError = localError ?: authState.authError
     val busy = isPasskeyBusy || authState.isBusy
 
@@ -372,59 +369,6 @@ fun SignInScreen(
                                     Text(
                                         text = "  Sign in with a passkey (${ScacePasskeyManager.RP_ID})",
                                         style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            // Offline Mock Testing Mode Switch
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.signin_mock_mode_title),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.signin_mock_mode_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = isMockMode,
-                                    onCheckedChange = { enabled ->
-                                        localError = null
-                                        onToggleMockMode(enabled)
-                                    },
-                                    enabled = !busy,
-                                    modifier = Modifier.testTag("signin_mock_mode_switch")
-                                )
-                            }
-
-                            AnimatedVisibility(visible = isMockMode) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("signin_mock_mode_banner")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.signin_mock_mode_active_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                     )
                                 }
                             }

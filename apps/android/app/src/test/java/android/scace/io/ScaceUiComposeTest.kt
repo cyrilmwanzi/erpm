@@ -13,9 +13,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import android.scace.io.auth.AuthUiState
 import android.scace.io.auth.EmailOtpPurpose
+import android.scace.io.data.local.NotificationEntity
 import android.scace.io.data.local.ShiftEntity
+import android.scace.io.data.local.ShiftSwapRequestEntity
 import android.scace.io.data.preferences.UserPreferences
 import android.scace.io.ui.screens.auth.SignInScreen
+import android.scace.io.ui.screens.notifications.NotificationDetailScreen
+import android.scace.io.ui.screens.schedule.ScheduleScreen
 import android.scace.io.ui.screens.settings.AppearanceScreen
 import android.scace.io.ui.screens.shifts.ShiftsScreen
 import android.scace.io.ui.theme.ScaceTheme
@@ -43,19 +47,17 @@ class ScaceUiComposeTest {
         var passkeyClicked = false
 
         composeTestRule.setContent {
-            var isMock by remember { mutableStateOf(false) }
             ScaceTheme {
                 SignInScreen(
-                    preferences = UserPreferences(isMockMode = isMock),
-                    authState = AuthUiState(isMockMode = isMock),
+                    preferences = UserPreferences(),
+                    authState = AuthUiState(),
                     onSendEmailOtp = { email, purpose ->
                         sentEmail = email
                         sentPurpose = purpose
                     },
                     onSignInPasskey = { _, _, _ ->
                         passkeyClicked = true
-                    },
-                    onToggleMockMode = { isMock = it }
+                    }
                 )
             }
         }
@@ -64,9 +66,10 @@ class ScaceUiComposeTest {
         composeTestRule.onNodeWithTag("signin_identifier_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("send_otp_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("signin_passkey_button").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("signin_mock_mode_switch").performScrollTo().assertIsDisplayed()
 
-        // Bottom footer text and non-OTP login options are absent
+        // Bottom footer text, non-OTP login options, and offline mock mode switch are absent
+        composeTestRule.onNodeWithTag("signin_mock_mode_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("signin_mock_mode_banner").assertDoesNotExist()
         composeTestRule.onNodeWithText("auth.scace.io · api.scace.io").assertDoesNotExist()
         composeTestRule.onNodeWithText("Scace Workforce (android.scace.io)").assertDoesNotExist()
         composeTestRule.onNodeWithTag("signin_password_input").assertDoesNotExist()
@@ -74,11 +77,6 @@ class ScaceUiComposeTest {
         composeTestRule.onNodeWithTag("signin_mode_otp").assertDoesNotExist()
         composeTestRule.onNodeWithTag("signin_oauth_pkce_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("otp_code_input").assertDoesNotExist()
-
-        // Toggle Mock Mode on and verify hint banner appears
-        composeTestRule.onNodeWithTag("signin_mock_mode_switch").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("signin_mock_mode_banner").performScrollTo().assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("signin_identifier_input").performScrollTo().performTextInput("alex.morgan@scace.io")
         composeTestRule.onNodeWithTag("send_otp_button").performScrollTo().performClick()
@@ -230,5 +228,95 @@ class ScaceUiComposeTest {
         composeTestRule.waitForIdle()
 
         assertEquals(ThemeMode.DARK, savedTheme)
+    }
+
+    @Test
+    fun testScheduleScreenRendersPeerSwapActions() {
+        var respondedSwapId: String? = null
+        var respondedAccept: Boolean? = null
+
+        val swaps = listOf(
+            ShiftSwapRequestEntity(
+                id = 1,
+                shiftId = "shf_1",
+                mode = "Direct Swap",
+                targetTeammate = "Alex Morgan",
+                reason = "Medical appointment",
+                status = "Pending",
+                serverId = "swp_peer_1",
+                requesterStaffId = "stf_other",
+                requesterName = "Amina Hassan",
+                targetStaffId = "stf_me",
+                shiftNumber = "SHF-9001"
+            )
+        )
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                ScheduleScreen(
+                    shifts = emptyList(),
+                    openTasksCount = 0,
+                    onRequestSwap = {},
+                    onOpenShiftTasks = {},
+                    shiftSwaps = swaps,
+                    currentStaffId = "stf_me",
+                    onRespondToShiftSwap = { id, accept ->
+                        respondedSwapId = id
+                        respondedAccept = accept
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("swap_item_swp_peer_1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("accept_swap_swp_peer_1").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("swp_peer_1", respondedSwapId)
+        assertEquals(true, respondedAccept)
+    }
+
+    @Test
+    fun testNotificationDetailInvitationButtonsInvokeCallbacks() {
+        var accepted: Pair<String, String>? = null
+
+        val notification = NotificationEntity(
+            id = "INV-inv_42",
+            category = "Workspace Invite",
+            filterBucket = "Shifts",
+            title = "Invitation to Mombasa Depot",
+            body = "Join as supervisor",
+            fullMessage = "You have been invited to join Mombasa Depot as supervisor.",
+            timeAgo = "Just now",
+            timestampFull = "2026-12-07T08:00:00Z",
+            referenceId = "inv_42",
+            referenceStation = "Mombasa Depot",
+            requestedBy = "Admin",
+            coveringStaff = "supervisor",
+            isUnread = true,
+            isToday = true,
+            targetType = "INVITATION"
+        )
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                NotificationDetailScreen(
+                    notification = notification,
+                    onBack = {},
+                    onToggleReadState = {},
+                    onOpenApprovals = {},
+                    onOpenShiftSwap = {},
+                    onOpenTaskDetail = {},
+                    onAcceptInvitation = { invId, notifId ->
+                        accepted = invId to notifId
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("notif_accept_invitation_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("inv_42" to "INV-inv_42", accepted)
     }
 }

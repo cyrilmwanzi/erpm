@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.Button
@@ -46,7 +48,9 @@ fun NotificationDetailScreen(
     onToggleReadState: (NotificationEntity) -> Unit,
     onOpenApprovals: () -> Unit,
     onOpenShiftSwap: (String) -> Unit,
-    onOpenTaskDetail: (String) -> Unit
+    onOpenTaskDetail: (String) -> Unit,
+    onAcceptInvitation: (invitationId: String, notificationId: String) -> Unit = { _, _ -> },
+    onDeclineInvitation: (invitationId: String, notificationId: String) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScaceExtended.current
 
@@ -205,6 +209,30 @@ fun NotificationDetailScreen(
                                 ) {
                                     Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Text("  Open Shift Swap", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            "INVITATION" -> {
+                                Button(
+                                    onClick = { onAcceptInvitation(notification.referenceId, notification.id) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("notif_accept_invitation_button")
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("  Accept Workspace Invitation", style = MaterialTheme.typography.labelLarge)
+                                }
+                                OutlinedButton(
+                                    onClick = { onDeclineInvitation(notification.referenceId, notification.id) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("notif_decline_invitation_button")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("  Decline Invitation", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }

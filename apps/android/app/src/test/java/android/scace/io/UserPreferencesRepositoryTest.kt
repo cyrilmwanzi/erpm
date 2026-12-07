@@ -178,5 +178,18 @@ class UserPreferencesRepositoryTest {
         assertEquals("", cleared.activeOrganizationRole)
         assertEquals("", cleared.defaultBranchCode)
         assertFalse(cleared.isSupervisorMode)
+        assertEquals("KES", cleared.defaultCurrency)
+    }
+
+    @Test
+    fun testApplyOrgSettingsAndClear() = runBlocking {
+        repository.applyOrgSettings(currency = "ugx", timezone = "Africa/Kampala")
+        val updated = repository.preferencesFlow.first()
+        assertEquals("UGX", updated.defaultCurrency)
+        assertEquals("Africa/Kampala", updated.timeZone)
+
+        repository.clearAuthenticatedUser()
+        val cleared = repository.preferencesFlow.first()
+        assertEquals("KES", cleared.defaultCurrency)
     }
 }

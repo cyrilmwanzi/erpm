@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import android.scace.io.data.local.ShiftEntity
+import android.scace.io.data.local.ShiftSwapRequestEntity
 import android.scace.io.ui.components.KpiTile
 import android.scace.io.ui.components.ScaceCard
 import android.scace.io.ui.components.StatusPill
@@ -70,7 +71,10 @@ fun ScheduleScreen(
     openTasksCount: Int,
     onRequestSwap: (String) -> Unit,
     onOpenShiftTasks: () -> Unit,
-    onClaimShift: (ShiftEntity) -> Unit = {}
+    onClaimShift: (ShiftEntity) -> Unit = {},
+    shiftSwaps: List<ShiftSwapRequestEntity> = emptyList(),
+    currentStaffId: String = "",
+    onRespondToShiftSwap: (swapId: String, accept: Boolean) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScaceExtended.current
     var weekOffset by remember { mutableIntStateOf(0) }
@@ -459,6 +463,106 @@ fun ScheduleScreen(
                                             )
                                         }
                                         if (index < upcoming.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (shiftSwaps.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Shift Swap Requests",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    shiftSwaps.forEachIndexed { index, swap ->
+                                        val isRequester = currentStaffId.isNotBlank() &&
+                                            swap.requesterStaffId.equals(currentStaffId, ignoreCase = true)
+                                        val canRespond = swap.serverId.isNotBlank() &&
+                                            swap.status.equals("Pending", ignoreCase = true) &&
+                                            !isRequester
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp)
+                                                .testTag("swap_item_${swap.serverId.ifBlank { swap.id.toString() }}"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = listOfNotNull(
+                                                            swap.shiftNumber.ifBlank { swap.shiftId },
+                                                            swap.requesterName.takeIf { it.isNotBlank() }
+                                                        ).joinToString(" · "),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "${swap.mode} · ${swap.targetTeammate.ifBlank { "Open Offer" }}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (swap.reason.isNotBlank()) {
+                                                        Text(
+                                                            text = swap.reason,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                StatusPill(
+                                                    text = swap.status,
+                                                    tone = when (swap.status) {
+                                                        "Approved" -> StatusTone.SUCCESS
+                                                        "Declined" -> StatusTone.ERROR
+                                                        else -> StatusTone.WARNING
+                                                    }
+                                                )
+                                            }
+                                            if (canRespond) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = { onRespondToShiftSwap(swap.serverId, false) },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("decline_swap_${swap.serverId}")
+                                                    ) {
+                                                        Text("Decline", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                    Button(
+                                                        onClick = { onRespondToShiftSwap(swap.serverId, true) },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("accept_swap_${swap.serverId}")
+                                                    ) {
+                                                        Text("Accept Swap", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (index < shiftSwaps.lastIndex) {
                                             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                                         }
                                     }

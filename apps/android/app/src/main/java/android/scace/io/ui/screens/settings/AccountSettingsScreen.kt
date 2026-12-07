@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,9 +62,11 @@ fun AccountSettingsScreen(
     preferences: UserPreferences,
     sessions: List<ActiveSessionEntity>,
     passkeyCount: Int = 0,
+    bannerMessage: String? = null,
     onBack: () -> Unit,
     onOpenPasskeys: () -> Unit = {},
     onSaveAccount: (fullName: String, workEmail: String, phone: String, emergency: String, newPin: String?) -> Unit,
+    onChangePassword: (currentPassword: String, newPassword: String, revokeOtherSessions: Boolean, onSuccess: () -> Unit) -> Unit = { _, _, _, _ -> },
     onRevokeSession: (ActiveSessionEntity) -> Unit,
     onSignOutAllDevices: () -> Unit
 ) {
@@ -76,7 +80,18 @@ fun AccountSettingsScreen(
     var pinError by remember { mutableStateOf<String?>(null) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
+    var revokeOtherSessionsOnPasswordChange by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var isUpdatingPassword by remember { mutableStateOf(false) }
+
+    LaunchedEffect(bannerMessage) {
+        if (!bannerMessage.isNullOrBlank()) {
+            isUpdatingPassword = false
+            feedbackMessage = bannerMessage
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -101,7 +116,7 @@ fun AccountSettingsScreen(
                                 )
                                 newPin = ""
                                 confirmPin = ""
-                                feedbackMessage = "Account details & PIN synced."
+                                feedbackMessage = "Syncing account details…"
                             }
                         },
                         shape = RoundedCornerShape(6.dp),
@@ -347,8 +362,9 @@ fun AccountSettingsScreen(
                                                 else -> OutlinedButton(
                                                     onClick = {
                                                         onRevokeSession(session)
-                                                        feedbackMessage = "Revoked session on ${session.deviceName}."
+                                                        feedbackMessage = "Revoking session on ${session.deviceName}…"
                                                     },
+                                                    enabled = session.token.isNotBlank(),
                                                     shape = RoundedCornerShape(6.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                     modifier = Modifier.testTag("revoke_session_${session.id}")
@@ -388,37 +404,110 @@ fun AccountSettingsScreen(
 
     if (showPasswordDialog) {
         AlertDialog(
-            onDismissRequest = { showPasswordDialog = false },
+            onDismissRequest = {
+                if (!isUpdatingPassword) {
+                    showPasswordDialog = false
+                    passwordError = null
+                }
+            },
             title = { Text("Update Password") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Enter a new password for Scace Workforce login on this device.",
+                        "Enter your current password and choose a new password (8+ characters).",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = {
+                            currentPassword = it
+                            passwordError = null
+                        },
+                        label = { Text("Current Password") },
+                        singleLine = true,
+                        enabled = !isUpdatingPassword,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("current_password_input")
+                    )
+                    OutlinedTextField(
                         value = newPassword,
-                        onValueChange = { newPassword = it },
+                        onValueChange = {
+                            newPassword = it
+                            passwordError = null
+                        },
                         label = { Text("New Password") },
                         singleLine = true,
+                        enabled = !isUpdatingPassword,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_password_input")
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = revokeOtherSessionsOnPasswordChange,
+                            onCheckedChange = { revokeOtherSessionsOnPasswordChange = it },
+                            enabled = !isUpdatingPassword
+                        )
+                        Text(
+                            text = "Sign out other devices after update",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    val dialogError = passwordError ?: bannerMessage
+                    if (!dialogError.isNullOrBlank()) {
+                        Text(
+                            text = dialogError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !isUpdatingPassword,
                     onClick = {
-                        showPasswordDialog = false
-                        newPassword = ""
-                        feedbackMessage = "Account password updated."
-                    }
+                        when {
+                            currentPassword.isBlank() -> passwordError = "Current password is required."
+                            newPassword.length < 8 -> passwordError = "New password must be at least 8 characters."
+                            else -> {
+                                passwordError = null
+                                isUpdatingPassword = true
+                                onChangePassword(
+                                    currentPassword,
+                                    newPassword,
+                                    revokeOtherSessionsOnPasswordChange
+                                ) {
+                                    isUpdatingPassword = false
+                                    showPasswordDialog = false
+                                    currentPassword = ""
+                                    newPassword = ""
+                                    revokeOtherSessionsOnPasswordChange = false
+                                    feedbackMessage = "Account password updated."
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_password_update_button")
                 ) {
-                    Text("Update")
+                    Text(if (isUpdatingPassword) "Updating…" else "Update")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPasswordDialog = false }) {
+                TextButton(
+                    enabled = !isUpdatingPassword,
+                    onClick = {
+                        showPasswordDialog = false
+                        passwordError = null
+                    }
+                ) {
                     Text("Cancel")
                 }
             }
