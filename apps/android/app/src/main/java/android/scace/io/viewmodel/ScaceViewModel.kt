@@ -574,7 +574,8 @@ class ScaceViewModel(
         val state = _clockOutDialogState.value ?: return
         viewModelScope.launch(telemetryExceptionHandler) {
             if (stopRunningTimersFirst) {
-                val runningItems = tasks.value.filter { it.runningTimerId != null }
+                val runningItems = tasks.value.ifEmpty { repository.tasks.first() }
+                    .filter { it.runningTimerId != null }
                 for (task in runningItems) {
                     val entryId = task.runningTimerId ?: continue
                     authCoordinator.stopWorkItemTimer(task.id, entryId, "Stopped before shift clock-out")
@@ -867,7 +868,8 @@ class ScaceViewModel(
     fun toggleChecklistItem(item: TaskChecklistItemEntity) {
         viewModelScope.launch(telemetryExceptionHandler) {
             if (!requireActiveSession()) return@launch
-            val allForTask = checklistItems.value.filter { it.taskId == item.taskId }
+            val allForTask = checklistItems.value.ifEmpty { repository.checklistItems.first() }
+                .filter { it.taskId == item.taskId }
             val updatedDtos = allForTask.mapIndexed { idx, entry ->
                 val doneState = if (entry.id == item.id) !entry.isDone else entry.isDone
                 WorkItemChecklistDto(
@@ -911,10 +913,10 @@ class ScaceViewModel(
                 priority.contains("Medium", ignoreCase = true) -> "MEDIUM"
                 else -> "NORMAL"
             }
-            val resolvedStaffId = assignedStaffId ?: teamMembers.value.firstOrNull {
+            val resolvedStaffId = assignedStaffId ?: teamMembers.value.ifEmpty { repository.teamMembers.first() }.firstOrNull {
                 it.name.equals(assignee.trim(), ignoreCase = true)
             }?.staffId?.ifBlank { null }
-            val resolvedLocationId = locationId ?: branches.value.firstOrNull {
+            val resolvedLocationId = locationId ?: branches.value.ifEmpty { repository.branches.first() }.firstOrNull {
                 it.code == prefs.defaultBranchCode || stationArea.contains(it.name, ignoreCase = true)
             }?.id?.ifBlank { null }
             val checklistDtos = steps.filter { it.isNotBlank() }.mapIndexed { idx, label ->
@@ -1039,7 +1041,7 @@ class ScaceViewModel(
             val targetStaffId = if (mode == "OpenPool") {
                 null
             } else {
-                teamMembers.value.firstOrNull {
+                teamMembers.value.ifEmpty { repository.teamMembers.first() }.firstOrNull {
                     it.name.equals(teammate.trim(), ignoreCase = true)
                 }?.staffId?.ifBlank { null }
             }
@@ -1422,7 +1424,9 @@ class ScaceViewModel(
 
     fun markAllNotificationsRead() {
         viewModelScope.launch {
-            val outboxIds = notifications.value.filter { it.isUnread && it.id.startsWith("OUT-") }.map { it.referenceId }
+            val outboxIds = notifications.value.ifEmpty { repository.notifications.first() }
+                .filter { it.isUnread && it.id.startsWith("OUT-") }
+                .map { it.referenceId }
             repository.markAllNotificationsRead()
             if (outboxIds.isNotEmpty() && authCoordinator.getValidBearerSession() != null) {
                 outboxIds.forEach { authCoordinator.acknowledgeCommunicationOutbox(it) }

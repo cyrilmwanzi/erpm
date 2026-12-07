@@ -258,7 +258,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testSignInWithEmailPasswordHydratesWorkspaceAndSignOut() = runBlocking {
+    fun testSignInWithEmailPasswordHydratesWorkspaceAndSignOut(): Unit = runBlocking {
         installLiveApiDispatcher(
             shiftsJson = """
                 {
@@ -366,7 +366,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testSwitchOrganizationUpdatesPreferences() = runBlocking {
+    fun testSwitchOrganizationUpdatesPreferences(): Unit = runBlocking {
         installLiveApiDispatcher(
             token = "tok_live_org",
             userId = "usr_02",
@@ -397,7 +397,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testDeviceCheckInAttachesHeaderAndCheckOutClearsToken() = runBlocking {
+    fun testDeviceCheckInAttachesHeaderAndCheckOutClearsToken(): Unit = runBlocking {
         val requests = installLiveApiDispatcher(
             customHandler = { path, method, _ ->
                 when {
@@ -427,6 +427,7 @@ class ScaceViewModelTest {
         viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
         withTimeout(5000) {
             prefsRepository.preferencesFlow.first { it.isLoggedIn }
+            viewModel.isWorkspaceSyncing.first { !it }
         }
 
         viewModel.checkInDevice(pin = "4321", deviceId = "dev_01")
@@ -458,7 +459,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testClockOutUnclosedTimerPromptsDialogThenStopsTimersAndSubmitsHandover() = runBlocking {
+    fun testClockOutUnclosedTimerPromptsDialogThenStopsTimersAndSubmitsHandover(): Unit = runBlocking {
         var timerStopped = false
         var handoverSubmitted = false
 
@@ -584,7 +585,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testSupervisorModeToggle() = runBlocking {
+    fun testSupervisorModeToggle(): Unit = runBlocking {
         viewModel.setSupervisorMode(false)
         val disabled = withTimeout(5000) {
             prefsRepository.preferencesFlow.first { !it.isSupervisorMode }
@@ -599,7 +600,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testToggleClockInOutAndBreak() = runBlocking {
+    fun testToggleClockInOutAndBreak(): Unit = runBlocking {
         var attendanceStatus = "CLOCKED_IN"
         var shiftStatus = "PUBLISHED"
         fun shiftPayload(): String =
@@ -726,7 +727,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testCreateTaskAndToggleCompletion() = runBlocking {
+    fun testCreateTaskAndToggleCompletion(): Unit = runBlocking {
         var created = false
         var itemStatus = "TODO"
         fun workItemPayload(): String =
@@ -823,7 +824,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testDecideApproval() = runBlocking {
+    fun testDecideApproval(): Unit = runBlocking {
         installLiveApiDispatcher(
             customHandler = { path, method, request ->
                 if (path == "/api/v1/manager-approvals/batch-decide" && method == "POST") {
@@ -882,7 +883,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testBulkApproveRejectWithNoteAndApiSync() = runBlocking {
+    fun testBulkApproveRejectWithNoteAndApiSync(): Unit = runBlocking {
         var bulkBodyCaptured = ""
         installLiveApiDispatcher(
             userId = "usr_adm",
@@ -976,7 +977,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testNonAdminCannotApproveOrRejectRequests() = runBlocking {
+    fun testNonAdminCannotApproveOrRejectRequests(): Unit = runBlocking {
         viewModel.setSupervisorMode(false)
         withTimeout(5000) {
             viewModel.canManageApprovals.first { !it }
@@ -1005,7 +1006,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testToggleBranchRegisterSyncsLocationPatch() = runBlocking {
+    fun testToggleBranchRegisterSyncsLocationPatch(): Unit = runBlocking {
         var patchedBody = ""
         installLiveApiDispatcher(
             locationsJson = """
@@ -1045,6 +1046,7 @@ class ScaceViewModelTest {
 
         viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
         val branch = withTimeout(5000) {
+            viewModel.isWorkspaceSyncing.first { !it }
             database.scaceDao().observeBranches().first { list ->
                 list.any { it.id == "loc_vm_01" }
             }.first { it.id == "loc_vm_01" }
@@ -1072,7 +1074,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testIssueRefundCallsCancelOrderAndUpdatesCache() = runBlocking {
+    fun testIssueRefundCallsCancelOrderAndUpdatesCache(): Unit = runBlocking {
         var cancelCalled = false
         installLiveApiDispatcher(
             customHandler = { path, method, _ ->
@@ -1159,7 +1161,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testRevokeSession() = runBlocking {
+    fun testRevokeSession(): Unit = runBlocking {
         var revoked = false
         var revokedTokenSent = ""
         installLiveApiDispatcher(
@@ -1188,6 +1190,7 @@ class ScaceViewModelTest {
         )
         viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
         val session = withTimeout(5000) {
+            viewModel.isWorkspaceSyncing.first { !it }
             database.scaceDao().observeSessions().first { list ->
                 list.any { it.id == "SES-VM-01" }
             }.first { it.id == "SES-VM-01" }
@@ -1204,7 +1207,7 @@ class ScaceViewModelTest {
     }
 
     @Test
-    fun testSwapResponseOrderDetailHydrationPasswordChangeAndUnauthGuard() = runBlocking {
+    fun testSwapResponseOrderDetailHydrationPasswordChangeAndUnauthGuard(): Unit = runBlocking {
         // 1. Verify unauthenticated mutation guard blocks local changes
         viewModel.createTask(
             title = "Should Not Persist",
