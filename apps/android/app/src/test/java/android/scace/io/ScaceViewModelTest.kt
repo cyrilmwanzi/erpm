@@ -978,6 +978,19 @@ class ScaceViewModelTest {
 
     @Test
     fun testNonAdminCannotApproveOrRejectRequests(): Unit = runBlocking {
+        installLiveApiDispatcher(
+            userId = "usr_staff",
+            userEmail = "staff@scace.io",
+            userName = "Staff Member",
+            initialOrgId = "org_1",
+            initialOrgRole = "staff"
+        )
+        viewModel.signInWithEmailPassword("staff@scace.io", "StaffPass!", keepSignedIn = true)
+        withTimeout(5000) {
+            prefsRepository.preferencesFlow.first { it.isLoggedIn && it.activeOrganizationRole == "staff" }
+            viewModel.isWorkspaceSyncing.first { !it }
+            viewModel.isApprovalsSyncing.first { !it }
+        }
         viewModel.setSupervisorMode(false)
         withTimeout(5000) {
             viewModel.canManageApprovals.first { !it }
