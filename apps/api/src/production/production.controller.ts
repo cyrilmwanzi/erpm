@@ -13,6 +13,7 @@ import {
 import { ProductionBatchStatus, ProductionPriority } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import { attachStoredObjectSchema } from "../storage/attachments.service.js";
 import {
   CurrentOrganization,
@@ -30,6 +31,23 @@ const priorityEnum = z.enum([
   ProductionPriority.HIGH,
   ProductionPriority.URGENT,
 ]);
+
+const variantAttributeSelectorSchema = z
+  .object({
+    optionId: z.string().trim().min(1).optional(),
+    optionCode: z.string().trim().min(1).max(64).optional(),
+    optionValueId: z.string().trim().min(1).optional(),
+    valueCode: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine(
+    (val) =>
+      Boolean(val.optionId || val.optionCode) &&
+      Boolean(val.optionValueId || val.valueCode),
+    {
+      message:
+        "Each variant attribute selector must specify an option (optionId or optionCode) and a value (optionValueId or valueCode).",
+    },
+  );
 
 const createBatchSchema = z.object({
   batchNumber: z
@@ -51,17 +69,20 @@ const createBatchSchema = z.object({
   parentBatchId: z.string().trim().min(1).nullable().optional(),
   plannedOutputQty: z.number().int().min(0).max(10_000_000).optional(),
   priority: priorityEnum.optional(),
+  templateItemId: z.string().trim().min(1).nullable().optional(),
+  variantAttributes: z.array(variantAttributeSelectorSchema).min(1).max(20).optional(),
   requiresFinalQcRelease: z.boolean().optional(),
-  scheduledStartAt: z.string().datetime().nullable().optional(),
+  scheduledStartAt: z.iso.datetime().nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   metadata: z.record(z.string(), z.unknown()).nullable().optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
   attachments: z.array(attachStoredObjectSchema).max(20).optional(),
 });
 
 const releaseBatchSchema = z.object({
   strictReserve: z.boolean().optional(),
   autoSchedule: z.boolean().optional(),
-  scheduledStartAt: z.string().datetime().nullable().optional(),
+  scheduledStartAt: z.iso.datetime().nullable().optional(),
 });
 
 const listBatchesQuerySchema = z.object({
@@ -123,8 +144,8 @@ const completeBatchSchema = z.object({
   createOutputLot: z.boolean().optional(),
   outputLotNumber: z.string().trim().max(80).nullable().optional(),
   outputBatchCode: z.string().trim().max(80).nullable().optional(),
-  manufacturedAt: z.string().datetime().nullable().optional(),
-  expiresAt: z.string().datetime().nullable().optional(),
+  manufacturedAt: z.iso.datetime().nullable().optional(),
+  expiresAt: z.iso.datetime().nullable().optional(),
   backflushRemaining: z.boolean().optional(),
   includeExpired: z.boolean().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
