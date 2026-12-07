@@ -21,7 +21,7 @@ if (fs.existsSync(rootEnvPath)) {
   }
 }
 
-const pnpmBin = "pnpm";
+const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function resolveBin(workspaceRelDir, binName) {
   const localBin = path.join(rootDir, workspaceRelDir, "node_modules/.bin", binName);
@@ -73,14 +73,25 @@ function runSyncCommand(bin, args, cwd, label) {
   });
 }
 
+function removeStaleTsBuildInfo(pkgRelDir) {
+  const pkgDir = path.join(rootDir, pkgRelDir);
+  if (!fs.existsSync(pkgDir)) return;
+  for (const entry of fs.readdirSync(pkgDir)) {
+    if (entry.endsWith(".tsbuildinfo")) {
+      fs.rmSync(path.join(pkgDir, entry), { force: true });
+    }
+  }
+}
+
 if (
   !fs.existsSync(path.join(rootDir, "packages/db/dist/index.js")) ||
   !fs.existsSync(path.join(rootDir, "packages/db/src/generated/prisma/client.ts"))
 ) {
+  removeStaleTsBuildInfo("packages/db");
   await runSyncCommand(
-    pnpmBin,
-    ["--filter", "@scace/db", "build"],
-    rootDir,
+    npmBin,
+    ["run", "build"],
+    path.join(rootDir, "packages/db"),
     "@scace/db build",
   );
 }
@@ -89,10 +100,11 @@ if (
   !fs.existsSync(path.join(rootDir, "packages/sdk/dist/esm/index.js")) ||
   !fs.existsSync(path.join(rootDir, "packages/sdk/dist/cjs/index.js"))
 ) {
+  removeStaleTsBuildInfo("packages/sdk");
   await runSyncCommand(
-    pnpmBin,
-    ["--filter", "@scace/sdk", "build"],
-    rootDir,
+    npmBin,
+    ["run", "build"],
+    path.join(rootDir, "packages/sdk"),
     "@scace/sdk build",
   );
 }
@@ -111,10 +123,10 @@ const authViteBin = resolveBin("apps/auth", "vite");
 const docsViteBin = resolveBin("apps/docs", "vite");
 
 const apiProc = spawn(
-  tsxBin ?? pnpmBin,
-  tsxBin ? ["watch", "src/main.ts"] : ["--filter", "@scace/api", "dev"],
+  tsxBin ?? npmBin,
+  tsxBin ? ["watch", "src/main.ts"] : ["run", "dev"],
   {
-    cwd: tsxBin ? path.join(rootDir, "apps/api") : rootDir,
+    cwd: path.join(rootDir, "apps/api"),
     stdio: "inherit",
     env: {
       ...process.env,
@@ -127,12 +139,12 @@ const apiProc = spawn(
 );
 
 const authProc = spawn(
-  authViteBin ?? pnpmBin,
+  authViteBin ?? npmBin,
   authViteBin
     ? ["dev", "--port", authPort, "--host", "0.0.0.0"]
-    : ["--filter", "@scace/auth", "dev", "--", "--port", authPort, "--host", "0.0.0.0"],
+    : ["run", "dev", "--", "--port", authPort, "--host", "0.0.0.0"],
   {
-    cwd: authViteBin ? path.join(rootDir, "apps/auth") : rootDir,
+    cwd: path.join(rootDir, "apps/auth"),
     stdio: "inherit",
     env: {
       ...process.env,
@@ -145,12 +157,12 @@ const authProc = spawn(
 );
 
 const docsProc = spawn(
-  docsViteBin ?? pnpmBin,
+  docsViteBin ?? npmBin,
   docsViteBin
     ? ["dev", "--port", docsPort, "--host", "0.0.0.0"]
-    : ["--filter", "@scace/docs", "dev", "--", "--port", docsPort, "--host", "0.0.0.0"],
+    : ["run", "dev", "--", "--port", docsPort, "--host", "0.0.0.0"],
   {
-    cwd: docsViteBin ? path.join(rootDir, "apps/docs") : rootDir,
+    cwd: path.join(rootDir, "apps/docs"),
     stdio: "inherit",
     env: {
       ...process.env,
