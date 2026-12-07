@@ -83,6 +83,8 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "BomLine",
   "Routing",
   "RoutingOperation",
+  "ProductWorkflowProfile",
+  "ProductWorkflowOperation",
   "ProductionBatch",
   "ProductionMaterialReservation",
   "ProductionOperation",

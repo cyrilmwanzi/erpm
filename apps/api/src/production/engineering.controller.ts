@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Param,
@@ -29,6 +30,12 @@ import {
   type AuthenticatedOrganization,
 } from "../organizations/organization.decorators.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
+import {
+  createWorkflowProfileSchema,
+  updateWorkflowProfileSchema,
+  listWorkflowProfilesQuerySchema,
+  matchWorkflowProfileSchema,
+} from "./workflow-customization.types.js";
 
 const workCenterStatusEnum = z.enum([
   WorkCenterStatus.ACTIVE,
@@ -540,5 +547,106 @@ export class ProductionEngineeringController {
       parsed.data.makeDefault,
       req.ip,
     );
+  }
+
+  // --- Product Workflow Profiles ---
+
+  @Post("workflow-profiles")
+  @RequiredOrgPermissions({ production: ["create"] })
+  async createWorkflowProfile(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = createWorkflowProfileSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid product workflow profile payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.engineeringService.createWorkflowProfile(
+      tenant,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("workflow-profiles")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async listWorkflowProfiles(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = listWorkflowProfilesQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid workflow profiles query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.engineeringService.listWorkflowProfiles(tenant, parsed.data);
+  }
+
+  @Get("workflow-profiles/:profileId")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async getWorkflowProfile(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("profileId") profileId: string,
+  ) {
+    return this.engineeringService.getWorkflowProfile(tenant, profileId);
+  }
+
+  @Patch("workflow-profiles/:profileId")
+  @RequiredOrgPermissions({ production: ["update"] })
+  async updateWorkflowProfile(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("profileId") profileId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = updateWorkflowProfileSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid workflow profile update payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.engineeringService.updateWorkflowProfile(
+      tenant,
+      profileId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Delete("workflow-profiles/:profileId")
+  @RequiredOrgPermissions({ production: ["update"] })
+  async deleteWorkflowProfile(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("profileId") profileId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.engineeringService.deleteWorkflowProfile(
+      tenant,
+      profileId,
+      req.ip,
+    );
+  }
+
+  @Post("workflow-profiles/match")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async matchWorkflowProfile(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+  ) {
+    const parsed = matchWorkflowProfileSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid workflow profile match payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.engineeringService.matchWorkflowProfile(tenant, parsed.data);
   }
 }

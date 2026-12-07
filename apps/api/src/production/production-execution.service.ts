@@ -59,6 +59,7 @@ import {
   recalculateBatchCosting,
   resolveLotUnitCostCents,
 } from "./production-costing.utils.js";
+import { validateQcChecklistInspection } from "./workflow-customization.types.js";
 
 export interface ScheduleBatchInput {
   startAt?: string | null;
@@ -2074,6 +2075,24 @@ export class ProductionExecutionService {
       });
       if (!cp) {
         throw new NotFoundException("QC checkpoint was not found.");
+      }
+
+      if (cp.checklistTemplate) {
+        const validation = validateQcChecklistInspection(
+          cp.checklistTemplate,
+          input.checklistResults,
+          input.status,
+          { actorUserId: tenant.userId, actorRole: tenant.role },
+        );
+        if (!validation.valid) {
+          throw new BadRequestException(validation.error);
+        }
+      }
+
+      if (input.status === "FAILED" && !input.disposition && !input.notes) {
+        throw new BadRequestException(
+          "A disposition or notes are required when a QC checkpoint is marked as FAILED.",
+        );
       }
 
       const now = new Date();

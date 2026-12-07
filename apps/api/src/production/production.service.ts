@@ -26,8 +26,13 @@ import {
   StorageEntityType,
   SubAssemblyStrategy,
   OrganizationContext,
+  WorkCenterStatus,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
+import {
+  evaluateProfileMatch,
+  type CustomizeBatchWorkflowInput,
+} from "./workflow-customization.types.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import {
@@ -50,11 +55,6 @@ import {
   markOrderLinkedBatchAttentionInTx,
   type LinkedOrderCompletionSyncResult,
 } from "../orders/order-stock.utils.js";
-import { AddonsService } from "../addons/addons.service.js";
-import type {
-  AddonSelectionInput,
-  ResolvedAddonSelectionsResult,
-} from "../addons/addons.types.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
 import {
@@ -63,22 +63,16 @@ import {
   resolveItemStandardUnitCostCents,
 } from "./production-costing.utils.js";
 import { ProductionExecutionService } from "./production-execution.service.js";
-import {
-  resolveBomWithTemplateFallbackInTx,
-  resolveRoutingWithTemplateFallbackInTx,
-  resolveVariantFromTemplateAttributesInTx,
-  type VariantAttributeSelector,
-} from "./variant-engineering.utils.js";
 
 export interface CreateProductionBatchInput {
   batchNumber?: string;
   name?: string | null;
   locationId: string;
   outputItemId?: string | null;
-  templateItemId?: string | null;
-  variantAttributes?: VariantAttributeSelector[];
   bomId?: string | null;
   routingId?: string | null;
+  workflowProfileId?: string | null;
+  customizationSpecs?: Record<string, unknown> | null;
   useDefaultEngineering?: boolean;
   autoCreateSubAssemblyBatches?: boolean;
   parentBatchId?: string | null;
@@ -88,7 +82,6 @@ export interface CreateProductionBatchInput {
   scheduledStartAt?: string | null;
   notes?: string | null;
   metadata?: Record<string, unknown> | null;
-  addonSelections?: AddonSelectionInput[];
   attachments?: AttachmentInput[];
 }
 
@@ -166,9 +159,6 @@ export class ProductionService {
     @Optional()
     @Inject(FulfillmentNotificationsService)
     private readonly notificationsService?: FulfillmentNotificationsService,
-    @Optional()
-    @Inject(AddonsService)
-    private readonly addonsService?: AddonsService,
   ) {}
 
   async createBatch(
@@ -242,36 +232,6 @@ export class ProductionService {
     }
 
     let resolvedOutputItemId = input.outputItemId ?? null;
-    let resolvedFromTemplateAttributes = false;
-
-    if (input.variantAttributes?.length && !input.templateItemId) {
-      throw new BadRequestException(
-        "templateItemId is required when specifying variantAttributes.",
-      );
-    }
-    if (input.templateItemId && !input.variantAttributes?.length) {
-      if (!resolvedOutputItemId) {
-        throw new BadRequestException(
-          "variantAttributes are required when creating a production batch from templateItemId.",
-        );
-      }
-    }
-
-    if (input.templateItemId && input.variantAttributes?.length) {
-      const resolvedVariant = await resolveVariantFromTemplateAttributesInTx(tx, {
-        organizationId,
-        templateItemId: input.templateItemId,
-        attributes: input.variantAttributes,
-      });
-      if (resolvedOutputItemId && resolvedOutputItemId !== resolvedVariant.id) {
-        throw new BadRequestException(
-          "Provided outputItemId does not match the variant resolved from templateItemId and variantAttributes.",
-        );
-      }
-      resolvedOutputItemId = resolvedVariant.id;
-      resolvedFromTemplateAttributes = true;
-    }
-
     if (resolvedOutputItemId) {
       const outputItem = await tx.item.findFirst({
         where: { id: resolvedOutputItemId, organizationId },
@@ -284,26 +244,11 @@ export class ProductionService {
           `Output item "${outputItem.sku}" is archived.`,
         );
       }
-      if (outputItem.variantKind === ItemVariantKind.TEMPLATE) {
-        throw new BadRequestException(
-          `Output item "${outputItem.sku}" is a product template. Provide a concrete variant SKU or templateItemId + variantAttributes.`,
-        );
-      }
     }
 
-    // Resolve BOM (with variant -> parent TEMPLATE fallback)
+    // Resolve BOM
     let bom = null;
-    let bomInheritedFromTemplate = false;
-    if (resolvedOutputItemId) {
-      const bomRes = await resolveBomWithTemplateFallbackInTx(tx, {
-        organizationId,
-        itemId: resolvedOutputItemId,
-        bomId: input.bomId,
-        useDefaultIfUnset: input.useDefaultEngineering !== false,
-      });
-      bom = bomRes.bom;
-      bomInheritedFromTemplate = bomRes.inheritedFromTemplate;
-    } else if (input.bomId) {
+    if (input.bomId) {
       bom = await tx.billOfMaterial.findFirst({
         where: { id: input.bomId, organizationId },
         include: {
@@ -321,30 +266,83 @@ export class ProductionService {
           `BOM "${bom.code}" v${bom.version} is OBSOLETE.`,
         );
       }
-      const bomItem = await tx.item.findFirst({
-        where: { id: bom.itemId, organizationId },
-      });
-      if (bomItem?.variantKind === ItemVariantKind.TEMPLATE) {
+      if (!resolvedOutputItemId) {
+        resolvedOutputItemId = bom.itemId;
+      } else if (bom.itemId !== resolvedOutputItemId) {
         throw new BadRequestException(
-          `BOM "${bom.code}" belongs to product template "${bomItem.sku}". Specify a concrete variant outputItemId or templateItemId + variantAttributes.`,
+          "Selected BOM does not match the batch outputItemId.",
         );
       }
-      resolvedOutputItemId = bom.itemId;
+    } else if (resolvedOutputItemId && input.useDefaultEngineering !== false) {
+      bom = await tx.billOfMaterial.findFirst({
+        where: {
+          organizationId,
+          itemId: resolvedOutputItemId,
+          status: BomStatus.ACTIVE,
+        },
+        include: {
+          lines: {
+            include: { componentItem: true },
+            orderBy: { lineNumber: "asc" },
+          },
+        },
+        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+      });
     }
 
-    // Resolve Routing (with variant -> parent TEMPLATE fallback)
-    let routing = null;
-    let routingInheritedFromTemplate = false;
-    if (resolvedOutputItemId) {
-      const routingRes = await resolveRoutingWithTemplateFallbackInTx(tx, {
-        organizationId,
-        itemId: resolvedOutputItemId,
-        routingId: input.routingId,
-        useDefaultIfUnset: input.useDefaultEngineering !== false,
+    // Resolve Workflow Profile
+    let workflowProfile = null;
+    if (input.workflowProfileId) {
+      workflowProfile = await tx.productWorkflowProfile.findFirst({
+        where: { id: input.workflowProfileId, organizationId, isActive: true },
+        include: {
+          operations: {
+            include: { workCenter: true },
+            orderBy: { sequence: "asc" },
+          },
+        },
       });
-      routing = routingRes.routing;
-      routingInheritedFromTemplate = routingRes.inheritedFromTemplate;
-    } else if (input.routingId) {
+      if (!workflowProfile) {
+        throw new NotFoundException("Product workflow profile was not found.");
+      }
+    } else if (resolvedOutputItemId && input.useDefaultEngineering !== false) {
+      const candidateProfiles = await tx.productWorkflowProfile.findMany({
+        where: {
+          organizationId,
+          isActive: true,
+          OR: [{ itemId: resolvedOutputItemId }, { itemId: null }],
+        },
+        include: {
+          operations: {
+            include: { workCenter: true },
+            orderBy: { sequence: "asc" },
+          },
+        },
+        orderBy: [{ priority: "asc" }, { updatedAt: "desc" }],
+      });
+
+      const specs = input.customizationSpecs ?? {};
+      for (const p of candidateProfiles) {
+        if (p.matchCriteria && Object.keys(p.matchCriteria as object).length > 0) {
+          if (evaluateProfileMatch(p.matchCriteria as Record<string, unknown>, specs)) {
+            workflowProfile = p;
+            break;
+          }
+        }
+      }
+      if (!workflowProfile) {
+        const itemDefault = candidateProfiles.find(
+          (p) => p.itemId === resolvedOutputItemId && p.isDefault,
+        );
+        if (itemDefault) {
+          workflowProfile = itemDefault;
+        }
+      }
+    }
+
+    // Resolve Routing
+    let routing = null;
+    if (input.routingId) {
       routing = await tx.routing.findFirst({
         where: { id: input.routingId, organizationId },
         include: {
@@ -362,33 +360,25 @@ export class ProductionService {
           `Routing "${routing.code}" v${routing.version} is OBSOLETE.`,
         );
       }
+    } else if (resolvedOutputItemId && input.useDefaultEngineering !== false && !workflowProfile) {
+      routing = await tx.routing.findFirst({
+        where: {
+          organizationId,
+          itemId: resolvedOutputItemId,
+          status: RoutingStatus.ACTIVE,
+        },
+        include: {
+          operations: {
+            include: { workCenter: true },
+            orderBy: { sequence: "asc" },
+          },
+        },
+        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+      });
     }
 
     const plannedOutputQty = input.plannedOutputQty ?? (bom ? bom.yieldQty : 0);
     const requiresFinalQcRelease = Boolean(input.requiresFinalQcRelease);
-
-    // Resolve product addons if supplied
-    let addonsResolved: ResolvedAddonSelectionsResult | null = null;
-    if (input.addonSelections?.length) {
-      if (!resolvedOutputItemId) {
-        throw new BadRequestException(
-          "An output variant or item is required when specifying addonSelections.",
-        );
-      }
-      if (!this.addonsService) {
-        throw new BadRequestException("Addons module is not configured.");
-      }
-      addonsResolved = await this.addonsService.resolveAndPriceAddonSelectionsInTx(
-        tx,
-        organizationId,
-        {
-          itemId: resolvedOutputItemId,
-          selections: input.addonSelections,
-          lineQuantity: Math.max(1, plannedOutputQty || 1),
-          unitsPerPack: 1,
-        },
-      );
-    }
 
     // Compute Standard Costs
     let standardMaterialCostCents = 0;
@@ -447,12 +437,16 @@ export class ProductionService {
           line.subAssemblyStrategy !== SubAssemblyStrategy.CONSUME_STOCK_ONLY &&
           !visitedItems.has(line.componentItemId)
         ) {
-          const childBomRes = await resolveBomWithTemplateFallbackInTx(tx, {
-            organizationId,
-            itemId: line.componentItemId,
-            useDefaultIfUnset: true,
+          const childBom = await tx.billOfMaterial.findFirst({
+            where: {
+              organizationId,
+              itemId: line.componentItemId,
+              status: BomStatus.ACTIVE,
+            },
+            orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+            select: { id: true },
           });
-          if (childBomRes.bom) {
+          if (childBom) {
             let childQty = 0;
             if (
               line.subAssemblyStrategy === SubAssemblyStrategy.ALWAYS_EXPLODE
@@ -477,53 +471,7 @@ export class ProductionService {
             if (childQty > 0) {
               subAssemblyPlan.push({
                 itemId: line.componentItemId,
-                childBomId: childBomRes.bom.id,
-                qty: childQty,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    // Add standard material cost & sub-assembly checks for inventory-linked addons
-    if (addonsResolved) {
-      for (const req of addonsResolved.componentRequirements) {
-        const unitCost = await resolveItemStandardUnitCostCents(
-          tx,
-          organizationId,
-          req.componentItemId,
-        );
-        standardMaterialCostCents += unitCost * req.grossRequiredBaseQty;
-
-        if (
-          input.autoCreateSubAssemblyBatches &&
-          !visitedItems.has(req.componentItemId)
-        ) {
-          const childBomRes = await resolveBomWithTemplateFallbackInTx(tx, {
-            organizationId,
-            itemId: req.componentItemId,
-            useDefaultIfUnset: true,
-          });
-          if (childBomRes.bom) {
-            const bal = await tx.stockBalance.findUnique({
-              where: {
-                organizationId_itemId_locationId: {
-                  organizationId,
-                  itemId: req.componentItemId,
-                  locationId: location.id,
-                },
-              },
-            });
-            const avail = Math.max(
-              0,
-              (bal?.onHandQty ?? 0) - (bal?.reservedQty ?? 0),
-            );
-            const childQty = Math.max(0, req.grossRequiredBaseQty - avail);
-            if (childQty > 0) {
-              subAssemblyPlan.push({
-                itemId: req.componentItemId,
-                childBomId: childBomRes.bom.id,
+                childBomId: childBom.id,
                 qty: childQty,
               });
             }
@@ -538,7 +486,8 @@ export class ProductionService {
 
     const operationCreates: Array<{
       organizationId: string;
-      routingOperationId: string;
+      routingOperationId?: string | null;
+      productWorkflowOperationId?: string | null;
       workCenterId: string;
       sequence: number;
       operationCode: string;
@@ -550,8 +499,39 @@ export class ProductionService {
       instructions: string | null;
     }> = [];
 
-    if (routing) {
-      const unitQty = Math.max(1, plannedOutputQty || 1);
+    const unitQty = Math.max(1, plannedOutputQty || 1);
+
+    if (workflowProfile) {
+      for (const op of workflowProfile.operations) {
+        const plannedRunMinutes = Math.ceil(op.runMinutesPerUnit * unitQty);
+        const totalMins = op.setupMinutes + plannedRunMinutes;
+        const costs = computeTimeLogCosts({
+          durationMinutes: totalMins,
+          hourlyLaborRateCents: op.workCenter.hourlyLaborRateCents,
+          hourlyMachineRateCents: op.workCenter.hourlyMachineRateCents,
+          overheadRateCents: op.workCenter.overheadRateCents,
+          overheadType: op.workCenter.overheadType,
+          units: unitQty,
+        });
+        standardLaborCostCents += costs.laborCostCents;
+        standardMachineCostCents += costs.machineCostCents;
+        standardOverheadCostCents += costs.overheadCostCents;
+
+        operationCreates.push({
+          organizationId,
+          productWorkflowOperationId: op.id,
+          workCenterId: op.workCenterId,
+          sequence: op.sequence,
+          operationCode: op.operationCode,
+          name: op.name,
+          status: ProductionOperationStatus.PENDING,
+          plannedSetupMinutes: op.setupMinutes,
+          plannedRunMinutes,
+          requiresQcGate: op.requiresQcGate,
+          instructions: op.instructions,
+        });
+      }
+    } else if (routing) {
       for (const op of routing.operations) {
         const plannedRunMinutes = Math.ceil(op.runMinutesPerUnit * unitQty);
         const totalMins = op.setupMinutes + plannedRunMinutes;
@@ -583,42 +563,6 @@ export class ProductionService {
       }
     }
 
-    // Merge addon preparation instructions onto matching routing operations (or first operation)
-    if (addonsResolved?.selectedAddons.length && operationCreates.length > 0) {
-      const knownSeqs = new Set(operationCreates.map((o) => o.sequence));
-      const perSeqNotes = new Map<number, string[]>();
-      const fallbackNotes: string[] = [];
-
-      for (const sel of addonsResolved.selectedAddons) {
-        const noteText = sel.productionInstructions
-          ? `[Addon: ${sel.optionName} x${sel.quantity}] ${sel.productionInstructions}`
-          : sel.componentItemId
-            ? `[Addon: ${sel.optionName} x${sel.quantity}] Add linked component (${sel.totalRequiredBaseQty} base)`
-            : null;
-        if (!noteText) continue;
-
-        if (sel.operationSequence && knownSeqs.has(sel.operationSequence)) {
-          const arr = perSeqNotes.get(sel.operationSequence) ?? [];
-          arr.push(noteText);
-          perSeqNotes.set(sel.operationSequence, arr);
-        } else {
-          fallbackNotes.push(noteText);
-        }
-      }
-
-      for (const op of operationCreates) {
-        const notesForOp = perSeqNotes.get(op.sequence) ?? [];
-        if (op === operationCreates[0] && fallbackNotes.length > 0) {
-          notesForOp.push(...fallbackNotes);
-        }
-        if (notesForOp.length > 0) {
-          op.instructions = [op.instructions, ...notesForOp]
-            .filter(Boolean)
-            .join("\n");
-        }
-      }
-    }
-
     const standardTotalCostCents =
       standardMaterialCostCents +
       standardLaborCostCents +
@@ -629,42 +573,6 @@ export class ProductionService {
       requiresFinalQcRelease ||
       operationCreates.some((op) => op.requiresQcGate);
 
-    const combinedNotes = [
-      input.notes?.trim() || null,
-      addonsResolved?.productionInstructionsSummary
-        ? `Addon Instructions:\n${addonsResolved.productionInstructionsSummary}`
-        : null,
-    ]
-      .filter(Boolean)
-      .join("\n\n") || null;
-
-    const mergedMetadata: Record<string, unknown> | null | undefined =
-      input.metadata === null &&
-      !addonsResolved &&
-      !bomInheritedFromTemplate &&
-      !routingInheritedFromTemplate &&
-      !resolvedFromTemplateAttributes
-        ? null
-        : {
-            ...(input.metadata ?? {}),
-            ...(resolvedFromTemplateAttributes
-              ? { resolvedFromTemplateAttributes: true }
-              : {}),
-            ...(bomInheritedFromTemplate
-              ? { bomInheritedFromTemplate: true }
-              : {}),
-            ...(routingInheritedFromTemplate
-              ? { routingInheritedFromTemplate: true }
-              : {}),
-            ...(addonsResolved
-              ? {
-                  addonsPriceDeltaCents: addonsResolved.addonsTotalCents,
-                  addonProductionInstructions:
-                    addonsResolved.productionInstructionsSummary,
-                }
-              : {}),
-          };
-
     const created = await tx.productionBatch.create({
       data: {
         organizationId,
@@ -673,6 +581,7 @@ export class ProductionService {
         locationId: location.id,
         bomId: bom?.id ?? null,
         routingId: routing?.id ?? null,
+        workflowProfileId: workflowProfile?.id ?? null,
         parentBatchId: input.parentBatchId ?? null,
         outputItemId: resolvedOutputItemId,
         plannedOutputQty,
@@ -692,15 +601,13 @@ export class ProductionService {
         standardMachineCostCents,
         standardOverheadCostCents,
         standardTotalCostCents,
-        notes: combinedNotes,
+        notes: input.notes?.trim() || null,
         metadata:
-          mergedMetadata === undefined
+          input.metadata === undefined
             ? undefined
-            : mergedMetadata === null || Object.keys(mergedMetadata).length === 0
-              ? input.metadata === null
-                ? Prisma.DbNull
-                : undefined
-              : (mergedMetadata as Prisma.InputJsonValue),
+            : input.metadata === null
+              ? Prisma.DbNull
+              : (input.metadata as Prisma.InputJsonValue),
         createdByUserId: tenant.userId,
         updatedByUserId: tenant.userId,
         ...(reservationCreates.length > 0
@@ -711,71 +618,6 @@ export class ProductionService {
           : {}),
       },
     });
-
-    // Persist ProductionBatchAddon snapshots + addon component reservations
-    if (addonsResolved?.selectedAddons.length) {
-      const packIds = [
-        ...new Set(
-          addonsResolved.selectedAddons
-            .map((s) => s.componentPackId)
-            .filter((p): p is string => Boolean(p)),
-        ),
-      ];
-      const packUnitsMap = new Map<string, number>();
-      if (packIds.length > 0) {
-        const packs = await tx.itemPack.findMany({
-          where: { organizationId, id: { in: packIds } },
-          select: { id: true, unitsPerPack: true },
-        });
-        for (const p of packs) {
-          packUnitsMap.set(p.id, p.unitsPerPack);
-        }
-      }
-
-      for (const sel of addonsResolved.selectedAddons) {
-        const batchAddon = await tx.productionBatchAddon.create({
-          data: {
-            organizationId,
-            productionBatchId: created.id,
-            addonGroupId: sel.addonGroupId,
-            addonOptionId: sel.addonOptionId,
-            groupCode: sel.groupCode,
-            groupName: sel.groupName,
-            optionCode: sel.optionCode,
-            optionName: sel.optionName,
-            quantity: sel.quantity,
-            componentItemId: sel.componentItemId,
-            componentPackId: sel.componentPackId,
-            totalRequiredBaseQty: sel.totalRequiredBaseQty,
-            scrapAllowanceQty: sel.scrapAllowanceQty,
-            operationSequence: sel.operationSequence,
-            productionInstructions: sel.productionInstructions,
-          },
-        });
-
-        if (sel.componentItemId && sel.totalRequiredBaseQty > 0) {
-          await tx.productionMaterialReservation.create({
-            data: {
-              organizationId,
-              productionBatchId: created.id,
-              productionBatchAddonId: batchAddon.id,
-              bomLineId: null,
-              itemId: sel.componentItemId,
-              locationId: location.id,
-              packId: sel.componentPackId,
-              unitsPerPack: sel.componentPackId
-                ? (packUnitsMap.get(sel.componentPackId) ?? 1)
-                : 1,
-              requiredBaseQty: sel.totalRequiredBaseQty,
-              scrapAllowanceQty: sel.scrapAllowanceQty,
-              issueMethod: BomIssueMethod.MANUAL,
-              allocationStrategy: LotAllocationStrategy.FEFO,
-              operationSequence: sel.operationSequence,
-            },
-          });
-        }
-      }
-    }
 
     if (requiresFinalQcRelease) {
       await tx.productionQcCheckpoint.create({
@@ -788,6 +630,31 @@ export class ProductionService {
           status: ProductionQcCheckpointStatus.PENDING,
         },
       });
+    }
+
+    if (workflowProfile) {
+      const createdOps = await tx.productionOperation.findMany({
+        where: { productionBatchId: created.id, organizationId },
+      });
+      for (const wfOp of workflowProfile.operations) {
+        if (wfOp.requiresQcGate) {
+          const matchOp = createdOps.find((o) => o.sequence === wfOp.sequence);
+          if (matchOp) {
+            await tx.productionQcCheckpoint.create({
+              data: {
+                organizationId,
+                productionBatchId: created.id,
+                productionOperationId: matchOp.id,
+                checkpointType: ProductionQcCheckpointType.IN_PROCESS,
+                code: `QC-OP-${wfOp.sequence}`,
+                name: `QC Gate: ${wfOp.name}`,
+                status: ProductionQcCheckpointStatus.PENDING,
+                checklistTemplate: (wfOp.qcChecklistTemplate ?? Prisma.DbNull) as Prisma.InputJsonValue,
+              },
+            });
+          }
+        }
+      }
     }
 
     if (input.attachments?.length) {
@@ -847,9 +714,6 @@ export class ProductionService {
           outputItemId: created.outputItemId,
           bomId: created.bomId,
           routingId: created.routingId,
-          bomInheritedFromTemplate,
-          routingInheritedFromTemplate,
-          addonCount: addonsResolved?.selectedAddons.length ?? 0,
           plannedOutputQty: created.plannedOutputQty,
           standardTotalCostCents: created.standardTotalCostCents,
         } as Prisma.InputJsonValue,
@@ -997,8 +861,6 @@ export class ProductionService {
             name: true,
             type: true,
             unitOfMeasure: true,
-            variantKind: true,
-            parentItemId: true,
           },
         },
         outputLot: {
@@ -1017,7 +879,6 @@ export class ProductionService {
             consumptions: true,
             operations: true,
             reservations: true,
-            addons: true,
             qcCheckpoints: true,
             documentAttachments: true,
           },
@@ -1865,11 +1726,455 @@ export class ProductionService {
     );
   }
 
+  async customizeBatchWorkflow(
+    tenant: AuthenticatedOrganization,
+    batchId: string,
+    input: CustomizeBatchWorkflowInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const batch = await tx.productionBatch.findFirst({
+        where: { id: batchId, organizationId },
+        include: {
+          operations: { orderBy: { sequence: "asc" } },
+          qcCheckpoints: true,
+        },
+      });
+
+      if (!batch) {
+        throw new NotFoundException("Production batch was not found.");
+      }
+
+      if (batch.status !== ProductionBatchStatus.PLANNED) {
+        throw new BadRequestException(
+          `Only batches in PLANNED status can be customized. Current status is ${batch.status}.`,
+        );
+      }
+
+      const anyStarted = batch.operations.some(
+        (op) =>
+          op.status !== ProductionOperationStatus.PENDING &&
+          op.status !== ProductionOperationStatus.READY,
+      );
+      if (anyStarted) {
+        throw new BadRequestException(
+          "Cannot customize workflow because one or more batch operations have already commenced.",
+        );
+      }
+
+      let newWorkflowProfileId = batch.workflowProfileId;
+      let newOperationsData: Array<{
+        workCenterId: string;
+        sequence: number;
+        operationCode: string;
+        name: string;
+        setupMinutes: number;
+        runMinutesPerUnit: number;
+        requiresQcGate: boolean;
+        qcChecklistTemplate: unknown;
+        instructions: string | null;
+        productWorkflowOperationId?: string | null;
+      }> = [];
+
+      if (input.workflowProfileId) {
+        const profile = await tx.productWorkflowProfile.findFirst({
+          where: { id: input.workflowProfileId, organizationId, isActive: true },
+          include: {
+            operations: {
+              include: { workCenter: true },
+              orderBy: { sequence: "asc" },
+            },
+          },
+        });
+        if (!profile) {
+          throw new NotFoundException("Product workflow profile was not found.");
+        }
+        newWorkflowProfileId = profile.id;
+        newOperationsData = profile.operations.map((op) => ({
+          workCenterId: op.workCenterId,
+          sequence: op.sequence,
+          operationCode: op.operationCode,
+          name: op.name,
+          setupMinutes: op.setupMinutes,
+          runMinutesPerUnit: op.runMinutesPerUnit,
+          requiresQcGate: op.requiresQcGate,
+          qcChecklistTemplate: op.qcChecklistTemplate,
+          instructions: op.instructions,
+          productWorkflowOperationId: op.id,
+        }));
+      } else if (input.operations && input.operations.length > 0) {
+        const wcIds = Array.from(new Set(input.operations.map((o) => o.workCenterId)));
+        const workCenters = await tx.workCenter.findMany({
+          where: { organizationId, id: { in: wcIds } },
+        });
+        if (workCenters.length !== wcIds.length) {
+          throw new NotFoundException("One or more referenced work centers do not exist.");
+        }
+        for (const wc of workCenters) {
+          if (wc.status === WorkCenterStatus.ARCHIVED) {
+            throw new BadRequestException(
+              `Archived work center "${wc.code}" cannot be assigned to operations.`,
+            );
+          }
+        }
+        newOperationsData = input.operations.map((op) => ({
+          workCenterId: op.workCenterId,
+          sequence: op.sequence,
+          operationCode: op.operationCode.trim().toUpperCase(),
+          name: op.name.trim(),
+          setupMinutes: op.setupMinutes ?? 0,
+          runMinutesPerUnit: op.runMinutesPerUnit ?? 0,
+          requiresQcGate: op.requiresQcGate ?? false,
+          qcChecklistTemplate: op.qcChecklistTemplate,
+          instructions: op.instructions?.trim() || null,
+        }));
+      }
+
+      if (newOperationsData.length > 0) {
+        // Clean up existing operations and their linked in-process QC checkpoints
+        await tx.productionQcCheckpoint.deleteMany({
+          where: {
+            organizationId,
+            productionBatchId: batch.id,
+            checkpointType: { not: ProductionQcCheckpointType.FINAL_RELEASE },
+          },
+        });
+        await tx.productionOperation.deleteMany({
+          where: { organizationId, productionBatchId: batch.id },
+        });
+
+        // Compute new standard labor and machine conversion costs
+        const unitQty = Math.max(1, batch.plannedOutputQty || 1);
+        let standardLaborCostCents = 0;
+        let standardMachineCostCents = 0;
+        let standardOverheadCostCents = 0;
+
+        const workCenterMap = new Map<string, any>();
+        const wcIds = Array.from(new Set(newOperationsData.map((o) => o.workCenterId)));
+        const wcs = await tx.workCenter.findMany({
+          where: { organizationId, id: { in: wcIds } },
+        });
+        for (const w of wcs) {
+          workCenterMap.set(w.id, w);
+        }
+
+        const operationCreates = [];
+        for (const op of newOperationsData) {
+          const wc = workCenterMap.get(op.workCenterId);
+          const plannedRunMinutes = Math.ceil(op.runMinutesPerUnit * unitQty);
+          const totalMins = op.setupMinutes + plannedRunMinutes;
+
+          if (wc) {
+            const costs = computeTimeLogCosts({
+              durationMinutes: totalMins,
+              hourlyLaborRateCents: wc.hourlyLaborRateCents,
+              hourlyMachineRateCents: wc.hourlyMachineRateCents,
+              overheadRateCents: wc.overheadRateCents,
+              overheadType: wc.overheadType,
+              units: unitQty,
+            });
+            standardLaborCostCents += costs.laborCostCents;
+            standardMachineCostCents += costs.machineCostCents;
+            standardOverheadCostCents += costs.overheadCostCents;
+          }
+
+          operationCreates.push({
+            organizationId,
+            productionBatchId: batch.id,
+            workCenterId: op.workCenterId,
+            sequence: op.sequence,
+            operationCode: op.operationCode,
+            name: op.name,
+            status: ProductionOperationStatus.PENDING,
+            plannedSetupMinutes: op.setupMinutes,
+            plannedRunMinutes,
+            requiresQcGate: op.requiresQcGate,
+            instructions: op.instructions,
+            productWorkflowOperationId: op.productWorkflowOperationId ?? null,
+          });
+        }
+
+        await tx.productionOperation.createMany({
+          data: operationCreates,
+        });
+
+        const createdOps = await tx.productionOperation.findMany({
+          where: { organizationId, productionBatchId: batch.id },
+          orderBy: { sequence: "asc" },
+        });
+
+        for (const opData of newOperationsData) {
+          if (opData.requiresQcGate) {
+            const matchedOp = createdOps.find((o) => o.sequence === opData.sequence);
+            if (matchedOp) {
+              await tx.productionQcCheckpoint.create({
+                data: {
+                  organizationId,
+                  productionBatchId: batch.id,
+                  productionOperationId: matchedOp.id,
+                  checkpointType: ProductionQcCheckpointType.IN_PROCESS,
+                  code: `QC-OP-${opData.sequence}`,
+                  name: `QC Gate: ${opData.name}`,
+                  status: ProductionQcCheckpointStatus.PENDING,
+                  checklistTemplate: (opData.qcChecklistTemplate ?? Prisma.DbNull) as Prisma.InputJsonValue,
+                },
+              });
+            }
+          }
+        }
+
+        const standardTotalCostCents =
+          batch.standardMaterialCostCents +
+          standardLaborCostCents +
+          standardMachineCostCents +
+          standardOverheadCostCents;
+
+        const hasQc =
+          (input.requiresFinalQcRelease ?? batch.requiresFinalQcRelease) ||
+          newOperationsData.some((o) => o.requiresQcGate);
+
+        await tx.productionBatch.update({
+          where: { id: batch.id },
+          data: {
+            workflowProfileId: newWorkflowProfileId,
+            standardLaborCostCents,
+            standardMachineCostCents,
+            standardOverheadCostCents,
+            standardTotalCostCents,
+            requiresFinalQcRelease: input.requiresFinalQcRelease ?? batch.requiresFinalQcRelease,
+            qcStatus: hasQc ? ProductionQcStatus.PENDING : ProductionQcStatus.NOT_REQUIRED,
+            notes: input.reason
+              ? `${batch.notes ? batch.notes + "\n" : ""}Workflow customized: ${input.reason}`
+              : batch.notes,
+            updatedByUserId: tenant.userId,
+          },
+        });
+      } else if (input.requiresFinalQcRelease !== undefined) {
+        await tx.productionBatch.update({
+          where: { id: batch.id },
+          data: {
+            requiresFinalQcRelease: input.requiresFinalQcRelease,
+            qcStatus: input.requiresFinalQcRelease
+              ? ProductionQcStatus.PENDING
+              : batch.qcStatus,
+            updatedByUserId: tenant.userId,
+          },
+        });
+      }
+
+      if (input.qcCheckpoints && input.qcCheckpoints.length > 0) {
+        const ops = await tx.productionOperation.findMany({
+          where: { organizationId, productionBatchId: batch.id },
+        });
+
+        for (const qcInput of input.qcCheckpoints) {
+          const matchedOp = qcInput.operationSequence
+            ? ops.find((o) => o.sequence === qcInput.operationSequence)
+            : null;
+
+          await tx.productionQcCheckpoint.create({
+            data: {
+              organizationId,
+              productionBatchId: batch.id,
+              productionOperationId: matchedOp?.id ?? null,
+              checkpointType:
+                qcInput.checkpointType === "FINAL_RELEASE"
+                  ? ProductionQcCheckpointType.FINAL_RELEASE
+                  : ProductionQcCheckpointType.IN_PROCESS,
+              code: qcInput.code.trim().toUpperCase(),
+              name: qcInput.name.trim(),
+              status: ProductionQcCheckpointStatus.PENDING,
+              checklistTemplate: (qcInput.checklistTemplate ?? Prisma.DbNull) as Prisma.InputJsonValue,
+              notes: qcInput.notes?.trim() || null,
+            },
+          });
+        }
+      }
+
+      const refreshedBatch = await tx.productionBatch.findFirstOrThrow({
+        where: { id: batch.id, organizationId },
+        include: this.batchInclude(),
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "production.batch.workflow_customized",
+          resourceType: "ProductionBatch",
+          resourceId: batch.id,
+          metadata: {
+            batchNumber: batch.batchNumber,
+            workflowProfileId: newWorkflowProfileId,
+            reason: input.reason ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return this.formatBatchResponse(refreshedBatch);
+    });
+  }
+
+  async previewBatchWorkflow(
+    tenant: AuthenticatedOrganization,
+    batchId: string,
+    query: { workflowProfileId?: string },
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    const batch = await this.prismaService.scoped.productionBatch.findFirst({
+      where: { id: batchId, organizationId },
+      include: {
+        operations: {
+          include: {
+            workCenter: true,
+          },
+          orderBy: { sequence: "asc" },
+        },
+        qcCheckpoints: {
+          orderBy: { createdAt: "asc" },
+        },
+        workflowProfile: {
+          select: { id: true, code: true, name: true, version: true },
+        },
+      },
+    });
+
+    if (!batch) {
+      throw new NotFoundException("Production batch was not found.");
+    }
+
+    const unitQty = Math.max(1, batch.plannedOutputQty || 1);
+    let sourceProfile = batch.workflowProfile;
+    let operationsPreview: Array<{
+      sequence: number;
+      operationCode: string;
+      name: string;
+      workCenterId: string;
+      workCenterCode: string;
+      workCenterName: string;
+      plannedSetupMinutes: number;
+      plannedRunMinutes: number;
+      totalMinutes: number;
+      requiresQcGate: boolean;
+      laborCostCents: number;
+      machineCostCents: number;
+      overheadCostCents: number;
+    }> = [];
+
+    if (query.workflowProfileId) {
+      const profile = await this.prismaService.scoped.productWorkflowProfile.findFirst({
+        where: { id: query.workflowProfileId, organizationId, isActive: true },
+        include: {
+          operations: {
+            include: { workCenter: true },
+            orderBy: { sequence: "asc" },
+          },
+        },
+      });
+      if (!profile) {
+        throw new NotFoundException("Product workflow profile was not found.");
+      }
+      sourceProfile = {
+        id: profile.id,
+        code: profile.code,
+        name: profile.name,
+        version: profile.version,
+      };
+      operationsPreview = profile.operations.map((op) => {
+        const plannedRunMinutes = Math.ceil(op.runMinutesPerUnit * unitQty);
+        const totalMinutes = op.setupMinutes + plannedRunMinutes;
+        const costs = computeTimeLogCosts({
+          durationMinutes: totalMinutes,
+          hourlyLaborRateCents: op.workCenter.hourlyLaborRateCents,
+          hourlyMachineRateCents: op.workCenter.hourlyMachineRateCents,
+          overheadRateCents: op.workCenter.overheadRateCents,
+          overheadType: op.workCenter.overheadType,
+          units: unitQty,
+        });
+        return {
+          sequence: op.sequence,
+          operationCode: op.operationCode,
+          name: op.name,
+          workCenterId: op.workCenterId,
+          workCenterCode: op.workCenter.code,
+          workCenterName: op.workCenter.name,
+          plannedSetupMinutes: op.setupMinutes,
+          plannedRunMinutes,
+          totalMinutes,
+          requiresQcGate: op.requiresQcGate,
+          laborCostCents: costs.laborCostCents,
+          machineCostCents: costs.machineCostCents,
+          overheadCostCents: costs.overheadCostCents,
+        };
+      });
+    } else {
+      operationsPreview = batch.operations.map((op) => {
+        const totalMinutes = op.plannedSetupMinutes + op.plannedRunMinutes;
+        const costs = computeTimeLogCosts({
+          durationMinutes: totalMinutes,
+          hourlyLaborRateCents: op.workCenter.hourlyLaborRateCents,
+          hourlyMachineRateCents: op.workCenter.hourlyMachineRateCents,
+          overheadRateCents: op.workCenter.overheadRateCents,
+          overheadType: op.workCenter.overheadType,
+          units: unitQty,
+        });
+        return {
+          sequence: op.sequence,
+          operationCode: op.operationCode,
+          name: op.name,
+          workCenterId: op.workCenterId,
+          workCenterCode: op.workCenter.code,
+          workCenterName: op.workCenter.name,
+          plannedSetupMinutes: op.plannedSetupMinutes,
+          plannedRunMinutes: op.plannedRunMinutes,
+          totalMinutes,
+          requiresQcGate: op.requiresQcGate,
+          laborCostCents: costs.laborCostCents,
+          machineCostCents: costs.machineCostCents,
+          overheadCostCents: costs.overheadCostCents,
+        };
+      });
+    }
+
+    const simulatedLaborCostCents = operationsPreview.reduce((s, o) => s + o.laborCostCents, 0);
+    const simulatedMachineCostCents = operationsPreview.reduce((s, o) => s + o.machineCostCents, 0);
+    const simulatedOverheadCostCents = operationsPreview.reduce((s, o) => s + o.overheadCostCents, 0);
+    const simulatedTotalMinutes = operationsPreview.reduce((s, o) => s + o.totalMinutes, 0);
+
+    return {
+      batchId: batch.id,
+      batchNumber: batch.batchNumber,
+      status: batch.status,
+      plannedOutputQty: batch.plannedOutputQty,
+      canCustomize: batch.status === ProductionBatchStatus.PLANNED,
+      workflowProfile: sourceProfile,
+      totalMinutes: simulatedTotalMinutes,
+      qcGateCount: operationsPreview.filter((o) => o.requiresQcGate).length,
+      costSummary: {
+        standardMaterialCostCents: batch.standardMaterialCostCents,
+        simulatedLaborCostCents,
+        simulatedMachineCostCents,
+        simulatedOverheadCostCents,
+        simulatedTotalCostCents:
+          batch.standardMaterialCostCents +
+          simulatedLaborCostCents +
+          simulatedMachineCostCents +
+          simulatedOverheadCostCents,
+      },
+      operations: operationsPreview,
+    };
+  }
+
   private batchInclude() {
     return {
       location: { select: { id: true, code: true, name: true, type: true } },
       bom: { select: { id: true, code: true, name: true, version: true } },
       routing: { select: { id: true, code: true, name: true, version: true } },
+      workflowProfile: { select: { id: true, code: true, name: true, version: true } },
       parentBatch: { select: { id: true, batchNumber: true, status: true } },
       childBatches: {
         select: {
@@ -1887,21 +2192,7 @@ export class ProductionService {
           name: true,
           type: true,
           unitOfMeasure: true,
-          variantKind: true,
-          parentItemId: true,
-          parentItem: { select: { id: true, sku: true, name: true } },
-          variantAttributes: {
-            include: {
-              option: { select: { id: true, code: true, name: true } },
-              optionValue: {
-                select: { id: true, code: true, label: true, swatchHex: true },
-              },
-            },
-          },
         },
-      },
-      addons: {
-        orderBy: { createdAt: "asc" as const },
       },
       outputLot: {
         select: {
@@ -1926,6 +2217,7 @@ export class ProductionService {
       operations: {
         include: {
           workCenter: { select: { id: true, code: true, name: true } },
+          productWorkflowOperation: { select: { id: true, operationCode: true, name: true } },
         },
         orderBy: { sequence: "asc" as const },
       },
