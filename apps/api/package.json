@@ -20,7 +20,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1176.0",
     "@better-auth/passkey": "1.7.27",
     "@better-auth/prisma-adapter": "^1.7.27",
-    "@better-auth/redis-storage": "^1.7.27",
+    "@better-auth/redis-storage": "1.7.30",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.9",
     "@nestjs/common": "^12.6.0",

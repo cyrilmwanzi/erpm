@@ -7,6 +7,9 @@ allowBuilds:
   esbuild: true
   prisma: true
   protobufjs: true
+minimumReleaseAgeExclude:
+  - "@better-auth/core@1.7.30"
+  - "@better-auth/redis-storage@1.7.30"
 permissions:
   "@tanstack/react-router":
     skills: true
