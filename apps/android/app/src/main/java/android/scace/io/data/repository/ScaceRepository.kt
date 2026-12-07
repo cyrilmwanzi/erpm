@@ -520,7 +520,7 @@ class ScaceRepository(
             val isThisShiftClockedIn = activeAttendance != null &&
                 (activeAttendance.shiftId == s.id || (activeAttendance.shiftId == null && s.id == activeShiftId))
             val mappedStatus = when {
-                isThisShiftClockedIn && activeAttendance?.status == "ON_BREAK" -> "On Break"
+                isThisShiftClockedIn && activeAttendance.status == "ON_BREAK" -> "On Break"
                 isThisShiftClockedIn -> "On Duty"
                 s.status == "OPEN" -> "Open"
                 s.status == "PUBLISHED" -> "Confirmed"
@@ -543,7 +543,7 @@ class ScaceRepository(
             }
             val hoursVal = (s.plannedWorkMinutes / 60.0 * 10.0).roundToInt() / 10.0
             val hoursLabel = "${hoursVal}h"
-            val elapsed = if (isThisShiftClockedIn && activeAttendance != null) {
+            val elapsed = if (isThisShiftClockedIn) {
                 val clockIn = parseIsoDate(activeAttendance.clockInAt)
                 if (clockIn != null) {
                     ((System.currentTimeMillis() - clockIn.time) / 60_000L).toInt().coerceAtLeast(0)
@@ -578,7 +578,7 @@ class ScaceRepository(
                 startAtIso = s.startAt,
                 endAtIso = s.endAt,
                 locationId = s.locationId.orEmpty(),
-                activeAttendanceId = if (isThisShiftClockedIn) activeAttendance?.id else null,
+                activeAttendanceId = if (isThisShiftClockedIn) activeAttendance.id else null,
                 plannedWorkMinutes = s.plannedWorkMinutes
             )
         }

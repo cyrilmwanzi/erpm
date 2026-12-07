@@ -518,7 +518,7 @@ class ScaceDaoTest {
                     updatedAt = "2026-12-07T08:00:00Z"
                 )
             ),
-            currentBearerToken = "tok_1"
+            currentToken = "tok_1"
         )
         val sessions = dao.observeSessions().first()
         assertEquals(1, sessions.size)
