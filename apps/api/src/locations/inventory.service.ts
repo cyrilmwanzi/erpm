@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   ItemStatus,
@@ -29,6 +30,7 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import {
   allocateAndDeductLotsInTx,
   recordAllocatedStockMovementsInTx,
@@ -110,6 +112,9 @@ export class InventoryService {
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(AttachmentsService)
     private readonly attachmentsService: AttachmentsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async listBalances(tenant: AuthenticatedOrganization, query: ListBalancesQuery) {
@@ -644,7 +649,7 @@ export class InventoryService {
       throw new BadRequestException("quantityDelta must be a non-zero integer.");
     }
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
       const [item, location] = await Promise.all([
         tx.item.findFirst({
           where: { id: input.itemId, organizationId },
@@ -758,6 +763,21 @@ export class InventoryService {
         movement,
       };
     });
+
+    if (input.quantityDelta > 0) {
+      void this.temporalService
+        ?.notifyInventoryRestocked({
+          organizationId,
+          itemIds: [input.itemId],
+          locationId: input.locationId,
+          actorUserId: tenant.userId,
+          restockSource: "INVENTORY_ADJUSTMENT",
+          notes: input.reason,
+        })
+        .catch(() => undefined);
+    }
+
+    return result;
   }
 
   async createTransfer(
@@ -1125,7 +1145,7 @@ export class InventoryService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const received = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.stockTransfer.findFirst({
         where: { id: transferId, organizationId },
         include: {
@@ -1305,7 +1325,7 @@ export class InventoryService {
         }
       }
 
-      const received = await tx.stockTransfer.findFirstOrThrow({
+      const receivedTransfer = await tx.stockTransfer.findFirstOrThrow({
         where: { id: transferId, organizationId },
         include: {
           fromLocation: { select: { id: true, code: true, name: true, type: true } },
@@ -1333,8 +1353,24 @@ export class InventoryService {
         },
       });
 
-      return received;
+      return receivedTransfer;
     });
+
+    const itemIds = received.lines.map((l) => l.itemId);
+    if (itemIds.length > 0) {
+      void this.temporalService
+        ?.notifyInventoryRestocked({
+          organizationId,
+          itemIds,
+          locationId: received.toLocationId,
+          actorUserId: tenant.userId,
+          restockSource: "STOCK_TRANSFER",
+          notes: `Transfer ${received.transferNumber} received`,
+        })
+        .catch(() => undefined);
+    }
+
+    return received;
   }
 
   async cancelTransfer(

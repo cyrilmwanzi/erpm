@@ -259,6 +259,65 @@ const assignWorkloadSchema = z.object({
   overrideReason: z.string().trim().max(500).nullable().optional(),
 });
 
+const restockAndResumeSchema = z
+  .object({
+    locationId: z.string().trim().min(1).optional(),
+    adjustments: z
+      .array(
+        z.object({
+          itemId: z.string().trim().min(1),
+          quantityDelta: z.number().int().min(1).max(1_000_000),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      )
+      .max(200)
+      .optional(),
+    autoAssignOperators: z.boolean().optional(),
+    autoCreateShifts: z.boolean().optional(),
+    maxUtilizationPct: z.number().int().min(10).max(200).optional(),
+    overrideCapacity: z.boolean().optional(),
+    overrideReason: z.string().trim().max(500).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.overrideCapacity && !val.overrideReason?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["overrideReason"],
+        message: "overrideReason is required when overrideCapacity is true.",
+      });
+    }
+  });
+
+const schedulePreorderProductionSchema = z
+  .object({
+    startAt: isoDateString.nullable().optional(),
+    autoAssignOperators: z.boolean().optional(),
+    autoCreateShifts: z.boolean().optional(),
+    createPrepJob: z.boolean().optional(),
+    requiredSkills: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    maxUtilizationPct: z.number().int().min(10).max(200).optional(),
+    rebalance: z.boolean().optional(),
+    overrideCapacity: z.boolean().optional(),
+    overrideReason: z.string().trim().max(500).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.overrideCapacity && !val.overrideReason?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["overrideReason"],
+        message: "overrideReason is required when overrideCapacity is true.",
+      });
+    }
+  });
+
+const completePreorderProductionSchema = z.object({
+  actualOutputQty: z.number().int().min(1).max(1_000_000).optional(),
+  waivePendingQcCheckpoints: z.boolean().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
 @Controller("api/v1/order-planning")
 @RequireActiveOrganization()
 export class OrderPlanningController {
@@ -468,6 +527,84 @@ export class OrderPlanningController {
     }
     return this.orderPlanningService.suggestAndAssignStaffLoad(
       tenant,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Get("orders/:orderId/preorder-workflow")
+  @RequiredOrgPermissions({ order: ["read"] })
+  async getPreorderWorkflowStatus(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+  ) {
+    return this.orderPlanningService.getPreorderWorkflowStatus(tenant, orderId);
+  }
+
+  @Post("orders/:orderId/restock-resume")
+  @RequiredOrgPermissions({ order: ["update"] })
+  async restockAndResumePreorder(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = restockAndResumeSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid restock and resume payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.orderPlanningService.restockAndResumePreorder(
+      tenant,
+      orderId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post("orders/:orderId/schedule-production")
+  @RequiredOrgPermissions({ production: ["schedule"] })
+  async schedulePreorderProduction(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = schedulePreorderProductionSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid schedule production payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.orderPlanningService.schedulePreorderProductionAndShifts(
+      tenant,
+      orderId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post("orders/:orderId/complete-production")
+  @RequiredOrgPermissions({ production: ["complete"] })
+  async completePreorderProduction(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = completePreorderProductionSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid complete production payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.orderPlanningService.completePreorderProduction(
+      tenant,
+      orderId,
       parsed.data,
       req.ip,
     );

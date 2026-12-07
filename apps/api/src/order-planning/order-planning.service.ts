@@ -6,6 +6,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
+  type OnModuleInit,
 } from "@nestjs/common";
 import {
   BomIssueMethod,
@@ -20,6 +21,7 @@ import {
   ItemVariantKind,
   LocationStatus,
   LotAllocationStrategy,
+  NotificationEventType,
   OrderChannel,
   OrderPlanningStatus,
   OrderStatus,
@@ -37,15 +39,20 @@ import {
   StaffJobStatus,
   StaffShiftStatus,
   StaffStatus,
+  StockMovementType,
   SubAssemblyStrategy,
   TimeOffStatus,
+  WorkItemPriority,
+  WorkItemSourceType,
   WorkItemStatus,
   OrganizationContext,
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { EmailService } from "../email/email.service.js";
 import { generateTrackingCode } from "../fulfillments/delivery-security.utils.js";
+import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import { StaffJobsService } from "../fulfillments/staff-jobs.service.js";
 import { computeReservableAvailableQtyInTx } from "../locations/lot-allocation.utils.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
@@ -57,8 +64,14 @@ import {
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { ProductionExecutionService } from "../production/production-execution.service.js";
+import {
+  TemporalService,
+  type PreorderInventoryRestockEvent,
+} from "../temporal/temporal.service.js";
+import { buildOrgWorkflowId } from "../temporal/temporal.types.js";
 import type {
   AssignBalancedLoadInput,
+  CompletePreorderProductionInput,
   CreatePlannedOrderInput,
   EvaluateAvailabilityInput,
   EvaluatedLineAvailability,
@@ -66,8 +79,12 @@ import type {
   ListCapacityPoliciesQuery,
   MaterialShortfallDetail,
   PlanExistingOrderInput,
+  PreorderAssignedTaskSummary,
+  PreorderWorkflowOverviewResponse,
   QueryAvailableSlotsInput,
   RescheduleOrderSlotInput,
+  RestockAndResumePreorderInput,
+  SchedulePreorderProductionInput,
   SlotAvailabilityState,
   SlotAvailabilitySummary,
   StaffWorkloadSummary,
@@ -122,8 +139,48 @@ function computeOverlapMinutes(
   return Math.ceil((endMs - startMs) / 60_000);
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isRealActorUserId(userId?: string | null): userId is string {
+  return Boolean(
+    userId &&
+      !userId.startsWith("service:") &&
+      !userId.startsWith("device:"),
+  );
+}
+
+interface StoredPreorderWorkflowMeta {
+  stage?:
+    | "INITIALIZING"
+    | "AWAITING_RESTOCK"
+    | "MATERIALS_READY"
+    | "IN_PRODUCTION"
+    | "READY"
+    | "CANCELLED";
+  materialsReady?: boolean;
+  shortfalls?: MaterialShortfallDetail[];
+  batchIds?: string[];
+  workItemIds?: string[];
+  assignedShiftIds?: string[];
+  assignedStaffIds?: string[];
+  restockCount?: number;
+  placedNotifiedAt?: string | null;
+  lastShortfallNotifiedAt?: string | null;
+  restockNotifiedAt?: string | null;
+  scheduledNotifiedAt?: string | null;
+  readyNotifiedAt?: string | null;
+  lastUpdatedAt?: string | null;
+}
+
 @Injectable()
-export class OrderPlanningService {
+export class OrderPlanningService implements OnModuleInit {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(PricingEngineService)
@@ -137,7 +194,22 @@ export class OrderPlanningService {
     @Optional()
     @Inject(BillingEnforcementService)
     private readonly billingEnforcement?: BillingEnforcementService,
+    @Optional()
+    @Inject(EmailService)
+    private readonly emailService?: EmailService,
+    @Optional()
+    @Inject(FulfillmentNotificationsService)
+    private readonly notificationsService?: FulfillmentNotificationsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
+
+  onModuleInit() {
+    this.temporalService?.registerPreorderRestockHandler?.((event) =>
+      this.handleInventoryRestockedForPreorders(event),
+    );
+  }
 
   private resolveVerifiedOrganizationId(
     tenant: AuthenticatedOrganization,
@@ -160,6 +232,276 @@ export class OrderPlanningService {
         "Insufficient permissions to override capacity or cutoff limits.",
       );
     }
+  }
+
+  private buildSystemTenant(
+    organizationId: string,
+    actorUserId?: string | null,
+  ): AuthenticatedOrganization {
+    return {
+      organizationId,
+      memberId: "system",
+      role: "owner",
+      userId: actorUserId ?? "service:preorder-workflow",
+    };
+  }
+
+  private readPreorderWorkflowMeta(
+    metadata: unknown,
+  ): StoredPreorderWorkflowMeta {
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+      return {};
+    }
+    const raw = (metadata as Record<string, unknown>).preorderWorkflow;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return {};
+    }
+    return raw as StoredPreorderWorkflowMeta;
+  }
+
+  private mergeOrderWorkflowMetadata(
+    existingMetadata: unknown,
+    patch: StoredPreorderWorkflowMeta,
+  ): Prisma.InputJsonValue {
+    const base =
+      existingMetadata &&
+      typeof existingMetadata === "object" &&
+      !Array.isArray(existingMetadata)
+        ? { ...(existingMetadata as Record<string, unknown>) }
+        : {};
+    const prevWf = this.readPreorderWorkflowMeta(existingMetadata);
+    return {
+      ...base,
+      preorderWorkflow: {
+        ...prevWf,
+        ...patch,
+        lastUpdatedAt: new Date().toISOString(),
+      },
+    } as unknown as Prisma.InputJsonValue;
+  }
+
+  private async emitPreorderWorkflowNotification(params: {
+    organizationId: string;
+    orderId: string;
+    orderNumber: string;
+    eventType: string;
+    subject: string;
+    message: string;
+    targetRoles?: string[];
+    payload?: Record<string, unknown>;
+    actorUserId?: string | null;
+  }): Promise<{ notifiedUsersCount: number; emailedCount: number }> {
+    const roles =
+      params.targetRoles && params.targetRoles.length > 0
+        ? params.targetRoles.map((r) => r.toLowerCase())
+        : ["owner", "admin", "manager"];
+
+    try {
+      await this.prismaService.raw.auditLog?.create?.({
+        data: {
+          organizationId: params.organizationId,
+          actorUserId: isRealActorUserId(params.actorUserId)
+            ? params.actorUserId
+            : null,
+          action: `workflow.notification.${params.eventType.toLowerCase()}`,
+          resourceType: "Order",
+          resourceId: params.orderId,
+          metadata: {
+            eventType: params.eventType,
+            orderNumber: params.orderNumber,
+            subject: params.subject,
+            message: params.message,
+            targetRoles: roles,
+            ...(params.payload ?? {}),
+          } as Prisma.InputJsonValue,
+        },
+      });
+    } catch {
+      // Non-blocking audit log when store lacks optional fields
+    }
+
+    let recipients: string[] = [];
+    try {
+      const members = await this.prismaService.raw.member?.findMany?.({
+        where: {
+          organizationId: params.organizationId,
+          role: { in: roles },
+        },
+        include: {
+          user: { select: { email: true } },
+        },
+      });
+      if (Array.isArray(members)) {
+        recipients = Array.from(
+          new Set(
+            members
+              .map((m: { user?: { email?: string | null } | null }) =>
+                m.user?.email?.trim().toLowerCase(),
+              )
+              .filter((e): e is string => Boolean(e)),
+          ),
+        );
+      }
+    } catch {
+      // Non-blocking if member.findMany is omitted in mock tests
+    }
+
+    let emailedCount = 0;
+    if (this.emailService && recipients.length > 0) {
+      for (const to of recipients) {
+        try {
+          await this.emailService.sendEmail({
+            to,
+            subject: params.subject,
+            text: params.message,
+            html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a;"><h2 style="margin:0 0 12px;font-size:18px;">${escapeHtml(params.subject)}</h2><p style="margin:0;line-height:1.5;color:#334155;">${escapeHtml(params.message)}</p></div>`,
+          });
+          emailedCount += 1;
+        } catch {
+          // Email transport errors must not block order workflow
+        }
+      }
+    }
+
+    return {
+      notifiedUsersCount: recipients.length,
+      emailedCount,
+    };
+  }
+
+  private async computeOrderMaterialReadinessInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      organizationId: string;
+      locationId: string;
+      lines: Array<{
+        id: string;
+        itemId: string;
+        sku: string;
+        name: string;
+        isCustom: boolean;
+        orderedBaseQty: number;
+        reservedBaseQty: number;
+        fulfilledBaseQty: number;
+        productionRequiredBaseQty: number;
+        customBomId?: string | null;
+      }>;
+    },
+  ): Promise<{
+    needsProduction: boolean;
+    materialsReady: boolean;
+    shortfalls: MaterialShortfallDetail[];
+  }> {
+    const componentDemand = new Map<
+      string,
+      { sku: string; name: string; requiredQty: number }
+    >();
+    let needsProduction = false;
+
+    for (const line of params.lines) {
+      const remainingQty = Math.max(
+        0,
+        line.orderedBaseQty - line.fulfilledBaseQty - line.reservedBaseQty,
+      );
+      const buildQty =
+        line.productionRequiredBaseQty > 0
+          ? line.productionRequiredBaseQty
+          : line.isCustom
+            ? Math.max(remainingQty, line.orderedBaseQty)
+            : remainingQty;
+
+      if (buildQty <= 0 && !line.isCustom) {
+        continue;
+      }
+      needsProduction = true;
+
+      if (!tx.billOfMaterial) continue;
+      const bom = await tx.billOfMaterial.findFirst({
+        where: {
+          organizationId: params.organizationId,
+          ...(line.customBomId
+            ? { id: line.customBomId }
+            : { itemId: line.itemId, status: BomStatus.ACTIVE }),
+        },
+        include: {
+          lines: {
+            include: {
+              componentItem: {
+                select: {
+                  id: true,
+                  sku: true,
+                  name: true,
+                  trackInventory: true,
+                  allowNegativeStock: true,
+                },
+              },
+            },
+            orderBy: { lineNumber: "asc" },
+          },
+        },
+        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+      });
+
+      if (!bom || bom.lines.length === 0) continue;
+      const yieldQty = Math.max(1, bom.yieldQty || 1);
+
+      for (const bl of bom.lines) {
+        if (bl.isOptional) continue;
+        if (
+          !bl.componentItem?.trackInventory ||
+          bl.componentItem?.allowNegativeStock
+        ) {
+          continue;
+        }
+        const scrapFactor = 1 + Math.max(0, bl.scrapBps) / 10_000;
+        const reqQty = Math.ceil(
+          ((bl.baseQuantity * Math.max(1, buildQty)) / yieldQty) * scrapFactor,
+        );
+        const prev = componentDemand.get(bl.componentItemId);
+        if (prev) {
+          prev.requiredQty += reqQty;
+        } else {
+          componentDemand.set(bl.componentItemId, {
+            sku: bl.componentItem.sku,
+            name: bl.componentItem.name,
+            requiredQty: reqQty,
+          });
+        }
+      }
+    }
+
+    const shortfalls: MaterialShortfallDetail[] = [];
+    for (const [componentItemId, demand] of componentDemand.entries()) {
+      const bal = await tx.stockBalance.findUnique({
+        where: {
+          organizationId_itemId_locationId: {
+            organizationId: params.organizationId,
+            itemId: componentItemId,
+            locationId: params.locationId,
+          },
+        },
+      });
+      const availableQty = Math.max(
+        0,
+        (bal?.onHandQty ?? 0) - (bal?.reservedQty ?? 0),
+      );
+      if (availableQty < demand.requiredQty) {
+        shortfalls.push({
+          componentItemId,
+          sku: demand.sku,
+          name: demand.name,
+          requiredQty: demand.requiredQty,
+          availableQty,
+          shortfallQty: demand.requiredQty - availableQty,
+        });
+      }
+    }
+
+    return {
+      needsProduction,
+      materialsReady: shortfalls.length === 0,
+      shortfalls,
+    };
   }
 
   // ==========================================
@@ -1795,7 +2137,8 @@ export class OrderPlanningService {
         },
       );
 
-      // Spawn linked Make-to-Order ProductionBatches for custom or shortfall lines
+      // Spawn linked Make-to-Order ProductionBatches when production is needed & materials are ready;
+      // otherwise pause in AWAITING_RESTOCK until raw materials are restocked.
       const createdBatches: Array<{
         id: string;
         batchNumber: string;
@@ -1803,7 +2146,31 @@ export class OrderPlanningService {
         requiredSkills: string[];
       }> = [];
 
-      if (autoPlanProduction) {
+      const shouldPauseForRestock =
+        autoPlanProduction &&
+        evaluation.summary.hasProductionNeeded &&
+        !evaluation.summary.allMaterialsReady;
+
+      const shortfallMap = new Map<string, MaterialShortfallDetail>();
+      if (shouldPauseForRestock) {
+        for (const el of evaluation.lines) {
+          for (const sf of el.materialShortfalls) {
+            const prev = shortfallMap.get(sf.componentItemId);
+            if (prev) {
+              prev.requiredQty += sf.requiredQty;
+              prev.shortfallQty = Math.max(
+                0,
+                prev.requiredQty - prev.availableQty,
+              );
+            } else {
+              shortfallMap.set(sf.componentItemId, { ...sf });
+            }
+          }
+        }
+      }
+      const pausedShortfalls = Array.from(shortfallMap.values());
+
+      if (autoPlanProduction && !shouldPauseForRestock) {
         for (const alloc of stockAlloc.lineAllocations) {
           if (alloc.shortfallBaseQty <= 0 && !alloc.isCustom) {
             continue;
@@ -1845,16 +2212,49 @@ export class OrderPlanningService {
         }
       }
 
-      const nextPlanningStatus =
-        createdBatches.length > 0
+      const nextPlanningStatus = shouldPauseForRestock
+        ? OrderPlanningStatus.AWAITING_RESTOCK
+        : createdBatches.length > 0
           ? OrderPlanningStatus.IN_PRODUCTION
           : stockAlloc.fullyReserved
             ? OrderPlanningStatus.READY
             : OrderPlanningStatus.PENDING_REVIEW;
 
+      const isPreorderFlow =
+        input.orderType === OrderType.PREORDER ||
+        input.orderType === OrderType.CUSTOM;
+
+      const workflowMeta = isPreorderFlow
+        ? this.mergeOrderWorkflowMetadata(undefined, {
+            stage: shouldPauseForRestock
+              ? "AWAITING_RESTOCK"
+              : createdBatches.length > 0
+                ? "IN_PRODUCTION"
+                : stockAlloc.fullyReserved
+                  ? "READY"
+                  : "INITIALIZING",
+            materialsReady: !shouldPauseForRestock,
+            shortfalls: pausedShortfalls,
+            batchIds: createdBatches.map((b) => b.id),
+            workItemIds: [],
+            assignedShiftIds: [],
+            assignedStaffIds: [],
+            placedNotifiedAt: now.toISOString(),
+            ...(shouldPauseForRestock
+              ? { lastShortfallNotifiedAt: now.toISOString() }
+              : {}),
+            ...(nextPlanningStatus === OrderPlanningStatus.READY
+              ? { readyNotifiedAt: now.toISOString() }
+              : {}),
+          })
+        : undefined;
+
       await tx.order.update({
         where: { id: order.id },
-        data: { planningStatus: nextPlanningStatus },
+        data: {
+          planningStatus: nextPlanningStatus,
+          ...(workflowMeta !== undefined ? { metadata: workflowMeta } : {}),
+        },
       });
 
       await tx.auditLog.create({
@@ -1871,6 +2271,8 @@ export class OrderPlanningService {
             fulfillmentId: fulfillment.id,
             capacityReservationId: capacityReservation.id,
             createdBatchIds: createdBatches.map((b) => b.id),
+            pausedForRestock: shouldPauseForRestock,
+            shortfalls: pausedShortfalls,
             channel: options?.isPortalCaller ? "PORTAL" : "B2B",
             ...(options?.isPortalCaller
               ? {
@@ -1878,15 +2280,24 @@ export class OrderPlanningService {
                   customerAccountId: options.customerAccountId ?? tenant.userId,
                 }
               : {}),
-          } as Prisma.InputJsonValue,
+          } as unknown as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
       return {
         orderId: order.id,
+        orderNumber: order.orderNumber,
+        orderType: order.orderType,
+        planningStatus: nextPlanningStatus,
+        locationId: location.id,
+        locationName: location.name,
+        slotStart,
+        slotEnd,
+        scheduledTargetAt,
         fulfillmentId: fulfillment.id,
         createdBatches,
+        pausedShortfalls,
       };
     });
 
@@ -1905,25 +2316,121 @@ export class OrderPlanningService {
       };
     }
 
-    // Post-transaction scheduling with load-balanced operator assignment
-    for (const cb of created.createdBatches) {
-      if (cb.hasOperations) {
-        try {
-          await this.executionService.scheduleBatch(
-            postTxActorTenant,
-            cb.id,
-            {
-              startAt: slotStart.toISOString(),
-              autoAssignOperators: input.autoAssignOperators ?? true,
-              createWorkItems: true,
-              requiredSkills: cb.requiredSkills,
-            },
-            ipAddress,
-          );
-        } catch {
-          // Batch remains PLANNED for manual scheduling if routing lacks shifts
+    const isPreorderFlow =
+      created.orderType === OrderType.PREORDER ||
+      created.orderType === OrderType.CUSTOM;
+
+    if (isPreorderFlow) {
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: created.orderId,
+        orderNumber: created.orderNumber,
+        eventType: "PREORDER_PLACED",
+        subject: `New ${created.orderType.toLowerCase()} ${created.orderNumber} placed at ${created.locationName}`,
+        message: `Order ${created.orderNumber} (${created.orderType}) has been placed at ${created.locationName}. Planning status: ${created.planningStatus}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: {
+          orderType: created.orderType,
+          planningStatus: created.planningStatus,
+          locationId: created.locationId,
+        },
+        actorUserId: postTxActorTenant.userId,
+      });
+    }
+
+    if (created.planningStatus === OrderPlanningStatus.AWAITING_RESTOCK) {
+      const shortfallSummary = created.pausedShortfalls
+        .map((s) => `${s.sku} (short ${s.shortfallQty} of ${s.requiredQty})`)
+        .join(", ");
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: created.orderId,
+        orderNumber: created.orderNumber,
+        eventType: "PREORDER_RESTOCK_REQUIRED",
+        subject: `Restock required for pre-order ${created.orderNumber}`,
+        message: `Pre-order ${created.orderNumber} is paused awaiting raw material restock at ${created.locationName}: ${shortfallSummary || "Check BOM component stock"}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: {
+          locationId: created.locationId,
+          shortfalls: created.pausedShortfalls,
+        },
+        actorUserId: postTxActorTenant.userId,
+      });
+    } else if (created.createdBatches.length > 0) {
+      try {
+        await this.schedulePreorderProductionAndShifts(
+          postTxActorTenant,
+          created.orderId,
+          {
+            startAt: created.slotStart.toISOString(),
+            autoAssignOperators: input.autoAssignOperators ?? true,
+            autoCreateShifts: true,
+            createPrepJob: false,
+            requiredSkills: Array.from(
+              new Set(created.createdBatches.flatMap((b) => b.requiredSkills)),
+            ),
+          },
+          ipAddress,
+        );
+      } catch {
+        // Fallback: preserve best-effort operation scheduling without failing order confirmation
+        for (const cb of created.createdBatches) {
+          if (cb.hasOperations) {
+            try {
+              await this.executionService.scheduleBatch(
+                postTxActorTenant,
+                cb.id,
+                {
+                  startAt: created.slotStart.toISOString(),
+                  autoAssignOperators: input.autoAssignOperators ?? true,
+                  createWorkItems: true,
+                  requiredSkills: cb.requiredSkills,
+                },
+                ipAddress,
+              );
+            } catch {
+              // Batch remains PLANNED for manual scheduling
+            }
+          }
         }
       }
+    } else if (
+      isPreorderFlow &&
+      created.planningStatus === OrderPlanningStatus.READY
+    ) {
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: created.orderId,
+        orderNumber: created.orderNumber,
+        eventType: "PREORDER_READY",
+        subject: `Pre-order ${created.orderNumber} is ready for fulfillment`,
+        message: `All stock for ${created.orderType.toLowerCase()} ${created.orderNumber} is reserved and ready at ${created.locationName}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: {
+          locationId: created.locationId,
+          fulfillmentId: created.fulfillmentId,
+        },
+        actorUserId: postTxActorTenant.userId,
+      });
+    }
+
+    if (isPreorderFlow) {
+      void this.temporalService
+        ?.startPreorderProductionWorkflow({
+          organizationId,
+          orderId: created.orderId,
+          orderNumber: created.orderNumber,
+          locationId: created.locationId,
+          autoAssignOperators: input.autoAssignOperators ?? true,
+          createPrepJob: input.createPrepJob ?? false,
+          triggeredByUserId: isRealActorUserId(postTxActorTenant.userId)
+            ? postTxActorTenant.userId
+            : null,
+          triggerSource: options?.isPortalCaller
+            ? "PORTAL_PREORDER"
+            : "B2B_PREORDER",
+        })
+        .catch(() => undefined);
     }
 
     const shouldCreateJob =
@@ -1933,12 +2440,12 @@ export class OrderPlanningService {
     if (shouldCreateJob) {
       const leadMinutes = fulSettings?.defaultJobLeadMinutes ?? 120;
       const targetDueAt = new Date(
-        scheduledTargetAt.getTime() - leadMinutes * 60_000,
+        created.scheduledTargetAt.getTime() - leadMinutes * 60_000,
       );
       let assigneeStaffId = fulSettings?.defaultJobAssigneeStaffId ?? null;
       if (!assigneeStaffId && (input.autoAssignOperators ?? true)) {
         const overview = await this.getWorkloadOverview(tenant, {
-          locationId: location.id,
+          locationId: created.locationId,
           requiredSkills: input.lines.flatMap((l) => l.requiredSkills ?? []),
         });
         const best = overview.staff.find(
@@ -1973,6 +2480,7 @@ export class OrderPlanningService {
       properties: {
         order_id: created.orderId,
         order_type: input.orderType,
+        planning_status: created.planningStatus,
         batch_count: created.createdBatches.length,
         channel: options?.isPortalCaller ? "PORTAL" : "B2B",
       },
@@ -2115,90 +2623,208 @@ export class OrderPlanningService {
           .filter((id): id is string => Boolean(id)),
       );
 
+      const readiness =
+        order.productionBatches.length === 0
+          ? await this.computeOrderMaterialReadinessInTx(tx, {
+              organizationId,
+              locationId: order.locationId,
+              lines: order.lines.map((l) => ({
+                id: l.id,
+                itemId: l.itemId,
+                sku: l.sku,
+                name: l.name,
+                isCustom: l.isCustom,
+                orderedBaseQty: l.orderedBaseQty,
+                reservedBaseQty: l.reservedBaseQty,
+                fulfilledBaseQty: l.fulfilledBaseQty,
+                productionRequiredBaseQty: l.productionRequiredBaseQty,
+                customBomId: l.customBomId,
+              })),
+            })
+          : { needsProduction: true, materialsReady: true, shortfalls: [] };
+
+      const shouldPauseForRestock =
+        order.productionBatches.length === 0 &&
+        readiness.needsProduction &&
+        !readiness.materialsReady;
+
       const createdBatches: Array<{
         id: string;
         hasOperations: boolean;
         requiredSkills: string[];
       }> = [];
 
-      for (const a of alloc.lineAllocations) {
-        if (existingBatchLineIds.has(a.orderLineId)) continue;
-        if (a.shortfallBaseQty <= 0 && !a.isCustom) continue;
-        const line = order.lines.find((l) => l.id === a.orderLineId);
-        if (!line) continue;
+      if (!shouldPauseForRestock) {
+        for (const a of alloc.lineAllocations) {
+          if (existingBatchLineIds.has(a.orderLineId)) continue;
+          if (a.shortfallBaseQty <= 0 && !a.isCustom) continue;
+          const line = order.lines.find((l) => l.id === a.orderLineId);
+          if (!line) continue;
 
-        const qty = Math.max(
-          1,
-          a.shortfallBaseQty > 0 ? a.shortfallBaseQty : line.orderedBaseQty,
-        );
-        const batch = await this.createMakeToOrderBatchInTx(tx, tenant, {
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          orderLineId: line.id,
-          orderFulfillmentId: fulfillment.id,
-          locationId: order.locationId,
-          outputItemId: line.itemId,
-          sku: line.sku,
-          name: line.name,
-          plannedOutputQty: qty,
-          bomId: line.customBomId,
-          routingId: line.customRoutingId,
-          priority: input.priority ?? ProductionPriority.NORMAL,
-          scheduledStartAt: slotStart,
-          notes: line.customNotes,
-          customizationSpecs: line.customizationSpecs,
-        });
-        createdBatches.push({
-          id: batch.id,
-          hasOperations: batch.operations.length > 0,
-          requiredSkills: line.requiredSkills,
-        });
+          const qty = Math.max(
+            1,
+            a.shortfallBaseQty > 0 ? a.shortfallBaseQty : line.orderedBaseQty,
+          );
+          const batch = await this.createMakeToOrderBatchInTx(tx, tenant, {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            orderLineId: line.id,
+            orderFulfillmentId: fulfillment.id,
+            locationId: order.locationId,
+            outputItemId: line.itemId,
+            sku: line.sku,
+            name: line.name,
+            plannedOutputQty: qty,
+            bomId: line.customBomId,
+            routingId: line.customRoutingId,
+            priority: input.priority ?? ProductionPriority.NORMAL,
+            scheduledStartAt: slotStart,
+            notes: line.customNotes,
+            customizationSpecs: line.customizationSpecs,
+          });
+          createdBatches.push({
+            id: batch.id,
+            hasOperations: batch.operations.length > 0,
+            requiredSkills: line.requiredSkills,
+          });
+        }
       }
 
       const hasAnyBatches =
         order.productionBatches.length + createdBatches.length > 0;
+      const nextPlanningStatus = shouldPauseForRestock
+        ? OrderPlanningStatus.AWAITING_RESTOCK
+        : hasAnyBatches
+          ? OrderPlanningStatus.IN_PRODUCTION
+          : alloc.fullyReserved
+            ? OrderPlanningStatus.READY
+            : OrderPlanningStatus.SCHEDULED;
+
+      const nextMetadata = this.mergeOrderWorkflowMetadata(order.metadata, {
+        stage: shouldPauseForRestock
+          ? "AWAITING_RESTOCK"
+          : hasAnyBatches
+            ? "IN_PRODUCTION"
+            : alloc.fullyReserved
+              ? "READY"
+              : "INITIALIZING",
+        materialsReady: !shouldPauseForRestock,
+        shortfalls: readiness.shortfalls,
+        ...(createdBatches.length > 0
+          ? {
+              batchIds: [
+                ...order.productionBatches.map((b) => b.id),
+                ...createdBatches.map((b) => b.id),
+              ],
+            }
+          : {}),
+        ...(shouldPauseForRestock
+          ? { lastShortfallNotifiedAt: now.toISOString() }
+          : {}),
+      });
+
       await tx.order.update({
         where: { id: order.id },
         data: {
-          planningStatus: hasAnyBatches
-            ? OrderPlanningStatus.IN_PRODUCTION
-            : alloc.fullyReserved
-              ? OrderPlanningStatus.READY
-              : OrderPlanningStatus.SCHEDULED,
+          planningStatus: nextPlanningStatus,
           scheduledTargetAt,
           slotWindowStart: slotStart,
           slotWindowEnd: slotEnd,
           autoPlanProduction: true,
+          metadata: nextMetadata,
           updatedByUserId: tenant.userId,
         },
       });
 
       return {
         orderId: order.id,
+        orderNumber: order.orderNumber,
+        orderType: order.orderType,
+        locationId: order.locationId,
+        locationName: order.location.name,
+        planningStatus: nextPlanningStatus,
+        shortfalls: readiness.shortfalls,
         fulfillmentId: fulfillment.id,
         slotStart,
         createdBatches,
       };
     });
 
-    for (const cb of planned.createdBatches) {
-      if (cb.hasOperations) {
-        try {
-          await this.executionService.scheduleBatch(
-            tenant,
-            cb.id,
-            {
-              startAt: planned.slotStart.toISOString(),
-              autoAssignOperators: input.autoAssignOperators ?? true,
-              createWorkItems: true,
-              requiredSkills: cb.requiredSkills,
-            },
-            ipAddress,
-          );
-        } catch {
-          // Keep batch planned
+    if (planned.planningStatus === OrderPlanningStatus.AWAITING_RESTOCK) {
+      const shortfallSummary = planned.shortfalls
+        .map((s) => `${s.sku} (short ${s.shortfallQty} of ${s.requiredQty})`)
+        .join(", ");
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: planned.orderId,
+        orderNumber: planned.orderNumber,
+        eventType: "PREORDER_RESTOCK_REQUIRED",
+        subject: `Restock required for planned order ${planned.orderNumber}`,
+        message: `Order ${planned.orderNumber} is paused awaiting raw material restock at ${planned.locationName}: ${shortfallSummary || "Check BOM component stock"}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: {
+          locationId: planned.locationId,
+          shortfalls: planned.shortfalls,
+        },
+        actorUserId: tenant.userId,
+      });
+    } else if (planned.createdBatches.length > 0) {
+      try {
+        await this.schedulePreorderProductionAndShifts(
+          tenant,
+          planned.orderId,
+          {
+            startAt: planned.slotStart.toISOString(),
+            autoAssignOperators: input.autoAssignOperators ?? true,
+            autoCreateShifts: true,
+            createPrepJob: false,
+            requiredSkills: Array.from(
+              new Set(planned.createdBatches.flatMap((b) => b.requiredSkills)),
+            ),
+          },
+          ipAddress,
+        );
+      } catch {
+        for (const cb of planned.createdBatches) {
+          if (cb.hasOperations) {
+            try {
+              await this.executionService.scheduleBatch(
+                tenant,
+                cb.id,
+                {
+                  startAt: planned.slotStart.toISOString(),
+                  autoAssignOperators: input.autoAssignOperators ?? true,
+                  createWorkItems: true,
+                  requiredSkills: cb.requiredSkills,
+                },
+                ipAddress,
+              );
+            } catch {
+              // Keep batch planned
+            }
+          }
         }
       }
+    }
+
+    if (
+      planned.orderType === OrderType.PREORDER ||
+      planned.orderType === OrderType.CUSTOM
+    ) {
+      void this.temporalService
+        ?.startPreorderProductionWorkflow({
+          organizationId,
+          orderId: planned.orderId,
+          orderNumber: planned.orderNumber,
+          locationId: planned.locationId,
+          autoAssignOperators: input.autoAssignOperators ?? true,
+          createPrepJob: input.createPrepJob ?? false,
+          triggeredByUserId: isRealActorUserId(tenant.userId)
+            ? tenant.userId
+            : null,
+          triggerSource: "PLAN_EXISTING_ORDER",
+        })
+        .catch(() => undefined);
     }
 
     if (input.createPrepJob) {
@@ -2313,6 +2939,34 @@ export class OrderPlanningService {
         });
       }
 
+      if (tx.workItem) {
+        const activeItems = await tx.workItem.findMany({
+          where: {
+            organizationId,
+            orderId: order.id,
+            status: {
+              in: [
+                WorkItemStatus.BACKLOG,
+                WorkItemStatus.TODO,
+                WorkItemStatus.IN_PROGRESS,
+                WorkItemStatus.BLOCKED,
+              ],
+            },
+          },
+        });
+        for (const wi of activeItems) {
+          const durationMs = Math.max(15, wi.estimatedMinutes || 60) * 60_000;
+          await tx.workItem.update({
+            where: { id: wi.id },
+            data: {
+              scheduledStartAt: slotStart,
+              scheduledEndAt: new Date(slotStart.getTime() + durationMs),
+              dueAt: scheduledTargetAt,
+            },
+          });
+        }
+      }
+
       await tx.auditLog.create({
         data: {
           organizationId,
@@ -2329,6 +2983,10 @@ export class OrderPlanningService {
         },
       });
     });
+
+    void this.temporalService
+      ?.signalPreorderScheduleUpdated(organizationId, orderId, {})
+      .catch(() => undefined);
 
     return this.getOrderTrackingTimeline(tenant, orderId);
   }
@@ -2447,6 +3105,9 @@ export class OrderPlanningService {
         data: {
           status: OrderStatus.CANCELLED,
           planningStatus: OrderPlanningStatus.CANCELLED,
+          metadata: this.mergeOrderWorkflowMetadata(order.metadata, {
+            stage: "CANCELLED",
+          }),
           cancelledAt: now,
           cancelReason: reason?.trim() || null,
           updatedByUserId: tenant.userId,
@@ -2468,6 +3129,10 @@ export class OrderPlanningService {
         },
       });
     });
+
+    void this.temporalService
+      ?.cancelPreorderProductionWorkflow(organizationId, orderId, reason)
+      .catch(() => undefined);
 
     return this.getOrderTrackingTimeline(tenant, orderId);
   }
@@ -3186,6 +3851,1834 @@ export class OrderPlanningService {
             notificationsCount: order.fulfillment._count.notifications,
           }
         : null,
+    };
+  }
+
+  // ==========================================
+  // Pre-Order Production Workflow, Restock Gate & Balanced Shift Scheduling
+  // ==========================================
+
+  private mapPriorityToWorkItem(
+    priority: ProductionPriority | string,
+  ): WorkItemPriority {
+    switch (priority) {
+      case ProductionPriority.URGENT:
+        return WorkItemPriority.URGENT;
+      case ProductionPriority.HIGH:
+        return WorkItemPriority.HIGH;
+      case ProductionPriority.LOW:
+        return WorkItemPriority.LOW;
+      default:
+        return WorkItemPriority.NORMAL;
+    }
+  }
+
+  private async ensureCoveringShiftInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      organizationId: string;
+      locationId: string;
+      workCenterId: string | null;
+      staffId: string;
+      taskStart: Date;
+      taskEnd: Date;
+      requiredSkills: string[];
+      orderNumber: string;
+      actorUserId: string | null;
+    },
+  ): Promise<{
+    shiftId: string | null;
+    shiftNumber: string | null;
+    autoCreated: boolean;
+  }> {
+    if (!tx.staffShift) {
+      return { shiftId: null, shiftNumber: null, autoCreated: false };
+    }
+
+    const existingShifts = await tx.staffShift.findMany({
+      where: {
+        organizationId: params.organizationId,
+        staffId: params.staffId,
+        status: {
+          in: [
+            StaffShiftStatus.PUBLISHED,
+            StaffShiftStatus.CLAIMED,
+            StaffShiftStatus.IN_PROGRESS,
+          ],
+        },
+        endAt: { gte: params.taskStart },
+        startAt: { lte: params.taskEnd },
+      },
+      orderBy: { startAt: "asc" },
+    });
+
+    const exactCover = existingShifts.find(
+      (sh) => sh.startAt <= params.taskStart && sh.endAt >= params.taskEnd,
+    );
+    if (exactCover) {
+      return {
+        shiftId: exactCover.id,
+        shiftNumber: exactCover.shiftNumber,
+        autoCreated: false,
+      };
+    }
+
+    // Check open shifts overlapping window that can be claimed
+    const openShifts = await tx.staffShift.findMany({
+      where: {
+        organizationId: params.organizationId,
+        staffId: null,
+        status: StaffShiftStatus.OPEN,
+        startAt: { lte: params.taskStart },
+        endAt: { gte: params.taskEnd },
+        ...(params.locationId
+          ? { OR: [{ locationId: params.locationId }, { locationId: null }] }
+          : {}),
+      },
+      orderBy: { startAt: "asc" },
+    });
+
+    const openMatch = openShifts[0];
+    if (openMatch && tx.staffShift.update) {
+      const now = new Date();
+      const claimed = await tx.staffShift.update({
+        where: { id: openMatch.id },
+        data: {
+          staffId: params.staffId,
+          status: StaffShiftStatus.CLAIMED,
+          claimedAt: now,
+          claimedByStaffId: params.staffId,
+          updatedByUserId: params.actorUserId,
+        },
+      });
+      return {
+        shiftId: claimed.id,
+        shiftNumber: claimed.shiftNumber,
+        autoCreated: false,
+      };
+    }
+
+    if (!tx.staffShift.create) {
+      return {
+        shiftId: existingShifts[0]?.id ?? null,
+        shiftNumber: existingShifts[0]?.shiftNumber ?? null,
+        autoCreated: false,
+      };
+    }
+
+    const now = new Date();
+    const minShiftEnd = new Date(
+      Math.max(params.taskEnd.getTime(), params.taskStart.getTime() + 60 * 60_000),
+    );
+    const shiftMinutes = Math.max(
+      60,
+      Math.round((minShiftEnd.getTime() - params.taskStart.getTime()) / 60_000),
+    );
+    const shiftDate = new Date(
+      Date.UTC(
+        params.taskStart.getUTCFullYear(),
+        params.taskStart.getUTCMonth(),
+        params.taskStart.getUTCDate(),
+      ),
+    );
+
+    const created = await tx.staffShift.create({
+      data: {
+        organizationId: params.organizationId,
+        shiftNumber: generateDocNumber("SHF"),
+        staffId: params.staffId,
+        locationId: params.locationId,
+        workCenterId: params.workCenterId,
+        title: `Pre-Order Production Shift — ${params.orderNumber}`,
+        shiftDate,
+        startAt: params.taskStart,
+        endAt: minShiftEnd,
+        plannedBreakMinutes: 0,
+        plannedWorkMinutes: shiftMinutes,
+        status: StaffShiftStatus.PUBLISHED,
+        requiredSkills: params.requiredSkills,
+        publishedAt: now,
+        publishedByUserId: params.actorUserId,
+        createdByUserId: params.actorUserId,
+        updatedByUserId: params.actorUserId,
+      },
+    });
+
+    return {
+      shiftId: created.id,
+      shiftNumber: created.shiftNumber,
+      autoCreated: true,
+    };
+  }
+
+  async schedulePreorderProductionAndShifts(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+    input: SchedulePreorderProductionInput = {},
+    ipAddress?: string,
+  ): Promise<{
+    overview: PreorderWorkflowOverviewResponse;
+    assignedTasks: PreorderAssignedTaskSummary[];
+  }> {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    const orderSnapshot = await this.prismaService.raw.order.findFirst({
+      where: { id: orderId, organizationId },
+      include: {
+        location: { select: { id: true, code: true, name: true } },
+        lines: true,
+        fulfillment: true,
+        productionBatches: {
+          where: { status: { not: ProductionBatchStatus.CANCELLED } },
+          include: {
+            operations: { orderBy: { sequence: "asc" } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+    });
+
+    if (!orderSnapshot) {
+      throw new NotFoundException("Order was not found.");
+    }
+    if (orderSnapshot.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        "Cannot schedule production for a cancelled order.",
+      );
+    }
+
+    const baseStart = input.startAt
+      ? new Date(input.startAt)
+      : (orderSnapshot.slotWindowStart ?? new Date());
+    const policy = await this.resolveEffectivePolicy(this.prismaService.raw, {
+      organizationId,
+      locationId: orderSnapshot.locationId,
+      orderType: orderSnapshot.orderType,
+    });
+    const maxUtil = Math.min(
+      200,
+      Math.max(10, input.maxUtilizationPct ?? policy.maxStaffUtilizationPct),
+    );
+    const reqSkills = Array.from(
+      new Set([
+        ...(input.requiredSkills ?? []),
+        ...orderSnapshot.lines.flatMap((l) => l.requiredSkills ?? []),
+      ]),
+    );
+
+    // Ensure batches exist if production is needed and materials are ready
+    const ensuredBatches = await this.prismaService.raw.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, organizationId },
+        include: {
+          lines: true,
+          fulfillment: true,
+          productionBatches: {
+            where: { status: { not: ProductionBatchStatus.CANCELLED } },
+            include: { operations: { orderBy: { sequence: "asc" } } },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+      });
+      if (!order) {
+        throw new NotFoundException("Order was not found.");
+      }
+
+      if (order.productionBatches.length > 0) {
+        return {
+          materialsReady: true,
+          shortfalls: [] as MaterialShortfallDetail[],
+          batches: order.productionBatches,
+          fulfillmentId: order.fulfillment?.id ?? null,
+        };
+      }
+
+      const readiness = await this.computeOrderMaterialReadinessInTx(tx, {
+        organizationId,
+        locationId: order.locationId,
+        lines: order.lines.map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          sku: l.sku,
+          name: l.name,
+          isCustom: l.isCustom,
+          orderedBaseQty: l.orderedBaseQty,
+          reservedBaseQty: l.reservedBaseQty,
+          fulfilledBaseQty: l.fulfilledBaseQty,
+          productionRequiredBaseQty: l.productionRequiredBaseQty,
+          customBomId: l.customBomId,
+        })),
+      });
+
+      if (readiness.needsProduction && !readiness.materialsReady) {
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            planningStatus: OrderPlanningStatus.AWAITING_RESTOCK,
+            metadata: this.mergeOrderWorkflowMetadata(order.metadata, {
+              stage: "AWAITING_RESTOCK",
+              materialsReady: false,
+              shortfalls: readiness.shortfalls,
+            }),
+          },
+        });
+        throw new ConflictException({
+          message:
+            "Cannot schedule production because raw materials are still short.",
+          shortfalls: readiness.shortfalls,
+        });
+      }
+
+      const alloc = await reserveAvailableOrderStockInTransaction(tx, {
+        organizationId,
+        orderId: order.id,
+      });
+
+      const createdBatches: typeof order.productionBatches = [];
+      for (const a of alloc.lineAllocations) {
+        if (a.shortfallBaseQty <= 0 && !a.isCustom) continue;
+        const line = order.lines.find((l) => l.id === a.orderLineId);
+        if (!line) continue;
+        const qty = Math.max(
+          1,
+          a.shortfallBaseQty > 0 ? a.shortfallBaseQty : line.orderedBaseQty,
+        );
+        const batch = await this.createMakeToOrderBatchInTx(tx, tenant, {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          orderLineId: line.id,
+          orderFulfillmentId: order.fulfillment?.id ?? null,
+          locationId: order.locationId,
+          outputItemId: line.itemId,
+          sku: line.sku,
+          name: line.name,
+          plannedOutputQty: qty,
+          bomId: line.customBomId,
+          routingId: line.customRoutingId,
+          priority: ProductionPriority.NORMAL,
+          scheduledStartAt: baseStart,
+          notes: line.customNotes,
+          customizationSpecs: line.customizationSpecs,
+        });
+        createdBatches.push(batch as (typeof order.productionBatches)[number]);
+      }
+
+      return {
+        materialsReady: true,
+        shortfalls: [] as MaterialShortfallDetail[],
+        batches: createdBatches,
+        fulfillmentId: order.fulfillment?.id ?? null,
+      };
+    });
+
+    const autoAssign = input.autoAssignOperators !== false;
+    const autoCreateShifts = input.autoCreateShifts !== false;
+    const actorUserId = isRealActorUserId(tenant.userId) ? tenant.userId : null;
+
+    // Load workforce overview and approved time-offs for balanced assignment
+    const workload = await this.getWorkloadOverview(tenant, {
+      locationId: orderSnapshot.locationId,
+      requiredSkills: reqSkills,
+      from: new Date(baseStart.getTime() - 12 * 3_600_000).toISOString(),
+      to: new Date(baseStart.getTime() + 14 * 86_400_000).toISOString(),
+    });
+
+    const timeOffs = this.prismaService.raw.timeOffRequest
+      ? await this.prismaService.raw.timeOffRequest.findMany({
+          where: {
+            organizationId,
+            status: TimeOffStatus.APPROVED,
+            endAt: { gte: baseStart },
+          },
+          select: { staffId: true, startAt: true, endAt: true },
+        })
+      : [];
+
+    const qualifiedCandidates = workload.staff.filter(
+      (s) => s.matchesRequiredSkills,
+    );
+    const simulatedMins = new Map<string, number>(
+      qualifiedCandidates.map((c) => [c.staffId, c.totalAssignedMinutes]),
+    );
+    const capByStaff = new Map<string, number>(
+      qualifiedCandidates.map((c) => [
+        c.staffId,
+        c.netShiftMinutes > 0 ? c.netShiftMinutes : 480,
+      ]),
+    );
+
+    const pickBalancedStaffForWindow = (
+      taskMinutes: number,
+      winStart: Date,
+      winEnd: Date,
+    ) => {
+      if (!autoAssign || qualifiedCandidates.length === 0) {
+        return null;
+      }
+      const available = qualifiedCandidates.filter((c) => {
+        const hasLeave = timeOffs.some(
+          (to) =>
+            to.staffId === c.staffId &&
+            computeOverlapMinutes(winStart, winEnd, to.startAt, to.endAt) > 0,
+        );
+        return !hasLeave;
+      });
+      if (available.length === 0) {
+        return null;
+      }
+
+      const sorted = [...available].sort((a, b) => {
+        const minsA = simulatedMins.get(a.staffId) ?? 0;
+        const minsB = simulatedMins.get(b.staffId) ?? 0;
+        const pctA =
+          (minsA + taskMinutes) / Math.max(1, capByStaff.get(a.staffId) ?? 480);
+        const pctB =
+          (minsB + taskMinutes) / Math.max(1, capByStaff.get(b.staffId) ?? 480);
+        if (pctA !== pctB) return pctA - pctB;
+        if (minsA !== minsB) return minsA - minsB;
+        return a.staffId.localeCompare(b.staffId);
+      });
+
+      const best = sorted[0]!;
+      const curMins = simulatedMins.get(best.staffId) ?? 0;
+      const capMins = Math.max(1, capByStaff.get(best.staffId) ?? 480);
+      const projectedPct = Math.round(((curMins + taskMinutes) / capMins) * 100);
+
+      if (projectedPct > maxUtil) {
+        if (!input.overrideCapacity) {
+          throw new ConflictException(
+            `All qualified staff exceed ${maxUtil}% utilization (lowest candidate "${best.displayName}" at ${projectedPct}%).`,
+          );
+        }
+        this.assertCanOverrideCapacity(tenant);
+        if (!input.overrideReason || input.overrideReason.trim().length < 3) {
+          throw new BadRequestException(
+            "overrideReason is required when overriding staff utilization limit.",
+          );
+        }
+      }
+
+      simulatedMins.set(best.staffId, curMins + taskMinutes);
+      return {
+        staffId: best.staffId,
+        displayName: best.displayName,
+        projectedUtilizationPct: projectedPct,
+      };
+    };
+
+    const assignedTasks = await this.prismaService.raw.$transaction(async (tx) => {
+      const results: PreorderAssignedTaskSummary[] = [];
+      const workItemIds: string[] = [];
+      const shiftIds = new Set<string>();
+      const staffIds = new Set<string>();
+      const batchIds = ensuredBatches.batches.map((b) => b.id);
+      const now = new Date();
+
+      for (const batch of ensuredBatches.batches) {
+        let cursorTime = new Date(
+          batch.scheduledStartAt?.getTime() ?? baseStart.getTime(),
+        );
+
+        if (batch.operations.length > 0) {
+          for (const op of batch.operations) {
+            const taskMinutes = Math.max(
+              15,
+              op.plannedSetupMinutes + op.plannedRunMinutes,
+            );
+            const taskStart = op.scheduledStartAt ?? cursorTime;
+            const taskEnd =
+              op.scheduledEndAt ??
+              new Date(taskStart.getTime() + taskMinutes * 60_000);
+            cursorTime = taskEnd;
+
+            const existingWi = tx.workItem
+              ? await tx.workItem.findFirst({
+                  where: {
+                    organizationId,
+                    productionOperationId: op.id,
+                  },
+                })
+              : null;
+
+            let chosenStaffId =
+              !input.rebalance && (op.assignedStaffId ?? existingWi?.assignedStaffId)
+                ? (op.assignedStaffId ?? existingWi?.assignedStaffId ?? null)
+                : null;
+            let chosenStaffName: string | null = null;
+            let projectedUtil: number | null = null;
+
+            if (!chosenStaffId) {
+              const picked = pickBalancedStaffForWindow(
+                taskMinutes,
+                taskStart,
+                taskEnd,
+              );
+              if (picked) {
+                chosenStaffId = picked.staffId;
+                chosenStaffName = picked.displayName;
+                projectedUtil = picked.projectedUtilizationPct;
+              }
+            } else {
+              const found = qualifiedCandidates.find(
+                (c) => c.staffId === chosenStaffId,
+              );
+              chosenStaffName = found?.displayName ?? null;
+              projectedUtil = found?.utilizationPct ?? null;
+            }
+
+            if (tx.productionOperation?.update) {
+              await tx.productionOperation.update({
+                where: { id: op.id },
+                data: {
+                  assignedStaffId: chosenStaffId,
+                  scheduledStartAt: taskStart,
+                  scheduledEndAt: taskEnd,
+                },
+              });
+            }
+
+            let shiftInfo: {
+              shiftId: string | null;
+              shiftNumber: string | null;
+              autoCreated: boolean;
+            } = { shiftId: null, shiftNumber: null, autoCreated: false };
+
+            if (chosenStaffId && autoCreateShifts) {
+              shiftInfo = await this.ensureCoveringShiftInTx(tx, {
+                organizationId,
+                locationId: orderSnapshot.locationId,
+                workCenterId: op.workCenterId ?? null,
+                staffId: chosenStaffId,
+                taskStart,
+                taskEnd,
+                requiredSkills: reqSkills,
+                orderNumber: orderSnapshot.orderNumber,
+                actorUserId,
+              });
+            }
+
+            const finalShiftId =
+              shiftInfo.shiftId ?? existingWi?.staffShiftId ?? null;
+
+            let wiRecord: {
+              id: string;
+              itemNumber: string;
+              title: string;
+              status: string;
+            } | null = null;
+
+            if (tx.workItem) {
+              if (existingWi) {
+                wiRecord = await tx.workItem.update({
+                  where: { id: existingWi.id },
+                  data: {
+                    orderId: orderSnapshot.id,
+                    fulfillmentId: ensuredBatches.fulfillmentId,
+                    productionBatchId: batch.id,
+                    productionOperationId: op.id,
+                    assignedStaffId: chosenStaffId,
+                    assignedByUserId: chosenStaffId ? actorUserId : null,
+                    staffShiftId: finalShiftId,
+                    estimatedMinutes: taskMinutes,
+                    scheduledStartAt: taskStart,
+                    scheduledEndAt: taskEnd,
+                    dueAt: orderSnapshot.scheduledTargetAt ?? taskEnd,
+                    ...(chosenStaffId &&
+                    existingWi.status === WorkItemStatus.BACKLOG
+                      ? { status: WorkItemStatus.TODO }
+                      : {}),
+                  },
+                });
+              } else {
+                wiRecord = await tx.workItem.create({
+                  data: {
+                    organizationId,
+                    itemNumber: generateDocNumber("WI"),
+                    title: `${orderSnapshot.orderNumber} / ${op.operationCode}: ${op.name}`,
+                    description:
+                      op.instructions ??
+                      `Production task for pre-order ${orderSnapshot.orderNumber}`,
+                    sourceType: WorkItemSourceType.PRODUCTION_OPERATION,
+                    status: chosenStaffId
+                      ? WorkItemStatus.TODO
+                      : WorkItemStatus.BACKLOG,
+                    priority: this.mapPriorityToWorkItem(batch.priority),
+                    locationId: orderSnapshot.locationId,
+                    assignedStaffId: chosenStaffId,
+                    assignedByUserId: chosenStaffId ? actorUserId : null,
+                    createdByUserId: actorUserId,
+                    staffShiftId: finalShiftId,
+                    workCenterId: op.workCenterId ?? null,
+                    productionBatchId: batch.id,
+                    productionOperationId: op.id,
+                    fulfillmentId: ensuredBatches.fulfillmentId,
+                    orderId: orderSnapshot.id,
+                    requiredSkills: reqSkills,
+                    estimatedMinutes: taskMinutes,
+                    scheduledStartAt: taskStart,
+                    scheduledEndAt: taskEnd,
+                    dueAt: orderSnapshot.scheduledTargetAt ?? taskEnd,
+                  },
+                });
+              }
+            }
+
+            if (wiRecord) {
+              workItemIds.push(wiRecord.id);
+            }
+            if (finalShiftId) {
+              shiftIds.add(finalShiftId);
+            }
+            if (chosenStaffId) {
+              staffIds.add(chosenStaffId);
+            }
+
+            if (wiRecord) {
+              results.push({
+                workItemId: wiRecord.id,
+                itemNumber: wiRecord.itemNumber,
+                title: wiRecord.title,
+                status: wiRecord.status,
+                estimatedMinutes: taskMinutes,
+                scheduledStartAt: taskStart.toISOString(),
+                scheduledEndAt: taskEnd.toISOString(),
+                productionBatchId: batch.id,
+                productionOperationId: op.id,
+                assignedStaffId: chosenStaffId,
+                assignedStaffName: chosenStaffName,
+                staffShiftId: finalShiftId,
+                staffShiftNumber: shiftInfo.shiftNumber,
+                shiftAutoCreated: shiftInfo.autoCreated,
+                projectedUtilizationPct: projectedUtil,
+              });
+            }
+          }
+        } else {
+          // Batch has no routing operations: create/assign a single batch-level production WorkItem
+          const matchingLine = orderSnapshot.lines.find(
+            (l) => l.id === batch.orderLineId,
+          );
+          const taskMinutes = Math.max(
+            30,
+            matchingLine?.estimatedProductionMinutes || 60,
+          );
+          const taskStart = cursorTime;
+          const taskEnd = new Date(taskStart.getTime() + taskMinutes * 60_000);
+
+          const existingWi = tx.workItem
+            ? await tx.workItem.findFirst({
+                where: {
+                  organizationId,
+                  productionBatchId: batch.id,
+                  productionOperationId: null,
+                },
+              })
+            : null;
+
+          let chosenStaffId =
+            !input.rebalance && existingWi?.assignedStaffId
+              ? existingWi.assignedStaffId
+              : null;
+          let chosenStaffName: string | null = null;
+          let projectedUtil: number | null = null;
+
+          if (!chosenStaffId) {
+            const picked = pickBalancedStaffForWindow(
+              taskMinutes,
+              taskStart,
+              taskEnd,
+            );
+            if (picked) {
+              chosenStaffId = picked.staffId;
+              chosenStaffName = picked.displayName;
+              projectedUtil = picked.projectedUtilizationPct;
+            }
+          } else {
+            const found = qualifiedCandidates.find(
+              (c) => c.staffId === chosenStaffId,
+            );
+            chosenStaffName = found?.displayName ?? null;
+            projectedUtil = found?.utilizationPct ?? null;
+          }
+
+          let shiftInfo: {
+            shiftId: string | null;
+            shiftNumber: string | null;
+            autoCreated: boolean;
+          } = { shiftId: null, shiftNumber: null, autoCreated: false };
+
+          if (chosenStaffId && autoCreateShifts) {
+            shiftInfo = await this.ensureCoveringShiftInTx(tx, {
+              organizationId,
+              locationId: orderSnapshot.locationId,
+              workCenterId: null,
+              staffId: chosenStaffId,
+              taskStart,
+              taskEnd,
+              requiredSkills: reqSkills,
+              orderNumber: orderSnapshot.orderNumber,
+              actorUserId,
+            });
+          }
+
+          const finalShiftId =
+            shiftInfo.shiftId ?? existingWi?.staffShiftId ?? null;
+
+          let wiRecord: {
+            id: string;
+            itemNumber: string;
+            title: string;
+            status: string;
+          } | null = null;
+
+          if (tx.workItem) {
+            if (existingWi) {
+              wiRecord = await tx.workItem.update({
+                where: { id: existingWi.id },
+                data: {
+                  orderId: orderSnapshot.id,
+                  fulfillmentId: ensuredBatches.fulfillmentId,
+                  assignedStaffId: chosenStaffId,
+                  assignedByUserId: chosenStaffId ? actorUserId : null,
+                  staffShiftId: finalShiftId,
+                  estimatedMinutes: taskMinutes,
+                  scheduledStartAt: taskStart,
+                  scheduledEndAt: taskEnd,
+                  dueAt: orderSnapshot.scheduledTargetAt ?? taskEnd,
+                  ...(chosenStaffId &&
+                  existingWi.status === WorkItemStatus.BACKLOG
+                    ? { status: WorkItemStatus.TODO }
+                    : {}),
+                },
+              });
+            } else {
+              wiRecord = await tx.workItem.create({
+                data: {
+                  organizationId,
+                  itemNumber: generateDocNumber("WI"),
+                  title: `Produce ${orderSnapshot.orderNumber} — ${batch.name}`,
+                  description: `Pre-order batch ${batch.batchNumber} production task`,
+                  sourceType: WorkItemSourceType.PRODUCTION_OPERATION,
+                  status: chosenStaffId
+                    ? WorkItemStatus.TODO
+                    : WorkItemStatus.BACKLOG,
+                  priority: this.mapPriorityToWorkItem(batch.priority),
+                  locationId: orderSnapshot.locationId,
+                  assignedStaffId: chosenStaffId,
+                  assignedByUserId: chosenStaffId ? actorUserId : null,
+                  createdByUserId: actorUserId,
+                  staffShiftId: finalShiftId,
+                  productionBatchId: batch.id,
+                  fulfillmentId: ensuredBatches.fulfillmentId,
+                  orderId: orderSnapshot.id,
+                  requiredSkills: reqSkills,
+                  estimatedMinutes: taskMinutes,
+                  scheduledStartAt: taskStart,
+                  scheduledEndAt: taskEnd,
+                  dueAt: orderSnapshot.scheduledTargetAt ?? taskEnd,
+                },
+              });
+            }
+          }
+
+          if (wiRecord) {
+            workItemIds.push(wiRecord.id);
+            results.push({
+              workItemId: wiRecord.id,
+              itemNumber: wiRecord.itemNumber,
+              title: wiRecord.title,
+              status: wiRecord.status,
+              estimatedMinutes: taskMinutes,
+              scheduledStartAt: taskStart.toISOString(),
+              scheduledEndAt: taskEnd.toISOString(),
+              productionBatchId: batch.id,
+              productionOperationId: null,
+              assignedStaffId: chosenStaffId,
+              assignedStaffName: chosenStaffName,
+              staffShiftId: finalShiftId,
+              staffShiftNumber: shiftInfo.shiftNumber,
+              shiftAutoCreated: shiftInfo.autoCreated,
+              projectedUtilizationPct: projectedUtil,
+            });
+          }
+          if (finalShiftId) {
+            shiftIds.add(finalShiftId);
+          }
+          if (chosenStaffId) {
+            staffIds.add(chosenStaffId);
+          }
+        }
+
+        if (tx.productionBatch?.update) {
+          await tx.productionBatch.update({
+            where: { id: batch.id },
+            data: {
+              scheduledStartAt: baseStart,
+              scheduledEndAt: cursorTime,
+              updatedByUserId: actorUserId,
+            },
+          });
+        }
+      }
+
+      await tx.order.update({
+        where: { id: orderSnapshot.id },
+        data: {
+          planningStatus:
+            batchIds.length > 0
+              ? OrderPlanningStatus.IN_PRODUCTION
+              : orderSnapshot.planningStatus,
+          metadata: this.mergeOrderWorkflowMetadata(orderSnapshot.metadata, {
+            stage: batchIds.length > 0 ? "IN_PRODUCTION" : "READY",
+            materialsReady: true,
+            shortfalls: [],
+            batchIds,
+            workItemIds,
+            assignedShiftIds: Array.from(shiftIds),
+            assignedStaffIds: Array.from(staffIds),
+            scheduledNotifiedAt: now.toISOString(),
+          }),
+          updatedByUserId: actorUserId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId,
+          action: "order_planning.preorder_production_scheduled",
+          resourceType: "Order",
+          resourceId: orderSnapshot.id,
+          metadata: {
+            orderNumber: orderSnapshot.orderNumber,
+            batchIds,
+            workItemIds,
+            assignedShiftIds: Array.from(shiftIds),
+            assignedStaffIds: Array.from(staffIds),
+            rebalance: Boolean(input.rebalance),
+            notes: input.notes ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        results,
+        batchIds,
+        workItemIds,
+        assignedShiftIds: Array.from(shiftIds),
+        assignedStaffIds: Array.from(staffIds),
+      };
+    });
+
+    const prevMeta = this.readPreorderWorkflowMeta(orderSnapshot.metadata);
+    const shouldNotify = Boolean(input.rebalance) || !prevMeta.scheduledNotifiedAt;
+
+    if (shouldNotify && assignedTasks.results.length > 0) {
+      const staffCount = assignedTasks.assignedStaffIds.length;
+      const shiftCount = assignedTasks.assignedShiftIds.length;
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: orderSnapshot.id,
+        orderNumber: orderSnapshot.orderNumber,
+        eventType: "PREORDER_PRODUCTION_SCHEDULED",
+        subject: `Production tasks & shifts scheduled for ${orderSnapshot.orderNumber}`,
+        message: `Scheduled ${assignedTasks.results.length} production task(s) across ${staffCount} staff member(s) and ${shiftCount} shift(s) for pre-order ${orderSnapshot.orderNumber}.`,
+        targetRoles: ["owner", "admin", "manager", "staff"],
+        payload: {
+          batchIds: assignedTasks.batchIds,
+          workItemIds: assignedTasks.workItemIds,
+          assignedShiftIds: assignedTasks.assignedShiftIds,
+          assignedStaffIds: assignedTasks.assignedStaffIds,
+        },
+        actorUserId,
+      });
+    }
+
+    void this.temporalService
+      ?.signalPreorderScheduleUpdated(organizationId, orderSnapshot.id, {
+        batchIds: assignedTasks.batchIds,
+        workItemIds: assignedTasks.workItemIds,
+        assignedShiftIds: assignedTasks.assignedShiftIds,
+        assignedStaffIds: assignedTasks.assignedStaffIds,
+      })
+      .catch(() => undefined);
+
+    if (input.createPrepJob && ensuredBatches.fulfillmentId) {
+      try {
+        await this.staffJobsService.convertFulfillmentToJob(
+          tenant,
+          ensuredBatches.fulfillmentId,
+          {},
+          ipAddress,
+        );
+      } catch {
+        // Non-blocking if job exists
+      }
+    }
+
+    const overview = await this.getPreorderWorkflowStatus(tenant, orderId);
+    return {
+      overview,
+      assignedTasks: assignedTasks.results,
+    };
+  }
+
+  async restockAndResumePreorder(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+    input: RestockAndResumePreorderInput = {},
+    ipAddress?: string,
+  ): Promise<{
+    resumed: boolean;
+    materialsReady: boolean;
+    shortfalls: MaterialShortfallDetail[];
+    overview: PreorderWorkflowOverviewResponse;
+  }> {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const actorUserId = isRealActorUserId(tenant.userId) ? tenant.userId : null;
+
+    if (input.adjustments && input.adjustments.length > 0) {
+      const canAdjust = hasOrganizationPermission(
+        tenant.role,
+        { inventory: ["adjust"] },
+        tenant.grantedScopes,
+      );
+      if (!canAdjust) {
+        throw new ForbiddenException(
+          "Insufficient permissions to adjust inventory stock levels.",
+        );
+      }
+    }
+
+    const checkResult = await this.prismaService.raw.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, organizationId },
+        include: {
+          location: { select: { id: true, name: true } },
+          lines: true,
+        },
+      });
+      if (!order) {
+        throw new NotFoundException("Order was not found.");
+      }
+      if (order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException("Cannot restock a cancelled order.");
+      }
+
+      const targetLocationId = input.locationId ?? order.locationId;
+      const now = new Date();
+
+      if (input.adjustments && input.adjustments.length > 0) {
+        for (const adj of input.adjustments) {
+          if (adj.quantityDelta <= 0) {
+            throw new BadRequestException(
+              "Restock adjustment quantityDelta must be positive.",
+            );
+          }
+
+          const existingBal = await tx.stockBalance.findUnique({
+            where: {
+              organizationId_itemId_locationId: {
+                organizationId,
+                itemId: adj.itemId,
+                locationId: targetLocationId,
+              },
+            },
+          });
+
+          const nextOnHand = (existingBal?.onHandQty ?? 0) + adj.quantityDelta;
+          await tx.stockBalance.upsert({
+            where: {
+              organizationId_itemId_locationId: {
+                organizationId,
+                itemId: adj.itemId,
+                locationId: targetLocationId,
+              },
+            },
+            update: {
+              onHandQty: nextOnHand,
+            },
+            create: {
+              organizationId,
+              itemId: adj.itemId,
+              locationId: targetLocationId,
+              onHandQty: nextOnHand,
+              reservedQty: 0,
+            },
+          });
+
+          if (tx.stockMovement?.create) {
+            await tx.stockMovement.create({
+              data: {
+                organizationId,
+                itemId: adj.itemId,
+                locationId: targetLocationId,
+                type: StockMovementType.ADJUSTMENT,
+                quantityDelta: adj.quantityDelta,
+                balanceAfter: nextOnHand,
+                referenceType: "Order",
+                referenceId: order.id,
+                reason:
+                  adj.reason?.trim() ||
+                  input.notes?.trim() ||
+                  `Pre-order restock for ${order.orderNumber}`,
+                actorUserId,
+              },
+            });
+          }
+        }
+      }
+
+      const readiness = await this.computeOrderMaterialReadinessInTx(tx, {
+        organizationId,
+        locationId: order.locationId,
+        lines: order.lines.map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          sku: l.sku,
+          name: l.name,
+          isCustom: l.isCustom,
+          orderedBaseQty: l.orderedBaseQty,
+          reservedBaseQty: l.reservedBaseQty,
+          fulfilledBaseQty: l.fulfilledBaseQty,
+          productionRequiredBaseQty: l.productionRequiredBaseQty,
+          customBomId: l.customBomId,
+        })),
+      });
+
+      const prevMeta = this.readPreorderWorkflowMeta(order.metadata);
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          planningStatus: readiness.materialsReady
+            ? order.planningStatus
+            : OrderPlanningStatus.AWAITING_RESTOCK,
+          metadata: this.mergeOrderWorkflowMetadata(order.metadata, {
+            stage: readiness.materialsReady
+              ? "MATERIALS_READY"
+              : "AWAITING_RESTOCK",
+            materialsReady: readiness.materialsReady,
+            shortfalls: readiness.shortfalls,
+            restockCount: (prevMeta.restockCount ?? 0) + 1,
+            ...(readiness.materialsReady
+              ? { restockNotifiedAt: now.toISOString() }
+              : { lastShortfallNotifiedAt: now.toISOString() }),
+          }),
+          updatedByUserId: actorUserId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId,
+          action: "order_planning.preorder_restock_checked",
+          resourceType: "Order",
+          resourceId: order.id,
+          metadata: {
+            orderNumber: order.orderNumber,
+            materialsReady: readiness.materialsReady,
+            shortfalls: readiness.shortfalls,
+            adjustmentsCount: input.adjustments?.length ?? 0,
+            notes: input.notes ?? null,
+          } as unknown as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        locationId: order.locationId,
+        locationName: order.location.name,
+        needsProduction: readiness.needsProduction,
+        materialsReady: readiness.materialsReady,
+        shortfalls: readiness.shortfalls,
+      };
+    });
+
+    const restockedItemIds = input.adjustments?.map((a) => a.itemId);
+
+    if (!checkResult.materialsReady) {
+      const shortfallSummary = checkResult.shortfalls
+        .map((s) => `${s.sku} (short ${s.shortfallQty} of ${s.requiredQty})`)
+        .join(", ");
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: checkResult.orderId,
+        orderNumber: checkResult.orderNumber,
+        eventType: "PREORDER_RESTOCK_REQUIRED",
+        subject: `Pre-order ${checkResult.orderNumber} still needs materials`,
+        message: `After restock check, pre-order ${checkResult.orderNumber} still has raw material shortfalls at ${checkResult.locationName}: ${shortfallSummary}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: { shortfalls: checkResult.shortfalls },
+        actorUserId,
+      });
+
+      void this.temporalService
+        ?.signalPreorderMaterialsRestocked(organizationId, orderId, {
+          restockedItemIds,
+          notes: input.notes ?? undefined,
+        })
+        .catch(() => undefined);
+
+      const overview = await this.getPreorderWorkflowStatus(tenant, orderId);
+      return {
+        resumed: false,
+        materialsReady: false,
+        shortfalls: checkResult.shortfalls,
+        overview,
+      };
+    }
+
+    await this.emitPreorderWorkflowNotification({
+      organizationId,
+      orderId: checkResult.orderId,
+      orderNumber: checkResult.orderNumber,
+      eventType: "PREORDER_MATERIALS_RESTOCKED",
+      subject: `Materials restocked for pre-order ${checkResult.orderNumber}`,
+      message: `All required components for pre-order ${checkResult.orderNumber} are now in stock at ${checkResult.locationName}. Scheduling production and staff shifts.`,
+      targetRoles: ["owner", "admin", "manager"],
+      payload: {
+        locationId: checkResult.locationId,
+        restockedItemIds,
+      },
+      actorUserId,
+    });
+
+    if (checkResult.needsProduction) {
+      await this.schedulePreorderProductionAndShifts(
+        tenant,
+        orderId,
+        {
+          autoAssignOperators: input.autoAssignOperators ?? true,
+          autoCreateShifts: input.autoCreateShifts ?? true,
+          maxUtilizationPct: input.maxUtilizationPct,
+          overrideCapacity: input.overrideCapacity,
+          overrideReason: input.overrideReason,
+          notes: input.notes,
+        },
+        ipAddress,
+      );
+    } else {
+      await this.finalizePreorderReadyFromWorkflow(organizationId, orderId);
+    }
+
+    void this.temporalService
+      ?.signalPreorderMaterialsRestocked(organizationId, orderId, {
+        restockedItemIds,
+        notes: input.notes ?? undefined,
+      })
+      .catch(() => undefined);
+
+    const overview = await this.getPreorderWorkflowStatus(tenant, orderId);
+    return {
+      resumed: true,
+      materialsReady: true,
+      shortfalls: [],
+      overview,
+    };
+  }
+
+  async completePreorderProduction(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+    input: CompletePreorderProductionInput = {},
+    ipAddress?: string,
+  ): Promise<PreorderWorkflowOverviewResponse> {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const actorUserId = isRealActorUserId(tenant.userId) ? tenant.userId : null;
+
+    const completed = await this.prismaService.raw.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, organizationId },
+        include: {
+          location: { select: { id: true, name: true } },
+          lines: true,
+          fulfillment: true,
+          productionBatches: {
+            where: { status: { not: ProductionBatchStatus.CANCELLED } },
+            include: { operations: true },
+          },
+        },
+      });
+      if (!order) {
+        throw new NotFoundException("Order was not found.");
+      }
+      if (order.status === OrderStatus.CANCELLED) {
+        throw new BadRequestException(
+          "Cannot complete production for a cancelled order.",
+        );
+      }
+
+      const now = new Date();
+      for (const batch of order.productionBatches) {
+        for (const op of batch.operations) {
+          if (
+            op.status !== ProductionOperationStatus.COMPLETED &&
+            op.status !== ProductionOperationStatus.CANCELLED &&
+            tx.productionOperation?.update
+          ) {
+            await tx.productionOperation.update({
+              where: { id: op.id },
+              data: {
+                status: ProductionOperationStatus.COMPLETED,
+                completedQty: op.plannedQty,
+                completedAt: now,
+              },
+            });
+          }
+        }
+
+        if (
+          batch.status !== ProductionBatchStatus.COMPLETED &&
+          batch.status !== ProductionBatchStatus.CLOSED &&
+          tx.productionBatch?.update
+        ) {
+          const outputQty = input.actualOutputQty ?? batch.plannedOutputQty;
+          await tx.productionBatch.update({
+            where: { id: batch.id },
+            data: {
+              status: ProductionBatchStatus.COMPLETED,
+              actualOutputQty: outputQty,
+              completedAt: now,
+              ...(input.waivePendingQcCheckpoints
+                ? {
+                    qcStatus: ProductionQcStatus.PASSED,
+                    qcReleasedAt: now,
+                    qcReleasedByUserId: actorUserId,
+                  }
+                : {}),
+              updatedByUserId: actorUserId,
+            },
+          });
+        }
+      }
+
+      if (tx.workItem) {
+        await tx.workItem.updateMany({
+          where: {
+            organizationId,
+            orderId: order.id,
+            status: {
+              in: [
+                WorkItemStatus.BACKLOG,
+                WorkItemStatus.TODO,
+                WorkItemStatus.IN_PROGRESS,
+                WorkItemStatus.BLOCKED,
+                WorkItemStatus.IN_REVIEW,
+              ],
+            },
+          },
+          data: {
+            status: WorkItemStatus.DONE,
+            completedAt: now,
+            ...(input.notes ? { completionNotes: input.notes } : {}),
+          },
+        });
+      }
+
+      // Reserve produced units onto order lines if needed
+      for (const line of order.lines) {
+        const needed = Math.max(0, line.orderedBaseQty - line.fulfilledBaseQty);
+        if (line.reservedBaseQty < needed && tx.orderLine?.update) {
+          await tx.orderLine.update({
+            where: { id: line.id },
+            data: { reservedBaseQty: needed },
+          });
+        }
+      }
+
+      if (tx.orderCapacityReservation?.updateMany) {
+        await tx.orderCapacityReservation.updateMany({
+          where: {
+            organizationId,
+            orderId: order.id,
+            status: CapacityReservationStatus.ACTIVE,
+          },
+          data: {
+            status: CapacityReservationStatus.CONSUMED,
+            consumedAt: now,
+          },
+        });
+      }
+
+      let fulfillmentId: string | null = order.fulfillment?.id ?? null;
+      if (
+        order.fulfillment &&
+        order.fulfillment.status !== FulfillmentStatus.COMPLETED &&
+        order.fulfillment.status !== FulfillmentStatus.CANCELLED
+      ) {
+        await tx.orderFulfillment.update({
+          where: { id: order.fulfillment.id },
+          data: {
+            status: FulfillmentStatus.READY,
+            stockReserved: true,
+            readyAt: order.fulfillment.readyAt ?? now,
+            updatedByUserId: actorUserId,
+          },
+        });
+      }
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          planningStatus: OrderPlanningStatus.READY,
+          metadata: this.mergeOrderWorkflowMetadata(order.metadata, {
+            stage: "READY",
+            materialsReady: true,
+            shortfalls: [],
+            readyNotifiedAt: now.toISOString(),
+          }),
+          updatedByUserId: actorUserId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId,
+          action: "order_planning.preorder_production_completed",
+          resourceType: "Order",
+          resourceId: order.id,
+          metadata: {
+            orderNumber: order.orderNumber,
+            batchIds: order.productionBatches.map((b) => b.id),
+            fulfillmentId,
+            notes: input.notes ?? null,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        locationName: order.location.name,
+        fulfillmentId,
+      };
+    });
+
+    await this.emitPreorderWorkflowNotification({
+      organizationId,
+      orderId: completed.orderId,
+      orderNumber: completed.orderNumber,
+      eventType: "PREORDER_READY",
+      subject: `Pre-order ${completed.orderNumber} production complete & ready`,
+      message: `Production for pre-order ${completed.orderNumber} at ${completed.locationName} is complete. The order is now marked READY for customer pickup or delivery.`,
+      targetRoles: ["owner", "admin", "manager", "staff"],
+      payload: {
+        fulfillmentId: completed.fulfillmentId,
+      },
+      actorUserId,
+    });
+
+    if (
+      completed.fulfillmentId &&
+      this.notificationsService?.dispatchFulfillmentNotification
+    ) {
+      try {
+        await this.notificationsService.dispatchFulfillmentNotification(
+          tenant,
+          {
+            fulfillmentId: completed.fulfillmentId,
+            eventType: NotificationEventType.PREORDER_READY,
+            triggerSource: "AUTO",
+          },
+          ipAddress,
+        );
+      } catch {
+        // Non-blocking customer notification
+      }
+    }
+
+    void this.temporalService
+      ?.signalPreorderProductionCompleted(organizationId, orderId, {})
+      .catch(() => undefined);
+
+    return this.getPreorderWorkflowStatus(tenant, orderId);
+  }
+
+  async getPreorderWorkflowStatus(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+  ): Promise<PreorderWorkflowOverviewResponse> {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    const order = await this.prismaService.raw.order.findFirst({
+      where: { id: orderId, organizationId },
+      include: {
+        productionBatches: {
+          where: { status: { not: ProductionBatchStatus.CANCELLED } },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+    });
+    if (!order) {
+      throw new NotFoundException("Order was not found.");
+    }
+
+    const workItems = this.prismaService.raw.workItem
+      ? await this.prismaService.raw.workItem.findMany({
+          where: {
+            organizationId,
+            orderId: order.id,
+            status: { not: WorkItemStatus.CANCELLED },
+          },
+          include: {
+            assignedStaff: { select: { id: true, displayName: true } },
+            staffShift: {
+              select: {
+                id: true,
+                shiftNumber: true,
+                staffId: true,
+                status: true,
+                startAt: true,
+                endAt: true,
+                plannedWorkMinutes: true,
+                staff: { select: { displayName: true } },
+              },
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        })
+      : [];
+
+    const workflowMeta = this.readPreorderWorkflowMeta(order.metadata);
+    const workflowId = buildOrgWorkflowId(
+      organizationId,
+      "PREORDER_PRODUCTION",
+      order.id,
+    );
+
+    const [workflowRun, temporalState] = await Promise.all([
+      this.prismaService.raw.organizationWorkflowRun
+        ? this.prismaService.raw.organizationWorkflowRun.findFirst({
+            where: { organizationId, workflowId },
+            orderBy: { startedAt: "desc" },
+            select: {
+              workflowId: true,
+              status: true,
+              startedAt: true,
+              completedAt: true,
+            },
+          })
+        : Promise.resolve(null),
+      this.temporalService
+        ? this.temporalService
+            .queryPreorderWorkflowState(organizationId, order.id)
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const shiftMap = new Map<
+      string,
+      PreorderWorkflowOverviewResponse["assignedShifts"][number]
+    >();
+    for (const wi of workItems) {
+      const sh = (
+        wi as {
+          staffShift?: {
+            id: string;
+            shiftNumber: string;
+            staffId: string | null;
+            status: string;
+            startAt: Date;
+            endAt: Date;
+            plannedWorkMinutes: number;
+            staff?: { displayName: string } | null;
+          } | null;
+        }
+      ).staffShift;
+      if (sh && !shiftMap.has(sh.id)) {
+        shiftMap.set(sh.id, {
+          id: sh.id,
+          shiftNumber: sh.shiftNumber,
+          staffId: sh.staffId,
+          staffName: sh.staff?.displayName ?? null,
+          status: sh.status,
+          startAt: sh.startAt,
+          endAt: sh.endAt,
+          plannedWorkMinutes: sh.plannedWorkMinutes,
+        });
+      }
+    }
+
+    if (
+      shiftMap.size === 0 &&
+      workflowMeta.assignedShiftIds &&
+      workflowMeta.assignedShiftIds.length > 0 &&
+      this.prismaService.raw.staffShift
+    ) {
+      const extraShifts = await this.prismaService.raw.staffShift.findMany({
+        where: {
+          organizationId,
+          id: { in: workflowMeta.assignedShiftIds },
+        },
+        include: { staff: { select: { displayName: true } } },
+      });
+      for (const sh of extraShifts) {
+        if (!shiftMap.has(sh.id)) {
+          shiftMap.set(sh.id, {
+            id: sh.id,
+            shiftNumber: sh.shiftNumber,
+            staffId: sh.staffId,
+            staffName:
+              (sh as { staff?: { displayName?: string } | null }).staff
+                ?.displayName ?? null,
+            status: sh.status,
+            startAt: sh.startAt,
+            endAt: sh.endAt,
+            plannedWorkMinutes: sh.plannedWorkMinutes,
+          });
+        }
+      }
+    }
+
+    const derivedStage: PreorderWorkflowOverviewResponse["stage"] =
+      order.planningStatus === OrderPlanningStatus.CANCELLED
+        ? "CANCELLED"
+        : order.planningStatus === OrderPlanningStatus.READY
+          ? "READY"
+          : order.planningStatus === OrderPlanningStatus.AWAITING_RESTOCK
+            ? "AWAITING_RESTOCK"
+            : order.planningStatus === OrderPlanningStatus.IN_PRODUCTION
+              ? "IN_PRODUCTION"
+              : (workflowMeta.stage ?? "INITIALIZING");
+
+    return {
+      organizationId,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      orderType: order.orderType,
+      planningStatus: order.planningStatus,
+      workflowId,
+      stage: derivedStage,
+      materialsReady:
+        workflowMeta.materialsReady ??
+        order.planningStatus !== OrderPlanningStatus.AWAITING_RESTOCK,
+      shortfalls: workflowMeta.shortfalls ?? [],
+      batches: order.productionBatches.map((b) => ({
+        id: b.id,
+        batchNumber: b.batchNumber,
+        status: b.status,
+        qcStatus: b.qcStatus,
+        plannedOutputQty: b.plannedOutputQty,
+        actualOutputQty: b.actualOutputQty,
+      })),
+      workItems: workItems.map((wi) => {
+        const typedWi = wi as typeof wi & {
+          assignedStaff?: { displayName?: string } | null;
+          staffShift?: { shiftNumber?: string } | null;
+        };
+        return {
+          id: wi.id,
+          itemNumber: wi.itemNumber,
+          title: wi.title,
+          status: wi.status,
+          assignedStaffId: wi.assignedStaffId,
+          assignedStaffName: typedWi.assignedStaff?.displayName ?? null,
+          staffShiftId: wi.staffShiftId,
+          staffShiftNumber: typedWi.staffShift?.shiftNumber ?? null,
+          estimatedMinutes: wi.estimatedMinutes,
+          scheduledStartAt: wi.scheduledStartAt,
+          scheduledEndAt: wi.scheduledEndAt,
+        };
+      }),
+      assignedShifts: Array.from(shiftMap.values()),
+      temporalState,
+      workflowRun,
+    };
+  }
+
+  async handleInventoryRestockedForPreorders(
+    event: PreorderInventoryRestockEvent,
+  ): Promise<{ checkedCount: number; resumedOrderIds: string[] }> {
+    if (!this.prismaService.raw.order?.findMany) {
+      return { checkedCount: 0, resumedOrderIds: [] };
+    }
+
+    const pausedOrders = await this.prismaService.raw.order.findMany({
+      where: {
+        organizationId: event.organizationId,
+        planningStatus: OrderPlanningStatus.AWAITING_RESTOCK,
+        status: { not: OrderStatus.CANCELLED },
+        ...(event.locationId ? { locationId: event.locationId } : {}),
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+
+    const systemTenant = this.buildSystemTenant(
+      event.organizationId,
+      event.actorUserId,
+    );
+    const resumedOrderIds: string[] = [];
+
+    for (const ord of pausedOrders) {
+      try {
+        const res = await this.restockAndResumePreorder(systemTenant, ord.id, {
+          autoAssignOperators: true,
+          autoCreateShifts: true,
+          notes: event.notes ?? event.restockSource ?? "Inventory restocked",
+        });
+        if (res.resumed) {
+          resumedOrderIds.push(ord.id);
+        }
+      } catch {
+        // Non-blocking across multiple waiting pre-orders
+      }
+    }
+
+    return {
+      checkedCount: pausedOrders.length,
+      resumedOrderIds,
+    };
+  }
+
+  async evaluatePreorderStockForWorkflow(
+    organizationId: string,
+    orderId: string,
+    options: { notifyOnPlaced?: boolean; notifyOnShortfall?: boolean } = {},
+  ) {
+    const order = await this.prismaService.raw.order.findFirst({
+      where: { id: orderId, organizationId },
+      include: {
+        location: { select: { id: true, name: true } },
+        lines: true,
+      },
+    });
+
+    if (!order) {
+      return {
+        exists: false,
+        cancelled: false,
+        alreadyReady: false,
+        materialsReady: false,
+        orderNumber: null,
+        planningStatus: "NOT_FOUND",
+        shortfalls: [],
+      };
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      return {
+        exists: true,
+        cancelled: true,
+        alreadyReady: false,
+        materialsReady: false,
+        orderNumber: order.orderNumber,
+        planningStatus: order.planningStatus,
+        shortfalls: [],
+      };
+    }
+
+    if (
+      order.planningStatus === OrderPlanningStatus.READY ||
+      order.status === OrderStatus.FULFILLED ||
+      order.status === OrderStatus.COMPLETED
+    ) {
+      return {
+        exists: true,
+        cancelled: false,
+        alreadyReady: true,
+        materialsReady: true,
+        orderNumber: order.orderNumber,
+        planningStatus: order.planningStatus,
+        shortfalls: [],
+      };
+    }
+
+    const readiness = await this.prismaService.raw.$transaction(async (tx) => {
+      const check = await this.computeOrderMaterialReadinessInTx(tx, {
+        organizationId,
+        locationId: order.locationId,
+        lines: order.lines.map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          sku: l.sku,
+          name: l.name,
+          isCustom: l.isCustom,
+          orderedBaseQty: l.orderedBaseQty,
+          reservedBaseQty: l.reservedBaseQty,
+          fulfilledBaseQty: l.fulfilledBaseQty,
+          productionRequiredBaseQty: l.productionRequiredBaseQty,
+          customBomId: l.customBomId,
+        })),
+      });
+
+      const prevMeta = this.readPreorderWorkflowMeta(order.metadata);
+      const nextStatus =
+        !check.materialsReady && check.needsProduction
+          ? OrderPlanningStatus.AWAITING_RESTOCK
+          : order.planningStatus;
+
+      const nowIso = new Date().toISOString();
+      const shouldRecordPlaced =
+        Boolean(options.notifyOnPlaced) && !prevMeta.placedNotifiedAt;
+      const shouldRecordShortfall =
+        !check.materialsReady &&
+        Boolean(options.notifyOnShortfall) &&
+        !prevMeta.lastShortfallNotifiedAt;
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          planningStatus: nextStatus,
+          metadata: this.mergeOrderWorkflowMetadata(order.metadata, {
+            stage:
+              !check.materialsReady && check.needsProduction
+                ? "AWAITING_RESTOCK"
+                : order.planningStatus === OrderPlanningStatus.IN_PRODUCTION
+                  ? "IN_PRODUCTION"
+                  : "MATERIALS_READY",
+            materialsReady: check.materialsReady,
+            shortfalls: check.shortfalls,
+            ...(shouldRecordPlaced ? { placedNotifiedAt: nowIso } : {}),
+            ...(shouldRecordShortfall
+              ? { lastShortfallNotifiedAt: nowIso }
+              : {}),
+          }),
+        },
+      });
+
+      return {
+        ...check,
+        nextStatus,
+        shouldNotifyPlaced: shouldRecordPlaced,
+        shouldNotifyShortfall: shouldRecordShortfall,
+      };
+    });
+
+    if (readiness.shouldNotifyPlaced) {
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "PREORDER_PLACED",
+        subject: `Pre-order ${order.orderNumber} placed at ${order.location.name}`,
+        message: `Pre-order ${order.orderNumber} requires production/fulfillment processing at ${order.location.name}.`,
+        targetRoles: ["owner", "admin", "manager"],
+      });
+    }
+
+    if (readiness.shouldNotifyShortfall) {
+      const shortfallSummary = readiness.shortfalls
+        .map((s) => `${s.sku} (short ${s.shortfallQty} of ${s.requiredQty})`)
+        .join(", ");
+      await this.emitPreorderWorkflowNotification({
+        organizationId,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        eventType: "PREORDER_RESTOCK_REQUIRED",
+        subject: `Restock required for pre-order ${order.orderNumber}`,
+        message: `Pre-order ${order.orderNumber} is paused awaiting raw material restock at ${order.location.name}: ${shortfallSummary}.`,
+        targetRoles: ["owner", "admin", "manager"],
+        payload: { shortfalls: readiness.shortfalls },
+      });
+    }
+
+    return {
+      exists: true,
+      cancelled: false,
+      alreadyReady: !readiness.needsProduction && readiness.materialsReady,
+      materialsReady: readiness.materialsReady,
+      orderNumber: order.orderNumber,
+      planningStatus: readiness.nextStatus,
+      shortfalls: readiness.shortfalls,
+    };
+  }
+
+  async prepareAndSchedulePreorderFromWorkflow(
+    organizationId: string,
+    orderId: string,
+    options: {
+      autoAssignOperators?: boolean;
+      maxStaffUtilizationPct?: number;
+    } = {},
+  ) {
+    const evalCheck = await this.evaluatePreorderStockForWorkflow(
+      organizationId,
+      orderId,
+      { notifyOnPlaced: false, notifyOnShortfall: false },
+    );
+
+    if (!evalCheck.materialsReady) {
+      return {
+        ok: false,
+        materialsReady: false,
+        planningStatus: evalCheck.planningStatus,
+        batchIds: [],
+        workItemIds: [],
+        assignedShiftIds: [],
+        assignedStaffIds: [],
+        shortfalls: evalCheck.shortfalls,
+      };
+    }
+
+    const systemTenant = this.buildSystemTenant(organizationId);
+    const { overview } = await this.schedulePreorderProductionAndShifts(
+      systemTenant,
+      orderId,
+      {
+        autoAssignOperators: options.autoAssignOperators ?? true,
+        autoCreateShifts: true,
+        maxUtilizationPct: options.maxStaffUtilizationPct,
+      },
+    );
+
+    return {
+      ok: true,
+      materialsReady: true,
+      planningStatus: overview.planningStatus,
+      batchIds: overview.batches.map((b) => b.id),
+      workItemIds: overview.workItems.map((w) => w.id),
+      assignedShiftIds: overview.assignedShifts.map((s) => s.id),
+      assignedStaffIds: Array.from(
+        new Set(
+          overview.workItems
+            .map((w) => w.assignedStaffId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ),
+      shortfalls: [],
+    };
+  }
+
+  async finalizePreorderReadyFromWorkflow(
+    organizationId: string,
+    orderId: string,
+  ) {
+    const systemTenant = this.buildSystemTenant(organizationId);
+    const order = await this.prismaService.raw.order.findFirst({
+      where: { id: orderId, organizationId },
+      select: { id: true, metadata: true, planningStatus: true },
+    });
+    if (!order) {
+      return {
+        ok: false,
+        orderId,
+        planningStatus: "NOT_FOUND",
+        fulfillmentStatus: "NOT_FOUND",
+        readyNotified: false,
+      };
+    }
+
+    const prevMeta = this.readPreorderWorkflowMeta(order.metadata);
+    const overview = await this.completePreorderProduction(
+      systemTenant,
+      orderId,
+      { waivePendingQcCheckpoints: false },
+    );
+    const timeline = await this.getOrderTrackingTimeline(systemTenant, orderId);
+
+    return {
+      ok: true,
+      orderId: overview.orderId,
+      planningStatus: overview.planningStatus,
+      fulfillmentStatus: timeline.fulfillment?.status ?? "READY",
+      readyNotified: !prevMeta.readyNotifiedAt,
     };
   }
 }

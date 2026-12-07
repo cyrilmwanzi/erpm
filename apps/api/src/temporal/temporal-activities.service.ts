@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import {
   AttendanceApprovalStatus,
   ExpiryAlertSeverity,
@@ -19,6 +19,7 @@ import { CrmBridgeService } from "../crm/crm-bridge.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { ExpiryService } from "../expiry/expiry.service.js";
+import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
 import { ReportsService } from "../reports/reports.service.js";
 import { TemporalService } from "./temporal.service.js";
@@ -56,6 +57,9 @@ export class TemporalActivitiesService {
     @Inject(CrmBridgeService)
     private readonly crmBridgeService: CrmBridgeService,
     @Inject(TemporalService) private readonly temporalService: TemporalService,
+    @Optional()
+    @Inject(OrderPlanningService)
+    private readonly orderPlanningService?: OrderPlanningService,
   ) {}
 
   createBoundActivities(): TemporalActivities {
@@ -88,6 +92,12 @@ export class TemporalActivitiesService {
       sweepOverdueApprovalsActivity: (input) =>
         this.sweepOverdueApprovalsActivity(input),
       runCrmSyncActivity: (input) => this.runCrmSyncActivity(input),
+      evaluatePreorderStockAndNotifyActivity: (input) =>
+        this.evaluatePreorderStockAndNotifyActivity(input),
+      preparePreorderProductionAndScheduleStaffActivity: (input) =>
+        this.preparePreorderProductionAndScheduleStaffActivity(input),
+      finalizePreorderReadyActivity: (input) =>
+        this.finalizePreorderReadyActivity(input),
     };
   }
 
@@ -752,6 +762,109 @@ export class TemporalActivitiesService {
         ok: true,
         summary: `Verified CRM sync state (${recentEvents} webhook event(s)).`,
         processedCount: recentEvents,
+      };
+    });
+  }
+
+  async evaluatePreorderStockAndNotifyActivity(input: {
+    organizationId: string;
+    orderId: string;
+    notifyOnPlaced?: boolean;
+    notifyOnShortfall?: boolean;
+  }) {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      if (this.orderPlanningService) {
+        return this.orderPlanningService.evaluatePreorderStockForWorkflow(
+          input.organizationId,
+          input.orderId,
+          {
+            notifyOnPlaced: input.notifyOnPlaced,
+            notifyOnShortfall: input.notifyOnShortfall,
+          },
+        );
+      }
+
+      const order = await this.prismaService.raw.order.findFirst({
+        where: { id: input.orderId, organizationId: input.organizationId },
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          planningStatus: true,
+        },
+      });
+      if (!order) {
+        return {
+          exists: false,
+          cancelled: false,
+          alreadyReady: false,
+          materialsReady: false,
+          orderNumber: null,
+          planningStatus: "NOT_FOUND",
+          shortfalls: [],
+        };
+      }
+      return {
+        exists: true,
+        cancelled: order.status === "CANCELLED",
+        alreadyReady: order.planningStatus === "READY",
+        materialsReady: order.planningStatus !== "AWAITING_RESTOCK",
+        orderNumber: order.orderNumber,
+        planningStatus: order.planningStatus,
+        shortfalls: [],
+      };
+    });
+  }
+
+  async preparePreorderProductionAndScheduleStaffActivity(input: {
+    organizationId: string;
+    orderId: string;
+    autoAssignOperators?: boolean;
+    maxStaffUtilizationPct?: number;
+  }) {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      if (this.orderPlanningService) {
+        return this.orderPlanningService.prepareAndSchedulePreorderFromWorkflow(
+          input.organizationId,
+          input.orderId,
+          {
+            autoAssignOperators: input.autoAssignOperators,
+            maxStaffUtilizationPct: input.maxStaffUtilizationPct,
+          },
+        );
+      }
+
+      return {
+        ok: false,
+        materialsReady: false,
+        planningStatus: "UNAVAILABLE",
+        batchIds: [],
+        workItemIds: [],
+        assignedShiftIds: [],
+        assignedStaffIds: [],
+        shortfalls: [],
+      };
+    });
+  }
+
+  async finalizePreorderReadyActivity(input: {
+    organizationId: string;
+    orderId: string;
+  }) {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      if (this.orderPlanningService) {
+        return this.orderPlanningService.finalizePreorderReadyFromWorkflow(
+          input.organizationId,
+          input.orderId,
+        );
+      }
+
+      return {
+        ok: false,
+        orderId: input.orderId,
+        planningStatus: "UNAVAILABLE",
+        fulfillmentStatus: "UNAVAILABLE",
+        readyNotified: false,
       };
     });
   }

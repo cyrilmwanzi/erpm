@@ -5,6 +5,7 @@ export const WORKFLOW_AUTOMATION_TYPES = [
   "ORDER_FULFILLMENT",
   "PROCUREMENT_LIFECYCLE",
   "PRODUCTION_BATCH",
+  "PREORDER_PRODUCTION",
   "BILLING_LIFECYCLE",
   "ORGANIZATION_ONBOARDING",
   "STAFF_SHIFT_AUTOMATION",
@@ -26,6 +27,7 @@ export const TEMPORAL_WORKFLOW_NAMES: Record<
   ORDER_FULFILLMENT: "orderFulfillmentWorkflow",
   PROCUREMENT_LIFECYCLE: "procurementLifecycleWorkflow",
   PRODUCTION_BATCH: "productionBatchWorkflow",
+  PREORDER_PRODUCTION: "preorderProductionWorkflow",
   BILLING_LIFECYCLE: "billingLifecycleWorkflow",
   ORGANIZATION_ONBOARDING: "organizationOnboardingWorkflow",
   STAFF_SHIFT_AUTOMATION: "staffShiftAutomationWorkflow",
@@ -147,6 +149,25 @@ export const WORKFLOW_CATALOG: readonly WorkflowCatalogItem[] = [
       "cancelProductionWorkflow",
     ],
     queries: ["getProductionWorkflowState"],
+  },
+  {
+    workflowType: "PREORDER_PRODUCTION",
+    workflowName: TEMPORAL_WORKFLOW_NAMES.PREORDER_PRODUCTION,
+    title: "Pre-Order Production, Restock & Staff Scheduling",
+    category: "COMMERCE_OPS",
+    description:
+      "Notifies managers on pre-order placement, validates raw material stock, pauses until restocked when short, creates tasks and balanced staff shifts for production, and marks the pre-order ready upon completion.",
+    supportsSchedule: false,
+    defaultScheduleEnabled: false,
+    defaultIntervalMinutes: null,
+    defaultCronExpression: null,
+    signals: [
+      "materialsRestocked",
+      "scheduleUpdated",
+      "productionCompleted",
+      "cancelPreorderWorkflow",
+    ],
+    queries: ["getPreorderWorkflowState"],
   },
   {
     workflowType: "BILLING_LIFECYCLE",
@@ -333,6 +354,49 @@ export interface ProductionWorkflowState {
   batchCompleted: boolean;
   cancelled: boolean;
   slaEscalated: boolean;
+}
+
+export interface PreorderMaterialShortfallItem {
+  componentItemId: string;
+  sku: string;
+  name: string;
+  requiredQty: number;
+  availableQty: number;
+  shortfallQty: number;
+}
+
+export interface PreorderProductionWorkflowInput extends BaseOrgWorkflowInput {
+  orderId: string;
+  orderNumber?: string | null;
+  locationId?: string | null;
+  autoAssignOperators?: boolean;
+  createPrepJob?: boolean;
+  maxStaffUtilizationPct?: number;
+  restockFollowUpHours?: number;
+  productionSlaHours?: number;
+}
+
+export interface PreorderWorkflowState {
+  organizationId: string;
+  orderId: string;
+  orderNumber: string | null;
+  stage:
+    | "INITIALIZING"
+    | "AWAITING_RESTOCK"
+    | "MATERIALS_READY"
+    | "IN_PRODUCTION"
+    | "READY"
+    | "CANCELLED";
+  materialsReady: boolean;
+  shortfalls: PreorderMaterialShortfallItem[];
+  batchIds: string[];
+  workItemIds: string[];
+  assignedShiftIds: string[];
+  assignedStaffIds: string[];
+  restockSignalsReceived: number;
+  productionCompleted: boolean;
+  cancelled: boolean;
+  lastUpdatedAt: string;
 }
 
 export interface BillingLifecycleWorkflowInput extends BaseOrgWorkflowInput {
@@ -558,4 +622,46 @@ export interface TemporalActivities {
     mode?: "WEBHOOK_RETRY" | "CATALOG_SYNC" | "FULL_SYNC";
     webhookEventId?: string | null;
   }): Promise<ActivityExecutionSummary>;
+
+  evaluatePreorderStockAndNotifyActivity(input: {
+    organizationId: string;
+    orderId: string;
+    notifyOnPlaced?: boolean;
+    notifyOnShortfall?: boolean;
+  }): Promise<{
+    exists: boolean;
+    cancelled: boolean;
+    alreadyReady: boolean;
+    materialsReady: boolean;
+    orderNumber: string | null;
+    planningStatus: string;
+    shortfalls: PreorderMaterialShortfallItem[];
+  }>;
+
+  preparePreorderProductionAndScheduleStaffActivity(input: {
+    organizationId: string;
+    orderId: string;
+    autoAssignOperators?: boolean;
+    maxStaffUtilizationPct?: number;
+  }): Promise<{
+    ok: boolean;
+    materialsReady: boolean;
+    planningStatus: string;
+    batchIds: string[];
+    workItemIds: string[];
+    assignedShiftIds: string[];
+    assignedStaffIds: string[];
+    shortfalls: PreorderMaterialShortfallItem[];
+  }>;
+
+  finalizePreorderReadyActivity(input: {
+    organizationId: string;
+    orderId: string;
+  }): Promise<{
+    ok: boolean;
+    orderId: string;
+    planningStatus: string;
+    fulfillmentStatus: string;
+    readyNotified: boolean;
+  }>;
 }

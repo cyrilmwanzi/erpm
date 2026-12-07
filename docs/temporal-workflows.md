@@ -75,6 +75,7 @@ When Temporal is active (`temporalService.isTemporalActive() === true`), `Expiry
 9. **`STAFF_SHIFT_AUTOMATION` (`staffShiftAutomationWorkflow`)** — Triggered on `ShiftSchedulingService.createShift` / `publishShifts` to alert on upcoming and unclaimed open shifts.
 10. **`WORK_ITEM_SLA` (`workItemSlaWorkflow`)** — Triggered on `WorkItemsService.createWorkItem` when `dueAt` is set; monitors until `dueAt` or signals `workItemCompleted` when `WorkItemsService.updateWorkItemStatus` reaches `DONE` / `CANCELLED`.
 11. **`CRM_SYNC` (`crmSyncWorkflow`)** — Triggered after `CrmWebhookService.ingestWebhook` and configurable on a schedule for CustomerMates catalog synchronization.
+12. **`PREORDER_PRODUCTION` (`preorderProductionWorkflow`)** — Started automatically when a `PREORDER` or `CUSTOM` order is placed (`OrdersService.confirmB2bOrder` / `OrderPlanningService.createOrConfirmCustomPreorder`). Evaluates finished stock and BOM raw material stock, notifies organization managers (`owner`, `admin`, `manager`), pauses in `AWAITING_RESTOCK` if raw materials are short until signaled by `materialsRestocked` (from `/restock-resume`, inventory adjustments, transfer receipts, or accepted deliveries), auto-creates `WorkItem` tasks and balanced `StaffShift` assignments, and marks the order & fulfillment `READY` on `productionCompleted`.
 
 ---
 

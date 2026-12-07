@@ -2,11 +2,10 @@
   "name": "scace-monorepo",
   "private": true,
   "version": "1.0.0",
-  "packageManager": "pnpm@12.26.0",
   "type": "module",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=10.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "node scripts/dev-preview.mjs",
@@ -36,8 +35,11 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
-    "pnpm": "^12.23.0",
     "turbo": "^2.11.13",
     "typescript": "^7.0.2"
-  }
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
 }

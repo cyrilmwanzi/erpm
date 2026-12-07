@@ -13,6 +13,7 @@ import {
   LocationStatus,
   LotAllocationStrategy,
   NotificationEventType,
+  OrderPlanningStatus,
   Prisma,
   ProductionBatchStatus,
   ProductionOperationStatus,
@@ -1285,6 +1286,19 @@ export class ProductionService {
     void this.temporalService
       ?.signalProductionBatchCompleted(organizationId, result.id)
       .catch(() => undefined);
+
+    if (
+      linkedOrderSync?.planningStatus === OrderPlanningStatus.READY &&
+      linkedOrderSync.orderId
+    ) {
+      void this.temporalService
+        ?.signalPreorderProductionCompleted(
+          organizationId,
+          linkedOrderSync.orderId,
+          { batchId: result.id },
+        )
+        .catch(() => undefined);
+    }
 
     return result;
   }

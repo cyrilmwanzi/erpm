@@ -77,6 +77,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
     items: [
       { slug: "organizations-rbac", title: "Organizations & RBAC" },
       { slug: "enterprise-shift-workitems-approvals", title: "Enterprise Shifts & Approvals" },
+      { slug: "preorder-production", title: "Pre-Order Production & Shifts" },
       { slug: "inventory-expiry", title: "Stock Expiry & FEFO" },
       { slug: "reporting-communications", title: "Reporting & Outbox" },
       { slug: "billing-governance", title: "Billing & Free Trials" },
@@ -822,6 +823,7 @@ console.log(scanSummary.expiredLotsCount, scanSummary.autoQuarantinedQty);`,
             ["STAFF_SHIFT_AUTOMATION", "Workforce & CRM", "Checks upcoming/unfilled open shifts on publish or recurring schedule."],
             ["WORK_ITEM_SLA", "Workforce & CRM", "Monitors dueAt SLA timers on created work items until DONE / CANCELLED."],
             ["CRM_SYNC", "Workforce & CRM", "Retries CRM webhook deliveries and synchronizes catalogs to CustomerMates."],
+            ["PREORDER_PRODUCTION", "Commerce Ops", "Notifies managers on pre-orders, pauses on raw material shortfalls until restocked, schedules balanced staff shifts & WorkItems, and marks orders READY."],
           ],
         },
       },
@@ -1401,6 +1403,83 @@ const period = await sdk.workShifts.createTimesheetPeriod({
 await sdk.workShifts.submitTimesheetPeriod(period.id);
 await sdk.workShifts.approveTimesheetPeriod(period.id, { note: "Verified" });
 await sdk.workShifts.lockTimesheetPeriod(period.id);`,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "preorder-production",
+    groupId: "use-cases",
+    groupTitle: "Use Cases",
+    title: "Pre-Order Production, Restock Gate & Shift Scheduling",
+    subtitle: "Automated manager alerts, raw-material restock pauses, balanced staff shift assignment, and ready completion",
+    lead: "Orchestrate custom and pre-order fulfillment end to end: verify finished goods and BOM raw materials, pause and notify managers when restock is needed, auto-create production tasks and balanced staff shifts once stocked, and transition completed builds to READY.",
+    sections: [
+      {
+        id: "preorder-lifecycle",
+        heading: "1. Placement, Stock Check & Restock Pause",
+        paragraphs: [
+          "When a PREORDER or CUSTOM order is placed or confirmed, Scace launches the PREORDER_PRODUCTION workflow, evaluates finished stock and BOM raw-material availability at the target location, and alerts managers (owner, admin, manager). Orders missing raw materials automatically enter OrderPlanningStatus.AWAITING_RESTOCK with detailed shortfall SKUs until stock is replenished.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `// Inspect real-time workflow stage, shortfalls, tasks, and shift allocations
+const workflow = await sdk.orderPlanning.getPreorderWorkflowStatus(order.id);
+
+if (workflow.planningStatus === "AWAITING_RESTOCK") {
+  console.log("Paused shortfalls:", workflow.shortfalls);
+}`,
+          },
+        ],
+      },
+      {
+        id: "restock-and-shift-scheduling",
+        heading: "2. Restock & Resume with Balanced Staff Shifts",
+        paragraphs: [
+          "Restocking raw materials via inventory adjustments, stock transfers, or accepted procurement deliveries automatically re-evaluates and resumes waiting pre-orders. Managers can also restock inline and resume via POST /api/v1/order-planning/orders/:orderId/restock-resume, which creates production batches, PRODUCTION_OPERATION WorkItems, and balanced StaffShift assignments.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `// Restock short materials inline and resume into balanced shift scheduling
+const resumed = await sdk.orderPlanning.restockAndResumePreorder(order.id, {
+  adjustments: [
+    { itemId: "item_raw_brass", quantityDelta: 12, reason: "Restocked from supplier" },
+  ],
+  autoAssignOperators: true,
+  autoCreateShifts: true,
+  maxUtilizationPct: 85,
+});
+
+// Or re-run task & shift load balancing independently
+await sdk.orderPlanning.schedulePreorderProduction(order.id, {
+  autoAssignOperators: true,
+  autoCreateShifts: true,
+  notes: "Prioritize morning shift",
+});`,
+          },
+        ],
+      },
+      {
+        id: "complete-to-ready",
+        heading: "3. Production Completion & Order Ready Notification",
+        paragraphs: [
+          "Once production and QC complete, either releasing the linked MTO batch or calling POST /api/v1/order-planning/orders/:orderId/complete-production closes remaining WorkItems as DONE, consumes capacity reservations, updates order and fulfillment status to READY, and dispatches PREORDER_READY alerts to internal teams and customers.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `const ready = await sdk.orderPlanning.completePreorderProduction(order.id, {
+  waivePendingQcCheckpoints: true,
+  notes: "QC passed; staged at pickup counter",
+});
+
+console.log(ready.planningStatus, ready.stage); // "READY", "READY"`,
           },
         ],
       },

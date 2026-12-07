@@ -9,6 +9,7 @@ import {
   ProductionBatchStatus,
   ProductionQcStatus,
   StockMovementType,
+  WorkItemStatus,
 } from "@scace/db";
 import {
   allocateAndDeductLotsInTx,
@@ -879,9 +880,54 @@ export async function allocateProducedStockToLinkedOrderInTx(
       });
     }
 
+    if (tx.workItem) {
+      await tx.workItem.updateMany({
+        where: {
+          organizationId: params.organizationId,
+          orderId: refreshedOrder.id,
+          status: {
+            in: [
+              WorkItemStatus.BACKLOG,
+              WorkItemStatus.TODO,
+              WorkItemStatus.IN_PROGRESS,
+              WorkItemStatus.BLOCKED,
+              WorkItemStatus.IN_REVIEW,
+            ],
+          },
+        },
+        data: {
+          status: WorkItemStatus.DONE,
+          completedAt: now,
+        },
+      });
+    }
+
     fulfillmentMarkedReady = true;
     shouldNotifyPreorderReady =
       fulfillment.notificationsEnabled && fulfillment.notifyOnPreorderReady;
+  } else if (
+    nextPlanningStatus === OrderPlanningStatus.READY &&
+    tx.workItem
+  ) {
+    await tx.workItem.updateMany({
+      where: {
+        organizationId: params.organizationId,
+        orderId: refreshedOrder.id,
+        status: {
+          in: [
+            WorkItemStatus.BACKLOG,
+            WorkItemStatus.TODO,
+            WorkItemStatus.IN_PROGRESS,
+            WorkItemStatus.BLOCKED,
+            WorkItemStatus.IN_REVIEW,
+          ],
+        },
+      },
+      data: {
+        status: WorkItemStatus.DONE,
+        completedAt: now,
+      },
+    });
   }
 
   return {

@@ -21,8 +21,7 @@ if (fs.existsSync(rootEnvPath)) {
   }
 }
 
-const localPnpm = path.join(rootDir, "node_modules/.bin/pnpm");
-const pnpmBin = fs.existsSync(localPnpm) ? localPnpm : "pnpm";
+const pnpmBin = "pnpm";
 
 function resolveBin(workspaceRelDir, binName) {
   const localBin = path.join(rootDir, workspaceRelDir, "node_modules/.bin", binName);
@@ -131,7 +130,7 @@ const authProc = spawn(
   authViteBin ?? pnpmBin,
   authViteBin
     ? ["dev", "--port", authPort, "--host", "0.0.0.0"]
-    : ["--filter", "@scace/auth", "exec", "vite", "dev", "--port", authPort, "--host", "0.0.0.0"],
+    : ["--filter", "@scace/auth", "dev", "--", "--port", authPort, "--host", "0.0.0.0"],
   {
     cwd: authViteBin ? path.join(rootDir, "apps/auth") : rootDir,
     stdio: "inherit",
@@ -149,7 +148,7 @@ const docsProc = spawn(
   docsViteBin ?? pnpmBin,
   docsViteBin
     ? ["dev", "--port", docsPort, "--host", "0.0.0.0"]
-    : ["--filter", "@scace/docs", "exec", "vite", "dev", "--port", docsPort, "--host", "0.0.0.0"],
+    : ["--filter", "@scace/docs", "dev", "--", "--port", docsPort, "--host", "0.0.0.0"],
   {
     cwd: docsViteBin ? path.join(rootDir, "apps/docs") : rootDir,
     stdio: "inherit",

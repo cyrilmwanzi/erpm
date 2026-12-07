@@ -331,3 +331,114 @@ export interface UnifiedOrderTrackingResponse {
     notificationsCount: number;
   } | null;
 }
+
+export interface PreorderRestockAdjustmentInput {
+  itemId: string;
+  quantityDelta: number;
+  reason?: string;
+}
+
+export interface RestockAndResumePreorderInput {
+  locationId?: string;
+  adjustments?: PreorderRestockAdjustmentInput[];
+  autoAssignOperators?: boolean;
+  autoCreateShifts?: boolean;
+  maxUtilizationPct?: number;
+  overrideCapacity?: boolean;
+  overrideReason?: string | null;
+  notes?: string | null;
+}
+
+export interface SchedulePreorderProductionInput {
+  startAt?: string | null;
+  autoAssignOperators?: boolean;
+  autoCreateShifts?: boolean;
+  createPrepJob?: boolean;
+  requiredSkills?: string[];
+  maxUtilizationPct?: number;
+  rebalance?: boolean;
+  overrideCapacity?: boolean;
+  overrideReason?: string | null;
+  notes?: string | null;
+}
+
+export interface CompletePreorderProductionInput {
+  actualOutputQty?: number;
+  waivePendingQcCheckpoints?: boolean;
+  notes?: string | null;
+}
+
+export interface PreorderAssignedTaskSummary {
+  workItemId: string;
+  itemNumber: string;
+  title: string;
+  status: string;
+  estimatedMinutes: number;
+  scheduledStartAt: string | null;
+  scheduledEndAt: string | null;
+  productionBatchId: string | null;
+  productionOperationId: string | null;
+  assignedStaffId: string | null;
+  assignedStaffName: string | null;
+  staffShiftId: string | null;
+  staffShiftNumber: string | null;
+  shiftAutoCreated: boolean;
+  projectedUtilizationPct: number | null;
+}
+
+export interface PreorderWorkflowOverviewResponse {
+  organizationId: string;
+  orderId: string;
+  orderNumber: string;
+  orderType: OrderType;
+  planningStatus: OrderPlanningStatus;
+  workflowId: string;
+  stage:
+    | "INITIALIZING"
+    | "AWAITING_RESTOCK"
+    | "MATERIALS_READY"
+    | "IN_PRODUCTION"
+    | "READY"
+    | "CANCELLED";
+  materialsReady: boolean;
+  shortfalls: MaterialShortfallDetail[];
+  batches: Array<{
+    id: string;
+    batchNumber: string;
+    status: ProductionBatchStatus;
+    qcStatus: ProductionQcStatus;
+    plannedOutputQty: number;
+    actualOutputQty: number;
+  }>;
+  workItems: Array<{
+    id: string;
+    itemNumber: string;
+    title: string;
+    status: string;
+    assignedStaffId: string | null;
+    assignedStaffName: string | null;
+    staffShiftId: string | null;
+    staffShiftNumber: string | null;
+    estimatedMinutes: number;
+    scheduledStartAt: Date | null;
+    scheduledEndAt: Date | null;
+  }>;
+  assignedShifts: Array<{
+    id: string;
+    shiftNumber: string;
+    staffId: string | null;
+    staffName: string | null;
+    status: string;
+    startAt: Date;
+    endAt: Date;
+    plannedWorkMinutes: number;
+  }>;
+  temporalState: unknown | null;
+  workflowRun: {
+    workflowId: string;
+    status: string;
+    startedAt: Date | null;
+    completedAt: Date | null;
+  } | null;
+}
+

@@ -37,6 +37,8 @@ import {
   type ExpiryScanWorkflowInput,
   type OrderFulfillmentWorkflowInput,
   type OrganizationOnboardingWorkflowInput,
+  type PreorderProductionWorkflowInput,
+  type PreorderWorkflowState,
   type ProcurementLifecycleWorkflowInput,
   type ProductionBatchWorkflowInput,
   type ScheduledReportWorkflowInput,
@@ -81,9 +83,21 @@ const VALID_WORKFLOW_TYPE_SET = new Set<string>(
   Object.values(WorkflowAutomationType),
 );
 
+export interface PreorderInventoryRestockEvent {
+  organizationId: string;
+  itemIds?: string[];
+  locationId?: string | null;
+  actorUserId?: string | null;
+  restockSource?: string;
+  notes?: string;
+}
+
 @Injectable()
 export class TemporalService {
   private readonly logger = new Logger(TemporalService.name);
+  private preorderRestockHandler?: (
+    event: PreorderInventoryRestockEvent,
+  ) => Promise<unknown>;
 
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
@@ -92,6 +106,52 @@ export class TemporalService {
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
   ) {}
+
+  registerPreorderRestockHandler(
+    handler: (event: PreorderInventoryRestockEvent) => Promise<unknown>,
+  ) {
+    this.preorderRestockHandler = handler;
+  }
+
+  async notifyInventoryRestocked(event: PreorderInventoryRestockEvent) {
+    if (this.preorderRestockHandler) {
+      try {
+        return await this.preorderRestockHandler(event);
+      } catch (err) {
+        this.logger.warn(
+          `Pre-order restock handler failed for org ${event.organizationId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    try {
+      const pausedOrders = await this.prismaService.raw.order?.findMany?.({
+        where: {
+          organizationId: event.organizationId,
+          planningStatus: "AWAITING_RESTOCK" as never,
+          ...(event.locationId ? { locationId: event.locationId } : {}),
+        },
+        select: { id: true },
+      });
+      if (pausedOrders && pausedOrders.length > 0) {
+        for (const ord of pausedOrders) {
+          await this.signalPreorderMaterialsRestocked(
+            event.organizationId,
+            ord.id,
+            {
+              restockedItemIds: event.itemIds,
+              notes: event.notes ?? event.restockSource,
+            },
+          ).catch(() => undefined);
+        }
+      }
+    } catch {
+      // Non-blocking when standalone tests omit order delegates
+    }
+    return null;
+  }
 
   isTemporalActive(): boolean {
     return this.connectionService.isActive();
@@ -1270,5 +1330,99 @@ export class TemporalService {
       triggeredByUserId: input.triggeredByUserId,
       input,
     });
+  }
+
+  startPreorderProductionWorkflow(input: PreorderProductionWorkflowInput) {
+    return this.startOrganizationWorkflow<PreorderProductionWorkflowInput>({
+      organizationId: input.organizationId,
+      workflowType: "PREORDER_PRODUCTION",
+      entityType: "Order",
+      entityId: input.orderId,
+      workflowId: buildOrgWorkflowId(
+        input.organizationId,
+        "PREORDER_PRODUCTION",
+        input.orderId,
+      ),
+      triggeredByUserId: input.triggeredByUserId,
+      input,
+    });
+  }
+
+  signalPreorderMaterialsRestocked(
+    organizationId: string,
+    orderId: string,
+    payload: { restockedItemIds?: string[]; notes?: string } = {},
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PREORDER_PRODUCTION", orderId),
+      "materialsRestocked",
+      payload,
+    );
+  }
+
+  signalPreorderScheduleUpdated(
+    organizationId: string,
+    orderId: string,
+    payload: {
+      batchIds?: string[];
+      workItemIds?: string[];
+      assignedShiftIds?: string[];
+      assignedStaffIds?: string[];
+    },
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PREORDER_PRODUCTION", orderId),
+      "scheduleUpdated",
+      payload,
+    );
+  }
+
+  signalPreorderProductionCompleted(
+    organizationId: string,
+    orderId: string,
+    payload: { batchId?: string } = {},
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PREORDER_PRODUCTION", orderId),
+      "productionCompleted",
+      payload,
+    );
+  }
+
+  cancelPreorderProductionWorkflow(
+    organizationId: string,
+    orderId: string,
+    reason?: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PREORDER_PRODUCTION", orderId),
+      "cancelPreorderWorkflow",
+      { reason },
+    );
+  }
+
+  async queryPreorderWorkflowState(
+    organizationId: string,
+    orderId: string,
+  ): Promise<PreorderWorkflowState | null> {
+    const workflowId = buildOrgWorkflowId(
+      organizationId,
+      "PREORDER_PRODUCTION",
+      orderId,
+    );
+    const client = await this.connectionService.getClient();
+    if (!client) {
+      return null;
+    }
+    try {
+      const handle = client.workflow.getHandle(workflowId);
+      return await handle.query<PreorderWorkflowState>("getPreorderWorkflowState");
+    } catch {
+      return null;
+    }
   }
 }

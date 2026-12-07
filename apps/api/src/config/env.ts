@@ -14,7 +14,10 @@ import {
 function findRootEnvPath(startDir: string): string | null {
   let dir = startDir;
   for (let i = 0; i < 8; i += 1) {
-    if (existsSync(resolve(dir, "pnpm-workspace.yaml"))) {
+    if (
+      existsSync(resolve(dir, "turbo.json")) ||
+      existsSync(resolve(dir, "pnpm-workspace.yaml"))
+    ) {
       return resolve(dir, ".env");
     }
     const parent = dirname(dir);

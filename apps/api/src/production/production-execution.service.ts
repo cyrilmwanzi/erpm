@@ -16,6 +16,7 @@ import {
   LocationStatus,
   LotAllocationStrategy,
   NotificationEventType,
+  OrderPlanningStatus,
   Prisma,
   ProductionBatchStatus,
   ProductionCostCategory,
@@ -2420,6 +2421,19 @@ export class ProductionExecutionService {
             triggerSource: "AUTO",
           },
           ipAddress,
+        )
+        .catch(() => undefined);
+    }
+
+    if (
+      linkedOrderSync?.planningStatus === OrderPlanningStatus.READY &&
+      linkedOrderSync.orderId
+    ) {
+      void this.temporalService
+        ?.signalPreorderProductionCompleted(
+          organizationId,
+          linkedOrderSync.orderId,
+          { batchId: result.id },
         )
         .catch(() => undefined);
     }

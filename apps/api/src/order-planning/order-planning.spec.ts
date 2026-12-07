@@ -74,6 +74,7 @@ import { ProductionExecutionService } from "../production/production-execution.s
 import { ProductionService } from "../production/production.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { AttachmentsService } from "../storage/attachments.service.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import { OrderPlanningController } from "./order-planning.controller.js";
 import { OrderPlanningService } from "./order-planning.service.js";
 
@@ -672,6 +673,8 @@ function createInMemoryPlanningStore() {
   const productionConsumptions = new Map<string, any>();
   const auditLogs: any[] = [];
   const dispatchedNotifications: any[] = [];
+  const emailsSent: Array<{ to: string; subject: string; text?: string }> = [];
+  const workflowRuns = new Map<string, any>();
 
   function matchesWhere(rec: any, where: any): boolean {
     if (!where) return true;
@@ -824,6 +827,10 @@ function createInMemoryPlanningStore() {
     member: {
       findFirst: async ({ where }: any) =>
         [...members.values()].find((r) => matchesWhere(r, where)) ?? null,
+      findMany: async ({ where }: any) =>
+        [...members.values()]
+          .filter((r) => matchesWhere(r, where))
+          .map((m) => ({ ...m, user: users.get(m.userId) ?? null })),
       findUnique: async ({ where }: any) => {
         if (where?.organizationId_userId) {
           const { organizationId, userId } = where.organizationId_userId;
@@ -972,6 +979,23 @@ function createInMemoryPlanningStore() {
         [...staffShifts.values()]
           .filter((r) => matchesWhere(r, where))
           .map((sh) => ({ ...sh, staff: sh.staffId ? staffProfiles.get(sh.staffId) ?? null : null })),
+      create: async ({ data }: any) => {
+        const row = {
+          id: nextId("shift"),
+          shiftNumber: data.shiftNumber ?? `SHF-AUTO-${seq}`,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          ...data,
+        };
+        staffShifts.set(row.id, row);
+        return { ...row, staff: row.staffId ? staffProfiles.get(row.staffId) ?? null : null };
+      },
+      update: async ({ where, data }: any) => {
+        const cur = staffShifts.get(where.id);
+        const upd = { ...cur, ...data, updatedAt: new Date() };
+        staffShifts.set(where.id, upd);
+        return { ...upd, staff: upd.staffId ? staffProfiles.get(upd.staffId) ?? null : null };
+      },
     },
     timeOffRequest: {
       findMany: async ({ where }: any) => [...timeOffRequests.values()].filter((r) => matchesWhere(r, where)),
@@ -1071,6 +1095,8 @@ function createInMemoryPlanningStore() {
         if (!o) throw new Error("Order not found");
         return hydrateOrder(o);
       },
+      findMany: async ({ where }: any) =>
+        [...orders.values()].filter((r) => matchesWhere(r, where)).map(hydrateOrder),
       findUnique: async ({ where }: any) => {
         const o = orders.get(where.id);
         return o ? hydrateOrder(o) : null;
@@ -1292,6 +1318,10 @@ function createInMemoryPlanningStore() {
         return row;
       },
     },
+    organizationWorkflowRun: {
+      findFirst: async ({ where }: any) =>
+        [...workflowRuns.values()].find((r) => matchesWhere(r, where)) ?? null,
+    },
   };
 
   return {
@@ -1304,6 +1334,7 @@ function createInMemoryPlanningStore() {
     shiftEnd,
     items,
     stockBalances,
+    staffShifts,
     orders,
     orderLines,
     orderFulfillments,
@@ -1313,6 +1344,8 @@ function createInMemoryPlanningStore() {
     workItems,
     auditLogs,
     dispatchedNotifications,
+    emailsSent,
+    workflowRuns,
     sessions,
     members,
     users,
@@ -1329,6 +1362,9 @@ describe("Order Planning, Custom/Preorder Scheduling, Load Management & Producti
   const viewerTok = "tok_viewer";
   let portalJwt1 = "";
   let portalJwt2 = "";
+
+  let temporalService: any;
+  const temporalEvents: Array<{ type: string; payload: any }> = [];
 
   const mockBetterAuth = {
     options: { basePath: "/api/auth" },
@@ -1451,7 +1487,43 @@ describe("Order Planning, Custom/Preorder Scheduling, Load Management & Producti
 
     const analyticsStub = { captureDomainEvent: () => {} };
     const sentryStub = { captureException: () => null };
-    const emailStub = { sendEmail: async () => ({ skipped: true }) };
+    const emailStub = {
+      sendEmail: async (payload: { to: string; subject: string; text?: string }) => {
+        store.emailsSent.push(payload);
+        return { skipped: false };
+      },
+    };
+    let restockHandler: ((ev: any) => Promise<unknown>) | undefined;
+    temporalService = {
+      registerPreorderRestockHandler: (fn: (ev: any) => Promise<unknown>) => {
+        restockHandler = fn;
+      },
+      notifyInventoryRestocked: async (ev: any) => {
+        temporalEvents.push({ type: "notifyInventoryRestocked", payload: ev });
+        return restockHandler ? restockHandler(ev) : null;
+      },
+      startPreorderProductionWorkflow: async (payload: any) => {
+        temporalEvents.push({ type: "startPreorderProductionWorkflow", payload });
+        return { started: true, workflowId: `org:${payload.organizationId}:PREORDER_PRODUCTION:${payload.orderId}` };
+      },
+      signalPreorderMaterialsRestocked: async (organizationId: string, orderId: string, payload: any) => {
+        temporalEvents.push({ type: "signalPreorderMaterialsRestocked", payload: { organizationId, orderId, ...payload } });
+      },
+      signalPreorderScheduleUpdated: async (organizationId: string, orderId: string, payload: any) => {
+        temporalEvents.push({ type: "signalPreorderScheduleUpdated", payload: { organizationId, orderId, ...payload } });
+      },
+      signalPreorderProductionCompleted: async (organizationId: string, orderId: string, payload: any) => {
+        temporalEvents.push({ type: "signalPreorderProductionCompleted", payload: { organizationId, orderId, ...payload } });
+      },
+      cancelPreorderProductionWorkflow: async (organizationId: string, orderId: string, reason?: string) => {
+        temporalEvents.push({ type: "cancelPreorderProductionWorkflow", payload: { organizationId, orderId, reason } });
+      },
+      queryPreorderWorkflowState: async (_organizationId: string, _orderId: string) => null,
+      startProductionBatchWorkflow: async () => ({ started: true }),
+      signalProductionBatchOperationCompleted: async () => undefined,
+      signalProductionBatchCompleted: async () => undefined,
+      signalOrderFulfillmentUpdated: async () => undefined,
+    };
     const noopStub = {};
 
     @Module({
@@ -1484,6 +1556,7 @@ describe("Order Planning, Custom/Preorder Scheduling, Load Management & Producti
         { provide: AnalyticsService, useValue: analyticsStub },
         { provide: SentryService, useValue: sentryStub },
         { provide: EmailService, useValue: emailStub },
+        { provide: TemporalService, useValue: temporalService },
         { provide: PatService, useValue: { validateToken: async () => null } },
         { provide: OAuthClientsService, useValue: noopStub },
         { provide: OAuthProviderService, useValue: { introspectJwtAccessToken: async () => null } },
@@ -1967,5 +2040,262 @@ describe("Order Planning, Custom/Preorder Scheduling, Load Management & Producti
           n.eventType === NotificationEventType.PREORDER_READY,
       ),
     );
+  });
+
+  it("pauses short-stock pre-order with manager alerts, resumes on restock into balanced WorkItem/StaffShift scheduling, supports inventory auto-resume, and completes to READY", async () => {
+    // Prepare tight raw brass stock (sb_brass currently has 20; set to 2 so ordering 10 lamps -> 4 on-hand + 6 build -> needs 12 brass -> short 10)
+    const sbBrass = store.stockBalances.get("sb_brass");
+    sbBrass.onHandQty = 2;
+    store.stockBalances.set("sb_brass", sbBrass);
+
+    const sbLamp = store.stockBalances.get("sb_lamp");
+    sbLamp.onHandQty = 4;
+    sbLamp.reservedQty = 0;
+    store.stockBalances.set("sb_lamp", sbLamp);
+
+    const emailCountBefore = store.emailsSent.length;
+
+    // 1. Place pre-order -> should notify managers, start Temporal workflow, and PAUSE in AWAITING_RESTOCK
+    const preorderRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/order-planning/orders",
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {
+        locationId: "loc_1",
+        customerId: "cust_1",
+        orderType: OrderType.PREORDER,
+        fulfillmentType: FulfillmentType.PICKUP,
+        slotWindowStart: store.slot2Start.toISOString(),
+        slotWindowEnd: store.slot2End.toISOString(),
+        overrideCapacity: true,
+        overrideReason: "Priority pre-order restock gate verification",
+        lines: [{ itemId: "item_preorder", quantity: 10 }],
+      },
+    });
+    assert.equal(preorderRes.statusCode, 201);
+    const preorderJson = preorderRes.json();
+    const pausedOrderId = preorderJson.order.id;
+    assert.equal(preorderJson.order.planningStatus, OrderPlanningStatus.AWAITING_RESTOCK);
+    assert.equal(preorderJson.production.totalBatches, 0);
+
+    // Check workflow status overview shows shortfalls and AWAITING_RESTOCK
+    const statusRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/preorder-workflow`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+    });
+    assert.equal(statusRes.statusCode, 200);
+    const statusJson = statusRes.json();
+    assert.equal(statusJson.planningStatus, OrderPlanningStatus.AWAITING_RESTOCK);
+    assert.equal(statusJson.stage, "AWAITING_RESTOCK");
+    assert.equal(statusJson.materialsReady, false);
+    assert.equal(statusJson.shortfalls.length, 1);
+    assert.equal(statusJson.shortfalls[0].componentItemId, "item_raw_brass");
+    assert.equal(statusJson.shortfalls[0].shortfallQty, 10);
+
+    // Manager emails and audit notification events were emitted
+    const newEmails = store.emailsSent.slice(emailCountBefore);
+    assert.ok(newEmails.some((e) => e.to === "owner@artisan.test" && e.subject.includes("placed")));
+    assert.ok(newEmails.some((e) => e.to === "owner@artisan.test" && e.subject.includes("Restock required")));
+    assert.ok(
+      temporalEvents.some(
+        (ev) =>
+          ev.type === "startPreorderProductionWorkflow" &&
+          ev.payload.orderId === pausedOrderId,
+      ),
+    );
+
+    // 2. RBAC & Validation checks: viewer forbidden on restock-resume and schedule-production
+    const viewerRestock = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/restock-resume`,
+      headers: {
+        authorization: `Bearer ${viewerTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {},
+    });
+    assert.equal(viewerRestock.statusCode, 403);
+
+    // Override without reason fails Zod validation (400)
+    const missingReason = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/schedule-production`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: { overrideCapacity: true },
+    });
+    assert.equal(missingReason.statusCode, 400);
+
+    // Scheduling directly while AWAITING_RESTOCK returns 409 Conflict
+    const pausedScheduleConflict = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/schedule-production`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: { autoAssignOperators: true },
+    });
+    assert.equal(pausedScheduleConflict.statusCode, 409);
+
+    // 3. Partial restock (+4 -> total 6, still short 6 of 12) remains AWAITING_RESTOCK
+    const partialRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/restock-resume`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {
+        adjustments: [
+          { itemId: "item_raw_brass", quantityDelta: 4, reason: "Partial delivery" },
+        ],
+      },
+    });
+    assert.equal(partialRes.statusCode, 201);
+    assert.equal(partialRes.json().resumed, false);
+    assert.equal(partialRes.json().materialsReady, false);
+    assert.equal(partialRes.json().shortfalls[0].shortfallQty, 6);
+
+    // 4. Full restock (+8 -> total 14 >= 12) resumes order -> creates batch, WorkItem tasks, & balanced StaffShift assignment favoring staff_light
+    const fullRestockRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/restock-resume`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {
+        adjustments: [
+          { itemId: "item_raw_brass", quantityDelta: 8, reason: "Remaining brass arrived" },
+        ],
+        autoAssignOperators: true,
+        autoCreateShifts: true,
+        maxUtilizationPct: 85,
+      },
+    });
+    assert.equal(fullRestockRes.statusCode, 201);
+    const fullRestockJson = fullRestockRes.json();
+    assert.equal(fullRestockJson.resumed, true);
+    assert.equal(fullRestockJson.materialsReady, true);
+    assert.equal(fullRestockJson.overview.planningStatus, OrderPlanningStatus.IN_PRODUCTION);
+    assert.ok(fullRestockJson.overview.batches.length >= 1);
+    assert.ok(fullRestockJson.overview.workItems.length >= 1);
+    assert.ok(fullRestockJson.overview.assignedShifts.length >= 1);
+    // Balanced load chooses staff_light instead of overloaded staff_heavy
+    assert.ok(
+      fullRestockJson.overview.workItems.every(
+        (w: any) => w.assignedStaffId === "staff_light" && Boolean(w.staffShiftId),
+      ),
+    );
+    assert.ok(
+      temporalEvents.some(
+        (ev) =>
+          ev.type === "signalPreorderMaterialsRestocked" &&
+          ev.payload.orderId === pausedOrderId,
+      ),
+    );
+    assert.ok(
+      temporalEvents.some(
+        (ev) =>
+          ev.type === "signalPreorderScheduleUpdated" &&
+          ev.payload.orderId === pausedOrderId,
+      ),
+    );
+
+    // 5. Complete production -> WorkItems marked DONE, reservation CONSUMED, Order & Fulfillment marked READY, PREORDER_READY dispatched
+    const completeRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/order-planning/orders/${pausedOrderId}/complete-production`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {
+        waivePendingQcCheckpoints: true,
+        notes: "Finished brass lamp assembly & tested",
+      },
+    });
+    assert.equal(completeRes.statusCode, 201);
+    const completeJson = completeRes.json();
+    assert.equal(completeJson.planningStatus, OrderPlanningStatus.READY);
+    assert.equal(completeJson.stage, "READY");
+    assert.ok(completeJson.workItems.every((w: any) => w.status === WorkItemStatus.DONE));
+    assert.ok(
+      temporalEvents.some(
+        (ev) =>
+          ev.type === "signalPreorderProductionCompleted" &&
+          ev.payload.orderId === pausedOrderId,
+      ),
+    );
+    assert.ok(
+      store.emailsSent.some((e) => e.subject.includes("production complete & ready")),
+    );
+
+    // 6. Verify external inventory restock hook (`temporalService.notifyInventoryRestocked`) automatically resumes another paused pre-order
+    const sbBrass2 = store.stockBalances.get("sb_brass");
+    sbBrass2.onHandQty = 0;
+    store.stockBalances.set("sb_brass", sbBrass2);
+    const sbLamp2 = store.stockBalances.get("sb_lamp");
+    sbLamp2.onHandQty = 0;
+    store.stockBalances.set("sb_lamp", sbLamp2);
+
+    const paused2Res = await app.inject({
+      method: "POST",
+      url: "/api/v1/order-planning/orders",
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+      payload: {
+        locationId: "loc_1",
+        customerId: "cust_1",
+        orderType: OrderType.PREORDER,
+        fulfillmentType: FulfillmentType.PICKUP,
+        slotWindowStart: store.slot2Start.toISOString(),
+        slotWindowEnd: store.slot2End.toISOString(),
+        overrideCapacity: true,
+        overrideReason: "Auto-resume hook verification",
+        lines: [{ itemId: "item_preorder", quantity: 2 }],
+      },
+    });
+    assert.equal(paused2Res.statusCode, 201);
+    const pausedOrder2Id = paused2Res.json().order.id;
+    assert.equal(paused2Res.json().order.planningStatus, OrderPlanningStatus.AWAITING_RESTOCK);
+
+    // Simulate external warehouse restock + notifyInventoryRestocked
+    sbBrass2.onHandQty = 10;
+    store.stockBalances.set("sb_brass", sbBrass2);
+
+    const autoResumeResult: any = await temporalService.notifyInventoryRestocked({
+      organizationId: "org_1",
+      itemIds: ["item_raw_brass"],
+      locationId: "loc_1",
+      actorUserId: "user_owner",
+      restockSource: "ADJUSTMENT",
+    });
+    assert.ok(autoResumeResult);
+    assert.ok(autoResumeResult.resumedOrderIds.includes(pausedOrder2Id));
+
+    const resumed2Status = await app.inject({
+      method: "GET",
+      url: `/api/v1/order-planning/orders/${pausedOrder2Id}/preorder-workflow`,
+      headers: {
+        authorization: `Bearer ${ownerJwtOrTok}`,
+        "x-organization-id": "org_1",
+      },
+    });
+    assert.equal(resumed2Status.statusCode, 200);
+    assert.equal(resumed2Status.json().planningStatus, OrderPlanningStatus.IN_PRODUCTION);
+    assert.ok(resumed2Status.json().workItems.length >= 1);
   });
 });

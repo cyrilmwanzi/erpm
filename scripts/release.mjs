@@ -110,10 +110,12 @@ function runCapture(cmd, args, env = process.env, cwd = repoRoot) {
   });
 }
 
-function runPnpm(args, extraEnv = {}) {
-  const localPnpm = resolve(repoRoot, "node_modules/.bin/pnpm");
-  const pnpmBin = existsSync(localPnpm) ? localPnpm : "pnpm";
-  runCommand(pnpmBin, args, extraEnv);
+function runNpm(args, extraEnv = {}, cwd = repoRoot) {
+  runCommand("npm", args, extraEnv, cwd);
+}
+
+function runNpx(args, extraEnv = {}, cwd = repoRoot) {
+  runCommand("npx", args, extraEnv, cwd);
 }
 
 function parseSemver(versionStr) {
@@ -209,7 +211,7 @@ function runChangesetWithTagOutput(changesetArgs) {
   const outputFile = join(tmpDir, "events.jsonl");
 
   try {
-    runPnpm(["exec", "changeset", ...changesetArgs, "--output", outputFile]);
+    runNpx(["changeset", ...changesetArgs, "--output", outputFile]);
 
     if (existsSync(outputFile)) {
       const lines = readFileSync(outputFile, "utf8")
@@ -365,7 +367,7 @@ function publishSdkPackage({ flags }) {
   }
 
   try {
-    runPnpm(["--filter", "@scace/sdk", "build"]);
+    runNpm(["run", "build", "--workspace=@scace/sdk"]);
     runCommand("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
 
     const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
@@ -383,7 +385,7 @@ function publishSdkPackage({ flags }) {
     }
 
     const packDir = join(tmpDir, "tarballs");
-    runPnpm(["--filter", "@scace/sdk", "pack", "--pack-destination", packDir]);
+    runNpm(["pack", "--pack-destination", packDir], {}, sdkDir);
 
     const tarballs = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
     if (tarballs.length !== 1) {
@@ -513,7 +515,7 @@ switch (command) {
     console.log(
       `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
     );
-    runPnpm(["exec", "changeset", "version"]);
+    runNpx(["changeset", "version"]);
     const nextVersion = getUnifiedVersion();
     syncUnifiedVersions(nextVersion);
     break;
@@ -532,16 +534,16 @@ switch (command) {
     );
 
     if (!flags.has("--skip-verify")) {
-      runPnpm(["db:generate"]);
-      runPnpm(["lint"]);
-      runPnpm(["typecheck"]);
-      runPnpm(["test"]);
-      runPnpm(["build"]);
-      runPnpm(["--filter", "@scace/sdk", "build"]);
-      runPnpm(["--filter", "@scace/sdk", "test"]);
+      runNpm(["run", "db:generate"]);
+      runNpm(["run", "lint"]);
+      runNpm(["run", "typecheck"]);
+      runNpm(["test"]);
+      runNpm(["run", "build"]);
+      runNpm(["run", "build", "--workspace=@scace/sdk"]);
+      runNpm(["test", "--workspace=@scace/sdk"]);
     }
 
-    runPnpm(["exec", "changeset", "version"]);
+    runNpx(["changeset", "version"]);
     const nextVersion = getUnifiedVersion();
     syncUnifiedVersions(nextVersion);
 

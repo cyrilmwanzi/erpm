@@ -13,6 +13,7 @@ import {
 } from "./temporal-connection.service.js";
 import { TemporalService } from "./temporal.service.js";
 import {
+  WORKFLOW_CATALOG,
   buildOrgScheduleId,
   buildOrgWorkflowId,
   sanitizeWorkflowIdSegment,
@@ -486,5 +487,146 @@ describe("Temporal Global Integration & Organization Workflows", () => {
       () => service.triggerPolicyNow("org_1", "CRM_SYNC"),
       ConflictException,
     );
+  });
+
+  it("orchestrates PREORDER_PRODUCTION workflow start, signals, state query, and inventory restock event bridge", async () => {
+    const { prismaService, runs } = createMockPrisma();
+    const pausedOrders = [
+      { id: "ord_pre_1", organizationId: "org_1", planningStatus: "AWAITING_RESTOCK", locationId: "loc_1" },
+    ];
+    (prismaService.raw as any).order = {
+      findMany: async ({ where }: any) =>
+        pausedOrders.filter(
+          (o) =>
+            o.organizationId === where.organizationId &&
+            o.planningStatus === where.planningStatus &&
+            (!where.locationId || o.locationId === where.locationId),
+        ),
+    };
+
+    const catalogEntry = WORKFLOW_CATALOG.find(
+      (c) => c.workflowType === "PREORDER_PRODUCTION",
+    );
+    assert.ok(catalogEntry);
+    assert.deepEqual(catalogEntry.signals, [
+      "materialsRestocked",
+      "scheduleUpdated",
+      "productionCompleted",
+      "cancelPreorderWorkflow",
+    ]);
+    assert.deepEqual(catalogEntry.queries, ["getPreorderWorkflowState"]);
+
+    const startedCalls: Array<{ workflowType: string; opts: any }> = [];
+    const signalsSent: Array<{ workflowId: string; signalName: string; args: any[] }> = [];
+    const queriesSent: Array<{ workflowId: string; queryName: string }> = [];
+
+    const mockClient = {
+      workflow: {
+        start: async (workflowType: string, opts: any) => {
+          startedCalls.push({ workflowType, opts });
+          return { firstExecutionRunId: `run_pre_${startedCalls.length}` };
+        },
+        getHandle: (workflowId: string) => ({
+          signal: async (signalName: string, ...args: any[]) => {
+            signalsSent.push({ workflowId, signalName, args });
+          },
+          query: async (queryName: string) => {
+            queriesSent.push({ workflowId, queryName });
+            return {
+              orderId: "ord_pre_1",
+              orderNumber: "PRE-2001",
+              stage: "IN_PRODUCTION",
+              materialsReady: true,
+              shortfalls: [],
+              workItemIds: ["wi_1"],
+              assignedShiftIds: ["sh_1"],
+              assignedStaffIds: ["staff_1"],
+              cancelled: false,
+            };
+          },
+        }),
+      },
+    } as unknown as Client;
+
+    const conn = {
+      isActive: () => true,
+      getSettings: () =>
+        resolveTemporalSettings(
+          makeBaseEnv({
+            TEMPORAL_ENABLED: true,
+            TEMPORAL_ADDRESS: "localhost:7233",
+          }),
+        ),
+      getStatus: () => ({}),
+      getClient: async () => mockClient,
+    } as unknown as TemporalConnectionService;
+
+    const service = new TemporalService(prismaService, conn, createMockAnalytics());
+
+    const started = await service.startPreorderProductionWorkflow({
+      organizationId: "org_1",
+      orderId: "ord_pre_1",
+      orderNumber: "PRE-2001",
+      locationId: "loc_1",
+      autoAssignOperators: true,
+      maxStaffUtilizationPct: 85,
+      triggeredByUserId: "usr_1",
+    });
+
+    assert.equal(started.started, true);
+    assert.equal(started.workflowId, "org:org_1:PREORDER_PRODUCTION:ord_pre_1");
+    assert.equal(startedCalls[0]?.workflowType, "preorderProductionWorkflow");
+    assert.ok(runs.has("org:org_1:PREORDER_PRODUCTION:ord_pre_1"));
+
+    // Fallback signal when no restock handler is registered yet
+    await service.notifyInventoryRestocked({
+      organizationId: "org_1",
+      itemIds: ["item_raw_brass"],
+      locationId: "loc_1",
+      restockSource: "ADJUSTMENT",
+    });
+    assert.equal(signalsSent.length, 1);
+    assert.equal(signalsSent[0]?.signalName, "materialsRestocked");
+
+    // Registered restock handler intercepts inventory restock notifications cleanly
+    const handledEvents: any[] = [];
+    service.registerPreorderRestockHandler(async (ev) => {
+      handledEvents.push(ev);
+      return { checkedOrders: 1, resumedOrderIds: ["ord_pre_1"] };
+    });
+
+    const hookResult = await service.notifyInventoryRestocked({
+      organizationId: "org_1",
+      itemIds: ["item_raw_brass"],
+      locationId: "loc_1",
+      restockSource: "DELIVERY_ACCEPT",
+    });
+    assert.equal(handledEvents.length, 1);
+    assert.deepEqual(hookResult, { checkedOrders: 1, resumedOrderIds: ["ord_pre_1"] });
+
+    // Schedule update, production completed, query state, and cancellation signals
+    await service.signalPreorderScheduleUpdated("org_1", "ord_pre_1", {
+      workItemIds: ["wi_1"],
+      assignedShiftIds: ["sh_1"],
+      assignedStaffIds: ["staff_1"],
+    });
+    await service.signalPreorderProductionCompleted("org_1", "ord_pre_1", {
+      batchId: "pb_1",
+    });
+    await service.cancelPreorderProductionWorkflow("org_1", "ord_pre_1", "Customer cancelled");
+
+    assert.deepEqual(
+      signalsSent.map((s) => s.signalName),
+      [
+        "materialsRestocked",
+        "scheduleUpdated",
+        "productionCompleted",
+        "cancelPreorderWorkflow",
+      ],
+    );
+
+    const state = await service.queryPreorderWorkflowState("org_1", "ord_pre_1");
+    assert.equal(state?.stage, "IN_PRODUCTION");
+    assert.equal(queriesSent[0]?.queryName, "getPreorderWorkflowState");
   });
 });

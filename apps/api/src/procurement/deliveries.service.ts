@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   AttachmentDocumentType,
@@ -30,6 +31,7 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { TemporalService } from "../temporal/temporal.service.js";
 import {
   type BulkQuantityInput,
   computeBaseUnitValueCents,
@@ -161,6 +163,9 @@ export class DeliveriesService {
     private readonly attachmentsService: AttachmentsService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(TemporalService)
+    private readonly temporalService?: TemporalService,
   ) {}
 
   async getDeliveryPreview(tenant: AuthenticatedOrganization, poId: string) {
@@ -1320,6 +1325,22 @@ export class DeliveriesService {
       },
     });
 
+    const acceptedItemIds = result.delivery.lines
+      .filter((l: { acceptedBaseQty: number }) => l.acceptedBaseQty > 0)
+      .map((l: { itemId: string }) => l.itemId);
+    if (acceptedItemIds.length > 0) {
+      void this.temporalService
+        ?.notifyInventoryRestocked({
+          organizationId,
+          itemIds: Array.from(new Set(acceptedItemIds)),
+          locationId: result.delivery.locationId,
+          actorUserId: tenant.userId,
+          restockSource: "SUPPLIER_DELIVERY",
+          notes: `Delivery ${result.delivery.receiptNumber} accepted`,
+        })
+        .catch(() => undefined);
+    }
+
     return result;
   }
 
@@ -1435,7 +1456,7 @@ export class DeliveriesService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const resolved = await this.prismaService.raw.$transaction(async (tx) => {
       const hold = await tx.quarantineHold.findFirst({
         where: { id: holdId, organizationId },
         include: {
@@ -1702,6 +1723,21 @@ export class DeliveriesService {
         purchaseOrder: updatedPo,
       };
     });
+
+    if (input.resolution === "RELEASE_TO_STOCK") {
+      void this.temporalService
+        ?.notifyInventoryRestocked({
+          organizationId,
+          itemIds: [resolved.quarantineHold.itemId],
+          locationId: resolved.quarantineHold.locationId,
+          actorUserId: tenant.userId,
+          restockSource: "QUARANTINE_RELEASE",
+          notes: `Quarantine hold ${holdId} released to stock`,
+        })
+        .catch(() => undefined);
+    }
+
+    return resolved;
   }
 
   async listSupplierClaims(

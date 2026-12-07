@@ -15,6 +15,7 @@ import {
   LocationStatus,
   OrderChannel,
   OrderStatus,
+  OrderType,
   PaymentMethod,
   PaymentTargetType,
   PriceBookDirection,
@@ -1311,6 +1312,22 @@ export class OrdersService {
         triggerSource: "B2B_ORDER_CONFIRMED",
       })
       .catch(() => undefined);
+
+    if (
+      confirmed.orderType === OrderType.PREORDER ||
+      confirmed.orderType === OrderType.CUSTOM
+    ) {
+      void this.temporalService
+        ?.startPreorderProductionWorkflow({
+          organizationId,
+          orderId: confirmed.id,
+          orderNumber: confirmed.orderNumber,
+          locationId: confirmed.locationId,
+          triggeredByUserId: tenant.userId,
+          triggerSource: "B2B_PREORDER_CONFIRMED",
+        })
+        .catch(() => undefined);
+    }
 
     return confirmed;
   }
