@@ -263,17 +263,30 @@ export async function recalculateBatchCosting(
   }
 
   const accountedItems = new Set<string>();
+  const reservedByItem = new Map<
+    string,
+    { requiredBaseQty: number; stdUnitCost: number }
+  >();
   for (const res of batch.reservations) {
-    accountedItems.add(res.itemId);
-    const stdUnitCost = res.item.costPriceCents ?? 0;
-    const actual = consumedByItem.get(res.itemId) ?? { qty: 0, costCents: 0 };
+    const prev = reservedByItem.get(res.itemId) ?? {
+      requiredBaseQty: 0,
+      stdUnitCost: res.item.costPriceCents ?? 0,
+    };
+    prev.requiredBaseQty += res.requiredBaseQty;
+    reservedByItem.set(res.itemId, prev);
+  }
+
+  for (const [itemId, resAgg] of reservedByItem.entries()) {
+    accountedItems.add(itemId);
+    const stdUnitCost = resAgg.stdUnitCost;
+    const actual = consumedByItem.get(itemId) ?? { qty: 0, costCents: 0 };
     const actualUnitCost =
       actual.qty > 0 ? actual.costCents / actual.qty : stdUnitCost;
     materialPriceVarianceCents += Math.round(
       (actualUnitCost - stdUnitCost) * actual.qty,
     );
     materialUsageVarianceCents += Math.round(
-      (actual.qty - res.requiredBaseQty) * stdUnitCost,
+      (actual.qty - resAgg.requiredBaseQty) * stdUnitCost,
     );
   }
 

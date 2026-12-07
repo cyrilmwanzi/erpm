@@ -18,6 +18,7 @@ import {
   FulfillmentStatus,
   FulfillmentType,
   ItemStatus,
+  ItemType,
   ItemVariantKind,
   OrderChannel,
   OrderStatus,
@@ -25,6 +26,12 @@ import {
   Prisma,
   SalesInvoiceStatus,
 } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
+import type {
+  AddonSelectionInput,
+  EffectiveAddonGroup,
+  ResolvedSelectedAddon,
+} from "../addons/addons.types.js";
 import { getEnv } from "../config/env.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
@@ -131,6 +138,15 @@ export interface PortalPlannedLineInput {
   customizationSpecs?: Record<string, unknown> | null;
   customNotes?: string | null;
   requestedDueAt?: string | null;
+  addonSelections?: AddonSelectionInput[];
+}
+
+export interface PortalListCatalogQuery {
+  type?: ItemType;
+  variantKind?: ItemVariantKind;
+  search?: string;
+  limit: number;
+  cursor?: string;
 }
 
 export interface PortalCheckAvailabilityInput {
@@ -197,6 +213,9 @@ export class CustomerPortalService {
     @Optional()
     @Inject(OrderPlanningService)
     private readonly orderPlanningService?: OrderPlanningService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   private requireOrderPlanning(): OrderPlanningService {
@@ -706,8 +725,24 @@ export class CustomerPortalService {
             customNotes: true,
             requestedDueAt: true,
             unitPriceCents: true,
+            addonsTotalCents: true,
             discountCents: true,
             lineTotalCents: true,
+            addons: {
+              select: {
+                id: true,
+                groupCode: true,
+                groupName: true,
+                optionCode: true,
+                optionName: true,
+                quantity: true,
+                chargeScope: true,
+                unitPriceDeltaCents: true,
+                totalPriceDeltaCents: true,
+                productionInstructions: true,
+              },
+              orderBy: { createdAt: "asc" },
+            },
           },
           orderBy: { createdAt: "asc" },
         },
@@ -1572,6 +1607,226 @@ export class CustomerPortalService {
     return this.getPurchaseOrder(auth, existing.id);
   }
 
+  private sanitizePortalAddonGroups(groups: EffectiveAddonGroup[]) {
+    return groups
+      .filter((g) => g.isEnabled)
+      .map((g) => ({
+        id: g.id,
+        code: g.code,
+        name: g.name,
+        description: g.description,
+        selectionMode: g.selectionMode,
+        minSelections: g.minSelections,
+        maxSelections: g.maxSelections,
+        isRequired: g.isRequired,
+        includedFreeSelections: g.includedFreeSelections,
+        sortOrder: g.sortOrder,
+        options: g.options
+          .filter((o) => o.isEnabled)
+          .map((o) => ({
+            id: o.id,
+            code: o.code,
+            name: o.name,
+            description: o.description,
+            priceDeltaCents: o.priceDeltaCents,
+            chargeScope: o.chargeScope,
+            maxQuantity: o.maxQuantity,
+            isDefault: o.isDefault,
+            sortOrder: o.sortOrder,
+          })),
+      }));
+  }
+
+  private sanitizePortalSelectedAddons(addons: ResolvedSelectedAddon[]) {
+    return addons.map((a) => ({
+      addonGroupId: a.addonGroupId,
+      addonOptionId: a.addonOptionId,
+      groupCode: a.groupCode,
+      groupName: a.groupName,
+      optionCode: a.optionCode,
+      optionName: a.optionName,
+      quantity: a.quantity,
+      freeQuantity: a.freeQuantity,
+      billableQuantity: a.billableQuantity,
+      chargeScope: a.chargeScope,
+      unitPriceDeltaCents: a.unitPriceDeltaCents,
+      totalPriceDeltaCents: a.totalPriceDeltaCents,
+    }));
+  }
+
+  async listCatalogItems(
+    auth: AuthenticatedCustomer,
+    query: PortalListCatalogQuery,
+  ) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.raw.item.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        status: ItemStatus.ACTIVE,
+        type: query.type ?? ItemType.SELLABLE,
+        ...(query.variantKind ? { variantKind: query.variantKind } : {}),
+        ...(search
+          ? {
+              OR: [
+                { sku: { contains: search, mode: "insensitive" } },
+                { name: { contains: search, mode: "insensitive" } },
+                { description: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        description: true,
+        type: true,
+        variantKind: true,
+        parentItemId: true,
+        unitOfMeasure: true,
+        salePriceCents: true,
+        currency: true,
+        variantAttributes: {
+          select: {
+            option: { select: { id: true, code: true, name: true } },
+            optionValue: {
+              select: { id: true, code: true, label: true, swatchHex: true },
+            },
+          },
+        },
+        variants: {
+          where: { status: ItemStatus.ACTIVE },
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            salePriceCents: true,
+            currency: true,
+            variantAttributes: {
+              select: {
+                option: { select: { id: true, code: true, name: true } },
+                optionValue: {
+                  select: {
+                    id: true,
+                    code: true,
+                    label: true,
+                    swatchHex: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { sku: "asc" },
+        },
+      },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getCatalogItem(auth: AuthenticatedCustomer, itemId: string) {
+    const item = await this.prismaService.raw.item.findFirst({
+      where: {
+        id: itemId,
+        organizationId: auth.organizationId,
+        status: ItemStatus.ACTIVE,
+      },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        description: true,
+        type: true,
+        variantKind: true,
+        parentItemId: true,
+        parentItem: {
+          select: { id: true, sku: true, name: true, salePriceCents: true },
+        },
+        unitOfMeasure: true,
+        salePriceCents: true,
+        currency: true,
+        packs: {
+          where: { isActive: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            unitOfMeasure: true,
+            unitsPerPack: true,
+          },
+          orderBy: { unitsPerPack: "asc" },
+        },
+        variantAttributes: {
+          select: {
+            option: { select: { id: true, code: true, name: true } },
+            optionValue: {
+              select: { id: true, code: true, label: true, swatchHex: true },
+            },
+          },
+        },
+        variants: {
+          where: { status: ItemStatus.ACTIVE },
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            salePriceCents: true,
+            currency: true,
+            variantAttributes: {
+              select: {
+                option: { select: { id: true, code: true, name: true } },
+                optionValue: {
+                  select: {
+                    id: true,
+                    code: true,
+                    label: true,
+                    swatchHex: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { sku: "asc" },
+        },
+      },
+    });
+
+    if (!item) {
+      throw new NotFoundException("Catalog item was not found.");
+    }
+
+    const effectiveAddons = this.addonsService
+      ? await this.prismaService.raw.$transaction((tx) =>
+          this.addonsService!.resolveEffectiveAddonsForItemInTx(
+            tx,
+            auth.organizationId,
+            item.id,
+          ),
+        )
+      : [];
+
+    return {
+      organizationId: auth.organizationId,
+      item: {
+        ...item,
+        addonGroups: this.sanitizePortalAddonGroups(effectiveAddons),
+      },
+    };
+  }
+
   async checkOrderAvailability(
     auth: AuthenticatedCustomer,
     input: PortalCheckAvailabilityInput,
@@ -1593,6 +1848,7 @@ export class CustomerPortalService {
           customizationSpecs: l.customizationSpecs ?? null,
           customNotes: l.customNotes ?? null,
           requestedDueAt: l.requestedDueAt ?? null,
+          addonSelections: l.addonSelections,
         })),
       },
       { isPortalCaller: true },
@@ -1619,7 +1875,15 @@ export class CustomerPortalService {
     return {
       organizationId: auth.organizationId,
       location: result.location,
-      quote: result.quote,
+      quote: {
+        ...result.quote,
+        lines: result.quote.lines.map((ql) => ({
+          ...ql,
+          selectedAddons: this.sanitizePortalSelectedAddons(
+            ql.selectedAddons ?? [],
+          ),
+        })),
+      },
       summary: {
         overallStatus: result.summary.slotBlocked
           ? "CAPACITY_CONSTRAINED"
@@ -1643,6 +1907,10 @@ export class CustomerPortalService {
         requestedBaseQty: l.requestedBaseQty,
         inStockQty: l.reservableFromStockQty,
         productionRequiredQty: l.productionRequiredQty,
+        addonsTotalCents: l.addonsTotalCents,
+        selectedAddons: this.sanitizePortalSelectedAddons(
+          l.selectedAddons ?? [],
+        ),
         readinessStatus: mapCustomerReadiness(l.readinessStatus),
         materialReady: l.materialReady,
       })),
@@ -1727,6 +1995,7 @@ export class CustomerPortalService {
             customizationSpecs: l.customizationSpecs ?? null,
             customNotes: l.customNotes ?? null,
             requestedDueAt: l.requestedDueAt ?? null,
+            addonSelections: l.addonSelections,
           })),
         },
         {
@@ -1770,6 +2039,18 @@ export class CustomerPortalService {
         fulfilledBaseQty: l.fulfilledBaseQty,
         productionRequiredBaseQty: l.productionRequiredBaseQty,
         requestedDueAt: l.requestedDueAt,
+        addonsTotalCents: l.addonsTotalCents,
+        addons: (l.addons ?? []).map((a) => ({
+          id: a.id,
+          groupCode: a.groupCode,
+          groupName: a.groupName,
+          optionCode: a.optionCode,
+          optionName: a.optionName,
+          quantity: a.quantity,
+          chargeScope: a.chargeScope,
+          unitPriceDeltaCents: a.unitPriceDeltaCents,
+          totalPriceDeltaCents: a.totalPriceDeltaCents,
+        })),
       })),
       slotWindow: tracking.capacityReservations
         .filter((r) => r.status !== "RELEASED")

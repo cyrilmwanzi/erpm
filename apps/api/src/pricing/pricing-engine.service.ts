@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   DiscountScope,
@@ -12,6 +13,11 @@ import {
   PricingModel,
   OrganizationContext,
 } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
+import type {
+  AddonSelectionInput,
+  ResolvedSelectedAddon,
+} from "../addons/addons.types.js";
 import { PrismaService } from "../database/prisma.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
@@ -29,6 +35,7 @@ export interface QuoteLineRequest {
   packId?: string | null;
   servicePlanId?: string | null;
   overrideUnitPriceCents?: number | null;
+  addonSelections?: AddonSelectionInput[] | null;
 }
 
 export interface CalculateQuoteInput {
@@ -106,6 +113,8 @@ export interface CalculatedQuoteLine {
   effectiveUnitPriceCents: number;
   baseSubtotalCents: number;
   tierSubtotalCents: number;
+  addonsTotalCents: number;
+  selectedAddons: ResolvedSelectedAddon[];
   setupFeeCents: number;
   customAdjustmentCents: number;
   marginFloorApplied: boolean;
@@ -128,6 +137,7 @@ export interface CalculatedQuoteResult {
   lines: CalculatedQuoteLine[];
   orderDiscounts: AppliedDiscountBreakdown[];
   baseSubtotalCents: number;
+  addonsTotalCents: number;
   subtotalAfterTiersCents: number;
   lineDiscountTotalCents: number;
   orderDiscountTotalCents: number;
@@ -141,6 +151,9 @@ export interface CalculatedQuoteResult {
 export class PricingEngineService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -626,6 +639,29 @@ export class PricingEngineService {
       const setupFeeCents = servicePlan ? servicePlan.setupFeeCents : 0;
       const tierSubtotalWithSetup = marginCheck.subtotalCents + setupFeeCents;
 
+      const addonResolution = this.addonsService
+        ? await this.addonsService.resolveAndPriceAddonSelectionsInTx(
+            this.prismaService.raw,
+            organizationId,
+            {
+              itemId: item.id,
+              selections: lineReq.addonSelections ?? [],
+              lineQuantity: lineReq.quantity,
+              unitsPerPack,
+            },
+          )
+        : {
+            selectedAddons: [],
+            addonsTotalCents: 0,
+            perUnitAddonsCents: 0,
+            flatPerLineAddonsCents: 0,
+            componentRequirements: [],
+            productionInstructionsSummary: null,
+          };
+
+      const tierSubtotalWithAddons =
+        tierSubtotalWithSetup + addonResolution.addonsTotalCents;
+
       calculatedLines.push({
         itemId: item.id,
         sku: item.sku,
@@ -669,15 +705,17 @@ export class PricingEngineService {
         pricingModel,
         listUnitPriceCents,
         effectiveUnitPriceCents: Math.round(
-          tierSubtotalWithSetup / lineReq.quantity,
+          tierSubtotalWithAddons / lineReq.quantity,
         ),
         baseSubtotalCents,
-        tierSubtotalCents: tierSubtotalWithSetup,
+        tierSubtotalCents: tierSubtotalWithAddons,
+        addonsTotalCents: addonResolution.addonsTotalCents,
+        selectedAddons: addonResolution.selectedAddons,
         setupFeeCents,
         customAdjustmentCents: adjCalc.adjustmentCents,
         marginFloorApplied: marginCheck.marginFloorApplied,
         lineDiscountCents: 0,
-        finalLineTotalCents: tierSubtotalWithSetup,
+        finalLineTotalCents: tierSubtotalWithAddons,
         bonusUnits: 0,
         appliedTiers: tierCalc.appliedTiers,
         appliedDiscounts: [],
@@ -926,6 +964,10 @@ export class PricingEngineService {
       (sum, l) => sum + l.baseSubtotalCents,
       0,
     );
+    const addonsTotalCents = calculatedLines.reduce(
+      (sum, l) => sum + l.addonsTotalCents,
+      0,
+    );
     const lineDiscountTotalCents = calculatedLines.reduce(
       (sum, l) => sum + l.lineDiscountCents,
       0,
@@ -953,6 +995,7 @@ export class PricingEngineService {
       lines: calculatedLines,
       orderDiscounts,
       baseSubtotalCents,
+      addonsTotalCents,
       subtotalAfterTiersCents,
       lineDiscountTotalCents,
       orderDiscountTotalCents,

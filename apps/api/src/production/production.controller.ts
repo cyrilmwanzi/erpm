@@ -13,6 +13,7 @@ import {
 import { ProductionBatchStatus, ProductionPriority } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import { attachStoredObjectSchema } from "../storage/attachments.service.js";
 import {
   CurrentOrganization,
@@ -30,6 +31,23 @@ const priorityEnum = z.enum([
   ProductionPriority.URGENT,
 ]);
 
+const variantAttributeSelectorSchema = z
+  .object({
+    optionId: z.string().trim().min(1).optional(),
+    optionCode: z.string().trim().min(1).max(64).optional(),
+    optionValueId: z.string().trim().min(1).optional(),
+    valueCode: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine(
+    (val) =>
+      Boolean(val.optionId || val.optionCode) &&
+      Boolean(val.optionValueId || val.valueCode),
+    {
+      message:
+        "Each variant attribute selector must specify an option (optionId or optionCode) and a value (optionValueId or valueCode).",
+    },
+  );
+
 const createBatchSchema = z.object({
   batchNumber: z
     .string()
@@ -41,6 +59,8 @@ const createBatchSchema = z.object({
   name: z.string().trim().max(200).nullable().optional(),
   locationId: z.string().trim().min(1),
   outputItemId: z.string().trim().min(1).nullable().optional(),
+  templateItemId: z.string().trim().min(1).nullable().optional(),
+  variantAttributes: z.array(variantAttributeSelectorSchema).min(1).max(20).optional(),
   bomId: z.string().trim().min(1).nullable().optional(),
   routingId: z.string().trim().min(1).nullable().optional(),
   useDefaultEngineering: z.boolean().optional(),
@@ -52,6 +72,7 @@ const createBatchSchema = z.object({
   scheduledStartAt: z.string().datetime().nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   metadata: z.record(z.string(), z.unknown()).nullable().optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
   attachments: z.array(attachStoredObjectSchema).max(20).optional(),
 });
 

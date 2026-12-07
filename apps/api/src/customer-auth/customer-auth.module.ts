@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AddonsModule } from "../addons/addons.module.js";
 import { CrmModule } from "../crm/crm.module.js";
 import { EmailModule } from "../email/email.module.js";
 import { ObservabilityModule } from "../observability/observability.module.js";
@@ -13,7 +14,13 @@ import { CustomerPortalController } from "./customer-portal.controller.js";
 import { CustomerPortalService } from "./customer-portal.service.js";
 
 @Module({
-  imports: [EmailModule, CrmModule, ObservabilityModule, OrderPlanningModule],
+  imports: [
+    AddonsModule,
+    EmailModule,
+    CrmModule,
+    ObservabilityModule,
+    OrderPlanningModule,
+  ],
   controllers: [CustomerAuthController, CustomerPortalController],
   providers: [
     CustomerAuthService,

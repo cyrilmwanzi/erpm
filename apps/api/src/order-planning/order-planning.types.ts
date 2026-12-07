@@ -1,4 +1,5 @@
 import type {
+  AddonChargeScope,
   CapacityReservationStatus,
   DeliveryMode,
   FulfillmentStatus,
@@ -12,6 +13,10 @@ import type {
   ProductionQcStatus,
   StaffJobStatus,
 } from "@scace/db";
+import type {
+  AddonSelectionInput,
+  ResolvedSelectedAddon,
+} from "../addons/addons.types.js";
 
 export interface UpsertCapacityPolicyInput {
   id?: string;
@@ -56,6 +61,7 @@ export interface EvaluateLineInput {
   requiredSkills?: string[];
   estimatedMinutesOverride?: number | null;
   overrideUnitPriceCents?: number | null;
+  addonSelections?: AddonSelectionInput[];
 }
 
 export interface EvaluateAvailabilityInput {
@@ -99,7 +105,11 @@ export interface EvaluatedLineAvailability {
   reservableFromStockQty: number;
   productionRequiredQty: number;
   bomId: string | null;
+  bomInheritedFromTemplate: boolean;
   routingId: string | null;
+  routingInheritedFromTemplate: boolean;
+  addonsTotalCents: number;
+  selectedAddons: ResolvedSelectedAddon[];
   estimatedProductionMinutes: number;
   requiredSkills: string[];
   readinessStatus: LineReadinessStatus;
@@ -275,6 +285,19 @@ export interface UnifiedOrderTrackingResponse {
     productionRequiredBaseQty: number;
     estimatedProductionMinutes: number;
     requestedDueAt: Date | null;
+    addonsTotalCents: number;
+    addons: Array<{
+      id: string;
+      groupCode: string;
+      groupName: string;
+      optionCode: string;
+      optionName: string;
+      quantity: number;
+      chargeScope: AddonChargeScope;
+      unitPriceDeltaCents: number;
+      totalPriceDeltaCents: number;
+      productionInstructions: string | null;
+    }>;
   }>;
   capacityReservations: Array<{
     id: string;

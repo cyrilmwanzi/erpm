@@ -15,8 +15,10 @@ import {
   OrganizationContext,
   type Item,
 } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { resolveEffectiveEngineeringSummaryInTx } from "../production/variant-engineering.utils.js";
 import { RedisService } from "../redis/redis.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 
@@ -159,6 +161,9 @@ export class ItemsService {
     @Optional()
     @Inject(BillingEnforcementService)
     private readonly billingEnforcement?: BillingEnforcementService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   async createItem(
@@ -387,7 +392,7 @@ export class ItemsService {
             },
           },
         },
-        _count: { select: { variants: true } },
+        _count: { select: { variants: true, addonGroupBindings: true } },
       },
       take: take + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -405,34 +410,81 @@ export class ItemsService {
     };
   }
 
-  async getItem(tenant: AuthenticatedOrganization, itemId: string): Promise<Item> {
+  async getItem(tenant: AuthenticatedOrganization, itemId: string) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
     const cacheKey = this.itemCacheKey(organizationId, itemId);
 
+    let baseItem: Item | null = null;
     try {
       const cached = await this.redisService.getJson<Item>(cacheKey);
       if (cached && cached.organizationId === organizationId) {
-        return cached;
+        baseItem = cached;
       }
     } catch {
       // Fallback to PostgreSQL on Redis read error
     }
 
-    const item = await this.prismaService.scoped.item.findUnique({
-      where: { id: itemId },
-    });
-
-    if (!item) {
-      throw new NotFoundException("Catalog item was not found.");
+    if (!baseItem) {
+      baseItem = await this.prismaService.scoped.item.findUnique({
+        where: { id: itemId },
+      });
+      if (!baseItem) {
+        throw new NotFoundException("Catalog item was not found.");
+      }
+      try {
+        await this.redisService.setJson(cacheKey, baseItem, 300);
+      } catch {
+        // Non-fatal cache population error
+      }
     }
 
-    try {
-      await this.redisService.setJson(cacheKey, item, 300);
-    } catch {
-      // Non-fatal cache population error
-    }
+    const [detail, addonGroups, effectiveEngineering] = await Promise.all([
+      this.prismaService.raw.item.findFirst({
+        where: { id: itemId, organizationId },
+        select: {
+          parentItem: {
+            select: {
+              id: true,
+              sku: true,
+              name: true,
+              variantKind: true,
+              salePriceCents: true,
+              costPriceCents: true,
+            },
+          },
+          variantAttributes: {
+            include: {
+              option: {
+                select: { id: true, code: true, name: true, displayType: true },
+              },
+              optionValue: {
+                select: { id: true, code: true, label: true, swatchHex: true },
+              },
+            },
+          },
+        },
+      }),
+      this.addonsService
+        ? this.addonsService.resolveEffectiveAddonsForItemInTx(
+            this.prismaService.raw,
+            organizationId,
+            itemId,
+          )
+        : Promise.resolve([]),
+      resolveEffectiveEngineeringSummaryInTx(
+        this.prismaService.raw,
+        organizationId,
+        itemId,
+      ),
+    ]);
 
-    return item;
+    return {
+      ...baseItem,
+      parentItem: detail?.parentItem ?? null,
+      variantAttributes: detail?.variantAttributes ?? [],
+      addonGroups,
+      effectiveEngineering,
+    };
   }
 
   async updateItem(

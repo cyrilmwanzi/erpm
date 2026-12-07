@@ -36,6 +36,10 @@ import {
   PricingEngineService,
   type CalculatedQuoteLine,
 } from "../pricing/pricing-engine.service.js";
+import type {
+  AddonSelectionInput,
+  ResolvedSelectedAddon,
+} from "../addons/addons.types.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import type { PrintableReceiptDocument } from "./document-renderer.utils.js";
@@ -53,6 +57,7 @@ export interface OrderLineInput {
   servicePlanId?: string | null;
   overrideUnitPriceCents?: number | null;
   description?: string | null;
+  addonSelections?: AddonSelectionInput[];
 }
 
 export interface PosCheckoutInput {
@@ -237,6 +242,7 @@ export class OrdersService {
         packId: l.packId ?? null,
         servicePlanId: l.servicePlanId ?? null,
         overrideUnitPriceCents: l.overrideUnitPriceCents ?? null,
+        addonSelections: l.addonSelections,
       })),
     });
 
@@ -320,12 +326,15 @@ export class OrdersService {
                     fulfilledBaseQty: 0,
                     bonusUnits: ql.bonusUnits,
                     unitPriceCents: ql.effectiveUnitPriceCents,
+                    addonsTotalCents: ql.addonsTotalCents ?? 0,
                     discountCents: ql.lineDiscountCents,
                     lineTotalCents: ql.finalLineTotalCents,
                     pricingSnapshot: {
                       pricingModel: ql.pricingModel,
                       listUnitPriceCents: ql.listUnitPriceCents,
                       tierSubtotalCents: ql.tierSubtotalCents,
+                      addonsTotalCents: ql.addonsTotalCents ?? 0,
+                      selectedAddons: ql.selectedAddons ?? [],
                       appliedTiers: ql.appliedTiers,
                       appliedDiscounts: ql.appliedDiscounts,
                       bundleBreakdown: ql.bundleBreakdown,
@@ -333,6 +342,16 @@ export class OrdersService {
                       pricingInheritedFromParent: ql.pricingInheritedFromParent,
                       variantAttributes: ql.variantAttributes,
                     } as unknown as Prisma.InputJsonValue,
+                    ...(ql.selectedAddons?.length
+                      ? {
+                          addons: {
+                            create: this.buildOrderLineAddonCreates(
+                              organizationId,
+                              ql.selectedAddons,
+                            ),
+                          },
+                        }
+                      : {}),
                   };
                 }),
               },
@@ -503,12 +522,15 @@ export class OrdersService {
                   fulfilledBaseQty: orderedBaseQty,
                   bonusUnits: ql.bonusUnits,
                   unitPriceCents: ql.effectiveUnitPriceCents,
+                  addonsTotalCents: ql.addonsTotalCents ?? 0,
                   discountCents: ql.lineDiscountCents,
                   lineTotalCents: ql.finalLineTotalCents,
                   pricingSnapshot: {
                     pricingModel: ql.pricingModel,
                     listUnitPriceCents: ql.listUnitPriceCents,
                     tierSubtotalCents: ql.tierSubtotalCents,
+                    addonsTotalCents: ql.addonsTotalCents ?? 0,
+                    selectedAddons: ql.selectedAddons ?? [],
                     appliedTiers: ql.appliedTiers,
                     appliedDiscounts: ql.appliedDiscounts,
                     bundleBreakdown: ql.bundleBreakdown,
@@ -516,6 +538,16 @@ export class OrdersService {
                     pricingInheritedFromParent: ql.pricingInheritedFromParent,
                     variantAttributes: ql.variantAttributes,
                   } as unknown as Prisma.InputJsonValue,
+                  ...(ql.selectedAddons?.length
+                    ? {
+                        addons: {
+                          create: this.buildOrderLineAddonCreates(
+                            organizationId,
+                            ql.selectedAddons,
+                          ),
+                        },
+                      }
+                    : {}),
                 };
               }),
             },
@@ -534,7 +566,7 @@ export class OrdersService {
                 type: true,
               },
             },
-            lines: true,
+            lines: { include: { addons: true } },
           },
         });
 
@@ -755,6 +787,7 @@ export class OrdersService {
         packId: l.packId ?? null,
         servicePlanId: l.servicePlanId ?? null,
         overrideUnitPriceCents: l.overrideUnitPriceCents ?? null,
+        addonSelections: l.addonSelections,
       })),
     });
 
@@ -822,12 +855,15 @@ export class OrdersService {
                 fulfilledBaseQty: 0,
                 bonusUnits: ql.bonusUnits,
                 unitPriceCents: ql.effectiveUnitPriceCents,
+                addonsTotalCents: ql.addonsTotalCents ?? 0,
                 discountCents: ql.lineDiscountCents,
                 lineTotalCents: ql.finalLineTotalCents,
                 pricingSnapshot: {
                   pricingModel: ql.pricingModel,
                   listUnitPriceCents: ql.listUnitPriceCents,
                   tierSubtotalCents: ql.tierSubtotalCents,
+                  addonsTotalCents: ql.addonsTotalCents ?? 0,
+                  selectedAddons: ql.selectedAddons ?? [],
                   appliedTiers: ql.appliedTiers,
                   appliedDiscounts: ql.appliedDiscounts,
                   bundleBreakdown: ql.bundleBreakdown,
@@ -835,6 +871,16 @@ export class OrdersService {
                   pricingInheritedFromParent: ql.pricingInheritedFromParent,
                   variantAttributes: ql.variantAttributes,
                 } as unknown as Prisma.InputJsonValue,
+                ...(ql.selectedAddons?.length
+                  ? {
+                      addons: {
+                        create: this.buildOrderLineAddonCreates(
+                          organizationId,
+                          ql.selectedAddons,
+                        ),
+                      },
+                    }
+                  : {}),
               })),
             },
           },
@@ -849,7 +895,7 @@ export class OrdersService {
                 type: true,
               },
             },
-            lines: true,
+            lines: { include: { addons: true } },
           },
         });
 
@@ -908,7 +954,7 @@ export class OrdersService {
 
     const existing = await this.prismaService.raw.order.findFirst({
       where: { id: orderId, organizationId },
-      include: { lines: true, customer: true },
+      include: { lines: { include: { addons: true } }, customer: true },
     });
     if (!existing) {
       throw new NotFoundException("Order was not found.");
@@ -953,6 +999,15 @@ export class OrdersService {
         servicePlanId: l.servicePlanId,
         overrideUnitPriceCents: l.unitPriceCents,
         description: l.description,
+        addonSelections:
+          l.addons?.map((a) => ({
+            addonOptionId: a.addonOptionId ?? undefined,
+            addonGroupId: a.addonGroupId ?? undefined,
+            groupCode: a.groupCode,
+            optionCode: a.optionCode,
+            quantity: a.quantity,
+            customNote: a.productionInstructions ?? undefined,
+          })) ?? undefined,
       }));
 
     const quote = await this.pricingEngine.calculateQuote(tenant, {
@@ -974,6 +1029,7 @@ export class OrdersService {
         packId: l.packId ?? null,
         servicePlanId: l.servicePlanId ?? null,
         overrideUnitPriceCents: l.overrideUnitPriceCents ?? null,
+        addonSelections: l.addonSelections,
       })),
     });
 
@@ -1046,12 +1102,15 @@ export class OrdersService {
               fulfilledBaseQty: 0,
               bonusUnits: ql.bonusUnits,
               unitPriceCents: ql.effectiveUnitPriceCents,
+              addonsTotalCents: ql.addonsTotalCents ?? 0,
               discountCents: ql.lineDiscountCents,
               lineTotalCents: ql.finalLineTotalCents,
               pricingSnapshot: {
                 pricingModel: ql.pricingModel,
                 listUnitPriceCents: ql.listUnitPriceCents,
                 tierSubtotalCents: ql.tierSubtotalCents,
+                addonsTotalCents: ql.addonsTotalCents ?? 0,
+                selectedAddons: ql.selectedAddons ?? [],
                 appliedTiers: ql.appliedTiers,
                 appliedDiscounts: ql.appliedDiscounts,
                 bundleBreakdown: ql.bundleBreakdown,
@@ -1059,6 +1118,16 @@ export class OrdersService {
                 pricingInheritedFromParent: ql.pricingInheritedFromParent,
                 variantAttributes: ql.variantAttributes,
               } as unknown as Prisma.InputJsonValue,
+              ...(ql.selectedAddons?.length
+                ? {
+                    addons: {
+                      create: this.buildOrderLineAddonCreates(
+                        organizationId,
+                        ql.selectedAddons,
+                      ),
+                    },
+                  }
+                : {}),
             })),
           },
         },
@@ -1073,7 +1142,7 @@ export class OrdersService {
               type: true,
             },
           },
-          lines: true,
+          lines: { include: { addons: true } },
         },
       });
 
@@ -1110,7 +1179,7 @@ export class OrdersService {
         include: {
           location: true,
           customer: true,
-          lines: { include: { item: true } },
+          lines: { include: { item: true, addons: true } },
         },
       });
 
@@ -1264,7 +1333,7 @@ export class OrdersService {
         include: {
           location: { select: { id: true, code: true, name: true, type: true } },
           customer: true,
-          lines: true,
+          lines: { include: { addons: true } },
           invoices: true,
         },
       });
@@ -1434,6 +1503,36 @@ export class OrdersService {
           });
         }
 
+        if (!orderLine.isCustom && orderLine.addons?.length) {
+          for (const addon of orderLine.addons) {
+            if (!addon.componentItemId || addon.componentBaseQtyPerUnit <= 0) {
+              continue;
+            }
+            const compItem = await tx.item.findFirst({
+              where: { id: addon.componentItemId, organizationId },
+              select: { id: true, trackInventory: true },
+            });
+            if (!compItem?.trackInventory) {
+              continue;
+            }
+            const addonBaseQty = addon.componentBaseQtyPerUnit * fulfillBaseQty;
+            if (addonBaseQty > 0) {
+              await this.deductStockBalance(tx, {
+                organizationId,
+                itemId: addon.componentItemId,
+                locationId: existing.locationId,
+                locationCode: existing.location.code,
+                baseQty: addonBaseQty,
+                releaseReservedQty: 0,
+                referenceType: "Order",
+                referenceId: existing.id,
+                reason: `B2B fulfillment ${existing.orderNumber} (addon ${addon.optionCode})`,
+                actorUserId: tenant.userId,
+              });
+            }
+          }
+        }
+
         await tx.orderLine.update({
           where: { id: orderLine.id },
           data: {
@@ -1475,7 +1574,7 @@ export class OrdersService {
         include: {
           location: { select: { id: true, code: true, name: true, type: true } },
           customer: true,
-          lines: true,
+          lines: { include: { addons: true } },
           invoices: true,
         },
       });
@@ -1630,7 +1729,7 @@ export class OrdersService {
         include: {
           location: { select: { id: true, code: true, name: true, type: true } },
           customer: true,
-          lines: true,
+          lines: { include: { addons: true } },
           invoices: true,
         },
       });
@@ -1736,7 +1835,7 @@ export class OrdersService {
       include: {
         location: { select: { id: true, code: true, name: true, type: true } },
         customer: true,
-        lines: true,
+        lines: { include: { addons: true } },
         invoices: {
           orderBy: { createdAt: "desc" },
         },
@@ -1980,9 +2079,63 @@ export class OrdersService {
           merged.set(t.itemId, { ...t });
         }
       }
+
+      for (const addon of ql.selectedAddons ?? []) {
+        if (!addon.componentItemId || addon.totalComponentBaseQty <= 0) {
+          continue;
+        }
+        const compItem = await tx.item.findFirst({
+          where: { id: addon.componentItemId, organizationId },
+          select: { id: true, sku: true, status: true, trackInventory: true },
+        });
+        if (!compItem || compItem.status === ItemStatus.ARCHIVED) {
+          throw new BadRequestException(
+            `Addon component SKU "${addon.componentItemSku ?? addon.componentItemId}" does not exist or is archived.`,
+          );
+        }
+        if (!compItem.trackInventory) {
+          continue;
+        }
+        const prev = merged.get(compItem.id);
+        if (prev) {
+          prev.baseQty += addon.totalComponentBaseQty;
+        } else {
+          merged.set(compItem.id, {
+            itemId: compItem.id,
+            sku: compItem.sku,
+            baseQty: addon.totalComponentBaseQty,
+          });
+        }
+      }
     }
 
     return Array.from(merged.values());
+  }
+
+  private buildOrderLineAddonCreates(
+    organizationId: string,
+    selectedAddons: ResolvedSelectedAddon[],
+  ) {
+    return selectedAddons.map((a) => ({
+      organizationId,
+      addonGroupId: a.addonGroupId,
+      addonOptionId: a.addonOptionId,
+      groupCode: a.groupCode,
+      groupName: a.groupName,
+      optionCode: a.optionCode,
+      optionName: a.optionName,
+      quantity: a.quantity,
+      freeQuantity: a.freeQuantity,
+      billableQuantity: a.billableQuantity,
+      chargeScope: a.chargeScope,
+      unitPriceDeltaCents: a.unitPriceDeltaCents,
+      totalPriceDeltaCents: a.totalPriceDeltaCents,
+      componentItemId: a.componentItemId,
+      componentPackId: a.componentPackId,
+      componentBaseQtyPerUnit: a.componentBaseQtyPerUnit,
+      totalComponentBaseQty: a.totalComponentBaseQty,
+      productionInstructions: a.productionInstructions,
+    }));
   }
 
   private async resolveLineStockTargets(

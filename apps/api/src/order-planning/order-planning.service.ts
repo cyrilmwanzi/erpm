@@ -61,9 +61,16 @@ import {
   releaseOrderStockInTransaction,
   reserveAvailableOrderStockInTransaction,
 } from "../orders/order-stock.utils.js";
+import { AddonChargeScope } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
 import { PricingEngineService } from "../pricing/pricing-engine.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { computeTimeLogCosts } from "../production/production-costing.utils.js";
 import { ProductionExecutionService } from "../production/production-execution.service.js";
+import {
+  resolveBomWithTemplateFallbackInTx,
+  resolveRoutingWithTemplateFallbackInTx,
+} from "../production/variant-engineering.utils.js";
 import {
   TemporalService,
   type PreorderInventoryRestockEvent,
@@ -781,6 +788,7 @@ export class OrderPlanningService implements OnModuleInit {
         quantity: l.quantity,
         packId: l.packId ?? null,
         servicePlanId: l.servicePlanId ?? null,
+        addonSelections: l.addonSelections ?? null,
         overrideUnitPriceCents: options?.isPortalCaller
           ? null
           : (l.overrideUnitPriceCents ?? null),
@@ -860,46 +868,28 @@ export class OrderPlanningService implements OnModuleInit {
             requestedBaseQty - reservableFromStockQty,
           );
 
-          // Resolve BOM & Routing when production is needed
+          // Resolve BOM & Routing (with variant -> parent TEMPLATE fallback) when production is needed
           let bomId: string | null = rawLine.customBomId ?? null;
+          let bomInheritedFromTemplate = false;
           let routingId: string | null = rawLine.customRoutingId ?? null;
+          let routingInheritedFromTemplate = false;
           let estimatedProductionMinutes = 0;
           let materialReady = true;
           const materialShortfalls: MaterialShortfallDetail[] = [];
 
           if (productionRequiredQty > 0) {
-            const bom = tx.billOfMaterial
-              ? await tx.billOfMaterial.findFirst({
-                  where: {
-                    organizationId,
-                    ...(bomId
-                      ? { id: bomId }
-                      : {
-                          itemId: item.id,
-                          status: BomStatus.ACTIVE,
-                        }),
-                  },
-                  include: {
-                    lines: {
-                      include: {
-                        componentItem: {
-                          select: {
-                            id: true,
-                            sku: true,
-                            name: true,
-                            trackInventory: true,
-                            allowNegativeStock: true,
-                          },
-                        },
-                      },
-                      orderBy: { lineNumber: "asc" },
-                    },
-                  },
-                  orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+            const bomRes = tx.billOfMaterial
+              ? await resolveBomWithTemplateFallbackInTx(tx, {
+                  organizationId,
+                  itemId: item.id,
+                  bomId,
+                  useDefaultIfUnset: true,
                 })
-              : null;
+              : { bom: null, sourceItemId: null, inheritedFromTemplate: false };
 
+            const bom = bomRes.bom;
             bomId = bom?.id ?? bomId;
+            bomInheritedFromTemplate = bomRes.inheritedFromTemplate;
 
             if (bom && bom.lines.length > 0) {
               const yieldQty = Math.max(1, bom.yieldQty || 1);
@@ -943,25 +933,22 @@ export class OrderPlanningService implements OnModuleInit {
               }
             }
 
-            const routing = tx.routing
-              ? await tx.routing.findFirst({
-                  where: {
-                    organizationId,
-                    ...(routingId
-                      ? { id: routingId }
-                      : {
-                          itemId: item.id,
-                          status: RoutingStatus.ACTIVE,
-                        }),
-                  },
-                  include: {
-                    operations: { orderBy: { sequence: "asc" } },
-                  },
-                  orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+            const routingRes = tx.routing
+              ? await resolveRoutingWithTemplateFallbackInTx(tx, {
+                  organizationId,
+                  itemId: item.id,
+                  routingId,
+                  useDefaultIfUnset: true,
                 })
-              : null;
+              : {
+                  routing: null,
+                  sourceItemId: null,
+                  inheritedFromTemplate: false,
+                };
 
+            const routing = routingRes.routing;
             routingId = routing?.id ?? routingId;
+            routingInheritedFromTemplate = routingRes.inheritedFromTemplate;
 
             if (!options?.isPortalCaller && rawLine.estimatedMinutesOverride) {
               estimatedProductionMinutes = Math.max(
@@ -985,9 +972,85 @@ export class OrderPlanningService implements OnModuleInit {
             }
           }
 
+          // Check inventory availability for inventory-linked product addons (toppings/customizations)
+          const selectedAddons = ql.selectedAddons ?? [];
+          if (selectedAddons.length > 0) {
+            const addonReqByItem = new Map<
+              string,
+              { sku: string; name: string; reqQty: number }
+            >();
+            for (const sa of selectedAddons) {
+              if (!sa.componentItemId || sa.totalRequiredBaseQty <= 0) continue;
+              const prev = addonReqByItem.get(sa.componentItemId);
+              if (prev) {
+                prev.reqQty += sa.totalRequiredBaseQty;
+              } else {
+                addonReqByItem.set(sa.componentItemId, {
+                  sku: sa.componentItemSku ?? sa.optionCode,
+                  name: sa.componentItemName ?? sa.optionName,
+                  reqQty: sa.totalRequiredBaseQty,
+                });
+              }
+            }
+
+            if (addonReqByItem.size > 0) {
+              const compItems = await tx.item.findMany({
+                where: {
+                  organizationId,
+                  id: { in: Array.from(addonReqByItem.keys()) },
+                },
+                select: {
+                  id: true,
+                  sku: true,
+                  name: true,
+                  trackInventory: true,
+                  allowNegativeStock: true,
+                },
+              });
+              const compItemMap = new Map(compItems.map((ci) => [ci.id, ci]));
+
+              for (const [compItemId, info] of addonReqByItem) {
+                const compItem = compItemMap.get(compItemId);
+                if (
+                  !compItem ||
+                  !compItem.trackInventory ||
+                  compItem.allowNegativeStock
+                ) {
+                  continue;
+                }
+                const compBal = await tx.stockBalance.findUnique({
+                  where: {
+                    organizationId_itemId_locationId: {
+                      organizationId,
+                      itemId: compItemId,
+                      locationId: location.id,
+                    },
+                  },
+                });
+                const compAvailable = Math.max(
+                  0,
+                  (compBal?.onHandQty ?? 0) - (compBal?.reservedQty ?? 0),
+                );
+                if (compAvailable < info.reqQty) {
+                  materialReady = false;
+                  materialShortfalls.push({
+                    componentItemId: compItemId,
+                    sku: compItem.sku,
+                    name: compItem.name,
+                    requiredQty: info.reqQty,
+                    availableQty: compAvailable,
+                    shortfallQty: info.reqQty - compAvailable,
+                  });
+                }
+              }
+            }
+          }
+
           let readinessStatus: LineReadinessStatus;
           if (productionRequiredQty === 0) {
-            readinessStatus = "READY_FROM_STOCK";
+            readinessStatus = materialReady
+              ? "READY_FROM_STOCK"
+              : "MATERIAL_CONSTRAINED";
           } else if (isCustom && !bomId && !routingId && !rawLine.estimatedMinutesOverride) {
             readinessStatus = materialReady
               ? "NEEDS_ENGINEERING_REVIEW"
@@ -1014,7 +1077,11 @@ export class OrderPlanningService implements OnModuleInit {
             reservableFromStockQty,
             productionRequiredQty,
             bomId,
+            bomInheritedFromTemplate,
             routingId,
+            routingInheritedFromTemplate,
+            addonsTotalCents: ql.addonsTotalCents ?? 0,
+            selectedAddons,
             estimatedProductionMinutes,
             requiredSkills: rawLine.requiredSkills ?? [],
             readinessStatus,
@@ -1070,6 +1137,7 @@ export class OrderPlanningService implements OnModuleInit {
       quote: {
         currency: quote.currency,
         subtotalCents: quote.subtotalAfterTiersCents,
+        addonsTotalCents: quote.addonsTotalCents ?? 0,
         totalDiscountCents: quote.totalDiscountCents,
         totalCents: quote.totalCents,
         lines: quote.lines.map((ql) => ({
@@ -1078,6 +1146,8 @@ export class OrderPlanningService implements OnModuleInit {
           name: ql.name,
           quantity: ql.quantity,
           unitPriceCents: ql.effectiveUnitPriceCents,
+          addonsTotalCents: ql.addonsTotalCents ?? 0,
+          selectedAddons: ql.selectedAddons ?? [],
           discountCents: ql.lineDiscountCents,
           finalLineTotalCents: ql.finalLineTotalCents,
         })),
@@ -1658,40 +1728,46 @@ export class OrderPlanningService implements OnModuleInit {
       scheduledStartAt?: Date | null;
       notes?: string | null;
       customizationSpecs?: unknown;
+      addons?: Array<{
+        id?: string;
+        addonGroupId?: string | null;
+        addonOptionId?: string | null;
+        groupCode: string;
+        groupName: string;
+        optionCode: string;
+        optionName: string;
+        quantity: number;
+        componentItemId?: string | null;
+        componentPackId?: string | null;
+        componentBaseQtyPerUnit?: number;
+        scrapBps?: number;
+        operationSequence?: number | null;
+        productionInstructions?: string | null;
+      }>;
       isPortalCaller?: boolean;
     },
   ) {
     const organizationId = tenant.organizationId;
 
-    const bom = tx.billOfMaterial
-      ? await tx.billOfMaterial.findFirst({
-          where: {
-            organizationId,
-            ...(params.bomId
-              ? { id: params.bomId }
-              : { itemId: params.outputItemId, status: BomStatus.ACTIVE }),
-          },
-          include: {
-            lines: { orderBy: { lineNumber: "asc" } },
-          },
-          orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+    const bomRes = tx.billOfMaterial
+      ? await resolveBomWithTemplateFallbackInTx(tx, {
+          organizationId,
+          itemId: params.outputItemId,
+          bomId: params.bomId,
+          useDefaultIfUnset: true,
         })
-      : null;
+      : { bom: null, sourceItemId: null, inheritedFromTemplate: false };
+    const bom = bomRes.bom;
 
-    const routing = tx.routing
-      ? await tx.routing.findFirst({
-          where: {
-            organizationId,
-            ...(params.routingId
-              ? { id: params.routingId }
-              : { itemId: params.outputItemId, status: RoutingStatus.ACTIVE }),
-          },
-          include: {
-            operations: { orderBy: { sequence: "asc" } },
-          },
-          orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+    const routingRes = tx.routing
+      ? await resolveRoutingWithTemplateFallbackInTx(tx, {
+          organizationId,
+          itemId: params.outputItemId,
+          routingId: params.routingId,
+          useDefaultIfUnset: true,
         })
-      : null;
+      : { routing: null, sourceItemId: null, inheritedFromTemplate: false };
+    const routing = routingRes.routing;
 
     const batchNumber = generateDocNumber("MTO");
     const hasQcGates = Boolean(
@@ -1729,21 +1805,124 @@ export class OrderPlanningService implements OnModuleInit {
         };
       }) ?? [];
 
+    let standardLaborCostCents = 0;
+    let standardMachineCostCents = 0;
+    let standardOverheadCostCents = bom?.standardOverheadCents ?? 0;
+
     const operationsCreate =
-      routing?.operations.map((ro) => ({
-        organizationId,
-        routingOperationId: ro.id,
-        workCenterId: ro.workCenterId,
-        sequence: ro.sequence,
-        operationCode: ro.operationCode,
-        name: ro.name,
-        status: ProductionOperationStatus.PENDING,
-        plannedSetupMinutes: ro.setupMinutes,
-        plannedRunMinutes: Math.ceil(ro.runMinutesPerUnit * params.plannedOutputQty),
-        plannedQty: params.plannedOutputQty,
-        requiresQcGate: ro.requiresQcGate,
-        instructions: ro.instructions ?? null,
-      })) ?? [];
+      routing?.operations.map((ro) => {
+        const plannedRunMinutes = Math.ceil(
+          ro.runMinutesPerUnit * params.plannedOutputQty,
+        );
+        if (ro.workCenter) {
+          const costs = computeTimeLogCosts({
+            durationMinutes: ro.setupMinutes + plannedRunMinutes,
+            hourlyLaborRateCents: ro.workCenter.hourlyLaborRateCents ?? 0,
+            hourlyMachineRateCents: ro.workCenter.hourlyMachineRateCents ?? 0,
+            overheadRateCents: ro.workCenter.overheadRateCents ?? 0,
+            overheadType: ro.workCenter.overheadType,
+            units: Math.max(1, params.plannedOutputQty),
+          });
+          standardLaborCostCents += costs.laborCostCents;
+          standardMachineCostCents += costs.machineCostCents;
+          standardOverheadCostCents += costs.overheadCostCents;
+        }
+        return {
+          organizationId,
+          routingOperationId: ro.id,
+          workCenterId: ro.workCenterId,
+          sequence: ro.sequence,
+          operationCode: ro.operationCode,
+          name: ro.name,
+          status: ProductionOperationStatus.PENDING,
+          plannedSetupMinutes: ro.setupMinutes,
+          plannedRunMinutes,
+          plannedQty: params.plannedOutputQty,
+          requiresQcGate: ro.requiresQcGate,
+          instructions: ro.instructions ?? null,
+        };
+      }) ?? [];
+
+    const orderAddons = params.addons ?? [];
+    const preparedAddons = orderAddons.map((a) => {
+      const netBaseQty = Math.max(
+        0,
+        (a.componentBaseQtyPerUnit ?? 0) * params.plannedOutputQty,
+      );
+      const scrapBps = Math.max(0, a.scrapBps ?? 0);
+      const scrapAllowanceQty =
+        scrapBps > 0 && netBaseQty > 0
+          ? Math.ceil((netBaseQty * scrapBps) / 10_000)
+          : 0;
+      const totalRequiredBaseQty = netBaseQty + scrapAllowanceQty;
+      return {
+        ...a,
+        totalRequiredBaseQty,
+        scrapAllowanceQty,
+      };
+    });
+
+    const addonInstructionLines: string[] = [];
+    if (preparedAddons.length > 0) {
+      const knownSeqs = new Set(operationsCreate.map((o) => o.sequence));
+      const perSeqNotes = new Map<number, string[]>();
+      const fallbackNotes: string[] = [];
+
+      for (const a of preparedAddons) {
+        const noteText = a.productionInstructions
+          ? `[Addon: ${a.optionName} x${a.quantity}] ${a.productionInstructions}`
+          : a.componentItemId && a.totalRequiredBaseQty > 0
+            ? `[Addon: ${a.optionName} x${a.quantity}] Add linked component (${a.totalRequiredBaseQty} base)`
+            : null;
+        if (!noteText) continue;
+        addonInstructionLines.push(noteText);
+
+        if (a.operationSequence && knownSeqs.has(a.operationSequence)) {
+          const arr = perSeqNotes.get(a.operationSequence) ?? [];
+          arr.push(noteText);
+          perSeqNotes.set(a.operationSequence, arr);
+        } else {
+          fallbackNotes.push(noteText);
+        }
+      }
+
+      for (const op of operationsCreate) {
+        const notesForOp = perSeqNotes.get(op.sequence) ?? [];
+        if (op === operationsCreate[0] && fallbackNotes.length > 0) {
+          notesForOp.push(...fallbackNotes);
+        }
+        if (notesForOp.length > 0) {
+          op.instructions = [op.instructions, ...notesForOp]
+            .filter(Boolean)
+            .join("\n");
+        }
+      }
+    }
+
+    const combinedNotes =
+      [
+        params.notes?.trim() || null,
+        addonInstructionLines.length > 0
+          ? `Addon Instructions:\n${addonInstructionLines.join("\n")}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n") || null;
+
+    const batchMetadata: Record<string, unknown> = {
+      ...(params.customizationSpecs
+        ? { customizationSpecs: params.customizationSpecs }
+        : {}),
+      ...(bomRes.inheritedFromTemplate
+        ? { bomInheritedFromTemplate: true }
+        : {}),
+      ...(routingRes.inheritedFromTemplate
+        ? { routingInheritedFromTemplate: true }
+        : {}),
+      ...(addonInstructionLines.length > 0
+        ? { addonProductionInstructions: addonInstructionLines.join("\n") }
+        : {}),
+    };
 
     const batch = await tx.productionBatch.create({
       data: {
@@ -1767,12 +1946,18 @@ export class OrderPlanningService implements OnModuleInit {
         actualOutputQty: 0,
         scrapQty: 0,
         scheduledStartAt: params.scheduledStartAt ?? null,
-        notes: params.notes ?? null,
-        metadata: params.customizationSpecs
-          ? ({
-              customizationSpecs: params.customizationSpecs,
-            } as Prisma.InputJsonValue)
-          : undefined,
+        standardLaborCostCents,
+        standardMachineCostCents,
+        standardOverheadCostCents,
+        standardTotalCostCents:
+          standardLaborCostCents +
+          standardMachineCostCents +
+          standardOverheadCostCents,
+        notes: combinedNotes,
+        metadata:
+          Object.keys(batchMetadata).length > 0
+            ? (batchMetadata as Prisma.InputJsonValue)
+            : undefined,
         createdByUserId: params.isPortalCaller ? null : tenant.userId,
         updatedByUserId: params.isPortalCaller ? null : tenant.userId,
         ...(reservationsCreate.length > 0
@@ -1786,6 +1971,73 @@ export class OrderPlanningService implements OnModuleInit {
         operations: { orderBy: { sequence: "asc" } },
       },
     });
+
+    if (preparedAddons.length > 0 && tx.productionBatchAddon) {
+      const packIds = [
+        ...new Set(
+          preparedAddons
+            .map((a) => a.componentPackId)
+            .filter((p): p is string => Boolean(p)),
+        ),
+      ];
+      const packUnitsMap = new Map<string, number>();
+      if (packIds.length > 0 && tx.itemPack) {
+        const packs = await tx.itemPack.findMany({
+          where: { organizationId, id: { in: packIds } },
+          select: { id: true, unitsPerPack: true },
+        });
+        for (const p of packs) {
+          packUnitsMap.set(p.id, p.unitsPerPack);
+        }
+      }
+
+      for (const a of preparedAddons) {
+        const batchAddon = await tx.productionBatchAddon.create({
+          data: {
+            organizationId,
+            productionBatchId: batch.id,
+            orderLineAddonId: a.id ?? null,
+            addonGroupId: a.addonGroupId ?? null,
+            addonOptionId: a.addonOptionId ?? null,
+            groupCode: a.groupCode,
+            groupName: a.groupName,
+            optionCode: a.optionCode,
+            optionName: a.optionName,
+            quantity: a.quantity,
+            componentItemId: a.componentItemId ?? null,
+            componentPackId: a.componentPackId ?? null,
+            totalRequiredBaseQty: a.totalRequiredBaseQty,
+            scrapAllowanceQty: a.scrapAllowanceQty,
+            operationSequence: a.operationSequence ?? null,
+            productionInstructions: a.productionInstructions ?? null,
+          },
+        });
+
+        if (a.componentItemId && a.totalRequiredBaseQty > 0) {
+          await tx.productionMaterialReservation.create({
+            data: {
+              organizationId,
+              productionBatchId: batch.id,
+              productionBatchAddonId: batchAddon.id,
+              bomLineId: null,
+              itemId: a.componentItemId,
+              locationId: params.locationId,
+              packId: a.componentPackId ?? null,
+              unitsPerPack: a.componentPackId
+                ? (packUnitsMap.get(a.componentPackId) ?? 1)
+                : 1,
+              requiredBaseQty: a.totalRequiredBaseQty,
+              scrapAllowanceQty: a.scrapAllowanceQty,
+              reservedBaseQty: 0,
+              issuedBaseQty: 0,
+              issueMethod: BomIssueMethod.MANUAL,
+              allocationStrategy: LotAllocationStrategy.FEFO,
+              operationSequence: a.operationSequence ?? null,
+            },
+          });
+        }
+      }
+    }
 
     if (hasQcGates && tx.productionQcCheckpoint) {
       await tx.productionQcCheckpoint.create({
@@ -1902,6 +2154,7 @@ export class OrderPlanningService implements OnModuleInit {
         quantity: l.quantity,
         packId: l.packId ?? null,
         servicePlanId: l.servicePlanId ?? null,
+        addonSelections: l.addonSelections ?? null,
         overrideUnitPriceCents: options?.isPortalCaller
           ? null
           : (l.overrideUnitPriceCents ?? null),
@@ -2035,13 +2288,52 @@ export class OrderPlanningService implements OnModuleInit {
                   : scheduledTargetAt,
                 requiredSkills: rawLine.requiredSkills ?? [],
                 unitPriceCents: ql.effectiveUnitPriceCents,
+                addonsTotalCents: ql.addonsTotalCents ?? 0,
                 discountCents: ql.lineDiscountCents,
                 lineTotalCents: ql.finalLineTotalCents,
+                pricingSnapshot: {
+                  baseSubtotalCents: ql.baseSubtotalCents,
+                  tierSubtotalCents: ql.tierSubtotalCents,
+                  addonsTotalCents: ql.addonsTotalCents ?? 0,
+                  selectedAddons: ql.selectedAddons ?? [],
+                  pricingModel: ql.pricingModel,
+                } as unknown as Prisma.InputJsonValue,
+                ...(ql.selectedAddons?.length
+                  ? {
+                      addons: {
+                        create: ql.selectedAddons.map((sel) => ({
+                          organizationId,
+                          addonGroupId: sel.addonGroupId,
+                          addonOptionId: sel.addonOptionId,
+                          groupCode: sel.groupCode,
+                          groupName: sel.groupName,
+                          optionCode: sel.optionCode,
+                          optionName: sel.optionName,
+                          quantity: sel.quantity,
+                          chargeScope: sel.chargeScope,
+                          unitPriceDeltaCents: sel.unitPriceDeltaCents,
+                          totalPriceDeltaCents: sel.totalPriceDeltaCents,
+                          componentItemId: sel.componentItemId,
+                          componentPackId: sel.componentPackId,
+                          componentBaseQtyPerUnit: sel.componentBaseQtyPerUnit,
+                          scrapBps: sel.scrapBps,
+                          operationSequence: sel.operationSequence,
+                          productionInstructions: sel.productionInstructions,
+                        })),
+                      },
+                    }
+                  : {}),
               };
             }),
           },
         },
-        include: { lines: true },
+        include: {
+          lines: {
+            include: {
+              addons: { orderBy: { createdAt: "asc" } },
+            },
+          },
+        },
       });
 
       const stockAlloc = await reserveAvailableOrderStockInTransaction(tx, {
@@ -2200,6 +2492,7 @@ export class OrderPlanningService implements OnModuleInit {
             scheduledStartAt: slotStart,
             notes: orderLine.customNotes,
             customizationSpecs: orderLine.customizationSpecs,
+            addons: (orderLine as any).addons ?? [],
             isPortalCaller: options?.isPortalCaller,
           });
 
@@ -2506,7 +2799,7 @@ export class OrderPlanningService implements OnModuleInit {
         where: { id: orderId, organizationId },
         include: {
           location: true,
-          lines: { include: { item: true } },
+          lines: { include: { item: true, addons: { orderBy: { createdAt: "asc" } } } },
           fulfillment: true,
           productionBatches: {
             where: { status: { not: ProductionBatchStatus.CANCELLED } },
@@ -3685,7 +3978,10 @@ export class OrderPlanningService implements OnModuleInit {
       include: {
         location: { select: { id: true, code: true, name: true } },
         customer: { select: { id: true, code: true, name: true } },
-        lines: { orderBy: { createdAt: "asc" } },
+        lines: {
+          include: { addons: { orderBy: { createdAt: "asc" } } },
+          orderBy: { createdAt: "asc" },
+        },
         capacityReservations: {
           orderBy: { createdAt: "desc" },
         },
@@ -3806,6 +4102,19 @@ export class OrderPlanningService implements OnModuleInit {
         productionRequiredBaseQty: l.productionRequiredBaseQty,
         estimatedProductionMinutes: l.estimatedProductionMinutes,
         requestedDueAt: l.requestedDueAt,
+        addonsTotalCents: (l as any).addonsTotalCents ?? 0,
+        addons: ((l as any).addons ?? []).map((a: any) => ({
+          id: a.id,
+          groupCode: a.groupCode,
+          groupName: a.groupName,
+          optionCode: a.optionCode,
+          optionName: a.optionName,
+          quantity: a.quantity,
+          chargeScope: a.chargeScope as AddonChargeScope,
+          unitPriceDeltaCents: a.unitPriceDeltaCents,
+          totalPriceDeltaCents: a.totalPriceDeltaCents,
+          productionInstructions: a.productionInstructions ?? null,
+        })),
       })),
       capacityReservations: order.capacityReservations.map((r) => ({
         id: r.id,
@@ -4159,6 +4468,7 @@ export class OrderPlanningService implements OnModuleInit {
           scheduledStartAt: baseStart,
           notes: line.customNotes,
           customizationSpecs: line.customizationSpecs,
+          addons: (line as any).addons ?? [],
         });
         createdBatches.push(batch as (typeof order.productionBatches)[number]);
       }

@@ -20,6 +20,7 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import {
   CurrentOrganization,
   RequireActiveOrganization,
@@ -142,6 +143,15 @@ const explodeBomSchema = z.object({
   quantity: z.coerce.number().int().min(1).max(10_000_000).optional(),
   locationId: z.string().trim().min(1).optional(),
   routingId: z.string().trim().min(1).optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
+});
+
+const explodeItemEngineeringSchema = z.object({
+  quantity: z.coerce.number().int().min(1).max(10_000_000).optional(),
+  locationId: z.string().trim().min(1).optional(),
+  bomId: z.string().trim().min(1).optional(),
+  routingId: z.string().trim().min(1).optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
 });
 
 const routingOperationSchema = z.object({
@@ -391,6 +401,36 @@ export class ProductionEngineeringController {
       });
     }
     return this.engineeringService.explodeBom(tenant, bomId, parsed.data);
+  }
+
+  @Get("items/:itemId/effective-engineering")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async getEffectiveItemEngineering(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("itemId") itemId: string,
+  ) {
+    return this.engineeringService.getEffectiveItemEngineering(tenant, itemId);
+  }
+
+  @Post("items/:itemId/explode")
+  @RequiredOrgPermissions({ production: ["read"] })
+  async explodeItemEngineering(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("itemId") itemId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = explodeItemEngineeringSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid item engineering explosion payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.engineeringService.explodeItemEngineering(
+      tenant,
+      itemId,
+      parsed.data,
+    );
   }
 
   @Post("boms/:bomId/explode")

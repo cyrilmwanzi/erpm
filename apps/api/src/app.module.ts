@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { SentryModule } from "@sentry/nestjs/setup";
 import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { AddonsModule } from "./addons/addons.module.js";
 import { auth } from "./auth/auth.config.js";
 import { EnterpriseAuthModule } from "./auth/enterprise-auth.module.js";
 import { MeController } from "./auth/me.controller.js";
@@ -67,6 +68,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     OrganizationsModule,
     ItemsModule,
     VariantsModule,
+    AddonsModule,
     LocationsModule,
     ProcurementModule,
     ProductionModule,

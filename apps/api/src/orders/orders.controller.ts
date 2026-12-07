@@ -13,6 +13,7 @@ import {
 import { OrderChannel, OrderStatus } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import { MpesaPaymentService } from "../payments/mpesa-payment.service.js";
 import {
   CurrentOrganization,
@@ -51,6 +52,7 @@ const orderLineSchema = z.object({
   servicePlanId: z.string().trim().min(1).nullable().optional(),
   overrideUnitPriceCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
   description: z.string().trim().max(300).nullable().optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
 });
 
 const posCheckoutSchema = z.object({

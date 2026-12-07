@@ -17,6 +17,7 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import {
   CurrentOrganization,
   RequireActiveOrganization,
@@ -97,6 +98,7 @@ const plannedLineSchema = z.object({
   requiredSkills: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
   estimatedMinutesOverride: z.number().int().min(1).max(100_000).nullable().optional(),
   overrideUnitPriceCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
 });
 
 const evaluateAvailabilitySchema = z.object({

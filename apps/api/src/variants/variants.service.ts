@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   ItemStatus,
@@ -13,7 +14,9 @@ import {
   OrganizationContext,
   VariantOptionDisplayType,
 } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { resolveEffectiveEngineeringSummaryInTx } from "../production/variant-engineering.utils.js";
 import { RedisService } from "../redis/redis.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 
@@ -356,6 +359,9 @@ export class VariantsService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(RedisService) private readonly redisService: RedisService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -1338,10 +1344,27 @@ export class VariantsService {
       };
     });
 
+    const [templateAddonGroups, templateEngineering] = await Promise.all([
+      this.addonsService
+        ? this.addonsService.resolveEffectiveAddonsForItemInTx(
+            this.prismaService.raw,
+            organizationId,
+            template.id,
+          )
+        : Promise.resolve([]),
+      resolveEffectiveEngineeringSummaryInTx(
+        this.prismaService.raw,
+        organizationId,
+        template.id,
+      ),
+    ]);
+
     return {
       organizationId,
       template: {
         ...template,
+        addonGroups: templateAddonGroups,
+        effectiveEngineering: templateEngineering,
         variants: enrichedVariants,
         stockSummary: {
           totalOnHandQty: aggregateOnHandQty,
@@ -2142,11 +2165,28 @@ export class VariantsService {
         ? template.costPriceCents
         : variant.costPriceCents);
 
+    const [addonGroups, effectiveEngineering] = await Promise.all([
+      this.addonsService
+        ? this.addonsService.resolveEffectiveAddonsForItemInTx(
+            this.prismaService.raw,
+            organizationId,
+            variant.id,
+          )
+        : Promise.resolve([]),
+      resolveEffectiveEngineeringSummaryInTx(
+        this.prismaService.raw,
+        organizationId,
+        variant.id,
+      ),
+    ]);
+
     return {
       organizationId,
       template: { id: template.id, sku: template.sku, name: template.name },
       variant: {
         ...variant,
+        addonGroups,
+        effectiveEngineering,
         effectivePricing: {
           inheritParentPricing: variant.inheritParentPricing,
           salePriceCents: effectiveSalePriceCents,
@@ -2214,9 +2254,26 @@ export class VariantsService {
     const inheritedPacks =
       parent?.packs.filter((p) => !ownPackCodes.has(p.code)) ?? [];
 
+    const [addonGroups, effectiveEngineering] = await Promise.all([
+      this.addonsService
+        ? this.addonsService.resolveEffectiveAddonsForItemInTx(
+            this.prismaService.raw,
+            organizationId,
+            variant.id,
+          )
+        : Promise.resolve([]),
+      resolveEffectiveEngineeringSummaryInTx(
+        this.prismaService.raw,
+        organizationId,
+        variant.id,
+      ),
+    ]);
+
     return {
       organizationId,
       variant,
+      addonGroups,
+      effectiveEngineering,
       effectivePricing: {
         inheritParentPricing: variant.inheritParentPricing,
         salePriceCents: effectiveSalePriceCents,

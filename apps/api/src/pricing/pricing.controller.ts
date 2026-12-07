@@ -22,6 +22,7 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import {
   CurrentOrganization,
   RequireActiveOrganization,
@@ -231,6 +232,7 @@ const quoteSchema = z.object({
         packId: z.string().trim().min(1).nullable().optional(),
         servicePlanId: z.string().trim().min(1).nullable().optional(),
         overrideUnitPriceCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
+        addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
       }),
     )
     .min(1)

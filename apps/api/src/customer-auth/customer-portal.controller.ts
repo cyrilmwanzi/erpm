@@ -18,12 +18,15 @@ import {
   DeliveryStage,
   FulfillmentStatus,
   FulfillmentType,
+  ItemType,
+  ItemVariantKind,
   OrderStatus,
   OrderType,
   SalesInvoiceStatus,
 } from "@scace/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { addonSelectionInputSchema } from "../addons/addons.controller.js";
 import {
   renderInvoiceHtml,
   renderInvoicePdf,
@@ -175,6 +178,27 @@ const cancelPoSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+const listCatalogQuerySchema = z.object({
+  type: z
+    .enum([
+      ItemType.SELLABLE,
+      ItemType.RAW_MATERIAL,
+      ItemType.CONSUMABLE,
+      ItemType.SERVICE,
+    ])
+    .optional(),
+  variantKind: z
+    .enum([
+      ItemVariantKind.STANDARD,
+      ItemVariantKind.TEMPLATE,
+      ItemVariantKind.VARIANT,
+    ])
+    .optional(),
+  search: z.string().trim().min(1).max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  cursor: z.string().trim().min(1).optional(),
+});
+
 const portalPlannedLineSchema = z.object({
   itemId: z.string().trim().min(1),
   quantity: z.number().int().min(1).max(1_000_000),
@@ -184,6 +208,7 @@ const portalPlannedLineSchema = z.object({
   customizationSpecs: z.record(z.string(), z.unknown()).nullable().optional(),
   customNotes: z.string().trim().max(2000).nullable().optional(),
   requestedDueAt: dateStringSchema.nullable().optional(),
+  addonSelections: z.array(addonSelectionInputSchema).max(50).optional(),
 });
 
 const portalCheckAvailabilitySchema = z.object({
@@ -247,6 +272,30 @@ export class CustomerPortalController {
     @Inject(CustomerPortalService)
     private readonly customerPortalService: CustomerPortalService,
   ) {}
+
+  @Get("catalog")
+  async listCatalog(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Query() query: unknown,
+  ) {
+    const parsed = listCatalogQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid catalog query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.customerPortalService.listCatalogItems(customer, parsed.data);
+  }
+
+  @Get("catalog/:itemId")
+  async getCatalogItem(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Param("itemId") itemId: string,
+  ) {
+    return this.customerPortalService.getCatalogItem(customer, itemId);
+  }
 
   @Get("profile")
   async getProfile(@CurrentCustomer() customer: AuthenticatedCustomer) {

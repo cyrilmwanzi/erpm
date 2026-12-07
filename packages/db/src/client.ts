@@ -119,6 +119,12 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "ShiftAttendancePolicy",
   "ShiftHandover",
   "TimesheetPeriod",
+  "AddonGroup",
+  "AddonOption",
+  "ItemAddonGroup",
+  "ItemAddonOptionOverride",
+  "OrderLineAddon",
+  "ProductionBatchAddon",
 ]);
 
 let sharedPool: Pool | null = null;

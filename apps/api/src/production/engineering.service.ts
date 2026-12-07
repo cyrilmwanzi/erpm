@@ -4,12 +4,14 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   BomIssueMethod,
   BomStatus,
   ItemStatus,
   ItemType,
+  ItemVariantKind,
   LocationStatus,
   OverheadAllocationType,
   Prisma,
@@ -18,12 +20,19 @@ import {
   OrganizationContext,
   WorkCenterStatus,
 } from "@scace/db";
+import { AddonsService } from "../addons/addons.service.js";
+import type { AddonSelectionInput } from "../addons/addons.types.js";
 import { PrismaService } from "../database/prisma.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   computeTimeLogCosts,
   resolveItemStandardUnitCostCents,
 } from "./production-costing.utils.js";
+import {
+  resolveBomWithTemplateFallbackInTx,
+  resolveEffectiveEngineeringSummaryInTx,
+  resolveRoutingWithTemplateFallbackInTx,
+} from "./variant-engineering.utils.js";
 
 export interface CreateWorkCenterInput {
   code: string;
@@ -208,6 +217,9 @@ function isUniqueConstraintError(error: unknown): boolean {
 export class ProductionEngineeringService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   // ==========================================
@@ -883,6 +895,216 @@ export class ProductionEngineeringService {
     });
   }
 
+  async getEffectiveItemEngineering(
+    tenant: AuthenticatedOrganization,
+    itemId: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const item = await tx.item.findFirst({
+        where: { id: itemId, organizationId },
+        select: {
+          id: true,
+          sku: true,
+          name: true,
+          type: true,
+          variantKind: true,
+          parentItemId: true,
+          parentItem: { select: { id: true, sku: true, name: true } },
+          variantAttributes: {
+            include: {
+              option: { select: { id: true, code: true, name: true } },
+              optionValue: {
+                select: { id: true, code: true, label: true, swatchHex: true },
+              },
+            },
+          },
+        },
+      });
+      if (!item) {
+        throw new NotFoundException("Catalog item was not found.");
+      }
+
+      const [effectiveEngineering, addonGroups] = await Promise.all([
+        resolveEffectiveEngineeringSummaryInTx(tx, organizationId, item.id),
+        this.addonsService
+          ? this.addonsService.resolveEffectiveAddonsForItemInTx(
+              tx,
+              organizationId,
+              item.id,
+            )
+          : Promise.resolve([]),
+      ]);
+
+      return {
+        organizationId,
+        item,
+        effectiveEngineering,
+        addonGroups,
+      };
+    });
+  }
+
+  async explodeItemEngineering(
+    tenant: AuthenticatedOrganization,
+    itemId: string,
+    options: {
+      quantity?: number;
+      locationId?: string;
+      bomId?: string;
+      routingId?: string;
+      addonSelections?: AddonSelectionInput[];
+    },
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const item = await tx.item.findFirst({
+        where: { id: itemId, organizationId },
+        select: {
+          id: true,
+          sku: true,
+          name: true,
+          type: true,
+          unitOfMeasure: true,
+          variantKind: true,
+          parentItemId: true,
+        },
+      });
+      if (!item) {
+        throw new NotFoundException("Catalog item was not found.");
+      }
+      if (item.variantKind === ItemVariantKind.TEMPLATE) {
+        throw new BadRequestException(
+          `Item "${item.sku}" is a product template. Select a concrete variant SKU instead.`,
+        );
+      }
+
+      const [bomRes, routingRes] = await Promise.all([
+        resolveBomWithTemplateFallbackInTx(tx, {
+          organizationId,
+          itemId: item.id,
+          bomId: options.bomId,
+          useDefaultIfUnset: true,
+        }),
+        resolveRoutingWithTemplateFallbackInTx(tx, {
+          organizationId,
+          itemId: item.id,
+          routingId: options.routingId,
+          useDefaultIfUnset: true,
+        }),
+      ]);
+
+      if (bomRes.bom) {
+        const exploded = await this.explodeBomTx(tx, organizationId, bomRes.bom.id, {
+          quantity: options.quantity,
+          locationId: options.locationId,
+          routingId: routingRes.routing?.id,
+          targetItemId: item.id,
+          addonSelections: options.addonSelections,
+        });
+        return {
+          ...exploded,
+          targetItem: item,
+          bomInheritedFromTemplate: bomRes.inheritedFromTemplate,
+          routingInheritedFromTemplate: routingRes.inheritedFromTemplate,
+        };
+      }
+
+      // Item without a BOM may still have a Routing and/or Addon component requirements
+      const targetQty = Math.max(1, options.quantity ?? 1);
+      const addonsResolved =
+        options.addonSelections?.length && this.addonsService
+          ? await this.addonsService.resolveAndPriceAddonSelectionsInTx(
+              tx,
+              organizationId,
+              {
+                itemId: item.id,
+                selections: options.addonSelections,
+                lineQuantity: targetQty,
+                unitsPerPack: 1,
+              },
+            )
+          : null;
+
+      let addonMaterialCostCents = 0;
+      const addonRequirements = [];
+      for (const req of addonsResolved?.componentRequirements ?? []) {
+        const unitCost = await resolveItemStandardUnitCostCents(
+          tx,
+          organizationId,
+          req.componentItemId,
+        );
+        const totalCostCents = unitCost * req.grossRequiredBaseQty;
+        addonMaterialCostCents += totalCostCents;
+        addonRequirements.push({
+          ...req,
+          standardUnitCostCents: unitCost,
+          standardTotalCostCents: totalCostCents,
+        });
+      }
+
+      let standardLaborCostCents = 0;
+      let standardMachineCostCents = 0;
+      let standardOverheadCostCents = 0;
+      if (routingRes.routing) {
+        for (const op of routingRes.routing.operations) {
+          const totalMinutes =
+            op.setupMinutes + Math.ceil(op.runMinutesPerUnit * targetQty);
+          const costs = computeTimeLogCosts({
+            durationMinutes: totalMinutes,
+            hourlyLaborRateCents: op.workCenter.hourlyLaborRateCents,
+            hourlyMachineRateCents: op.workCenter.hourlyMachineRateCents,
+            overheadRateCents: op.workCenter.overheadRateCents,
+            overheadType: op.workCenter.overheadType,
+            units: targetQty,
+          });
+          standardLaborCostCents += costs.laborCostCents;
+          standardMachineCostCents += costs.machineCostCents;
+          standardOverheadCostCents += costs.overheadCostCents;
+        }
+      }
+
+      const standardTotalCostCents =
+        addonMaterialCostCents +
+        standardLaborCostCents +
+        standardMachineCostCents +
+        standardOverheadCostCents;
+
+      return {
+        targetItem: item,
+        bom: null,
+        bomInheritedFromTemplate: false,
+        targetOutputQty: targetQty,
+        requirements: [],
+        subAssemblies: [],
+        addonRequirements,
+        selectedAddons: addonsResolved?.selectedAddons ?? [],
+        addonProductionInstructions:
+          addonsResolved?.productionInstructionsSummary ?? null,
+        addonsPriceDeltaCents: addonsResolved?.addonsTotalCents ?? 0,
+        routing: routingRes.routing
+          ? {
+              id: routingRes.routing.id,
+              code: routingRes.routing.code,
+              name: routingRes.routing.name,
+              version: routingRes.routing.version,
+            }
+          : null,
+        routingInheritedFromTemplate: routingRes.inheritedFromTemplate,
+        standardCostEstimate: {
+          bomMaterialCostCents: 0,
+          addonMaterialCostCents,
+          materialCostCents: addonMaterialCostCents,
+          laborCostCents: standardLaborCostCents,
+          machineCostCents: standardMachineCostCents,
+          overheadCostCents: standardOverheadCostCents,
+          totalCostCents: standardTotalCostCents,
+          unitCostCents: Math.round(standardTotalCostCents / targetQty),
+        },
+      };
+    });
+  }
+
   async explodeBom(
     tenant: AuthenticatedOrganization,
     bomId: string,
@@ -890,6 +1112,7 @@ export class ProductionEngineeringService {
       quantity?: number;
       locationId?: string;
       routingId?: string;
+      addonSelections?: AddonSelectionInput[];
     },
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
@@ -906,6 +1129,8 @@ export class ProductionEngineeringService {
       quantity?: number;
       locationId?: string;
       routingId?: string;
+      targetItemId?: string;
+      addonSelections?: AddonSelectionInput[];
     },
   ) {
     const rootBom = await tx.billOfMaterial.findFirst({
@@ -916,10 +1141,15 @@ export class ProductionEngineeringService {
       throw new NotFoundException("Bill of materials was not found.");
     }
 
+    const targetItemId = options.targetItemId ?? rootBom.itemId;
     const targetQty = Math.max(1, options.quantity ?? rootBom.yieldQty);
     const requirements: ExplodedMaterialRequirement[] = [];
     const subAssemblies: ExplodedSubAssemblyNode[] = [];
-    const visitedItemPath = new Set<string>([rootBom.itemId]);
+    const visitedItemPath = new Set<string>(
+      targetItemId !== rootBom.itemId
+        ? [targetItemId, rootBom.itemId]
+        : [rootBom.itemId],
+    );
 
     const walkBom = async (
       bom: typeof rootBom,
@@ -945,19 +1175,21 @@ export class ProductionEngineeringService {
             : 0;
         const grossRequiredBaseQty = netRequiredBaseQty + scrapAllowanceBaseQty;
 
-        // Check if component itself has an active BOM for multi-level explosion
-        const childBom =
+        // Check if component itself has an active BOM (variant or parent template fallback)
+        const childBomRes =
           line.subAssemblyStrategy !== SubAssemblyStrategy.CONSUME_STOCK_ONLY
-            ? await tx.billOfMaterial.findFirst({
-                where: {
-                  organizationId,
-                  itemId: line.componentItemId,
-                  status: BomStatus.ACTIVE,
-                },
-                include: this.bomInclude(),
-                orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+            ? await resolveBomWithTemplateFallbackInTx(tx, {
+                organizationId,
+                itemId: line.componentItemId,
+                useDefaultIfUnset: true,
               })
-            : null;
+            : { bom: null, sourceItemId: null, inheritedFromTemplate: false };
+        const childBom = childBomRes.bom
+          ? await tx.billOfMaterial.findFirst({
+              where: { id: childBomRes.bom.id, organizationId },
+              include: this.bomInclude(),
+            })
+          : null;
 
         let explodeQty = 0;
         let onHandAvailableQty = 0;
@@ -1047,58 +1279,48 @@ export class ProductionEngineeringService {
       0,
     );
 
-    // Optional routing standard conversion cost preview
-    let routing: {
-      id: string;
-      code: string;
-      name: string;
-      version: number;
-      operations: Array<{
-        id: string;
-        sequence: number;
-        operationCode: string;
-        name: string;
-        setupMinutes: number;
-        runMinutesPerUnit: number;
-        requiresQcGate: boolean;
-        workCenter: {
-          id: string;
-          code: string;
-          name: string;
-          hourlyLaborRateCents: number;
-          hourlyMachineRateCents: number;
-          overheadRateCents: number;
-          overheadType: OverheadAllocationType;
-        };
-      }>;
-    } | null = null;
+    const addonsResolved =
+      options.addonSelections?.length && this.addonsService
+        ? await this.addonsService.resolveAndPriceAddonSelectionsInTx(
+            tx,
+            organizationId,
+            {
+              itemId: targetItemId,
+              selections: options.addonSelections,
+              lineQuantity: targetQty,
+              unitsPerPack: 1,
+            },
+          )
+        : null;
 
-    if (options.routingId) {
-      routing = await tx.routing.findFirst({
-        where: { id: options.routingId, organizationId },
-        include: {
-          operations: {
-            include: { workCenter: true },
-            orderBy: { sequence: "asc" },
-          },
-        },
-      });
-    } else {
-      routing = await tx.routing.findFirst({
-        where: {
-          organizationId,
-          itemId: rootBom.itemId,
-          status: RoutingStatus.ACTIVE,
-        },
-        include: {
-          operations: {
-            include: { workCenter: true },
-            orderBy: { sequence: "asc" },
-          },
-        },
-        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
+    let addonMaterialCostCents = 0;
+    const addonRequirements = [];
+    for (const req of addonsResolved?.componentRequirements ?? []) {
+      const unitCost = await resolveItemStandardUnitCostCents(
+        tx,
+        organizationId,
+        req.componentItemId,
+      );
+      const totalCostCents = unitCost * req.grossRequiredBaseQty;
+      addonMaterialCostCents += totalCostCents;
+      addonRequirements.push({
+        ...req,
+        standardUnitCostCents: unitCost,
+        standardTotalCostCents: totalCostCents,
       });
     }
+
+    const totalMaterialCostCents =
+      leafMaterialCostCents + addonMaterialCostCents;
+
+    // Optional routing standard conversion cost preview (with template fallback)
+    const routingRes = await resolveRoutingWithTemplateFallbackInTx(tx, {
+      organizationId,
+      itemId: targetItemId,
+      routingId: options.routingId ?? null,
+      useDefaultIfUnset: true,
+    });
+    const routing = routingRes.routing;
 
     let standardLaborCostCents = 0;
     let standardMachineCostCents = 0;
@@ -1123,7 +1345,7 @@ export class ProductionEngineeringService {
     }
 
     const standardTotalCostCents =
-      leafMaterialCostCents +
+      totalMaterialCostCents +
       standardLaborCostCents +
       standardMachineCostCents +
       standardOverheadCostCents;
@@ -1140,11 +1362,19 @@ export class ProductionEngineeringService {
       targetOutputQty: targetQty,
       requirements,
       subAssemblies,
+      addonRequirements,
+      selectedAddons: addonsResolved?.selectedAddons ?? [],
+      addonProductionInstructions:
+        addonsResolved?.productionInstructionsSummary ?? null,
+      addonsPriceDeltaCents: addonsResolved?.addonsTotalCents ?? 0,
       routing: routing
         ? { id: routing.id, code: routing.code, name: routing.name, version: routing.version }
         : null,
+      routingInheritedFromTemplate: routingRes.inheritedFromTemplate,
       standardCostEstimate: {
-        materialCostCents: leafMaterialCostCents,
+        bomMaterialCostCents: leafMaterialCostCents,
+        addonMaterialCostCents,
+        materialCostCents: totalMaterialCostCents,
         laborCostCents: standardLaborCostCents,
         machineCostCents: standardMachineCostCents,
         overheadCostCents: standardOverheadCostCents,
