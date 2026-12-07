@@ -285,7 +285,9 @@ fun ShiftsScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.adaptiveContentWidth(),
+                modifier = Modifier
+                    .adaptiveContentWidth()
+                    .testTag("shifts_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

@@ -100,7 +100,9 @@ fun NotificationDetailScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.adaptiveContentWidth(),
+                modifier = Modifier
+                    .adaptiveContentWidth()
+                    .testTag("notification_detail_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

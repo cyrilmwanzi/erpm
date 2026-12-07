@@ -165,7 +165,7 @@ interface ScaceDao {
     @Query("UPDATE approval_requests SET syncState = :syncState WHERE id IN (:ids)")
     suspend fun updateApprovalsSyncState(ids: List<String>, syncState: String)
 
-    @Query("DELETE FROM approval_requests WHERE syncState = 'SYNCED'")
+    @Query("DELETE FROM approval_requests WHERE syncState = 'SYNCED' AND status = 'Pending'")
     suspend fun deleteSyncedApprovals()
 
     @Query("DELETE FROM approval_requests")

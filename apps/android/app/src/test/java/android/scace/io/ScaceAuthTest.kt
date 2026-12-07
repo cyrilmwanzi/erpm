@@ -23,11 +23,13 @@ import android.scace.io.ui.screens.profile.ProfileScreen
 import android.scace.io.ui.theme.ScaceTheme
 import android.util.Base64
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -477,7 +479,11 @@ class ScaceAuthTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("workspace_switcher_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_list")
+            .performScrollToNode(hasTestTag("workspace_switcher_card"))
+        composeTestRule.onNodeWithTag("workspace_switcher_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_list")
+            .performScrollToNode(hasTestTag("workspace_option_org_coast"))
         composeTestRule.onNodeWithTag("workspace_option_org_coast").performScrollTo().performClick()
         assertEquals("org_coast", switchedToOrgId)
         composeTestRule.onNodeWithText("Mombasa Depot").assertIsDisplayed()

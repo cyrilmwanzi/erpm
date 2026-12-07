@@ -5,11 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import android.scace.io.auth.AuthUiState
 import android.scace.io.auth.EmailOtpPurpose
@@ -188,7 +190,9 @@ class ScaceUiComposeTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Line B · Central Hub", substring = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("shifts_list")
+            .performScrollToNode(hasTestTag("toggle_break_button"))
+        composeTestRule.onNodeWithText("Line B · Central Hub", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("toggle_break_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("clock_inout_button").performScrollTo().assertIsDisplayed()
 
@@ -268,8 +272,12 @@ class ScaceUiComposeTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("swap_item_swp_peer_1").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("accept_swap_swp_peer_1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("schedule_list")
+            .performScrollToNode(hasTestTag("swap_item_swp_peer_1"))
+        composeTestRule.onNodeWithTag("swap_item_swp_peer_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("schedule_list")
+            .performScrollToNode(hasTestTag("accept_swap_swp_peer_1"))
+        composeTestRule.onNodeWithTag("accept_swap_swp_peer_1").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("swp_peer_1", respondedSwapId)
@@ -314,7 +322,9 @@ class ScaceUiComposeTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("notif_accept_invitation_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("notification_detail_list")
+            .performScrollToNode(hasTestTag("notif_accept_invitation_button"))
+        composeTestRule.onNodeWithTag("notif_accept_invitation_button").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("inv_42" to "INV-inv_42", accepted)

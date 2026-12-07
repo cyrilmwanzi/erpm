@@ -217,7 +217,9 @@ fun ScheduleScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.adaptiveContentWidth(),
+                modifier = Modifier
+                    .adaptiveContentWidth()
+                    .testTag("schedule_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

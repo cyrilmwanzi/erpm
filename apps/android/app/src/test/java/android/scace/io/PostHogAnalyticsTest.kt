@@ -22,8 +22,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,30 +148,61 @@ class PostHogAnalyticsTest {
 
     @Test
     fun testViewModelActionsEmitFeatureUsageEvents(): Unit = runBlocking {
-        mockWebServer.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "token": "tok_ph_123",
-                  "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" }
+        mockWebServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty().substringBefore('?')
+                val method = request.method.orEmpty().uppercase()
+                val body = when {
+                    path == "/api/auth/sign-in/email" && method == "POST" ->
+                        """{ "token": "tok_ph_123", "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" } }"""
+                    path == "/api/v1/me" ->
+                        """
+                        {
+                          "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" },
+                          "activeOrganizationId": "org_ph",
+                          "organizations": [
+                            { "id": "org_ph", "name": "Central Hub", "slug": "central-hub", "role": "supervisor" }
+                          ]
+                        }
+                        """.trimIndent()
+                    path == "/api/v1/auth/passkeys" -> """{ "passkeys": [] }"""
+                    path == "/api/v1/staff/me" -> """{ "id": "stf_ph", "displayName": "Amina", "workEmail": "amina@scace.io" }"""
+                    path == "/api/v1/organizations/current" ->
+                        """{ "id": "org_ph", "name": "Central Hub", "slug": "central-hub", "settings": { "defaultCurrency": "KES", "timezone": "Africa/Nairobi" } }"""
+                    path == "/api/v1/work-shifts/my-workspace" ->
+                        """
+                        {
+                          "staff": { "id": "stf_ph", "displayName": "Amina", "workEmail": "amina@scace.io" },
+                          "policy": {},
+                          "checkInReadiness": { "canClockIn": true, "reasons": [] },
+                          "shiftWorkItems": [],
+                          "incomingHandovers": []
+                        }
+                        """.trimIndent()
+                    path == "/api/v1/work-shifts/attendance/att_ph_01/clock-out" && method == "POST" ->
+                        """{ "attendance": { "id": "att_ph_01", "shiftId": "SHF-PH-01", "staffId": "stf_ph", "status": "CLOCKED_OUT", "clockInAt": "2026-12-02T08:00:00Z", "clockOutAt": "2026-12-02T16:00:00Z" } }"""
+                    path == "/api/v1/work-items" && method == "POST" ->
+                        """{ "id": "wi_ph_01", "itemNumber": "WI-PH-01", "title": "PostHog QA Check", "status": "TODO", "priority": "HIGH" }"""
+                    path == "/api/auth/list-sessions" -> """{ "sessions": [] }"""
+                    path == "/api/v1/approvals" -> """{ "approvals": [] }"""
+                    path in setOf(
+                        "/api/v1/staff", "/api/v1/devices", "/api/v1/locations",
+                        "/api/v1/work-shifts", "/api/v1/work-shifts/swaps",
+                        "/api/v1/work-shifts/handovers", "/api/v1/work-shifts/attendance",
+                        "/api/v1/work-items", "/api/v1/work-items/my-queue",
+                        "/api/v1/time-off/mine", "/api/v1/time-off",
+                        "/api/v1/orders", "/api/v1/receipts",
+                        "/api/v1/manager-approvals", "/api/v1/organizations/invitations/mine",
+                        "/api/v1/communications/outbox"
+                    ) -> """{ "items": [] }"""
+                    else -> """{ "ok": true }"""
                 }
-                """.trimIndent()
-            )
-        )
-        mockWebServer.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
-                {
-                  "user": { "id": "usr_ph", "email": "amina@scace.io", "name": "Amina" },
-                  "activeOrganizationId": "org_ph",
-                  "organizations": [
-                    { "id": "org_ph", "name": "Central Hub", "slug": "central-hub", "role": "supervisor" }
-                  ]
-                }
-                """.trimIndent()
-            )
-        )
-        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody("""{ "passkeys": [] }"""))
+                return MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody(body)
+            }
+        }
 
         viewModel.signInWithEmailPassword("amina@scace.io", "ScacePass2026!", keepSignedIn = true)
         waitForEvent { it.type == "identify" }
@@ -193,7 +226,8 @@ class PostHogAnalyticsTest {
             roleLabel = "Lead",
             status = "On Duty",
             isCurrentActive = true,
-            elapsedMinutes = 45
+            elapsedMinutes = 45,
+            activeAttendanceId = "att_ph_01"
         )
         database.scaceDao().insertShifts(listOf(shift))
         viewModel.toggleClockInOut(shift, qrVerified = true)
