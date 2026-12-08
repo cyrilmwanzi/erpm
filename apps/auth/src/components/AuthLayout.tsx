@@ -27,12 +27,12 @@ export function AuthSplitLayout({
   bottomBar,
 }: AuthSplitLayoutProps) {
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-light-surface-container-lowest">
-      {/* Left Brand & Context Panel */}
-      <aside className="lg:col-span-5 bg-light-primary text-light-on-primary p-gutter-xl flex flex-col justify-between gap-gutter-xl">
+    <div className="min-h-dvh grid grid-cols-1 lg:grid-cols-12 bg-light-surface-container-lowest">
+      {/* Left Brand & Context Panel — hidden on mobile/tablet (< lg) */}
+      <aside className="hidden lg:flex lg:col-span-5 bg-light-primary text-light-on-primary p-gutter-xl flex-col justify-between gap-gutter-xl">
         <div className="flex flex-col gap-gutter-xl">
           <div className="flex items-center gap-gutter-sm">
-            <div className="w-8 h-8 rounded bg-light-primary-container text-light-on-primary flex items-center justify-center border border-light-outline">
+            <div className="w-8 h-8 rounded bg-light-primary-container text-light-on-primary flex items-center justify-center border border-light-outline shrink-0">
               <span
                 className="material-symbols-outlined text-[18px]"
                 aria-hidden="true"
@@ -40,17 +40,17 @@ export function AuthSplitLayout({
                 shield_lock
               </span>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="font-title text-title-md text-light-on-primary leading-tight">
                 Scace Auth
               </p>
-              <p className="font-label text-label-sm text-light-on-primary-container">
+              <p className="font-label text-label-sm text-light-on-primary-container truncate">
                 {panelSubtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-col gap-gutter-md pt-2 lg:pt-6">
+          <div className="flex flex-col gap-gutter-md pt-6">
             <h1 className="font-headline text-headline-lg text-light-on-primary text-balance">
               {panelTitle}
             </h1>
@@ -63,19 +63,41 @@ export function AuthSplitLayout({
         </div>
 
         <div className="pt-gutter-md border-t border-light-primary-container flex items-center justify-between gap-4">
-          <span className="font-mono text-mono-sm text-light-on-primary-container">
+          <span className="font-mono text-mono-sm text-light-on-primary-container truncate">
             {panelFooterLeft}
           </span>
-          <span className="font-label text-label-sm text-light-on-primary-container whitespace-nowrap">
+          <span className="font-label text-label-sm text-light-on-primary-container whitespace-nowrap shrink-0">
             {panelFooterRight}
           </span>
         </div>
       </aside>
 
       {/* Right Interactive Form Panel */}
-      <main className="lg:col-span-7 min-h-screen flex flex-col justify-between p-gutter-xl bg-light-surface-container-lowest gap-gutter-xl">
-        <div className="flex items-center justify-end gap-gutter-sm">
-          {topBar}
+      <main className="lg:col-span-7 min-h-dvh min-w-0 flex flex-col justify-between p-4 sm:p-gutter-xl bg-light-surface-container-lowest gap-gutter-lg sm:gap-gutter-xl">
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3">
+          {/* Compact mobile brand header (shown only while sidebar is hidden) */}
+          <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+              <span
+                className="material-symbols-outlined text-[18px]"
+                aria-hidden="true"
+              >
+                shield_lock
+              </span>
+            </div>
+            <div className="min-w-0">
+              <p className="font-title text-title-sm text-light-on-surface leading-tight">
+                Scace Auth
+              </p>
+              <p className="font-label text-label-sm text-light-on-surface-variant truncate">
+                {panelSubtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-gutter-sm ml-auto">
+            {topBar}
+          </div>
         </div>
 
         <div
@@ -118,7 +140,7 @@ export function AuthErrorAlert({
             {error.message}
           </p>
           {error.requestId ? (
-            <p className="font-mono text-[11px] opacity-80 mt-1">
+            <p className="font-mono text-[11px] opacity-80 mt-1 break-all">
               Ref: {error.requestId}
             </p>
           ) : null}
@@ -153,7 +175,7 @@ export function AuthStatusBanner({
       >
         {icon}
       </span>
-      <p className="font-body text-body-sm">{message}</p>
+      <p className="font-body text-body-sm break-words min-w-0">{message}</p>
     </div>
   );
 }
@@ -187,7 +209,7 @@ export function PasswordField({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <label
           htmlFor={id}
           className="font-label text-label-md text-light-on-surface"
@@ -206,13 +228,13 @@ export function PasswordField({
           autoComplete={autoComplete}
           required={required}
           minLength={minLength}
-          className="w-full pl-3 pr-10 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
+          className="w-full min-h-[44px] pl-3 pr-11 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
         />
         <button
           type="button"
           onClick={onToggleShow}
           aria-label={showPassword ? "Hide password" : "Show password"}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-light-on-surface-variant hover:text-light-on-surface rounded focus:outline-none focus:ring-1 focus:ring-light-primary"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface rounded focus:outline-none focus:ring-1 focus:ring-light-primary cursor-pointer"
         >
           <span
             className="material-symbols-outlined text-[18px]"

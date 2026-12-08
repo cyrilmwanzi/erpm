@@ -196,12 +196,12 @@ export function CustomerAuthPortalView({
 
   if (tenantLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-light-surface p-gutter-xl">
-        <div className="max-w-[440px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-gutter-xl flex flex-col gap-4">
+      <div className="min-h-dvh flex items-center justify-center bg-light-surface p-4 sm:p-gutter-xl">
+        <div className="max-w-[440px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 sm:p-gutter-xl flex flex-col gap-4">
           <div className="h-5 w-32 rounded bg-light-surface-container animate-pulse" />
-          <div className="h-7 w-64 rounded bg-light-surface-container animate-pulse" />
-          <div className="h-10 rounded bg-light-surface-container animate-pulse" />
-          <div className="h-10 rounded bg-light-surface-container animate-pulse" />
+          <div className="h-7 w-3/4 max-w-[256px] rounded bg-light-surface-container animate-pulse" />
+          <div className="h-11 rounded bg-light-surface-container animate-pulse" />
+          <div className="h-11 rounded bg-light-surface-container animate-pulse" />
         </div>
       </div>
     );
@@ -209,29 +209,34 @@ export function CustomerAuthPortalView({
 
   if (tenantError || !tenant) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-light-surface p-gutter-xl">
-        <div className="max-w-[460px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-gutter-xl flex flex-col gap-gutter-md">
+      <div className="min-h-dvh flex items-center justify-center bg-light-surface p-4 sm:p-gutter-xl">
+        <div className="max-w-[460px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 sm:p-gutter-xl flex flex-col gap-gutter-md">
           <div className="flex items-center gap-2 text-light-error">
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+            <span
+              className="material-symbols-outlined text-[20px] shrink-0"
+              aria-hidden="true"
+            >
               storefront
             </span>
-            <span className="font-mono text-mono-sm">
+            <span className="font-mono text-mono-sm break-words">
               404 · STOREFRONT PORTAL UNAVAILABLE
             </span>
           </div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">
+          <h1 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
             Customer portal not found
           </h1>
-          <p className="font-body text-body-md text-light-on-surface-variant">
+          <p className="font-body text-body-md text-light-on-surface-variant break-words">
             No organization storefront matches{" "}
-            <span className="font-mono text-light-on-surface">{orgSlug}</span>.
-            Verify the store domain address or contact the merchant directly.
+            <span className="font-mono text-light-on-surface break-all">
+              {orgSlug}
+            </span>
+            . Verify the store domain address or contact the merchant directly.
           </p>
           <AuthErrorAlert error={tenantError} />
-          <div className="pt-2 flex items-center gap-3">
+          <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <Link
               to="/sign-in"
-              className="px-4 py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container"
+              className="w-full sm:w-auto text-center px-4 py-2.5 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors"
             >
               Scace Workspace Sign In
             </Link>
@@ -243,18 +248,23 @@ export function CustomerAuthPortalView({
 
   if (session && (handoffBusy || handoffUrl) && redirectTo) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-light-surface p-gutter-xl">
-        <div className="max-w-[440px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-gutter-xl flex flex-col gap-4">
-          <div className="flex items-center gap-2 text-light-primary">
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+      <div className="min-h-dvh flex items-center justify-center bg-light-surface p-4 sm:p-gutter-xl">
+        <div className="max-w-[440px] w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 sm:p-gutter-xl flex flex-col gap-4">
+          <div className="flex items-center gap-2 text-light-primary min-w-0">
+            <span
+              className="material-symbols-outlined text-[20px] shrink-0"
+              aria-hidden="true"
+            >
               verified_user
             </span>
-            <span className="font-label text-label-md">{tenant.name}</span>
+            <span className="font-label text-label-md truncate">
+              {tenant.name}
+            </span>
           </div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">
+          <h1 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
             Returning to storefront
           </h1>
-          <p className="font-body text-body-md text-light-on-surface-variant">
+          <p className="font-body text-body-md text-light-on-surface-variant break-words">
             Signed in as{" "}
             <span className="font-medium text-light-on-surface">
               {session.customer.name}
@@ -265,7 +275,7 @@ export function CustomerAuthPortalView({
           {handoffUrl ? (
             <a
               href={handoffUrl}
-              className="w-full py-2.5 px-4 rounded bg-light-primary text-light-on-primary font-label text-label-lg text-center hover:bg-light-primary-container"
+              className="w-full min-h-[44px] flex items-center justify-center py-2.5 px-4 rounded bg-light-primary text-light-on-primary font-label text-label-lg text-center hover:bg-light-primary-container transition-colors"
             >
               Continue to Store
             </a>
@@ -273,7 +283,7 @@ export function CustomerAuthPortalView({
             <button
               type="button"
               onClick={() => void performEcommerceHandoff(tenant.slug)}
-              className="w-full py-2.5 px-4 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors cursor-pointer"
             >
               Complete Storefront Sign-In
             </button>
@@ -635,14 +645,14 @@ export function CustomerAuthPortalView({
       panelFooterRight={`Currency · ${tenant.defaultCurrency}`}
       panelBody={
         <div className="flex flex-col gap-gutter-sm pt-2">
-          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+          <div className="flex items-start sm:items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
             <span
-              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              className="material-symbols-outlined text-[20px] text-light-on-primary shrink-0 mt-0.5 sm:mt-0"
               aria-hidden="true"
             >
               shopping_bag
             </span>
-            <div>
+            <div className="min-w-0">
               <p className="font-label text-label-lg text-light-on-primary">
                 Connected Checkout
               </p>
@@ -651,14 +661,14 @@ export function CustomerAuthPortalView({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+          <div className="flex items-start sm:items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
             <span
-              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              className="material-symbols-outlined text-[20px] text-light-on-primary shrink-0 mt-0.5 sm:mt-0"
               aria-hidden="true"
             >
               receipt_long
             </span>
-            <div>
+            <div className="min-w-0">
               <p className="font-label text-label-lg text-light-on-primary">
                 Orders &amp; Invoices
               </p>
@@ -667,14 +677,14 @@ export function CustomerAuthPortalView({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+          <div className="flex items-start sm:items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
             <span
-              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              className="material-symbols-outlined text-[20px] text-light-on-primary shrink-0 mt-0.5 sm:mt-0"
               aria-hidden="true"
             >
               local_shipping
             </span>
-            <div>
+            <div className="min-w-0">
               <p className="font-label text-label-lg text-light-on-primary">
                 Live Deliveries
               </p>
@@ -687,54 +697,54 @@ export function CustomerAuthPortalView({
       }
       topBar={
         mode === "sign-up" ? (
-          <>
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
             <span className="font-body text-body-sm text-light-on-surface-variant">
               Already have a customer account?
             </span>
             <button
               type="button"
               onClick={() => switchMode("sign-in")}
-              className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100 cursor-pointer"
+              className="px-3 py-1.5 min-h-[36px] rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100 cursor-pointer shrink-0"
             >
               Sign In
             </button>
-          </>
+          </div>
         ) : (
-          <>
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
             <span className="font-body text-body-sm text-light-on-surface-variant">
               New customer?
             </span>
             <button
               type="button"
               onClick={() => switchMode("sign-up")}
-              className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100 cursor-pointer"
+              className="px-3 py-1.5 min-h-[36px] rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md transition-colors duration-100 cursor-pointer shrink-0"
             >
               Create Account
             </button>
-          </>
+          </div>
         )
       }
       bottomBar={
-        <>
-          <span className="font-body text-body-sm">
+        <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4">
+          <span className="font-body text-body-sm truncate">
             Customer Portal · {tenant.name}
           </span>
-          <div className="flex items-center gap-gutter-md">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             <button
               type="button"
               onClick={() => switchMode("forgot-password")}
-              className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0 cursor-pointer py-1"
             >
               Reset Password
             </button>
             <Link
               to="/sign-in"
-              className="font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface whitespace-nowrap shrink-0"
+              className="font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface whitespace-nowrap shrink-0 py-1"
             >
               Team Workspace Sign In
             </Link>
           </div>
-        </>
+        </div>
       }
     >
       {statusMessage ? (
@@ -755,7 +765,7 @@ export function CustomerAuthPortalView({
                   loginIdentifier,
                 )
               }
-              className="font-label text-label-sm underline hover:opacity-80 cursor-pointer"
+              className="font-label text-label-sm underline hover:opacity-80 cursor-pointer text-left"
             >
               Send 6-digit verification code now
             </button>
@@ -766,7 +776,7 @@ export function CustomerAuthPortalView({
       {mode === "sign-in" ? (
         <>
           <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg text-light-on-surface">
+            <h2 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface break-words">
               Sign in to {tenant.name}
             </h2>
             <p className="font-body text-body-md text-light-on-surface-variant">
@@ -776,14 +786,14 @@ export function CustomerAuthPortalView({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-md border border-light-outline-variant bg-light-surface-container-low">
+          <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-1 p-1 rounded-md border border-light-outline-variant bg-light-surface-container-low">
             <button
               type="button"
               onClick={() => {
                 setError(null);
                 setSignInMethod("password");
               }}
-              className={`py-1.5 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
+              className={`py-2 sm:py-1.5 px-2 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
                 signInMethod === "password"
                   ? "bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant"
                   : "text-light-on-surface-variant hover:text-light-on-surface"
@@ -797,7 +807,7 @@ export function CustomerAuthPortalView({
                 setError(null);
                 setSignInMethod("otp");
               }}
-              className={`py-1.5 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
+              className={`py-2 sm:py-1.5 px-2 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
                 signInMethod === "otp"
                   ? "bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant"
                   : "text-light-on-surface-variant hover:text-light-on-surface"
@@ -824,7 +834,7 @@ export function CustomerAuthPortalView({
                   placeholder="you@example.com or +254712345678"
                   autoComplete="username"
                   required
-                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
                 />
               </div>
 
@@ -859,7 +869,7 @@ export function CustomerAuthPortalView({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
               >
                 <span className="font-label text-label-lg">
                   {submitting ? "Signing In..." : "Sign In"}
@@ -874,13 +884,13 @@ export function CustomerAuthPortalView({
               onSubmit={(e) => void handleRequestOtpSignIn(e, "SIGN_IN")}
               className="flex flex-col gap-gutter-md"
             >
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2">
                 {(["EMAIL", "PHONE"] as const).map((ch) => (
                   <button
                     key={ch}
                     type="button"
                     onClick={() => setOtpChannel(ch)}
-                    className={`flex-1 py-1.5 rounded border font-label text-label-md transition-colors duration-100 cursor-pointer ${
+                    className={`min-h-[40px] py-2 px-2 rounded border font-label text-label-md transition-colors duration-100 cursor-pointer ${
                       otpChannel === ch
                         ? "border-light-primary bg-light-surface-container text-light-on-surface"
                         : "border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant"
@@ -907,14 +917,14 @@ export function CustomerAuthPortalView({
                     otpChannel === "EMAIL" ? "you@example.com" : "+254712345678"
                   }
                   required
-                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
               >
                 <span className="font-label text-label-lg">
                   {submitting ? "Sending Code..." : "Send 6-Digit Sign-In Code"}
@@ -928,22 +938,22 @@ export function CustomerAuthPortalView({
       {mode === "sign-up" ? (
         <>
           <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg text-light-on-surface">
+            <h2 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
               Create customer account
             </h2>
-            <p className="font-body text-body-md text-light-on-surface-variant">
+            <p className="font-body text-body-md text-light-on-surface-variant break-words">
               Register for {tenant.name} orders, invoices, and connected storefront checkouts.
             </p>
           </div>
 
           <form onSubmit={handleRegister} className="flex flex-col gap-gutter-md">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-md border border-light-outline-variant bg-light-surface-container-low">
+            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-1 p-1 rounded-md border border-light-outline-variant bg-light-surface-container-low">
               {(["INDIVIDUAL", "BUSINESS"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setCustomerType(t)}
-                  className={`py-1.5 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
+                  className={`py-2 sm:py-1.5 px-2 rounded font-label text-label-md transition-colors duration-150 cursor-pointer ${
                     customerType === t
                       ? "bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant"
                       : "text-light-on-surface-variant hover:text-light-on-surface"
@@ -968,7 +978,7 @@ export function CustomerAuthPortalView({
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="Jane Wanjiku"
                 required
-                className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
               />
             </div>
 
@@ -987,12 +997,12 @@ export function CustomerAuthPortalView({
                   onChange={(e) => setRegCompany(e.target.value)}
                   placeholder="Acme Hospitality Ltd"
                   required
-                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
                 />
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md sm:gap-gutter-sm">
               <div className="flex flex-col gap-1.5">
                 <label
                   htmlFor="cust-reg-email"
@@ -1006,7 +1016,7 @@ export function CustomerAuthPortalView({
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   placeholder="buyer@example.com"
-                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
                 />
               </div>
 
@@ -1023,23 +1033,23 @@ export function CustomerAuthPortalView({
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
                   placeholder="+254712345678"
-                  className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
                 />
               </div>
             </div>
 
             {regEmail.trim() && regPhone.trim() ? (
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <span className="font-label text-label-sm text-light-on-surface-variant">
                   Verify registration via
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex items-center gap-2">
                   {(["EMAIL", "PHONE"] as const).map((ch) => (
                     <button
                       key={ch}
                       type="button"
                       onClick={() => setRegVerifyChannel(ch)}
-                      className={`px-2.5 py-1 rounded border font-label text-label-sm cursor-pointer ${
+                      className={`px-3 py-1.5 min-h-[36px] rounded border font-label text-label-sm cursor-pointer ${
                         regVerifyChannel === ch
                           ? "border-light-primary bg-light-surface-container text-light-on-surface"
                           : "border-light-outline-variant text-light-on-surface-variant"
@@ -1069,7 +1079,7 @@ export function CustomerAuthPortalView({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
             >
               <span className="font-label text-label-lg">
                 {submitting ? "Creating Account..." : "Create Account & Verify"}
@@ -1085,12 +1095,12 @@ export function CustomerAuthPortalView({
       {mode === "otp-verify" ? (
         <>
           <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg text-light-on-surface">
+            <h2 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
               Enter 6-digit code
             </h2>
-            <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+            <p className="font-body text-body-md text-light-on-surface-variant text-pretty break-words">
               Enter the verification code sent to{" "}
-              <span className="font-mono text-light-on-surface">
+              <span className="font-mono text-light-on-surface break-all">
                 {otpMaskedDestination || otpTargetIdentifier}
               </span>
               .
@@ -1098,7 +1108,7 @@ export function CustomerAuthPortalView({
           </div>
 
           <form onSubmit={handleVerifyOtpSubmit} className="flex flex-col gap-gutter-md">
-            <div className="grid grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
               {otpDigits.map((digit, index) => (
                 <input
                   key={index}
@@ -1114,7 +1124,7 @@ export function CustomerAuthPortalView({
                   onKeyDown={(e) => handleOtpKeyDown(index, e)}
                   onPaste={handleOtpPaste}
                   aria-label={`Verification digit ${index + 1}`}
-                  className={`h-12 text-center font-headline text-headline-md rounded border tabular-nums focus:outline-none transition-colors duration-100 ${
+                  className={`w-full min-w-0 h-11 sm:h-12 text-center font-headline text-headline-sm sm:text-headline-md rounded border tabular-nums focus:outline-none transition-colors duration-100 ${
                     digit
                       ? "border-light-primary bg-light-surface-container-lowest text-light-on-surface"
                       : "border-light-outline-variant bg-light-surface-container-low text-light-on-surface focus:border-light-primary focus:bg-light-surface-container-lowest"
@@ -1123,11 +1133,11 @@ export function CustomerAuthPortalView({
               ))}
             </div>
 
-            <div className="flex items-center justify-between py-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
               <button
                 type="button"
                 onClick={() => switchMode("sign-in")}
-                className="font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                className="font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface cursor-pointer py-1"
               >
                 Back to Sign In
               </button>
@@ -1135,7 +1145,7 @@ export function CustomerAuthPortalView({
                 type="button"
                 disabled={cooldown > 0 || resendingOtp}
                 onClick={() => void handleResendOtp()}
-                className="font-label text-label-sm text-light-primary hover:underline disabled:opacity-50 cursor-pointer"
+                className="font-label text-label-sm text-light-primary hover:underline disabled:opacity-50 cursor-pointer py-1"
               >
                 {resendingOtp
                   ? "Sending..."
@@ -1148,7 +1158,7 @@ export function CustomerAuthPortalView({
             <button
               type="submit"
               disabled={submitting || otpDigits.join("").length !== 6}
-              className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 transition-colors duration-100 cursor-pointer"
             >
               <span className="font-label text-label-lg">
                 {submitting ? "Verifying..." : "Verify & Continue"}
@@ -1161,23 +1171,23 @@ export function CustomerAuthPortalView({
       {mode === "forgot-password" ? (
         <>
           <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg text-light-on-surface">
+            <h2 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
               Reset customer password
             </h2>
-            <p className="font-body text-body-md text-light-on-surface-variant">
+            <p className="font-body text-body-md text-light-on-surface-variant break-words">
               We&apos;ll send a 6-digit verification code to reset your password for{" "}
               {tenant.name}.
             </p>
           </div>
 
           <form onSubmit={handleForgotSubmit} className="flex flex-col gap-gutter-md">
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2">
               {(["EMAIL", "PHONE"] as const).map((ch) => (
                 <button
                   key={ch}
                   type="button"
                   onClick={() => setRecoveryChannel(ch)}
-                  className={`flex-1 py-1.5 rounded border font-label text-label-md cursor-pointer ${
+                  className={`min-h-[40px] py-2 px-2 rounded border font-label text-label-md cursor-pointer ${
                     recoveryChannel === ch
                       ? "border-light-primary bg-light-surface-container text-light-on-surface"
                       : "border-light-outline-variant text-light-on-surface-variant"
@@ -1204,14 +1214,14 @@ export function CustomerAuthPortalView({
                   recoveryChannel === "EMAIL" ? "you@example.com" : "+254712345678"
                 }
                 required
-                className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 font-label text-label-lg cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 font-label text-label-lg cursor-pointer"
             >
               {submitting ? "Sending Code..." : "Send Recovery Code"}
             </button>
@@ -1219,7 +1229,7 @@ export function CustomerAuthPortalView({
             <button
               type="button"
               onClick={() => switchMode("sign-in")}
-              className="font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+              className="min-h-[40px] font-label text-label-md text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
             >
               Back to Sign In
             </button>
@@ -1230,7 +1240,7 @@ export function CustomerAuthPortalView({
       {mode === "reset-password" ? (
         <>
           <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-lg text-light-on-surface">
+            <h2 className="font-headline text-headline-md sm:text-headline-lg text-light-on-surface">
               Set new customer password
             </h2>
             <p className="font-body text-body-md text-light-on-surface-variant">
@@ -1255,7 +1265,7 @@ export function CustomerAuthPortalView({
                 onChange={(e) => setResetCode(e.target.value.replace(/\D/g, ""))}
                 placeholder="000000"
                 required
-                className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low font-mono tracking-[0.25em] tabular-nums text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+                className="w-full min-h-[44px] px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low font-mono tracking-[0.2em] sm:tracking-[0.25em] tabular-nums text-base sm:text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
               />
             </div>
 
@@ -1283,7 +1293,7 @@ export function CustomerAuthPortalView({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 font-label text-label-lg cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 font-label text-label-lg cursor-pointer"
             >
               {submitting ? "Updating Password..." : "Update Password"}
             </button>
