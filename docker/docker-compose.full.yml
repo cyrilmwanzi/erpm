@@ -17,7 +17,10 @@ services:
     volumes:
       - scace_postgres_data:/var/lib/postgresql
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - postgres
+          - scace-postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scace} -d ${POSTGRES_DB:-scace_db}"]
       interval: 5s
@@ -37,12 +40,25 @@ services:
     volumes:
       - scace_redis_data:/data
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - redis
+          - scace-redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  rustfs-init:
+    image: alpine:latest
+    container_name: scace-rustfs-init
+    user: "0:0"
+    restart: "no"
+    command: ["sh", "-c", "mkdir -p /data/rustfs0 /logs && chown -R 10001:10001 /data /logs"]
+    volumes:
+      - scace_rustfs_data:/data
+      - scace_rustfs_logs:/logs
 
   rustfs:
     image: rustfs/rustfs:latest
@@ -51,6 +67,9 @@ services:
     env_file:
       - path: ../.env
         required: false
+    depends_on:
+      rustfs-init:
+        condition: service_completed_successfully
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
       RUSTFS_ADDRESS: 0.0.0.0:9000
@@ -62,11 +81,15 @@ services:
       - "${RUSTFS_PORT:-9000}:9000"
       - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - scace_rustfs_data:/data/rustfs0
+      - scace_rustfs_data:/data
+      - scace_rustfs_logs:/logs
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - rustfs
+          - scace-rustfs
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -92,7 +115,10 @@ services:
     ports:
       - "${TEMPORAL_PORT:-7233}:7233"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - temporal
+          - scace-temporal
 
   temporal-ui:
     image: temporalio/ui:latest
@@ -110,7 +136,10 @@ services:
     ports:
       - "${TEMPORAL_UI_PORT:-8233}:8080"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - temporal-ui
+          - scace-temporal-ui
 
   api:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-api:${SCACE_VERSION:-latest}
@@ -133,11 +162,16 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
     ports:
       - "${API_PORT:-3002}:3000"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - api
+          - scace-api
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s
@@ -162,11 +196,16 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
       TEMPORAL_ENABLED: "true"
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
     command: ["node", "apps/api/dist/temporal/worker.js"]
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - worker
+          - scace-worker
 
   auth:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-auth:${SCACE_VERSION:-latest}
@@ -186,7 +225,10 @@ services:
     ports:
       - "${AUTH_PORT:-3001}:3001"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - auth
+          - scace-auth
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s
@@ -212,7 +254,10 @@ services:
     ports:
       - "${DOCS_PORT:-3000}:3000"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - docs
+          - scace-docs
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s
@@ -224,8 +269,9 @@ volumes:
   scace_postgres_data:
   scace_redis_data:
   scace_rustfs_data:
+  scace_rustfs_logs:
 
 networks:
   scace-network:
-    name: scace-network
+    name: ${DOCKER_NETWORK:-scace-network}
     driver: bridge

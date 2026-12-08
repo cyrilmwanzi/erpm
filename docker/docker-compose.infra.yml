@@ -17,7 +17,10 @@ services:
     volumes:
       - scace_postgres_data:/var/lib/postgresql
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - postgres
+          - scace-postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scace} -d ${POSTGRES_DB:-scace_db}"]
       interval: 5s
@@ -37,12 +40,25 @@ services:
     volumes:
       - scace_redis_data:/data
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - redis
+          - scace-redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  rustfs-init:
+    image: alpine:latest
+    container_name: scace-rustfs-init
+    user: "0:0"
+    restart: "no"
+    command: ["sh", "-c", "mkdir -p /data/rustfs0 /logs && chown -R 10001:10001 /data /logs"]
+    volumes:
+      - scace_rustfs_data:/data
+      - scace_rustfs_logs:/logs
 
   rustfs:
     image: rustfs/rustfs:latest
@@ -51,6 +67,9 @@ services:
     env_file:
       - path: ../.env
         required: false
+    depends_on:
+      rustfs-init:
+        condition: service_completed_successfully
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
       RUSTFS_ADDRESS: 0.0.0.0:9000
@@ -62,11 +81,15 @@ services:
       - "${RUSTFS_PORT:-9000}:9000"
       - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - scace_rustfs_data:/data/rustfs0
+      - scace_rustfs_data:/data
+      - scace_rustfs_logs:/logs
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - rustfs
+          - scace-rustfs
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -92,7 +115,10 @@ services:
     ports:
       - "${TEMPORAL_PORT:-7233}:7233"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - temporal
+          - scace-temporal
 
   temporal-ui:
     image: temporalio/ui:latest
@@ -110,14 +136,18 @@ services:
     ports:
       - "${TEMPORAL_UI_PORT:-8233}:8080"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - temporal-ui
+          - scace-temporal-ui
 
 volumes:
   scace_postgres_data:
   scace_redis_data:
   scace_rustfs_data:
+  scace_rustfs_logs:
 
 networks:
   scace-network:
-    name: scace-network
+    name: ${DOCKER_NETWORK:-scace-network}
     driver: bridge

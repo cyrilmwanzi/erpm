@@ -38,14 +38,22 @@ With Temporal workflow server and worker enabled:
 TEMPORAL_ENABLED=true docker compose -f docker/docker-compose.full.yml --profile temporal --profile worker up -d
 ```
 
-### Individual Services (using external DB/API or combined with `docker-compose.infra.yml`)
+### Individual Services (same machine, shared `scace-network`)
+`docker-compose.api.yml`, `docker-compose.auth.yml`, and `docker-compose.docs.yml` attach to the shared `${DOCKER_NETWORK:-scace-network}` external network so independently deployed services can communicate by container/service alias (`postgres`, `redis`, `rustfs`, `temporal`, `api`, `auth`, `docs`).
+
 ```bash
-# Infrastructure + API only
-docker compose -f docker/docker-compose.infra.yml -f docker/docker-compose.api.yml up -d
+# 1. Start backing infrastructure first (creates scace-network and initializes RustFS permissions)
+docker compose -f docker/docker-compose.infra.yml up -d
 
-# Auth portal only (set SCACE_API_URL in root .env)
+# 2. Deploy API, Auth, and Docs stacks separately on the same machine in any order
+docker compose -f docker/docker-compose.api.yml up -d
 docker compose -f docker/docker-compose.auth.yml up -d
-
-# Docs portal only (set SCACE_API_URL in root .env)
 docker compose -f docker/docker-compose.docs.yml up -d
 ```
+
+If deploying `api`, `auth`, or `docs` against an existing external Docker network (without `docker-compose.infra.yml`), create the network once or set `DOCKER_NETWORK` in `.env`:
+
+```bash
+docker network create scace-network
+```
+

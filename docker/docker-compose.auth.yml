@@ -16,7 +16,10 @@ services:
     ports:
       - "${AUTH_PORT:-3001}:3001"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - auth
+          - scace-auth
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s
@@ -26,5 +29,5 @@ services:
 
 networks:
   scace-network:
-    name: scace-network
-    driver: bridge
+    name: ${DOCKER_NETWORK:-scace-network}
+    external: true

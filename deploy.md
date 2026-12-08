@@ -60,24 +60,26 @@ API Health Endpoint: `http://localhost:3002/api/v1/health`
 
 ## 4. Modular Deployment Options
 
-The `docker/` folder contains dedicated compose files for granular deployments, all wired to the root `.env`:
+The `docker/` folder contains dedicated compose files for granular deployments on the same host, all wired to the root `.env` and communicating over `${DOCKER_NETWORK:-scace-network}` (`postgres`, `redis`, `rustfs`, `temporal`, `api`, `auth`, `docs`):
 
-- **Infrastructure Only**:
+- **Infrastructure Only** (creates `scace-network` and initializes RustFS storage permissions):
   ```bash
   docker compose -f docker/docker-compose.infra.yml up -d
   ```
-- **API Service**:
+- **API Service** (attaches to `${DOCKER_NETWORK:-scace-network}`):
   ```bash
   docker compose -f docker/docker-compose.api.yml up -d
   ```
-- **Auth Portal**:
+- **Auth Portal** (attaches to `${DOCKER_NETWORK:-scace-network}`):
   ```bash
   docker compose -f docker/docker-compose.auth.yml up -d
   ```
-- **Docs Portal**:
+- **Docs Portal** (attaches to `${DOCKER_NETWORK:-scace-network}`):
   ```bash
   docker compose -f docker/docker-compose.docs.yml up -d
   ```
+
+If you deploy `api`, `auth`, or `docs` without `docker-compose.infra.yml`, run `docker network create scace-network` once (or set `DOCKER_NETWORK` in `.env` to your existing Docker network).
 
 ---
 

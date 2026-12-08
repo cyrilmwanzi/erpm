@@ -15,11 +15,16 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
     ports:
       - "${API_PORT:-3002}:3000"
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - api
+          - scace-api
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s
@@ -44,13 +49,18 @@ services:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
       TEMPORAL_ENABLED: "true"
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
     command: ["node", "apps/api/dist/temporal/worker.js"]
     networks:
-      - scace-network
+      scace-network:
+        aliases:
+          - worker
+          - scace-worker
 
 networks:
   scace-network:
-    name: scace-network
-    driver: bridge
+    name: ${DOCKER_NETWORK:-scace-network}
+    external: true
