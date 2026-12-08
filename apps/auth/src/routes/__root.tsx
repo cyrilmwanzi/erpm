@@ -5,9 +5,11 @@ import {
   Scripts,
   createRootRoute,
 } from "@tanstack/react-router";
+import { getRuntimeConfig } from "../lib/api.js";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
+  loader: () => getRuntimeConfig(),
   head: () => ({
     meta: [
       { charSet: "utf-8" },
@@ -42,10 +44,20 @@ export const Route = createRootRoute({
 });
 
 function RootDocument() {
+  const runtimeConfig = Route.useLoaderData();
+  const serializedConfig = JSON.stringify(runtimeConfig).replace(
+    /</g,
+    "\\u003c",
+  );
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.__SCACE_RUNTIME_CONFIG__=${serializedConfig};`,
+          }}
+        />
       </head>
       <body className="bg-light-surface text-light-on-surface font-body antialiased">
         <Outlet />

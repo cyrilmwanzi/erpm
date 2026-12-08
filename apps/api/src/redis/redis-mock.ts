@@ -46,6 +46,10 @@ export class MockRedis {
     return "OK";
   }
 
+  disconnect(): void {
+    this.status = "end";
+  }
+
   async ping(): Promise<"PONG"> {
     return "PONG";
   }
@@ -204,6 +208,19 @@ export function createRedisClientWithFallback<TRedis extends object>(
             (real as { on?: (e: string, l: (...a: unknown[]) => void) => unknown }).on?.(event, listener);
           }
           return mock;
+        };
+      }
+
+      if (prop === "disconnect") {
+        return () => {
+          mock.disconnect();
+          if (real && !fallenBack) {
+            try {
+              (real as { disconnect?: () => void }).disconnect?.();
+            } catch {
+              // ignore
+            }
+          }
         };
       }
 

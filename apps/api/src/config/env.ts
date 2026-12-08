@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
@@ -27,12 +27,46 @@ function findRootEnvPath(startDir: string): string | null {
   return null;
 }
 
-const rootEnvPath = findRootEnvPath(dirname(fileURLToPath(import.meta.url)));
-if (rootEnvPath && existsSync(rootEnvPath)) {
-  dotenv.config({ path: rootEnvPath });
+function applyEnvFile(filePath: string | null | undefined): void {
+  if (!filePath) return;
+  const resolved = resolve(filePath);
+  if (!existsSync(resolved)) return;
+  try {
+    const parsed = dotenv.parse(readFileSync(resolved, "utf8"));
+    for (const [key, value] of Object.entries(parsed)) {
+      const current = process.env[key];
+      if (current === undefined || current.trim() === "") {
+        if (value.trim() !== "") {
+          process.env[key] = value;
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable optional .env files
+  }
 }
-dotenv.config({ path: resolve(process.cwd(), "../../.env") });
-dotenv.config();
+
+export function loadRuntimeEnvFiles(): void {
+  const explicitEnvFile =
+    process.env.ENV_FILE?.trim() || process.env.SCACE_ENV_FILE?.trim();
+  const rootEnvPath = findRootEnvPath(dirname(fileURLToPath(import.meta.url)));
+  const candidates = [
+    explicitEnvFile,
+    resolve(process.cwd(), ".env"),
+    rootEnvPath,
+    resolve(process.cwd(), "../../.env"),
+  ];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const normalized = resolve(candidate);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    applyEnvFile(normalized);
+  }
+}
+
+loadRuntimeEnvFiles();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -98,6 +132,12 @@ const envSchema = z.object({
     .default(10000),
   APP_URL: z.string().url().optional(),
   AUTH_PORTAL_URL: z.string().url().optional(),
+  TENANT_APP_DOMAIN: z.string().trim().min(1).default("app.scace.io"),
+  CUSTOMER_AUTH_DOMAIN: z
+    .string()
+    .trim()
+    .min(1)
+    .default("customers.auth.scace.io"),
   AUTH_TOKEN_ENCRYPTION_KEY: z.string().optional(),
   OAUTH_ISSUER_URL: z.string().url().optional(),
   OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce
@@ -376,12 +416,31 @@ function trimOptional(val: string | undefined): string | null {
   return val && val.trim().length > 0 ? val.trim() : null;
 }
 
+function normalizeProcessEnv(
+  rawEnv: NodeJS.ProcessEnv,
+): Record<string, string | undefined> {
+  const normalized: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(rawEnv)) {
+    if (typeof value === "string" && value.trim() === "") {
+      normalized[key] = undefined;
+    } else {
+      normalized[key] = value;
+    }
+  }
+  return normalized;
+}
+
+export function resetEnvCacheForTesting(): void {
+  cachedEnv = null;
+}
+
 export function getEnv(): AppEnv {
   if (cachedEnv) {
     return cachedEnv;
   }
 
-  const parsed = envSchema.parse(process.env);
+  loadRuntimeEnvFiles();
+  const parsed = envSchema.parse(normalizeProcessEnv(process.env));
   const nginxPort = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : undefined;
   const resolvedPort =
     nginxPort && parsed.PORT === nginxPort
@@ -419,7 +478,7 @@ export function getEnv(): AppEnv {
   cachedEnv = {
     ...parsed,
     PORT: resolvedPort,
-    HOST: "0.0.0.0",
+    HOST: parsed.HOST,
     BETTER_AUTH_SECRET:
       parsed.BETTER_AUTH_SECRET && parsed.BETTER_AUTH_SECRET.length > 0
         ? parsed.BETTER_AUTH_SECRET

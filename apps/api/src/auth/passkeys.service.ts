@@ -74,6 +74,8 @@ export class PasskeysService {
     @Optional()
     @Inject(AnalyticsService)
     private readonly analyticsService?: AnalyticsService,
+    @Optional()
+    @Inject("PASSKEY_ENV_RESOLVER")
     envResolver?: () => AppEnv,
   ) {
     this.resolveEnv = envResolver ?? getEnv;

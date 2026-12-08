@@ -13,6 +13,7 @@ import {
   buildTenantAppUrl,
   formatAuthError,
   getBrowserSdk,
+  getTenantAppDomain,
   sanitizeRedirectUrl,
   type FormattedAuthError,
   type MeProfile,
@@ -335,7 +336,7 @@ function WorkspacesPage() {
                 Create a new organization
               </h3>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Reserve your app.scace.io subdomain and launch your tenant workspace.
+                Reserve your {getTenantAppDomain()} subdomain and launch your tenant workspace.
               </p>
             </div>
             <Link
@@ -493,7 +494,7 @@ function WorkspacesPage() {
                     ) : null}
                   </div>
                   <p className="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 truncate">
-                    {org.slug}.app.scace.io · role: {org.role}
+                    {org.slug}.{getTenantAppDomain()} · role: {org.role}
                   </p>
                 </div>
 
@@ -533,7 +534,7 @@ function WorkspacesPage() {
             No organizations found
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Create your organization workspace with a custom app.scace.io subdomain or accept an invite to begin.
+            Create your organization workspace with a custom {getTenantAppDomain()} subdomain or accept an invite to begin.
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Link

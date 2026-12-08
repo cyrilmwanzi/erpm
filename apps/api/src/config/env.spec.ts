@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { getEnv, resetEnvCacheForTesting } from "./env.js";
+
+describe("Runtime Environment Configuration (env.ts)", () => {
+  const savedEnv = { ...process.env };
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (!(key in savedEnv)) {
+        delete process.env[key];
+      }
+    }
+    for (const [key, val] of Object.entries(savedEnv)) {
+      process.env[key] = val;
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+    resetEnvCacheForTesting();
+  });
+
+  it("treats blank .env.example-style empty strings as unset defaults without throwing", () => {
+    process.env.NODE_ENV = "";
+    process.env.PORT = "";
+    process.env.HOST = "";
+    process.env.DATABASE_URL = "";
+    process.env.REDIS_URL = "";
+    process.env.BETTER_AUTH_URL = "";
+    process.env.RUSTFS_ENDPOINT = "";
+    process.env.RUSTFS_PUBLIC_ENDPOINT = "";
+    process.env.APP_URL = "";
+    process.env.AUTH_PORTAL_URL = "";
+    process.env.OAUTH_ISSUER_URL = "";
+    process.env.OIDC_SSO_ISSUER_URL = "";
+    process.env.POSTHOG_HOST = "";
+    process.env.MPESA_PUBLIC_CALLBACK_BASE_URL = "";
+    process.env.STORAGE_DEFAULT_QUOTA_BYTES = "";
+    process.env.TEMPORAL_ENABLED = "";
+    process.env.TEMPORAL_CONNECT_TIMEOUT_MS = "";
+    process.env.TEMPORAL_NAMESPACE = "";
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.NODE_ENV, "development");
+    assert.equal(env.PORT, 3000);
+    assert.equal(env.HOST, "0.0.0.0");
+    assert.ok(env.DATABASE_URL.startsWith("postgresql://"));
+    assert.equal(env.BETTER_AUTH_URL, "http://localhost:3000");
+    assert.equal(env.RUSTFS_ENDPOINT, "http://localhost:9000");
+    assert.equal(env.TEMPORAL_NAMESPACE, "default");
+  });
+
+  it("loads custom ENV_FILE at runtime while giving explicit non-empty env vars precedence", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "scace-env-test-"));
+    tempDirs.push(dir);
+    const customEnvPath = path.join(dir, "runtime.env");
+    writeFileSync(
+      customEnvPath,
+      [
+        "HOST=127.0.0.1",
+        "PORT=4411",
+        "APP_URL=https://erp.acme.example",
+        "TENANT_APP_DOMAIN=apps.acme.example",
+        "CUSTOMER_AUTH_DOMAIN=id.acme.example",
+        "TEMPORAL_NAMESPACE=acme-prod",
+      ].join("\n"),
+      "utf8",
+    );
+
+    process.env.ENV_FILE = customEnvPath;
+    process.env.HOST = "";
+    process.env.PORT = "4499"; // explicit non-empty should override ENV_FILE
+    delete process.env.APP_URL;
+    delete process.env.TENANT_APP_DOMAIN;
+    delete process.env.CUSTOMER_AUTH_DOMAIN;
+    delete process.env.TEMPORAL_NAMESPACE;
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.HOST, "127.0.0.1");
+    assert.equal(env.PORT, 4499);
+    assert.equal(env.APP_URL, "https://erp.acme.example");
+    assert.equal(env.TENANT_APP_DOMAIN, "apps.acme.example");
+    assert.equal(env.CUSTOMER_AUTH_DOMAIN, "id.acme.example");
+    assert.equal(env.TEMPORAL_NAMESPACE, "acme-prod");
+  });
+});

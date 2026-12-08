@@ -15,7 +15,11 @@ import {
   PasswordField,
 } from "./AuthLayout.js";
 import { CustomerSelfServicePortal } from "./CustomerSelfServicePortal.js";
-import { formatAuthError, type FormattedAuthError } from "../lib/api.js";
+import {
+  formatAuthError,
+  getCustomerAuthDomain,
+  type FormattedAuthError,
+} from "../lib/api.js";
 import {
   applyCustomerSessionToSdk,
   clearPendingCustomerOtpFlow,
@@ -627,7 +631,7 @@ export function CustomerAuthPortalView({
       panelSubtitle={tenant.companyLegalName || tenant.name}
       panelTitle={`Customer access for ${tenant.name}.`}
       panelDescription="Sign in or create your customer portal account to complete ecommerce checkouts, track shipments, and download invoices."
-      panelFooterLeft={`${tenant.slug}.customers.auth.scace.io`}
+      panelFooterLeft={`${tenant.slug}.${getCustomerAuthDomain()}`}
       panelFooterRight={`Currency · ${tenant.defaultCurrency}`}
       panelBody={
         <div className="flex flex-col gap-gutter-sm pt-2">

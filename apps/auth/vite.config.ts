@@ -30,9 +30,6 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir: rootDir,
-    define: {
-      "import.meta.env.VITE_API_URL": JSON.stringify(apiTarget),
-    },
     server: {
       host: "0.0.0.0",
       port: devPort,

@@ -49,6 +49,14 @@ export function isValidTenantSlug(rawSlug: string): boolean {
   return TENANT_SLUG_REGEX.test(clean) && !RESERVED_TENANT_SLUGS.has(clean);
 }
 
+export function getCustomerAuthDomain(): string {
+  return getEnv().CUSTOMER_AUTH_DOMAIN.trim().toLowerCase();
+}
+
+export function getTenantAppDomain(): string {
+  return getEnv().TENANT_APP_DOMAIN.trim().toLowerCase();
+}
+
 export function extractCustomerPortalSlugFromHost(
   rawHostOrUrl: string | string[] | undefined,
 ): string | null {
@@ -71,7 +79,7 @@ export function extractCustomerPortalSlugFromHost(
     hostname = firstSegment.split(":")[0] ?? "";
   }
   const lower = hostname.trim().toLowerCase();
-  const suffix = `.${CUSTOMER_AUTH_DOMAIN}`;
+  const suffix = `.${getCustomerAuthDomain()}`;
   if (!lower.endsWith(suffix)) {
     return null;
   }
@@ -99,7 +107,7 @@ export function isAllowedTenantAppOrigin(origin: string): boolean {
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
-    const suffix = `.${TENANT_APP_DOMAIN}`;
+    const suffix = `.${getTenantAppDomain()}`;
     if (!host.endsWith(suffix)) return false;
     const label = host.slice(0, -suffix.length);
     return !label.includes(".") && isValidTenantSlug(label);

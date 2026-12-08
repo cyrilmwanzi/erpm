@@ -27,6 +27,8 @@ cp .env.example .env
 
 Edit `.env` at the repository root to configure database credentials, secrets (`BETTER_AUTH_SECRET`), domain URLs (`APP_URL`, `AUTH_PORTAL_URL`), `SCACE_VERSION`, and optional third-party integrations.
 
+All pre-built GHCR images (`scace-api`, `scace-auth`, `scace-docs`) resolve environment variables dynamically at container boot (via `-e`, `--env-file`, `/app/.env`, or `ENV_FILE=/path/to/.env`), and blank `KEY=` lines automatically fall back to defaults. Browser-facing settings for `scace-auth` and `scace-docs` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`) are injected at runtime during SSR and exposed via `/runtime-config.json` and `/runtime-config.js` with no image rebuild required.
+
 ---
 
 ## 3. Quick Start with Docker Compose (GHCR Images)
@@ -54,7 +56,9 @@ docker compose -f docker/docker-compose.full.yml ps
 docker compose -f docker/docker-compose.full.yml logs -f api
 ```
 
-API Health Endpoint: `http://localhost:3002/api/v1/health`
+All services connect to `scace-network` without exposing host ports directly. Incoming requests are routed via your reverse proxy (e.g., `https://api.yourdomain.com/api/v1/health` forwarding to `http://api:3000/api/v1/health`).
+
+Internal container health endpoint: `http://api:3000/api/v1/health`
 
 ---
 

@@ -12,8 +12,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-scace}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scace_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-scace_db}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - scace_postgres_data:/var/lib/postgresql
     networks:
@@ -32,8 +30,6 @@ services:
       - path: ../.env
         required: false
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - scace_redis_data:/data
     networks:
@@ -58,9 +54,6 @@ services:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
       RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
-    ports:
-      - "${RUSTFS_PORT:-9000}:9000"
-      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
     volumes:
       - scace_rustfs_data:/data/rustfs0
     networks:
@@ -89,8 +82,6 @@ services:
       POSTGRES_PWD: ${POSTGRES_PASSWORD:-scace_dev_password}
       POSTGRES_SEEDS: postgres
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
-    ports:
-      - "${TEMPORAL_PORT:-7233}:7233"
     networks:
       - scace-network
 
@@ -107,8 +98,6 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002
-    ports:
-      - "${TEMPORAL_UI_PORT:-8233}:8080"
     networks:
       - scace-network
 
@@ -130,12 +119,10 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
-      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
-      RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
-      TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
-    ports:
-      - "${API_PORT:-3002}:3000"
+      DATABASE_URL: ${DOCKER_DATABASE_URL:-${DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}}
+      REDIS_URL: ${DOCKER_REDIS_URL:-${REDIS_URL:-redis://redis:6379}}
+      RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-${RUSTFS_ENDPOINT:-http://rustfs:9000}}
+      TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-${TEMPORAL_ADDRESS:-temporal:7233}}
     networks:
       - scace-network
     healthcheck:
@@ -182,9 +169,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
-      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-http://api:3000}
-    ports:
-      - "${AUTH_PORT:-3001}:3001"
+      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
     networks:
       - scace-network
     healthcheck:
@@ -208,9 +193,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
-      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-http://api:3000}
-    ports:
-      - "${DOCS_PORT:-3000}:3000"
+      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
     networks:
       - scace-network
     healthcheck:

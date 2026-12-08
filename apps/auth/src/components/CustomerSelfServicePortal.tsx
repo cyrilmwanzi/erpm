@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AuthErrorAlert, AuthStatusBanner, PasswordField } from "./AuthLayout.js";
-import { formatAuthError, type FormattedAuthError } from "../lib/api.js";
+import {
+  formatAuthError,
+  getCustomerAuthDomain,
+  type FormattedAuthError,
+} from "../lib/api.js";
 import {
   clearInMemoryCustomerSession,
   formatDateTime,
@@ -125,7 +129,7 @@ export function CustomerSelfServicePortal({
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{session.customer.code}</span>
               <span aria-hidden="true">·</span>
-              <span>{tenant.slug}.customers.auth.scace.io</span>
+              <span>{tenant.slug}.{getCustomerAuthDomain()}</span>
             </div>
           </div>
         </div>

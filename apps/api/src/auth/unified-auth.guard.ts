@@ -4,17 +4,19 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  OnModuleDestroy,
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import { AuthService } from "@thallesp/nestjs-better-auth";
 import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import { PrismaService } from "../database/prisma.service.js";
 import { DevicesService } from "../devices/devices.service.js";
 import { CUSTOMER_ROUTE_KEY } from "../customer-auth/customer-auth.decorators.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
-import { auth } from "./auth.config.js";
+import { auth, closeAuthConnections } from "./auth.config.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { PatService } from "./pat.service.js";
 
@@ -73,7 +75,7 @@ function buildBearerOnlyHeaders(req: FastifyRequest): Headers {
 }
 
 @Injectable()
-export class UnifiedAuthGuard implements CanActivate {
+export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
   constructor(
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(PatService) private readonly patService: PatService,
@@ -83,7 +85,14 @@ export class UnifiedAuthGuard implements CanActivate {
     @Optional()
     @Inject(DevicesService)
     private readonly devicesService?: DevicesService,
+    @Optional()
+    @Inject(AuthService)
+    private readonly authService?: AuthService<typeof auth>,
   ) {}
+
+  async onModuleDestroy(): Promise<void> {
+    await closeAuthConnections();
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const isCustomerRoute = this.reflector.getAllAndOverride<boolean>(CUSTOMER_ROUTE_KEY, [
@@ -317,7 +326,8 @@ export class UnifiedAuthGuard implements CanActivate {
 
       // Explicit Bearer/API-key token that is neither a PAT nor a 3-part JWT:
       // validate as Better Auth bearer session or SSO DB session WITHOUT falling back to cookies.
-      let bearerSession = await auth.api.getSession({
+      const authApi = this.authService?.api ?? auth.api;
+      let bearerSession = await authApi.getSession({
         headers: buildBearerOnlyHeaders(request),
       });
 
@@ -355,7 +365,8 @@ export class UnifiedAuthGuard implements CanActivate {
     }
 
     // Cookie-based Better Auth session when no explicit Bearer/API-Key header was provided
-    const session = await auth.api.getSession({
+    const authApi = this.authService?.api ?? auth.api;
+    const session = await authApi.getSession({
       headers: fromNodeHeaders(request.headers),
     });
 

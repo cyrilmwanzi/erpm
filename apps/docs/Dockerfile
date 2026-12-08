@@ -6,7 +6,7 @@ RUN corepack enable
 FROM base AS deps
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
 COPY apps/docs/package.json ./apps/docs/package.json
@@ -21,15 +21,13 @@ WORKDIR /app
 
 COPY . .
 
-RUN pnpm --filter @scace/db db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/docs build
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && pnpm --filter @scace/db db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/docs build
 
 FROM base AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3000
-ENV SCACE_API_URL=http://api:3000
+ENV SCACE_DEFAULT_API_URL=http://api:3000
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 
