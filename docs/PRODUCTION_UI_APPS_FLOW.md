@@ -416,3 +416,28 @@ if (!res.ok) {
    - Use presigned uploads via `sdk.storage` followed by `sdk.production.addBatchFile`, `addOperationFile`, or `addQcCheckpointFile` so bespoke customer artwork, engraving proofs, and QC inspection photos remain attached to the electronic batch record.
 5. **Zero Client-Side Secret or Price Trust**:
    - Store Better Auth / customer access tokens securely in memory or `sessionStorage`, rely on `HttpOnly` refresh cookies (`credentials: "include"`), and never send price overrides, override-capacity flags, or internal workflow IDs from unprivileged or portal UI bundles.
+
+---
+
+## 6. Product Variant & Addon Customization Flow (POS & Customer Pre-Orders)
+
+### 6.1 Multi-Dimensional Variant Customizer Pattern
+
+When building POS terminals, ordering kiosks, or ecommerce storefronts:
+1. **Catalog Browsing**:
+   - Fetch items via `sdk.customerPortal.getCatalog()` or `sdk.items.listItems({ isVariant: false })`.
+   - Templates (`itemType === "TEMPLATE"`) display options (e.g. Size, Flavor, Material).
+2. **Dynamic Attribute Resolution**:
+   - As the customer or cashier chooses options (e.g. `Size: "8-inch"`, `Flavor: "Chocolate"`), call `sdk.variants.resolveVariant(templateItemId, { attributes })` to find the exact concrete variant ID.
+   - Display the base variant price, SKU, and availability. Direct selection of `TEMPLATE` items is blocked by the API (`400 Bad Request`).
+3. **Addon Group Selector & Free Allowance Calculation**:
+   - Query available addon groups for the product via `sdk.customerPortal.getCatalogItem(itemId)` or `sdk.addons.listGroups()`.
+   - Groups declare `minSelections`, `maxSelections`, and `isMultiSelect`.
+   - Per-template bindings declare `freeAllowance` (e.g. 2 free toppings). UI renders badges showing which toppings are complimentary and which incur additional charges.
+4. **Live Price Quotation**:
+   - Debounce and invoke `sdk.pricing.getQuote({ items: [{ itemId, quantity, addonSelections }] })`.
+   - Render server-computed unit price, free allowance breakdown, addon price deltas, and total.
+5. **Checkout & Manufacturing Dispatch**:
+   - Submit via `sdk.orders.posCheckout` or `sdk.orderPlanning.createOrder`.
+   - The backend records addon selections, deducts linked raw material inventory upon fulfillment, and generates Make-to-Order production batches with parent BOM/routing fallback and shop-floor customization notes.
+

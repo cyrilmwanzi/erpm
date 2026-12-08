@@ -469,6 +469,55 @@ export class AddonsService {
     });
   }
 
+  async deleteGroup(
+    tenant: AuthenticatedOrganization,
+    groupId: string,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.addonGroup.findFirst({
+        where: { id: groupId, organizationId },
+        include: {
+          _count: {
+            select: { itemBindings: true },
+          },
+        },
+      });
+      if (!existing) {
+        throw new NotFoundException("Addon group was not found.");
+      }
+
+      if (existing._count.itemBindings > 0) {
+        throw new BadRequestException(
+          `Cannot delete addon group "${existing.name}" because it is currently attached to ${existing._count.itemBindings} product(s). Remove the bindings first.`,
+        );
+      }
+
+      await tx.addonGroup.delete({
+        where: { id: groupId },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "addon_group.deleted",
+          resourceType: "AddonGroup",
+          resourceId: groupId,
+          metadata: {
+            code: existing.code,
+            name: existing.name,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return { success: true, deletedGroupId: groupId };
+    });
+  }
+
   async addOption(
     tenant: AuthenticatedOrganization,
     groupId: string,

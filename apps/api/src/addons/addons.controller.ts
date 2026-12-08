@@ -216,6 +216,16 @@ export class AddonsController {
     return this.addonsService.updateGroup(tenant, groupId, parsed.data, req.ip);
   }
 
+  @Delete("groups/:groupId")
+  @RequiredOrgPermissions({ item: ["update"] })
+  async deleteGroup(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("groupId") groupId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.addonsService.deleteGroup(tenant, groupId, req.ip);
+  }
+
   @Post("groups/:groupId/options")
   @RequiredOrgPermissions({ item: ["update"] })
   async addOption(

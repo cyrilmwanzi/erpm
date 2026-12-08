@@ -155,6 +155,9 @@ export class TemporalConnectionService
   private connectingPromise: Promise<Client | null> | null = null;
   private lastError: string | null = null;
   private lastConnectedAt: Date | null = null;
+  private lastConnectAttemptAt = 0;
+  private readonly connectFailureCooldownMs = 30000;
+  private hasLoggedConnectionWarning = false;
 
   getSettings(): ResolvedTemporalSettings {
     return resolveTemporalSettings(getEnv());
@@ -218,7 +221,7 @@ export class TemporalConnectionService
     return this.connectClient();
   }
 
-  async connectClient(): Promise<Client | null> {
+  async connectClient(options?: { force?: boolean }): Promise<Client | null> {
     const settings = this.getSettings();
     if (!settings.enabled || !settings.address) {
       return null;
@@ -226,11 +229,18 @@ export class TemporalConnectionService
     if (this.client) {
       return this.client;
     }
+    if (
+      !options?.force &&
+      Date.now() - this.lastConnectAttemptAt < this.connectFailureCooldownMs
+    ) {
+      return null;
+    }
     if (this.connectingPromise) {
       return this.connectingPromise;
     }
 
     this.connectingPromise = (async () => {
+      this.lastConnectAttemptAt = Date.now();
       try {
         const connection = await Connection.connect({
           address: settings.address!,
@@ -246,6 +256,7 @@ export class TemporalConnectionService
         this.client = client;
         this.lastError = null;
         this.lastConnectedAt = new Date();
+        this.hasLoggedConnectionWarning = false;
         this.logger.log(
           `Connected globally to Temporal (${settings.mode}) at ${settings.address} [namespace=${settings.namespace}, taskQueue=${settings.taskQueue}]`,
         );
@@ -255,9 +266,12 @@ export class TemporalConnectionService
         this.lastError = msg;
         this.connection = null;
         this.client = null;
-        this.logger.warn(
-          `Temporal global connection unavailable (${settings.address}): ${msg} — domain operations will continue with graceful fallback.`,
-        );
+        if (!this.hasLoggedConnectionWarning) {
+          this.logger.warn(
+            `Temporal global connection unavailable (${settings.address}): ${msg} — domain operations will continue with graceful fallback.`,
+          );
+          this.hasLoggedConnectionWarning = true;
+        }
         return null;
       } finally {
         this.connectingPromise = null;
@@ -281,7 +295,17 @@ export class TemporalConnectionService
   }
 
   async ping(): Promise<boolean> {
-    const client = await this.getClient();
+    const settings = this.getSettings();
+    if (!settings.enabled || !settings.address) {
+      return false;
+    }
+    if (
+      !this.client &&
+      Date.now() - this.lastConnectAttemptAt < this.connectFailureCooldownMs
+    ) {
+      return false;
+    }
+    const client = this.client ?? (await this.getClient());
     if (!client) {
       return false;
     }
