@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -144,6 +145,25 @@ function computeAndroidVersionCode(versionStr) {
   if (!parsed) return 1;
   const [major, minor, patch] = parsed;
   return major * 10000 + minor * 100 + patch;
+}
+
+function resolveVersionFromGitRef(fallbackVersion) {
+  const ref = (process.env.GITHUB_REF || "").trim();
+  const refName = (process.env.GITHUB_REF_NAME || "").trim();
+  if (!ref.startsWith("refs/tags/") || !refName) {
+    return { version: fallbackVersion, isTagRef: false };
+  }
+  const semverMatch = refName.match(/v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/);
+  if (semverMatch?.[1]) {
+    return { version: semverMatch[1], isTagRef: true };
+  }
+  return { version: fallbackVersion, isTagRef: true };
+}
+
+function computeMajorMinor(versionStr) {
+  const parsed = parseSemver(versionStr);
+  if (!parsed) return "1.0";
+  return `${parsed[0]}.${parsed[1]}`;
 }
 
 function getUnifiedVersion() {
@@ -385,6 +405,7 @@ function publishSdkPackage({ flags }) {
     }
 
     const packDir = join(tmpDir, "tarballs");
+    mkdirSync(packDir, { recursive: true });
     runNpm(["pack", "--pack-destination", packDir], {}, sdkDir);
 
     const tarballs = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
@@ -468,8 +489,11 @@ switch (command) {
       ? detectConsumedChangesetsInHeadCommit()
       : { consumed: false, deletedChangesets: [] };
     const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
-    const currentVersion = getUnifiedVersion();
+    const baseVersion = getUnifiedVersion();
+    const { version: currentVersion, isTagRef } = resolveVersionFromGitRef(baseVersion);
+    const majorMinor = computeMajorMinor(currentVersion);
     const androidVersionCode = computeAndroidVersionCode(currentVersion);
+    const shouldTagDockerVersion = consumedInfo.consumed || isTagRef;
 
     if (hasChangesets) {
       console.log(
@@ -478,6 +502,10 @@ switch (command) {
     } else if (consumedInfo.consumed) {
       console.log(
         `[release] HEAD commit consumed ${consumedInfo.deletedChangesets.length} changeset file(s) (${consumedInfo.deletedChangesets.join(", ")}); proceeding with v${currentVersion} release.`,
+      );
+    } else if (isTagRef) {
+      console.log(
+        `[release] Tag ref ${process.env.GITHUB_REF_NAME} resolved release version v${currentVersion}.`,
       );
     } else if (forceRelease) {
       console.log(
@@ -491,10 +519,12 @@ switch (command) {
       has_changesets: String(hasChangesets),
       consumed_changesets: String(consumedInfo.consumed),
       should_release: String(shouldRelease),
-      docker_tag_version: String(consumedInfo.consumed),
+      docker_tag_version: String(shouldTagDockerVersion),
+      is_tag_ref: String(isTagRef),
       changeset_count: String(pendingFiles.length),
       changeset_files: pendingFiles.join(","),
       current_version: currentVersion,
+      major_minor: majorMinor,
       android_version_code: String(androidVersionCode),
     });
 
@@ -565,6 +595,7 @@ switch (command) {
   case "publish-ci": {
     const consumedInfo = detectConsumedChangesetsInHeadCommit();
     const forcePublish = flags.has("--force");
+    const dryRun = flags.has("--dry-run");
     if (!hasChangesets && !consumedInfo.consumed && !forcePublish) {
       console.log(
         "[release] Neither pending nor consumed changeset files were detected. Skipping publish/tag.",
@@ -583,8 +614,12 @@ switch (command) {
     }
 
     if (!flags.has("--no-tag")) {
-      runChangesetWithTagOutput(["tag"]);
-      ensureUnifiedGitTag(currentVersion);
+      if (dryRun) {
+        console.log(`[release] Dry-run enabled; skipping git tag creation for v${currentVersion}.`);
+      } else {
+        runChangesetWithTagOutput(["tag"]);
+        ensureUnifiedGitTag(currentVersion);
+      }
     }
     break;
   }

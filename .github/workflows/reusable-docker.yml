@@ -1,0 +1,257 @@
+name: Reusable Docker Build & Smoke
+
+on:
+  workflow_call:
+    inputs:
+      push:
+        description: "Push verified multi-arch images to GHCR"
+        type: boolean
+        default: false
+      version:
+        description: "Semantic version (without v prefix) when tagging a release"
+        type: string
+        default: ""
+      major_minor:
+        description: "Major.minor version tag prefix"
+        type: string
+        default: ""
+      should_tag_version:
+        description: "Attach semantic version tags (X.Y.Z, vX.Y.Z, X.Y)"
+        type: boolean
+        default: false
+      push_latest:
+        description: "Attach latest tag"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  docker:
+    name: Docker (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: api
+            dockerfile: Dockerfile
+            image_suffix: scace-api
+          - target: auth
+            dockerfile: apps/auth/Dockerfile
+            image_suffix: scace-auth
+          - target: docs
+            dockerfile: apps/docs/Dockerfile
+            image_suffix: scace-docs
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU for multi-arch builds
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ inputs.push }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image_suffix }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=raw,value=${{ inputs.version }},enable=${{ inputs.should_tag_version && inputs.version != '' }}
+            type=raw,value=v${{ inputs.version }},enable=${{ inputs.should_tag_version && inputs.version != '' }}
+            type=raw,value=${{ inputs.major_minor }},enable=${{ inputs.should_tag_version && inputs.major_minor != '' }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ inputs.push_latest }}
+
+      - name: Build local linux/amd64 image for smoke verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: scace-smoke-${{ matrix.target }}:ci
+          cache-from: type=gha,scope=docker-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.target }}
+
+      - name: Smoke test API container with PostgreSQL, Redis, and RustFS
+        if: ${{ matrix.target == 'api' }}
+        run: |
+          set -euo pipefail
+          NET_NAME="scace-smoke-net"
+          cleanup() {
+            docker rm -f scace-smoke-api scace-smoke-rustfs scace-smoke-redis scace-smoke-postgres >/dev/null 2>&1 || true
+            docker network rm "$NET_NAME" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker network create "$NET_NAME"
+
+          docker run -d --name scace-smoke-postgres --network "$NET_NAME" \
+            -e POSTGRES_USER=scace \
+            -e POSTGRES_PASSWORD=scace_ci_password \
+            -e POSTGRES_DB=scace_ci \
+            postgres:18-alpine
+
+          docker run -d --name scace-smoke-redis --network "$NET_NAME" \
+            redis:7-alpine
+
+          docker run -d --name scace-smoke-rustfs --network "$NET_NAME" \
+            -p 127.0.0.1:9000:9000 \
+            -e RUSTFS_VOLUMES=/data/rustfs0 \
+            -e RUSTFS_ADDRESS=0.0.0.0:9000 \
+            -e RUSTFS_CONSOLE_ENABLE=false \
+            -e RUSTFS_ACCESS_KEY=scaceadmin \
+            -e RUSTFS_SECRET_KEY=scaceadmin \
+            rustfs/rustfs:latest
+
+          for i in $(seq 1 30); do
+            if docker exec scace-smoke-postgres pg_isready -U scace -d scace_ci >/dev/null 2>&1 \
+              && [ "$(docker exec scace-smoke-redis redis-cli ping 2>/dev/null || true)" = "PONG" ] \
+              && (curl -sf http://127.0.0.1:9000/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1); then
+              break
+            fi
+            sleep 1
+          done
+
+          docker run -d --name scace-smoke-api --network "$NET_NAME" \
+            -p 127.0.0.1:3000:3000 \
+            -e NODE_ENV=production \
+            -e HOST=0.0.0.0 \
+            -e PORT=3000 \
+            -e DATABASE_URL=postgresql://scace:scace_ci_password@scace-smoke-postgres:5432/scace_ci?schema=public \
+            -e REDIS_URL=redis://scace-smoke-redis:6379 \
+            -e REDIS_KEY_PREFIX="scace:" \
+            -e BETTER_AUTH_SECRET=ci-only-secret-change-in-production-0123456789 \
+            -e BETTER_AUTH_URL=http://127.0.0.1:3000 \
+            -e CORS_ALLOWED_ORIGINS=http://127.0.0.1:3000 \
+            -e RUSTFS_ENDPOINT=http://scace-smoke-rustfs:9000 \
+            -e RUSTFS_PUBLIC_ENDPOINT=http://127.0.0.1:9000 \
+            -e RUSTFS_REGION=us-east-1 \
+            -e RUSTFS_BUCKET_PREFIX="scace-org-" \
+            -e RUSTFS_ACCESS_KEY=scaceadmin \
+            -e RUSTFS_SECRET_KEY=scaceadmin \
+            scace-smoke-api:ci
+
+          READY="false"
+          for i in $(seq 1 45); do
+            if curl -sSf http://127.0.0.1:3000/api/v1/health >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "API container failed smoke check. Container logs:"
+            docker logs scace-smoke-api || true
+            exit 1
+          fi
+
+          HEALTH=$(curl -sSf http://127.0.0.1:3000/api/v1/health)
+          echo "$HEALTH"
+          echo "$HEALTH" | grep -q '"postgres":"up"'
+          echo "$HEALTH" | grep -q '"redis":"up"'
+          echo "$HEALTH" | grep -q '"rustfs":"up"'
+          curl -sSf http://127.0.0.1:3000/api/auth/ok | grep -q '"ok":true'
+
+      - name: Smoke test Auth container
+        if: ${{ matrix.target == 'auth' }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f scace-smoke-auth >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name scace-smoke-auth \
+            -p 127.0.0.1:3001:3001 \
+            -e SCACE_API_URL=https://api.scace.test \
+            -e SCACE_PUBLIC_API_URL=https://api.scace.test \
+            -e CORS_ALLOWED_ORIGINS=https://app.scace.test \
+            scace-smoke-auth:ci
+
+          READY="false"
+          for i in $(seq 1 30); do
+            if curl -sSf http://127.0.0.1:3001/healthz >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "Auth container failed smoke check. Container logs:"
+            docker logs scace-smoke-auth || true
+            exit 1
+          fi
+
+          curl -sSf http://127.0.0.1:3001/healthz | grep -q '"status":"ok"'
+          curl -sSf http://127.0.0.1:3001/runtime-config.json | grep -q 'api.scace.test'
+          curl -sSf -o /dev/null http://127.0.0.1:3001/
+
+      - name: Smoke test Docs container
+        if: ${{ matrix.target == 'docs' }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f scace-smoke-docs >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name scace-smoke-docs \
+            -p 127.0.0.1:3002:3000 \
+            -e SCACE_API_URL=https://api.scace.test \
+            scace-smoke-docs:ci
+
+          READY="false"
+          for i in $(seq 1 30); do
+            if curl -sSf http://127.0.0.1:3002/healthz >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "Docs container failed smoke check. Container logs:"
+            docker logs scace-smoke-docs || true
+            exit 1
+          fi
+
+          curl -sSf http://127.0.0.1:3002/healthz | grep -q '"status":"ok"'
+          curl -sSf http://127.0.0.1:3002/runtime-config.json | grep -q 'api.scace.test'
+          curl -sSf -o /dev/null http://127.0.0.1:3002/
+
+      - name: Build and push multi-arch Docker image (linux/amd64, linux/arm64)
+        if: ${{ inputs.push }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=docker-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.target }}
