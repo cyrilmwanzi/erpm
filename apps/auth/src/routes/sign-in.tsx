@@ -21,6 +21,8 @@ import {
   sanitizeRedirectUrl,
   savePendingAuthFlow,
   type FormattedAuthError,
+  type MeProfile,
+  type PendingAuthFlow,
 } from "../lib/api.js";
 import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
@@ -43,6 +45,7 @@ export const Route = createFileRoute("/sign-in")({
     reset?: "success";
     verified?: "success";
     email?: string;
+    next?: "create-organization";
   } => ({
     redirectTo:
       typeof search.redirectTo === "string" &&
@@ -57,6 +60,7 @@ export const Route = createFileRoute("/sign-in")({
     reset: search.reset === "success" ? "success" : undefined,
     verified: search.verified === "success" ? "success" : undefined,
     email: typeof search.email === "string" ? search.email : undefined,
+    next: search.next === "create-organization" ? "create-organization" : undefined,
   }),
   beforeLoad: async ({ search }) => {
     const hostSlug = await resolveHostCustomerPortalSlug();
@@ -99,6 +103,68 @@ function SignInPage() {
   const [ssoFetched, setSsoFetched] = useState(false);
   const [ssoError, setSsoError] = useState<FormattedAuthError | null>(null);
 
+  async function navigateAfterAuth(
+    sdk: ReturnType<typeof getBrowserSdk>,
+    pendingFlow: PendingAuthFlow | null,
+    effectiveRedirect?: string,
+  ) {
+    let acceptedOrCreated = false;
+    if (pendingFlow) {
+      try {
+        const onboarding = await completePendingOnboarding(sdk, pendingFlow);
+        acceptedOrCreated = Boolean(
+          onboarding.acceptedInvitationOrgId || onboarding.createdOrgId,
+        );
+        clearPendingAuthFlow();
+      } catch {
+        // Non-fatal if invite was already accepted or invalid; workspaces handles pending invites
+      }
+    }
+
+    const wantsCreateOrg =
+      search.next === "create-organization" ||
+      pendingFlow?.nextStep === "create-organization";
+
+    if (wantsCreateOrg && !acceptedOrCreated) {
+      await navigate({
+        to: "/create-organization",
+        search: {
+          onboarding: "signup",
+          ...(effectiveRedirect ? { redirectTo: effectiveRedirect } : {}),
+        },
+      });
+      return;
+    }
+
+    if (!acceptedOrCreated) {
+      const me = (await sdk.auth.me().catch(() => null)) as MeProfile | null;
+      if (
+        me &&
+        me.organizations.length === 0 &&
+        (me.pendingInvitations?.length ?? 0) === 0
+      ) {
+        await navigate({
+          to: "/create-organization",
+          search: {
+            onboarding: "signup",
+            ...(effectiveRedirect ? { redirectTo: effectiveRedirect } : {}),
+          },
+        });
+        return;
+      }
+    }
+
+    if (effectiveRedirect) {
+      window.location.assign(effectiveRedirect);
+      return;
+    }
+
+    await navigate({
+      to: "/workspaces",
+      search: {},
+    });
+  }
+
   useEffect(() => {
     let cancelled = false;
     const sdk = getBrowserSdk();
@@ -107,20 +173,8 @@ function SignInPage() {
       .then(async (session: { user?: { id?: string } } | null) => {
         if (cancelled || !session?.user?.id) return;
         const pendingFlow = loadPendingAuthFlow();
-        if (pendingFlow) {
-          try {
-            await completePendingOnboarding(sdk, pendingFlow);
-            clearPendingAuthFlow();
-          } catch {
-            // Keep UI interactive if pending onboarding needs attention
-          }
-        }
-        if (cancelled) return;
-        if (safeRedirectTo) {
-          window.location.assign(safeRedirectTo);
-        } else {
-          void navigate({ to: "/workspaces", search: {} });
-        }
+        const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
+        await navigateAfterAuth(sdk, pendingFlow, effectiveRedirect);
       })
       .catch(() => {
         // Ignore anonymous session check failure
@@ -128,7 +182,7 @@ function SignInPage() {
     return () => {
       cancelled = true;
     };
-  }, [navigate, safeRedirectTo]);
+  }, [navigate, safeRedirectTo, search.next]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -150,29 +204,20 @@ function SignInPage() {
       const pendingFlow = loadPendingAuthFlow();
       const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
 
-      if (pendingFlow) {
-        try {
-          await completePendingOnboarding(sdk, pendingFlow);
-          clearPendingAuthFlow();
-        } catch {
-          // Non-fatal if invite was already accepted or invalid; workspaces handles pending invites
-        }
-      }
-
       if (result.redirect && result.url) {
+        if (pendingFlow) {
+          try {
+            await completePendingOnboarding(sdk, pendingFlow);
+            clearPendingAuthFlow();
+          } catch {
+            // Non-fatal
+          }
+        }
         window.location.assign(result.url);
         return;
       }
 
-      if (effectiveRedirect) {
-        window.location.assign(effectiveRedirect);
-        return;
-      }
-
-      await navigate({
-        to: "/workspaces",
-        search: {},
-      });
+      await navigateAfterAuth(sdk, pendingFlow, effectiveRedirect);
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
@@ -194,6 +239,12 @@ function SignInPage() {
     setError(null);
     try {
       const sdk = getBrowserSdk();
+      const existingFlow = loadPendingAuthFlow();
+      const preservedNextStep =
+        search.next === "create-organization"
+          ? "create-organization"
+          : existingFlow?.nextStep;
+
       await sdk.auth.sendVerificationOtp({
         email: cleanEmail,
         type,
@@ -201,7 +252,8 @@ function SignInPage() {
       savePendingAuthFlow({
         email: cleanEmail,
         mode: type,
-        redirectTo: safeRedirectTo,
+        redirectTo: safeRedirectTo ?? existingFlow?.redirectTo,
+        nextStep: preservedNextStep,
         rememberMe,
       });
       await navigate({
@@ -209,7 +261,10 @@ function SignInPage() {
         search: {
           email: cleanEmail,
           mode: type,
-          redirectTo: safeRedirectTo,
+          redirectTo: safeRedirectTo ?? existingFlow?.redirectTo,
+          ...(preservedNextStep === "create-organization"
+            ? { next: "create-organization" as const }
+            : {}),
         },
       });
     } catch (err) {
@@ -247,24 +302,7 @@ function SignInPage() {
       const pendingFlow = loadPendingAuthFlow();
       const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
 
-      if (pendingFlow) {
-        try {
-          await completePendingOnboarding(sdk, pendingFlow);
-          clearPendingAuthFlow();
-        } catch {
-          // Non-fatal if invite was already accepted or invalid; workspaces handles pending invites
-        }
-      }
-
-      if (effectiveRedirect) {
-        window.location.assign(effectiveRedirect);
-        return;
-      }
-
-      await navigate({
-        to: "/workspaces",
-        search: {},
-      });
+      await navigateAfterAuth(sdk, pendingFlow, effectiveRedirect);
     } catch (err) {
       if (
         err instanceof Error &&
@@ -409,9 +447,9 @@ function SignInPage() {
           <Link
             to="/sign-up"
             search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
-            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container whitespace-nowrap shrink-0 transition-colors duration-100"
           >
-            <span className="font-label text-label-md">Create Workspace</span>
+            <span className="font-label text-label-md">Create Account</span>
           </Link>
         </>
       }
@@ -461,7 +499,11 @@ function SignInPage() {
         <AuthStatusBanner
           tone="success"
           icon="verified_user"
-          message="Your email is verified. Sign in to continue to your workspace."
+          message={
+            search.next === "create-organization"
+              ? "Your email is verified. Sign in to create your organization."
+              : "Your email is verified. Sign in to continue to your workspace."
+          }
         />
       ) : null}
 

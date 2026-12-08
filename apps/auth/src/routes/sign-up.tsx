@@ -6,15 +6,13 @@ import {
   PasswordField,
 } from "../components/AuthLayout.js";
 import {
+  clearPendingAuthFlow,
   formatAuthError,
   getBrowserSdk,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
-  slugifyOrganizationName,
-  suiteToFeatures,
   type FormattedAuthError,
-  type SuiteSelection,
 } from "../lib/api.js";
 import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
 
@@ -48,7 +46,7 @@ export const Route = createFileRoute("/sign-up")({
     }
   },
   head: () => ({
-    meta: [{ title: "Sign Up — Scace Auth" }],
+    meta: [{ title: "Create Account — Scace Auth" }],
   }),
   component: SignUpPage,
 });
@@ -59,15 +57,12 @@ function SignUpPage() {
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState("");
-  const [organizationName, setOrganizationName] = useState("");
   const [email, setEmail] = useState("");
-  const [suite, setSuite] = useState<SuiteSelection>("full");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
 
-  const derivedSlug = slugifyOrganizationName(organizationName) || "scace-workspace";
   const passwordHasSymbolOrNumber = /[\d\W_]/.test(password);
   const passwordValid = password.length >= 12 && passwordHasSymbolOrNumber;
 
@@ -86,44 +81,33 @@ function SignUpPage() {
 
     setSubmitting(true);
     const cleanEmail = email.trim().toLowerCase();
-    const cleanOrgName = organizationName.trim();
 
     try {
       const sdk = getBrowserSdk();
       const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const postSignupPath = safeRedirectTo
+        ? `/create-organization?onboarding=signup&redirectTo=${encodeURIComponent(safeRedirectTo)}`
+        : "/create-organization?onboarding=signup";
 
       const result = await sdk.auth.signUpWithEmail(
         {
           name: fullName.trim(),
           email: cleanEmail,
           password,
-          callbackURL: `${origin}/workspaces`,
+          callbackURL: `${origin}${postSignupPath}`,
         },
         { autoApplyToken: true },
       );
 
       if (result.user?.emailVerified && result.token) {
-        const suffix = Math.random().toString(36).slice(2, 6);
-        const org = await sdk.auth.createOrganization({
-          name: cleanOrgName,
-          slug: `${derivedSlug}-${suffix}`,
+        clearPendingAuthFlow();
+        await navigate({
+          to: "/create-organization",
+          search: {
+            onboarding: "signup",
+            ...(safeRedirectTo ? { redirectTo: safeRedirectTo } : {}),
+          },
         });
-        if (org?.id) {
-          await sdk.auth.setActiveOrganization({ organizationId: org.id });
-          sdk.setOrganizationId(org.id);
-          try {
-            await sdk.organizations.updateSettings({
-              features: suiteToFeatures(suite),
-            });
-          } catch {
-            // Non-fatal
-          }
-        }
-        if (safeRedirectTo) {
-          window.location.assign(safeRedirectTo);
-          return;
-        }
-        await navigate({ to: "/workspaces", search: {} });
         return;
       }
 
@@ -131,11 +115,7 @@ function SignUpPage() {
         email: cleanEmail,
         mode: "email-verification",
         redirectTo: safeRedirectTo,
-        pendingOrganization: {
-          name: cleanOrgName,
-          slug: derivedSlug,
-          suite,
-        },
+        nextStep: "create-organization",
       });
 
       await sdk.auth.sendVerificationOtp({
@@ -148,7 +128,7 @@ function SignUpPage() {
         search: {
           email: cleanEmail,
           mode: "email-verification",
-          redirectTo: safeRedirectTo,
+          ...(safeRedirectTo ? { redirectTo: safeRedirectTo } : {}),
         },
       });
     } catch (err) {
@@ -160,12 +140,12 @@ function SignUpPage() {
 
   return (
     <AuthSplitLayout
-      panelSubtitle="Identity & Access"
-      panelTitle="Provision your organization in under two minutes."
-      panelDescription="Start with a unified workspace, invite your branch managers, and activate ERP, POS, or Production modules on demand."
+      panelSubtitle="Step 1 of 2 · Account Setup"
+      panelTitle="Create your Scace account, then launch your organization."
+      panelDescription="Verify your personal credentials first. Immediately after sign-up, you will set up your organization workspace, domain slug, and operational modules."
       panelFooterLeft="14-DAY FULL SUITE TRIAL"
       panelFooterRight="No card required"
-      formMaxWidthClass="max-w-[460px]"
+      formMaxWidthClass="max-w-[440px]"
       panelBody={
         <div className="flex flex-col gap-gutter-sm pt-2">
           <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
@@ -177,10 +157,26 @@ function SignUpPage() {
             </span>
             <div>
               <p className="font-label text-label-lg text-light-on-primary">
-                Role-Based Access Control
+                1. Personal Identity &amp; OTP Verification
               </p>
               <p className="font-body text-body-sm text-light-on-primary-container">
-                Granular policies per branch, warehouse &amp; POS
+                Register once with passwordless OTP &amp; passkey support
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
+            <span
+              className="material-symbols-outlined text-[20px] text-light-on-primary"
+              aria-hidden="true"
+            >
+              apartment
+            </span>
+            <div>
+              <p className="font-label text-label-lg text-light-on-primary">
+                2. Dedicated Organization Workspace
+              </p>
+              <p className="font-body text-body-sm text-light-on-primary-container">
+                Reserve your app.scace.io subdomain, currency &amp; modules
               </p>
             </div>
           </div>
@@ -193,26 +189,10 @@ function SignUpPage() {
             </span>
             <div>
               <p className="font-label text-label-lg text-light-on-primary">
-                Instant Team Invites
+                3. Team Roles &amp; Branch Access
               </p>
               <p className="font-body text-body-sm text-light-on-primary-container">
-                Onboard cashiers, supervisors &amp; QA leads via link
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-gutter-md p-gutter-md rounded-md bg-light-primary-container">
-            <span
-              className="material-symbols-outlined text-[20px] text-light-on-primary"
-              aria-hidden="true"
-            >
-              currency_exchange
-            </span>
-            <div>
-              <p className="font-label text-label-lg text-light-on-primary">
-                Local-Ready Billing &amp; M-Pesa
-              </p>
-              <p className="font-body text-body-sm text-light-on-primary-container">
-                Pre-configured for Ksh currency &amp; STK Push
+                Invite cashiers, supervisors &amp; QA leads across apps
               </p>
             </div>
           </div>
@@ -226,7 +206,7 @@ function SignUpPage() {
           <Link
             to="/sign-in"
             search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
-            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-100"
+            className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container whitespace-nowrap shrink-0 transition-colors duration-100"
           >
             <span className="font-label text-label-md">Sign In</span>
           </Link>
@@ -237,75 +217,56 @@ function SignUpPage() {
           <span className="font-body text-body-sm">
             By signing up you agree to Scace Terms &amp; DPA
           </span>
-          <span className="font-mono text-mono-sm">REGION: KE-NAIROBI-1</span>
+          <Link
+            to="/accept-invite"
+            className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
+          >
+            Have an invite code?
+          </Link>
         </>
       }
     >
       <div className="flex flex-col gap-1">
+        <span className="font-label text-label-sm uppercase tracking-wider text-light-primary">
+          Step 1 of 2 · Account Credentials
+        </span>
         <h2 className="font-headline text-headline-lg text-light-on-surface">
-          Create your organization
+          Create your account
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant">
-          Set up your admin profile and primary Scace workspace.
+          Set up your login credentials first — you&apos;ll create your organization next.
         </p>
       </div>
 
       <AuthErrorAlert error={error} />
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="signup-name"
-              className="font-label text-label-md text-light-on-surface"
-            >
-              Full Name
-            </label>
-            <input
-              id="signup-name"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Marcus Vance"
-              autoComplete="name"
-              required
-              className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="signup-org"
-              className="font-label text-label-md text-light-on-surface"
-            >
-              Organization Name
-            </label>
-            <input
-              id="signup-org"
-              type="text"
-              value={organizationName}
-              onChange={(e) => setOrganizationName(e.target.value)}
-              placeholder="Vektor Operations Ltd"
-              autoComplete="organization"
-              required
-              className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
-            />
-          </div>
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="signup-name"
+            className="font-label text-label-md text-light-on-surface"
+          >
+            Full Name
+          </label>
+          <input
+            id="signup-name"
+            type="text"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Marcus Vance"
+            autoComplete="name"
+            required
+            className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
+          />
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <label
-              htmlFor="signup-email"
-              className="font-label text-label-md text-light-on-surface"
-            >
-              Work Email
-            </label>
-            {organizationName.trim().length > 0 ? (
-              <span className="font-mono text-[11px] text-light-on-surface-variant">
-                slug: {derivedSlug}
-              </span>
-            ) : null}
-          </div>
+          <label
+            htmlFor="signup-email"
+            className="font-label text-label-md text-light-on-surface"
+          >
+            Work Email
+          </label>
           <input
             id="signup-email"
             type="email"
@@ -316,44 +277,6 @@ function SignUpPage() {
             required
             className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
           />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <span className="font-label text-label-md text-light-on-surface">
-            Modules to Enable
-          </span>
-          <div className="grid grid-cols-3 gap-gutter-sm">
-            {(
-              [
-                { id: "full", label: "Full Suite" },
-                { id: "erp", label: "ERP Only" },
-                { id: "pos", label: "POS Only" },
-              ] as const
-            ).map((option) => {
-              const selected = suite === option.id;
-              return (
-                <label
-                  key={option.id}
-                  className={`flex items-center gap-2 px-3 py-2 rounded border cursor-pointer transition-colors duration-100 ${
-                    selected
-                      ? "border-light-primary bg-light-surface-container-lowest"
-                      : "border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="suite"
-                    checked={selected}
-                    onChange={() => setSuite(option.id)}
-                    className="text-light-primary focus:ring-0"
-                  />
-                  <span className="font-label text-label-md text-light-on-surface">
-                    {option.label}
-                  </span>
-                </label>
-              );
-            })}
-          </div>
         </div>
 
         <PasswordField
@@ -372,12 +295,10 @@ function SignUpPage() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 mt-1 transition-colors duration-100 cursor-pointer"
+          className="w-full py-2.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container disabled:opacity-60 flex items-center justify-center gap-2 mt-1 whitespace-nowrap shrink-0 transition-colors duration-100 cursor-pointer"
         >
           <span className="font-label text-label-lg">
-            {submitting
-              ? "Provisioning Workspace..."
-              : "Create Workspace & Continue"}
+            {submitting ? "Creating Account..." : "Create Account & Continue"}
           </span>
           <span
             className="material-symbols-outlined text-[18px]"

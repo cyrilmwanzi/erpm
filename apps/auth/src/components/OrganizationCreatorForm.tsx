@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CURRENCY_OPTIONS,
+  TENANT_APP_DOMAIN,
   buildTenantAppUrl,
   detectBrowserTimezone,
   formatAuthError,
   getBrowserSdk,
-  getTenantAppDomain,
   getTimezoneOptions,
   sanitizeSlugInput,
   slugifyOrganizationName,
@@ -49,7 +49,9 @@ export interface CreatedOrganizationResult {
 export interface OrganizationCreatorFormProps {
   initialName?: string;
   autoNavigate?: boolean;
+  redirectTo?: string;
   submitLabel?: string;
+  cancelLabel?: string;
   onSummaryChange?: (summary: OrganizationCreatorSummary) => void;
   onSuccess?: (result: CreatedOrganizationResult) => void;
   onCancel?: () => void;
@@ -89,7 +91,9 @@ function getActivePreset(features: OrganizationModuleSelection): ModulePreset {
 export function OrganizationCreatorForm({
   initialName = "",
   autoNavigate = true,
+  redirectTo,
   submitLabel = "Create Organization & Launch",
+  cancelLabel = "Cancel",
   onSummaryChange,
   onSuccess,
   onCancel,
@@ -126,12 +130,11 @@ export function OrganizationCreatorForm({
 
   const checkSeqRef = useRef(0);
 
-  const tenantAppDomain = getTenantAppDomain();
   const cleanName = name.trim();
   const cleanSlug = slug.trim().toLowerCase();
   const tenantUrl = cleanSlug
-    ? `https://${cleanSlug}.${tenantAppDomain}`
-    : `https://your-org.${tenantAppDomain}`;
+    ? `https://${cleanSlug}.${TENANT_APP_DOMAIN}`
+    : `https://your-org.${TENANT_APP_DOMAIN}`;
 
   useEffect(() => {
     onSummaryChange?.({
@@ -171,7 +174,7 @@ export function OrganizationCreatorForm({
     }
 
     setSlugStatus("checking");
-    setSlugFeedback(`Checking ${validation.cleanSlug}.${tenantAppDomain}...`);
+    setSlugFeedback(`Checking ${validation.cleanSlug}.${TENANT_APP_DOMAIN}...`);
 
     const timer = window.setTimeout(async () => {
       try {
@@ -183,7 +186,7 @@ export function OrganizationCreatorForm({
         if (result?.status) {
           setSlugStatus("available");
           setSlugFeedback(
-            `Available at https://${validation.cleanSlug}.${tenantAppDomain}`,
+            `Available at https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`,
           );
         } else {
           setSlugStatus("taken");
@@ -355,6 +358,7 @@ export function OrganizationCreatorForm({
       });
 
       const resolvedTenantUrl = buildTenantAppUrl(resolvedSlug);
+      const launchTargetUrl = redirectTo || resolvedTenantUrl;
       const outcome: CreatedOrganizationResult = {
         organization: {
           id: created.id,
@@ -368,12 +372,16 @@ export function OrganizationCreatorForm({
       };
 
       setProvisioned(outcome);
-      setSubmitStep(`Launching ${resolvedSlug}.${tenantAppDomain}...`);
+      setSubmitStep(
+        redirectTo
+          ? "Redirecting to destination..."
+          : `Launching ${resolvedSlug}.${TENANT_APP_DOMAIN}...`,
+      );
       onSuccess?.(outcome);
 
       if (autoNavigate && typeof window !== "undefined") {
         window.setTimeout(() => {
-          window.location.assign(resolvedTenantUrl);
+          window.location.assign(launchTargetUrl);
         }, 250);
       }
     } catch (err) {
@@ -425,10 +433,14 @@ export function OrganizationCreatorForm({
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={provisioned.tenantUrl}
+            href={redirectTo || provisioned.tenantUrl}
             className="flex-1 min-w-[200px] py-2.5 px-4 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-label text-label-lg flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors duration-100"
           >
-            <span>Open {provisioned.organization.slug}.{tenantAppDomain}</span>
+            <span>
+              {redirectTo
+                ? "Continue to Workspace"
+                : `Open ${provisioned.organization.slug}.${TENANT_APP_DOMAIN}`}
+            </span>
             <span
               className="material-symbols-outlined text-[18px]"
               aria-hidden="true"
@@ -525,7 +537,7 @@ export function OrganizationCreatorForm({
             className="flex-1 min-w-0 px-2.5 py-2 bg-transparent font-mono text-mono-sm text-light-on-surface focus:outline-none"
           />
           <span className="px-2.5 py-2 font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container border-l border-light-outline-variant select-none flex items-center shrink-0">
-            .{tenantAppDomain}
+            .{TENANT_APP_DOMAIN}
           </span>
         </div>
 
@@ -587,7 +599,7 @@ export function OrganizationCreatorForm({
           ) : (
             <span className="font-body text-body-sm text-light-on-surface-variant">
               {slugFeedback ||
-                `Your workspace opens at https://<slug>.${tenantAppDomain}`}
+                `Your workspace opens at https://<slug>.${TENANT_APP_DOMAIN}`}
             </span>
           )}
         </div>
@@ -733,7 +745,7 @@ export function OrganizationCreatorForm({
             onClick={onCancel}
             className="px-4 py-2.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
-            Cancel
+            {cancelLabel}
           </button>
         ) : null}
       </div>
