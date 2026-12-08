@@ -6,7 +6,7 @@ RUN corepack enable
 FROM base AS deps
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
 COPY apps/docs/package.json ./apps/docs/package.json
@@ -21,7 +21,8 @@ WORKDIR /app
 
 COPY . .
 
-RUN pnpm --filter @scace/db db:generate && \
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
+    pnpm --filter @scace/db db:generate && \
     pnpm --filter @scace/db build && \
     pnpm --filter @scace/sdk build && \
     pnpm --filter @scace/auth build
@@ -42,6 +43,8 @@ COPY --from=builder /app/apps/auth/package.json ./apps/auth/package.json
 COPY --from=builder /app/apps/auth/node_modules ./apps/auth/node_modules
 COPY --from=builder /app/apps/auth/dist ./apps/auth/dist
 COPY --from=builder /app/apps/auth/server.mjs ./apps/auth/server.mjs
+COPY --from=builder /app/packages/sdk/package.json ./packages/sdk/package.json
+COPY --from=builder /app/packages/sdk/dist ./packages/sdk/dist
 
 USER scace
 

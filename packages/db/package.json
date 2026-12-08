@@ -17,7 +17,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
     "db:studio": "prisma studio",
-    "build": "prisma generate && tsc -p tsconfig.json",
+    "build": "prisma generate && node -e \"const fs=require('node:fs');if(!fs.existsSync('dist/index.d.ts')||!fs.existsSync('dist/generated/prisma/client.d.ts')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}\" && tsc -p tsconfig.json",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.json",
