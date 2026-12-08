@@ -4,7 +4,6 @@ packages:
 allowBuilds:
   "@prisma/engines": true
   "@swc/core": true
-  core-js: set this to true or false
   esbuild: true
   prisma: true
   protobufjs: true
@@ -16,5 +15,7 @@ permissions:
     skills: true
   "@tanstack/react-start":
     skills: true
+  core-js:
+    build: true
   dotenv:
     skills: true
