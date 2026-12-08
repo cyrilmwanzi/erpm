@@ -1,0 +1,422 @@
+◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }
+Loaded Prisma config from packages/db/prisma.config.ts.
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from ../.env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:30:48 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:30:48 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: '359dd5c2594967289a4bf'
+},
+moduleRef: {
+id: '8f44e8f7962e6f8b00e45'
+}
+}
+[Nest] 1  - 12/08/2026, 9:30:48 AM     LOG [InstanceLoader] SentryModule dependencies initialized +148ms
+[Nest] 1  - 12/08/2026, 9:30:48 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:30:48 AM     LOG [InstanceLoader] RedisModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:30:48 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:31:01 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:31:01 AM     LOG [InstanceLoader] SentryModule dependencies initialized +97ms
+[Nest] 1  - 12/08/2026, 9:31:01 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:01 AM     LOG [InstanceLoader] RedisModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:31:01 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:01 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: 'a807c33e90a971af2fad8'
+},
+moduleRef: {
+id: 'edca422b1c77b9a16c854'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from ../.env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:31:20 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:31:20 AM     LOG [InstanceLoader] SentryModule dependencies initialized +268ms
+[Nest] 1  - 12/08/2026, 9:31:20 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:31:20 AM     LOG [InstanceLoader] RedisModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:31:20 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:20 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: '06ea60fa9ce88789a9bd3'
+},
+moduleRef: {
+id: 'b13c08d2f44a60e91af9b'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ⌘ enable debugging { debug: true }
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from ../.env // tip: ⌘ suppress logs { quiet: true }
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:31:34 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:31:34 AM     LOG [InstanceLoader] SentryModule dependencies initialized +120ms
+[Nest] 1  - 12/08/2026, 9:31:34 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:31:34 AM     LOG [InstanceLoader] RedisModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:34 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:34 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: '860f54a7556f3970d541d'
+},
+moduleRef: {
+id: '12d7715b50f46c0c121f4'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ⌘ enable debugging { debug: true }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:31:47 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:31:47 AM     LOG [InstanceLoader] SentryModule dependencies initialized +98ms
+[Nest] 1  - 12/08/2026, 9:31:47 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:47 AM     LOG [InstanceLoader] RedisModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:47 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:31:47 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: 'a18535b1bc5790e697875'
+},
+moduleRef: {
+id: '3228b03a07eef02b0fc25'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ⌘ suppress logs { quiet: true }
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:32:00 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:32:00 AM     LOG [InstanceLoader] SentryModule dependencies initialized +445ms
+[Nest] 1  - 12/08/2026, 9:32:00 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:32:00 AM     LOG [InstanceLoader] RedisModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:00 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:00 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: '47607733a593443183821'
+},
+moduleRef: {
+id: '205f6bd0c03e3bf868d25'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ◈ encrypted .env [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+◇ injected env (0) from ../.env // tip: ⌘ suppress logs { quiet: true }
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:32:21 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:32:21 AM     LOG [InstanceLoader] SentryModule dependencies initialized +87ms
+[Nest] 1  - 12/08/2026, 9:32:21 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:21 AM     LOG [InstanceLoader] RedisModule dependencies initialized +1ms
+[Nest] 1  - 12/08/2026, 9:32:21 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:21 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: 'cf764c736b968c99e9fbb'
+},
+moduleRef: {
+id: 'e5a8f9fb77a8d57449ee4'
+}
+}
+Starting Scace application container...
+Running Prisma database migrations (migrate deploy)...
+◇ injected env (0) from ../.env // tip: ◈ secrets for agents [www.dotenvx.com]
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+Loaded Prisma config from packages/db/prisma.config.ts.
+Prisma schema loaded from packages/db/prisma/schema.prisma.
+Datasource "db": PostgreSQL database "scace_db", schema "public" at "postgres:5432"
+10 migrations found in prisma/migrations
+No pending migrations to apply.
+Database migrations completed successfully.
+Starting API server...
+◇ injected env (0) from ../.env // tip: ⌘ suppress logs { quiet: true }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.
+[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.
+(node:1) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 1  - 12/08/2026, 9:32:38 AM     LOG [NestFactory] Starting Nest application...
+[Nest] 1  - 12/08/2026, 9:32:38 AM     LOG [InstanceLoader] SentryModule dependencies initialized +77ms
+[Nest] 1  - 12/08/2026, 9:32:38 AM     LOG [InstanceLoader] DatabaseModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:38 AM     LOG [InstanceLoader] RedisModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:38 AM     LOG [InstanceLoader] EmailModule dependencies initialized +0ms
+[Nest] 1  - 12/08/2026, 9:32:38 AM   ERROR [ExceptionHandler] UnknownDependenciesException [Error]: Nest can't resolve dependencies of the PasskeysService (PrismaService, RedisService, AnalyticsService, ?). Please make sure that the argument Function at index [3] is available in the EnterpriseAuthModule module.
+Potential solutions:
+- Is EnterpriseAuthModule a valid NestJS module?
+- If Function is a provider, is it part of the current EnterpriseAuthModule?
+- If Function is exported from a separate @Module, is that module imported within EnterpriseAuthModule?
+@Module({
+imports: [ /* the Module containing Function */ ]
+})
+For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+at Injector.lookupComponentInParentModules (file:///app/node_modules/.pnpm/@nestjs+core@12.6.3_@nestjs+common@12.6.3_reflect-metadata@0.2.2_rxjs@7.8.2_supports-co_81fa8f29f242c7d5564e543a6f8a4f29/node_modules/@nestjs/core/injector/injector.js:473:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+type: 'PasskeysService',
+context: {
+index: 3,
+dependencies: [
+[class PrismaService],
+[class RedisService],
+[class AnalyticsService],
+[Function: Function]
+],
+name: [Function: Function]
+},
+metadata: {
+id: '298809862415adedcc193'
+},
+moduleRef: {
+id: 'c043665e5d24cf3b7d548'
+}
+}
