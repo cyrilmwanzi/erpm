@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { usePostHog } from "@posthog/react";
 import {
   useCallback,
   useEffect,
@@ -18,6 +19,8 @@ import { CustomerSelfServicePortal } from "./CustomerSelfServicePortal.js";
 import {
   formatAuthError,
   getCustomerAuthDomain,
+  identifyCustomer,
+  posthogEnabled,
   type FormattedAuthError,
 } from "../lib/api.js";
 import {
@@ -46,6 +49,7 @@ export function CustomerAuthPortalView({
   state,
   initialMode = "sign-in",
 }: CustomerAuthPortalViewProps) {
+  const posthog = usePostHog();
   const [tenantLoading, setTenantLoading] = useState(true);
   const [tenant, setTenant] = useState<CustomerPublicTenant | null>(null);
   const [tenantError, setTenantError] = useState<FormattedAuthError | null>(null);
@@ -123,17 +127,21 @@ export function CustomerAuthPortalView({
   );
 
   const handleAuthenticated = useCallback(
-    async (nextSession: CustomerAuthSession) => {
+    async (nextSession: CustomerAuthSession, loginMethod: string) => {
       const slug = nextSession.organization.slug;
       applyCustomerSessionToSdk(slug, nextSession);
       clearPendingCustomerOtpFlow(slug);
+      identifyCustomer(posthog, nextSession);
+      if (posthogEnabled) {
+        posthog.capture("customer_signed_in", { login_method: loginMethod });
+      }
       setSession(nextSession);
 
       if (redirectTo) {
         await performEcommerceHandoff(slug);
       }
     },
-    [performEcommerceHandoff, redirectTo],
+    [performEcommerceHandoff, posthog, redirectTo],
   );
 
   useEffect(() => {
@@ -164,6 +172,7 @@ export function CustomerAuthPortalView({
         const restored = await restoreCustomerSessionFromCookie(loadedTenant.slug);
         if (cancelled) return;
         if (restored) {
+          identifyCustomer(posthog, restored);
           setSession(restored);
           if (redirectTo) {
             await performEcommerceHandoff(loadedTenant.slug);
@@ -184,7 +193,7 @@ export function CustomerAuthPortalView({
     return () => {
       cancelled = true;
     };
-  }, [initialMode, orgSlug, performEcommerceHandoff, redirectTo]);
+  }, [initialMode, orgSlug, performEcommerceHandoff, posthog, redirectTo]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -320,7 +329,7 @@ export function CustomerAuthPortalView({
         identifier: loginIdentifier.trim(),
         password: loginPassword,
       });
-      await handleAuthenticated(res);
+      await handleAuthenticated(res, "password");
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
@@ -421,6 +430,14 @@ export function CustomerAuthPortalView({
         ...(regPassword ? { password: regPassword } : {}),
         channel: effectiveChannel,
       });
+
+      if (posthogEnabled) {
+        posthog.capture("customer_registered", {
+          customer_type: customerType,
+          verify_channel: effectiveChannel,
+          has_password: Boolean(regPassword),
+        });
+      }
 
       setOtpPurpose("REGISTER_VERIFY");
       setOtpTargetChannel(res.channel);
@@ -529,7 +546,10 @@ export function CustomerAuthPortalView({
               purpose: "SIGN_IN",
             });
 
-      await handleAuthenticated(res);
+      await handleAuthenticated(
+        res,
+        otpPurpose === "REGISTER_VERIFY" ? "registration_otp" : "otp",
+      );
     } catch (err) {
       setError(formatAuthError(err));
     } finally {

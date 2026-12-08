@@ -5,8 +5,25 @@ import {
   Scripts,
   createRootRoute,
 } from "@tanstack/react-router";
+import { PostHogProvider } from "@posthog/react";
 import { getRuntimeConfig } from "../lib/api.js";
 import appCss from "../styles.css?url";
+
+const rawPosthogToken = import.meta.env.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN;
+const posthogToken =
+  typeof rawPosthogToken === "string" && rawPosthogToken.trim()
+    ? rawPosthogToken.trim()
+    : undefined;
+const posthogHost =
+  import.meta.env.VITE_PUBLIC_POSTHOG_HOST?.trim() ||
+  "https://us.i.posthog.com";
+
+// Only emit the browser console error on the client in development when the token is unconfigured.
+if (typeof window !== "undefined" && !posthogToken && import.meta.env.DEV) {
+  console.error(
+    "VITE_PUBLIC_POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once VITE_PUBLIC_POSTHOG_PROJECT_TOKEN is configured",
+  );
+}
 
 export const Route = createRootRoute({
   loader: () => getRuntimeConfig(),
@@ -60,7 +77,25 @@ function RootDocument() {
         />
       </head>
       <body className="bg-light-surface text-light-on-surface font-body antialiased">
-        <Outlet />
+        {/* Skip PostHogProvider when the project token is missing instead of passing an empty apiKey. */}
+        {posthogToken ? (
+          <PostHogProvider
+            apiKey={posthogToken}
+            options={{
+              api_host: posthogHost,
+              ui_host: posthogHost.includes("eu.")
+                ? "https://eu.posthog.com"
+                : "https://us.posthog.com",
+              defaults: "2026-08-30",
+              capture_exceptions: true,
+              debug: import.meta.env.DEV,
+            }}
+          >
+            <Outlet />
+          </PostHogProvider>
+        ) : (
+          <Outlet />
+        )}
         <Scripts />
       </body>
     </html>

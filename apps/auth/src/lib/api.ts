@@ -6,6 +6,7 @@ import {
   type ScaceSdk,
   type ValidationIssue,
 } from "@scace/sdk";
+import type { usePostHog } from "@posthog/react";
 
 export const FALLBACK_API_URL = "https://auth.scace.io";
 
@@ -672,4 +673,69 @@ export async function completePendingOnboarding(
   }
 
   return {};
+}
+
+type PostHogClient = ReturnType<typeof usePostHog>;
+
+// PostHogProvider is only mounted when the project token is configured (see routes/__root.tsx),
+// so identity calls must be guarded the same way.
+export const posthogEnabled = Boolean(
+  import.meta.env.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim(),
+);
+
+/**
+ * Identify a staff user (Better Auth user). The distinct id is the stable user id,
+ * the same one the API uses for its server-side events. Email and name are person
+ * properties, never event properties.
+ */
+export function identifyStaffUser(
+  posthog: PostHogClient,
+  user:
+    | { id?: string; email?: string; name?: string; platformRole?: string }
+    | null
+    | undefined,
+): void {
+  if (!posthogEnabled || !user?.id) return;
+  // identify once per user: skip when this browser is already attributed to them
+  if (posthog.get_distinct_id() === user.id) return;
+  posthog.identify(user.id, {
+    ...(user.email ? { email: user.email } : {}),
+    ...(user.name ? { name: user.name } : {}),
+    ...(user.platformRole ? { platform_role: user.platformRole } : {}),
+    user_type: "staff",
+  });
+}
+
+/**
+ * Identify a customer-portal user. The distinct id is `customer:<customerId>`,
+ * matching the API's server-side customer events.
+ */
+export function identifyCustomer(
+  posthog: PostHogClient,
+  session: {
+    customer?: { id?: string; name?: string; code?: string };
+    account?: { email?: string | null; phone?: string | null };
+    organization?: { slug?: string };
+  } | null,
+): void {
+  const customerId = session?.customer?.id;
+  if (!posthogEnabled || !customerId) return;
+  const distinctId = `customer:${customerId}`;
+  if (posthog.get_distinct_id() === distinctId) return;
+  posthog.identify(distinctId, {
+    ...(session.customer?.name ? { name: session.customer.name } : {}),
+    ...(session.customer?.code ? { customer_code: session.customer.code } : {}),
+    ...(session.account?.email ? { email: session.account.email } : {}),
+    ...(session.account?.phone ? { phone: session.account.phone } : {}),
+    ...(session.organization?.slug
+      ? { organization_slug: session.organization.slug }
+      : {}),
+    user_type: "customer",
+  });
+}
+
+/** Reset on logout so the next visitor starts anonymous. */
+export function resetPostHogIdentity(posthog: PostHogClient): void {
+  if (!posthogEnabled) return;
+  posthog.reset();
 }
