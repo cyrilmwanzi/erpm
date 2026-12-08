@@ -5,6 +5,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 import { useEffect, useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import {
   AuthErrorAlert,
   AuthSplitLayout,
@@ -16,7 +17,9 @@ import {
   completePendingOnboarding,
   formatAuthError,
   getBrowserSdk,
+  identifyStaffUser,
   loadPendingAuthFlow,
+  posthogEnabled,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
@@ -82,6 +85,7 @@ function SignInPage() {
   const search = Route.useSearch();
   const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
   const navigate = useNavigate();
+  const posthog = usePostHog();
 
   const [email, setEmail] = useState(search.email ?? "");
   const [password, setPassword] = useState("");
@@ -146,6 +150,12 @@ function SignInPage() {
         },
         { autoApplyToken: true },
       );
+
+      // Identify now: the redirects below may leave this app (e.g. to a tenant app) before /workspaces loads.
+      identifyStaffUser(posthog, result.user);
+      if (posthogEnabled) {
+        posthog.capture("user_signed_in", { login_method: "password" });
+      }
 
       const pendingFlow = loadPendingAuthFlow();
       const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
@@ -243,6 +253,10 @@ function SignInPage() {
         },
         { autoApplyToken: true },
       );
+
+      if (posthogEnabled) {
+        posthog.capture("user_signed_in", { login_method: "passkey" });
+      }
 
       const pendingFlow = loadPendingAuthFlow();
       const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
