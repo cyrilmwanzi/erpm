@@ -190,7 +190,7 @@ const mockDelegate = {
 
 function createMockPrismaClient(silent = false): PrismaClient {
   if (!silent) {
-    console.warn("[AI Studio] Database not connected — using in-memory Prisma mock");
+    console.warn(" Database not connected — using in-memory Prisma mock");
   }
 
   const mockClient: Record<string, unknown> = {
@@ -231,7 +231,7 @@ function wrapPrismaWithOfflineFallback(
   const switchToMock = () => {
     if (!useMock) {
       useMock = true;
-      console.warn("[AI Studio] PostgreSQL unreachable — falling back to in-memory Prisma mock");
+      console.warn(" PostgreSQL unreachable — falling back to in-memory Prisma mock");
       void pool.end().catch(() => undefined);
     }
   };
@@ -339,7 +339,7 @@ export function createPrismaClient(connectionString?: string): PrismaClient {
       connectionTimeoutMillis: 500,
     });
     pool.on("error", (err: Error) => {
-      console.warn(`[AI Studio] PostgreSQL pool warning: ${err.message}`);
+      console.warn(` PostgreSQL pool warning: ${err.message}`);
     });
     if (!connectionString) {
       sharedPool = pool;

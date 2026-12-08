@@ -136,7 +136,7 @@ export class RustfsService {
 
     if (!this.env.RUSTFS_ACCESS_KEY || !this.env.RUSTFS_SECRET_KEY) {
       this.logger.warn(
-        "[AI Studio] RUSTFS_ACCESS_KEY/RUSTFS_SECRET_KEY not configured — using in-memory RustFS mock",
+        " RUSTFS_ACCESS_KEY/RUSTFS_SECRET_KEY not configured — using in-memory RustFS mock",
       );
       this.useMock = true;
       this.internalClient = null;
@@ -171,7 +171,7 @@ export class RustfsService {
     if (!this.useMock) {
       this.useMock = true;
       this.logger.warn(
-        `[AI Studio] RustFS unreachable${reason ? ` (${reason})` : ""} — falling back to in-memory object store`,
+        ` RustFS unreachable${reason ? ` (${reason})` : ""} — falling back to in-memory object store`,
       );
     }
   }

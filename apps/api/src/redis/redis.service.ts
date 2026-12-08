@@ -11,7 +11,7 @@ export class RedisService implements OnModuleDestroy {
   constructor() {
     const env = getEnv();
     if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
-      this.logger.warn("[AI Studio] REDIS_URL not configured — using in-memory Redis mock");
+      this.logger.warn(" REDIS_URL not configured — using in-memory Redis mock");
       this.client = new MockRedis({
         keyPrefix: env.REDIS_KEY_PREFIX,
       }) as unknown as Redis;

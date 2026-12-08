@@ -43,7 +43,7 @@ export function registerOrganizationCreatedHook(
 
 function createAuthRedisClient(): Redis {
   if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
-    console.warn("[AI Studio] REDIS_URL not configured — using in-memory Redis mock for auth");
+    console.warn(" REDIS_URL not configured — using in-memory Redis mock for auth");
     return new MockRedis() as unknown as Redis;
   }
 

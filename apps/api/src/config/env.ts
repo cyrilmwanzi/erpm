@@ -393,7 +393,7 @@ export function getEnv(): AppEnv {
     (!parsed.BETTER_AUTH_SECRET || parsed.BETTER_AUTH_SECRET.length < 32)
   ) {
     console.warn(
-      "[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.",
+      " BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.",
     );
   }
 
@@ -401,7 +401,7 @@ export function getEnv(): AppEnv {
 
   if (parsed.NODE_ENV === "production" && !resendApiKey) {
     console.warn(
-      "[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.",
+      " RESEND_API_KEY not configured — email delivery will log to console fallback.",
     );
   }
 

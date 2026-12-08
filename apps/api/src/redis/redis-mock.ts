@@ -180,7 +180,7 @@ export function createRedisClientWithFallback<TRedis extends object>(
     eventEmitter.on?.("error", (err: Error) => {
       if (!fallenBack) {
         console.warn(
-          `[AI Studio] ${options?.label ?? "Redis"} unavailable (${err.message}) — using in-memory Redis mock`,
+          ` ${options?.label ?? "Redis"} unavailable (${err.message}) — using in-memory Redis mock`,
         );
         fallenBack = true;
       }
@@ -225,7 +225,7 @@ export function createRedisClientWithFallback<TRedis extends object>(
               if (!fallenBack) {
                 fallenBack = true;
                 console.warn(
-                  `[AI Studio] ${options?.label ?? "Redis"} connection failed — using in-memory Redis mock`,
+                  ` ${options?.label ?? "Redis"} connection failed — using in-memory Redis mock`,
                 );
                 try {
                   const quitter = real as { disconnect?: () => void };
