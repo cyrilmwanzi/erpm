@@ -57,12 +57,12 @@ function getLoggerProvider(): LoggerProvider | null {
   loggerProvider = new LoggerProvider({
     resource: resourceFromAttributes({ "service.name": "scace-auth" }),
     processors: [
-      new BatchLogRecordProcessor(
-        new OTLPLogExporter({
+      new BatchLogRecordProcessor({
+        exporter: new OTLPLogExporter({
           url: `${host}/i/v1/logs`,
           headers: { Authorization: `Bearer ${token}` },
         }),
-      ),
+      }),
     ],
   });
 
