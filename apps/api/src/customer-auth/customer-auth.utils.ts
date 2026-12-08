@@ -10,6 +10,7 @@ import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import type { FastifyRequest } from "fastify";
 import { getEnv } from "../config/env.js";
 import { generateRandomToken, safeEqualStrings, sha256Hex } from "../auth/crypto.utils.js";
+import { isOriginAllowedByConfiguredCors } from "../auth/trusted-origins.utils.js";
 
 export const CUSTOMER_REFRESH_COOKIE_NAME = "scace_cust_rt";
 export const CUSTOMER_REFRESH_COOKIE_PATH = "/api/v1/customer-auth";
@@ -145,7 +146,9 @@ export function validateCustomerRedirectUrl(
     const isScaceHttpsDomain =
       protocol === "https:" &&
       (hostname === "scace.io" || hostname.endsWith(".scace.io"));
-    const isExplicitlyAllowed = extraAllowedOrigins.includes(parsed.origin);
+    const isExplicitlyAllowed =
+      extraAllowedOrigins.includes(parsed.origin) ||
+      isOriginAllowedByConfiguredCors(parsed.origin, extraAllowedOrigins);
 
     if (protocol === "http:" && !isLocalhost && !isExplicitlyAllowed) {
       return null;
@@ -475,6 +478,7 @@ export function assertCookieMutationCsrf(req: FastifyRequest): void {
   const env = getEnv();
   if (
     env.CORS_ALLOWED_ORIGINS.includes(requestOrigin) ||
+    isOriginAllowedByConfiguredCors(requestOrigin, env.CORS_ALLOWED_ORIGINS) ||
     requestOrigin === "https://app.scace.io" ||
     isAllowedCustomerAuthOrigin(requestOrigin) ||
     isAllowedTenantAppOrigin(requestOrigin)

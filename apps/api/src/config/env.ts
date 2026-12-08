@@ -10,6 +10,7 @@ import {
   parseFingerprintList,
   type AdditionalAndroidAssetLinkEntry,
 } from "../auth/android-assetlinks.utils.js";
+import { parseConfiguredOriginsList } from "../auth/trusted-origins.utils.js";
 
 function findRootEnvPath(startDir: string): string | null {
   let dir = startDir;
@@ -171,6 +172,7 @@ const envSchema = z.object({
     .min(120)
     .max(1800)
     .default(600),
+  AUTH_ALLOWED_REDIRECT_ORIGINS: z.string().optional(),
   CUSTOMER_ALLOWED_REDIRECT_ORIGINS: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
@@ -330,6 +332,7 @@ export type AppEnv = Omit<
   | "BILLING_ENFORCEMENT_ENABLED"
   | "BILLING_ENCRYPTION_KEY"
   | "CUSTOMER_AUTH_JWT_SECRET"
+  | "AUTH_ALLOWED_REDIRECT_ORIGINS"
   | "CUSTOMER_ALLOWED_REDIRECT_ORIGINS"
   | "ANDROID_APP_SHA256_FINGERPRINTS"
   | "ANDROID_ADDITIONAL_ASSET_LINKS"
@@ -383,6 +386,7 @@ export type AppEnv = Omit<
   BILLING_ENFORCEMENT_ENABLED: boolean;
   BILLING_ENCRYPTION_KEY: string | null;
   CUSTOMER_AUTH_JWT_SECRET: string | null;
+  AUTH_ALLOWED_REDIRECT_ORIGINS: string[];
   CUSTOMER_ALLOWED_REDIRECT_ORIGINS: string[];
   ANDROID_APP_PACKAGE_NAME: string;
   ANDROID_APP_SHA256_FINGERPRINTS: string[];
@@ -452,7 +456,7 @@ export function getEnv(): AppEnv {
     (!parsed.BETTER_AUTH_SECRET || parsed.BETTER_AUTH_SECRET.length < 32)
   ) {
     console.warn(
-      " BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.",
+      "[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.",
     );
   }
 
@@ -460,16 +464,14 @@ export function getEnv(): AppEnv {
 
   if (parsed.NODE_ENV === "production" && !resendApiKey) {
     console.warn(
-      " RESEND_API_KEY not configured — email delivery will log to console fallback.",
+      "[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.",
     );
   }
 
   const rustfsAccessKey = trimOptional(parsed.RUSTFS_ACCESS_KEY);
   const rustfsSecretKey = trimOptional(parsed.RUSTFS_SECRET_KEY);
 
-  const allowedOrigins = parsed.CORS_ALLOWED_ORIGINS.split(",")
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0 && origin !== "*");
+  const allowedOrigins = parseConfiguredOriginsList(parsed.CORS_ALLOWED_ORIGINS);
 
   const crmEncryptionKey = trimOptional(parsed.CRM_ENCRYPTION_KEY);
   const appUrl = (trimOptional(parsed.APP_URL) ?? parsed.BETTER_AUTH_URL).replace(/\/+$/, "");
@@ -531,12 +533,12 @@ export function getEnv(): AppEnv {
     BILLING_ENFORCEMENT_ENABLED: parsed.BILLING_ENFORCEMENT_ENABLED ?? true,
     BILLING_ENCRYPTION_KEY: trimOptional(parsed.BILLING_ENCRYPTION_KEY),
     CUSTOMER_AUTH_JWT_SECRET: trimOptional(parsed.CUSTOMER_AUTH_JWT_SECRET),
-    CUSTOMER_ALLOWED_REDIRECT_ORIGINS: (
-      parsed.CUSTOMER_ALLOWED_REDIRECT_ORIGINS ?? ""
-    )
-      .split(",")
-      .map((origin) => origin.trim().replace(/\/+$/, ""))
-      .filter((origin) => origin.length > 0 && origin !== "*"),
+    AUTH_ALLOWED_REDIRECT_ORIGINS: parseConfiguredOriginsList(
+      parsed.AUTH_ALLOWED_REDIRECT_ORIGINS,
+    ),
+    CUSTOMER_ALLOWED_REDIRECT_ORIGINS: parseConfiguredOriginsList(
+      parsed.CUSTOMER_ALLOWED_REDIRECT_ORIGINS,
+    ),
     ANDROID_APP_PACKAGE_NAME: parsed.ANDROID_APP_PACKAGE_NAME,
     ANDROID_APP_SHA256_FINGERPRINTS: parseFingerprintList(
       parsed.ANDROID_APP_SHA256_FINGERPRINTS,
@@ -546,10 +548,9 @@ export function getEnv(): AppEnv {
     ),
     PASSKEY_RP_ID: trimOptional(parsed.PASSKEY_RP_ID),
     PASSKEY_RP_NAME: parsed.PASSKEY_RP_NAME,
-    PASSKEY_ALLOWED_ORIGINS: (parsed.PASSKEY_ALLOWED_ORIGINS ?? "")
-      .split(",")
-      .map((origin) => origin.trim().replace(/\/+$/, ""))
-      .filter((origin) => origin.length > 0 && origin !== "*"),
+    PASSKEY_ALLOWED_ORIGINS: parseConfiguredOriginsList(
+      parsed.PASSKEY_ALLOWED_ORIGINS,
+    ),
     TEMPORAL_ENABLED:
       parsed.TEMPORAL_ENABLED ??
       (trimOptional(parsed.TEMPORAL_ADDRESS) !== null &&
