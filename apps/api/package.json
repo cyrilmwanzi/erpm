@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsc -p tsconfig.json && node dist/temporal/build-workflow-bundle.js",
+    "build": "node -e \"const fs=require('node:fs');if(!fs.existsSync('dist/main.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}\" && tsc -p tsconfig.json && node dist/temporal/build-workflow-bundle.js",
     "build:workflows": "tsx src/temporal/build-workflow-bundle.ts",
     "start": "node dist/main.js",
     "worker:dev": "tsx watch src/temporal/worker.ts",
     "worker": "node dist/temporal/worker.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
+    "pretest": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');const run=(f)=>cp.execFileSync('pnpm',['--filter',f,'build'],{stdio:'inherit',shell:process.platform==='win32'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('@scace/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('@scace/auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('@scace/docs');\"",
     "test": "tsc -p tsconfig.json && node --test dist/config/env.spec.js dist/payments/mpesa.spec.js dist/expiry/expiry-reporting.spec.js dist/billing/billing.spec.js dist/auth/mcp-auth.spec.js dist/auth/auth-portal.spec.js dist/auth/android-passkeys.spec.js dist/performance/workforce-performance.spec.js dist/staff/enterprise-shift-approvals.spec.js dist/devices/devices.spec.js dist/customer-auth/customer-auth.spec.js dist/temporal/temporal.spec.js dist/order-planning/order-planning.spec.js dist/production/workflow-customization.spec.js",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
