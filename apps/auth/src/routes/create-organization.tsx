@@ -8,6 +8,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
+  getTenantAppDomain,
   type FormattedAuthError,
   type MeProfile,
 } from "../lib/api.js";
@@ -104,7 +105,7 @@ function CreateOrganizationPage() {
     <AuthSplitLayout
       panelSubtitle="Tenant Provisioning"
       panelTitle="Launch your dedicated Scace organization workspace."
-      panelDescription="Reserve your unique app.scace.io subdomain, configure operational modules and regional defaults, and open your tenant app immediately."
+      panelDescription={`Reserve your unique ${getTenantAppDomain()} subdomain, configure operational modules and regional defaults, and open your tenant app immediately.`}
       panelFooterLeft="MULTI-TENANT ISOLATION · 14-DAY TRIAL"
       formMaxWidthClass="max-w-[540px]"
       panelBody={
@@ -122,7 +123,7 @@ function CreateOrganizationPage() {
               Workspace URL
             </span>
             <span className="font-mono text-mono-sm text-light-on-primary truncate">
-              {summary?.tenantUrl || "https://your-org.app.scace.io"}
+              {summary?.tenantUrl || `https://your-org.${getTenantAppDomain()}`}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">

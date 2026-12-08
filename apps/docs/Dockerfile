@@ -27,9 +27,7 @@ FROM base AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3000
-ENV SCACE_API_URL=http://api:3000
+ENV SCACE_DEFAULT_API_URL=http://api:3000
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 

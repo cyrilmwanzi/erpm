@@ -1,4 +1,5 @@
 import type { ApiEndpointDoc } from "../generated/api-types.js";
+import { resolveDocsExampleBaseUrl } from "./runtime-config.js";
 
 export interface CodeGenerationOptions {
   baseUrl?: string;
@@ -14,7 +15,7 @@ export function buildSdkInitializationSnippet(options?: {
   organizationId?: string;
   authMode?: "pat" | "oauth2";
 }): string {
-  const baseUrl = options?.baseUrl || "https://api.scace.example";
+  const baseUrl = options?.baseUrl || resolveDocsExampleBaseUrl();
   const orgId = options?.organizationId?.trim() || "org_01J9XYZ";
 
   if (options?.authMode === "oauth2") {
@@ -73,7 +74,7 @@ export function buildSdkSnippet(
   endpoint: ApiEndpointDoc,
   options: CodeGenerationOptions = {},
 ): string {
-  const baseUrl = options.baseUrl || "https://api.scace.example";
+  const baseUrl = options.baseUrl || resolveDocsExampleBaseUrl();
   const orgId = options.organizationId?.trim() || "org_01J9XYZ";
   const parts: string[] = [];
 
@@ -146,7 +147,7 @@ export function buildCurlSnippet(
   endpoint: ApiEndpointDoc,
   options: CodeGenerationOptions = {},
 ): string {
-  const baseUrl = (options.baseUrl || "https://api.scace.example").replace(/\/+$/, "");
+  const baseUrl = (options.baseUrl || resolveDocsExampleBaseUrl()).replace(/\/+$/, "");
   const resolvedPath = resolveEndpointUrl(
     endpoint,
     options.pathValues,

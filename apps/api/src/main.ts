@@ -46,6 +46,7 @@ async function bootstrap() {
       if (
         allowedOriginSet.has(origin) ||
         origin === "https://app.scace.io" ||
+        origin === `https://${env.TENANT_APP_DOMAIN}` ||
         isAllowedTenantAppOrigin(origin) ||
         isAllowedCustomerAuthOrigin(origin)
       ) {

@@ -659,4 +659,128 @@ describe("Auth Portal API & SSR End-to-End", () => {
       await new Promise<void>((resolve) => upstreamServer.close(() => resolve()));
     }
   });
+
+  it("loads custom ENV_FILE and runtime overrides into prebuilt auth and docs bundles without rebuilding", async () => {
+    const authAppDir = path.resolve(process.cwd(), "../auth");
+    const docsAppDir = path.resolve(process.cwd(), "../docs");
+    const authServerScript = path.join(authAppDir, "server.mjs");
+    const docsServerScript = path.join(docsAppDir, "server.mjs");
+    const builtAuthServer = path.join(authAppDir, "dist/server/server.js");
+    const builtDocsServer = path.join(docsAppDir, "dist/server/server.js");
+
+    if (!fs.existsSync(builtAuthServer) || !fs.existsSync(builtDocsServer)) {
+      throw new Error(
+        "Missing built @scace/auth or @scace/docs bundle. Build both before running E2E tests.",
+      );
+    }
+
+    const tempDir = fs.mkdtempSync(path.join(process.cwd(), ".tmp-runtime-env-"));
+    const runtimeEnvFile = path.join(tempDir, "custom.env");
+    fs.writeFileSync(
+      runtimeEnvFile,
+      [
+        "SCACE_API_URL=http://internal-api:3999",
+        "SCACE_PUBLIC_API_URL=https://api.custom-corp.example",
+        "TENANT_APP_DOMAIN=workspaces.custom-corp.example",
+        "CUSTOMER_AUTH_DOMAIN=customers.custom-corp.example",
+        "AUTH_ALLOWED_REDIRECT_ORIGINS=https://erp.custom-corp.example",
+        "AUTH_PORTAL_URL=https://auth.custom-corp.example",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const authPort = await getAvailablePort();
+    const docsPort = await getAvailablePort();
+
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.SCACE_API_URL;
+    delete cleanEnv.API_URL;
+    delete cleanEnv.VITE_API_URL;
+    delete cleanEnv.SCACE_PUBLIC_API_URL;
+    delete cleanEnv.PUBLIC_API_URL;
+    delete cleanEnv.TENANT_APP_DOMAIN;
+    delete cleanEnv.SCACE_TENANT_APP_DOMAIN;
+    delete cleanEnv.CUSTOMER_AUTH_DOMAIN;
+    delete cleanEnv.SCACE_CUSTOMER_AUTH_DOMAIN;
+    delete cleanEnv.AUTH_ALLOWED_REDIRECT_ORIGINS;
+    delete cleanEnv.AUTH_PORTAL_URL;
+    delete cleanEnv.NGINX_PORT;
+
+    const authProc = spawn(process.execPath, [authServerScript], {
+      cwd: authAppDir,
+      env: {
+        ...cleanEnv,
+        HOST: "127.0.0.1",
+        PORT: String(authPort),
+        ENV_FILE: runtimeEnvFile,
+      },
+      stdio: "pipe",
+    });
+
+    const docsProc = spawn(process.execPath, [docsServerScript], {
+      cwd: docsAppDir,
+      env: {
+        ...cleanEnv,
+        HOST: "127.0.0.1",
+        PORT: String(docsPort),
+        ENV_FILE: runtimeEnvFile,
+      },
+      stdio: "pipe",
+    });
+
+    try {
+      await waitForHttpReady(`http://127.0.0.1:${authPort}/healthz`);
+      await waitForHttpReady(`http://127.0.0.1:${docsPort}/healthz`);
+
+      const authCfg = (await (
+        await fetch(`http://127.0.0.1:${authPort}/runtime-config.json`)
+      ).json()) as {
+        apiUrl: string;
+        publicApiUrl: string;
+        tenantAppDomain: string;
+        customerAuthDomain: string;
+        allowedRedirectOrigins: string[];
+      };
+      assert.equal(authCfg.apiUrl, "http://internal-api:3999");
+      assert.equal(authCfg.publicApiUrl, "https://api.custom-corp.example");
+      assert.equal(authCfg.tenantAppDomain, "workspaces.custom-corp.example");
+      assert.equal(authCfg.customerAuthDomain, "customers.custom-corp.example");
+      assert.ok(
+        authCfg.allowedRedirectOrigins.includes("https://erp.custom-corp.example"),
+      );
+
+      const authJs = await (
+        await fetch(`http://127.0.0.1:${authPort}/runtime-config.js`)
+      ).text();
+      assert.ok(authJs.includes("window.__SCACE_RUNTIME_CONFIG__="));
+      assert.ok(authJs.includes("https://api.custom-corp.example"));
+
+      const authSsrHtml = await (
+        await fetch(`http://127.0.0.1:${authPort}/mcp`)
+      ).text();
+      assert.ok(authSsrHtml.includes("https://api.custom-corp.example"));
+      assert.ok(authSsrHtml.includes("window.__SCACE_RUNTIME_CONFIG__="));
+
+      const docsCfg = (await (
+        await fetch(`http://127.0.0.1:${docsPort}/runtime-config.json`)
+      ).json()) as {
+        apiUrl: string;
+        publicApiUrl: string;
+        authPortalUrl: string;
+      };
+      assert.equal(docsCfg.apiUrl, "http://internal-api:3999");
+      assert.equal(docsCfg.publicApiUrl, "https://api.custom-corp.example");
+      assert.equal(docsCfg.authPortalUrl, "https://auth.custom-corp.example");
+
+      const docsSsrHtml = await (
+        await fetch(`http://127.0.0.1:${docsPort}/`)
+      ).text();
+      assert.ok(docsSsrHtml.includes("window.__SCACE_DOCS_RUNTIME_CONFIG__="));
+      assert.ok(docsSsrHtml.includes("https://api.custom-corp.example"));
+    } finally {
+      await stopChildProcess(authProc);
+      await stopChildProcess(docsProc);
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

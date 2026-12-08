@@ -38,22 +38,29 @@ With Temporal workflow server and worker enabled:
 TEMPORAL_ENABLED=true docker compose -f docker/docker-compose.full.yml --profile temporal --profile worker up -d
 ```
 
-### Individual Services (same machine, shared `scace-network`)
-`docker-compose.api.yml`, `docker-compose.auth.yml`, and `docker-compose.docs.yml` attach to the shared `${DOCKER_NETWORK:-scace-network}` external network so independently deployed services can communicate by container/service alias (`postgres`, `redis`, `rustfs`, `temporal`, `api`, `auth`, `docs`).
-
+### Individual Services (using external DB/API or combined with `docker-compose.infra.yml`)
 ```bash
-# 1. Start backing infrastructure first (creates scace-network and initializes RustFS permissions)
-docker compose -f docker/docker-compose.infra.yml up -d
+# Infrastructure + API only
+docker compose -f docker/docker-compose.infra.yml -f docker/docker-compose.api.yml up -d
 
-# 2. Deploy API, Auth, and Docs stacks separately on the same machine in any order
-docker compose -f docker/docker-compose.api.yml up -d
+# Auth portal only (set SCACE_API_URL in root .env)
 docker compose -f docker/docker-compose.auth.yml up -d
+
+# Docs portal only (set SCACE_API_URL in root .env)
 docker compose -f docker/docker-compose.docs.yml up -d
 ```
 
-If deploying `api`, `auth`, or `docs` against an existing external Docker network (without `docker-compose.infra.yml`), create the network once or set `DOCKER_NETWORK` in `.env`:
+## Runtime Customization on Pre-built GHCR Images
 
-```bash
-docker network create scace-network
-```
+All pre-built images (`scace-api`, `scace-auth`, `scace-docs`) load environment variables at container startup rather than baking them at build time:
 
+- **Direct `docker run` with flags or `--env-file`**:
+  ```bash
+  docker run --rm --env-file .env -p 3001:3001 ghcr.io/cyrilmwanzi/scace-auth:latest
+  ```
+- **Mounted `.env` file** (`/app/.env` or custom `ENV_FILE=/config/.env`):
+  ```bash
+  docker run --rm -v "$(pwd)/.env:/app/.env:ro" -p 3002:3000 ghcr.io/cyrilmwanzi/scace-api:latest
+  ```
+- **Browser & SSR runtime settings** in `scace-auth` and `scace-docs` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into SSR HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
+- Explicit `-e` / Compose `environment:` variables take precedence over `.env` files, and blank `KEY=` lines in `.env` fall back cleanly to defaults.

@@ -27,6 +27,8 @@ cp .env.example .env
 
 Edit `.env` at the repository root to configure database credentials, secrets (`BETTER_AUTH_SECRET`), domain URLs (`APP_URL`, `AUTH_PORTAL_URL`), `SCACE_VERSION`, and optional third-party integrations.
 
+All pre-built GHCR images (`scace-api`, `scace-auth`, `scace-docs`) resolve environment variables dynamically at container boot (via `-e`, `--env-file`, `/app/.env`, or `ENV_FILE=/path/to/.env`), and blank `KEY=` lines automatically fall back to defaults. Browser-facing settings for `scace-auth` and `scace-docs` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`) are injected at runtime during SSR and exposed via `/runtime-config.json` and `/runtime-config.js` with no image rebuild required.
+
 ---
 
 ## 3. Quick Start with Docker Compose (GHCR Images)
@@ -60,26 +62,24 @@ API Health Endpoint: `http://localhost:3002/api/v1/health`
 
 ## 4. Modular Deployment Options
 
-The `docker/` folder contains dedicated compose files for granular deployments on the same host, all wired to the root `.env` and communicating over `${DOCKER_NETWORK:-scace-network}` (`postgres`, `redis`, `rustfs`, `temporal`, `api`, `auth`, `docs`):
+The `docker/` folder contains dedicated compose files for granular deployments, all wired to the root `.env`:
 
-- **Infrastructure Only** (creates `scace-network` and initializes RustFS storage permissions):
+- **Infrastructure Only**:
   ```bash
   docker compose -f docker/docker-compose.infra.yml up -d
   ```
-- **API Service** (attaches to `${DOCKER_NETWORK:-scace-network}`):
+- **API Service**:
   ```bash
   docker compose -f docker/docker-compose.api.yml up -d
   ```
-- **Auth Portal** (attaches to `${DOCKER_NETWORK:-scace-network}`):
+- **Auth Portal**:
   ```bash
   docker compose -f docker/docker-compose.auth.yml up -d
   ```
-- **Docs Portal** (attaches to `${DOCKER_NETWORK:-scace-network}`):
+- **Docs Portal**:
   ```bash
   docker compose -f docker/docker-compose.docs.yml up -d
   ```
-
-If you deploy `api`, `auth`, or `docs` without `docker-compose.infra.yml`, run `docker network create scace-network` once (or set `DOCKER_NETWORK` in `.env` to your existing Docker network).
 
 ---
 

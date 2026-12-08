@@ -31,9 +31,6 @@ FROM base AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3001
-ENV SCACE_API_URL=https://auth.scace.io
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 

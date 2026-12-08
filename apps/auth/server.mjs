@@ -5,23 +5,42 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootEnvPath = path.resolve(__dirname, "../../.env");
-if (existsSync(rootEnvPath)) {
-  for (const rawLine of readFileSync(rootEnvPath, "utf8").split(/\r?\n/)) {
+
+function applyEnvFile(filePath) {
+  if (!filePath) return;
+  const resolved = path.resolve(filePath);
+  if (!existsSync(resolved)) return;
+  for (const rawLine of readFileSync(resolved, "utf8").split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
     const eqIndex = line.indexOf("=");
     if (eqIndex <= 0) continue;
     const key = line.slice(0, eqIndex).trim();
     let val = line.slice(eqIndex + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
       val = val.slice(1, -1);
     }
-    if (key && !(key in process.env)) {
+    const current = process.env[key];
+    if (key && (current === undefined || current.trim() === "") && val.trim() !== "") {
       process.env[key] = val;
     }
   }
 }
+
+const explicitEnvFile =
+  process.env.ENV_FILE?.trim() || process.env.SCACE_ENV_FILE?.trim();
+for (const envCandidate of [
+  explicitEnvFile,
+  path.resolve(process.cwd(), ".env"),
+  path.resolve(__dirname, ".env"),
+  path.resolve(__dirname, "../../.env"),
+]) {
+  applyEnvFile(envCandidate);
+}
+
 const clientDir = path.resolve(__dirname, "dist/client");
 const serverEntryPath = path.resolve(__dirname, "dist/server/server.js");
 
@@ -36,16 +55,62 @@ function normalizeApiUrl(raw) {
   return withProtocol.replace(/\/+$/, "");
 }
 
-const host = process.env.HOST || "0.0.0.0";
-const rawPort = process.env.PORT || process.env.SCACE_AUTH_PORT || "3001";
+function getRuntimeConfig() {
+  const apiUrl = normalizeApiUrl(
+    process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_API_URL,
+  );
+  const publicApiRaw =
+    process.env.SCACE_PUBLIC_API_URL ||
+    process.env.PUBLIC_API_URL ||
+    process.env.VITE_API_URL ||
+    "";
+  const publicApiUrl = publicApiRaw.trim()
+    ? normalizeApiUrl(publicApiRaw)
+    : apiUrl;
+  const tenantAppDomain =
+    (
+      process.env.SCACE_TENANT_APP_DOMAIN ||
+      process.env.TENANT_APP_DOMAIN ||
+      "app.scace.io"
+    ).trim() || "app.scace.io";
+  const customerAuthDomain =
+    (
+      process.env.SCACE_CUSTOMER_AUTH_DOMAIN ||
+      process.env.CUSTOMER_AUTH_DOMAIN ||
+      "customers.auth.scace.io"
+    ).trim() || "customers.auth.scace.io";
+  const allowedRedirectOrigins = (
+    process.env.AUTH_ALLOWED_REDIRECT_ORIGINS ||
+    process.env.CORS_ALLOWED_ORIGINS ||
+    ""
+  )
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0 && v !== "*");
+
+  return {
+    apiUrl,
+    publicApiUrl,
+    tenantAppDomain,
+    customerAuthDomain,
+    allowedRedirectOrigins,
+  };
+}
+
+const host = process.env.HOST?.trim() || "0.0.0.0";
+const rawPort =
+  process.env.PORT?.trim() ||
+  process.env.SCACE_AUTH_PORT?.trim() ||
+  process.env.AUTH_PORT?.trim() ||
+  "3001";
 const port = Number(
   process.env.NGINX_PORT && rawPort === process.env.NGINX_PORT
-    ? process.env.SCACE_AUTH_PORT || "3001"
+    ? process.env.SCACE_AUTH_PORT?.trim() ||
+        process.env.AUTH_PORT?.trim() ||
+        "3001"
     : rawPort,
 );
-const apiTarget = normalizeApiUrl(
-  process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_API_URL,
-);
+const apiTarget = getRuntimeConfig().apiUrl;
 
 const serverEntry = await import(serverEntryPath);
 const ssrHandler = serverEntry.default;
@@ -171,7 +236,16 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      res.end(JSON.stringify({ apiUrl: apiTarget }));
+      res.end(JSON.stringify(getRuntimeConfig()));
+      return;
+    }
+
+    if (pathname === "/runtime-config.js") {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, "\\u003c");
+      res.end(`window.__SCACE_RUNTIME_CONFIG__=${serialized};\n`);
       return;
     }
 

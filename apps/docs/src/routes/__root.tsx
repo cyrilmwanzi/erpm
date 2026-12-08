@@ -7,9 +7,11 @@ import {
 } from "@tanstack/react-router";
 import { DocsShell } from "../components/DocsShell.js";
 import { DocsAppProvider } from "../components/ThemeContext.js";
+import { getDocsRuntimeConfig } from "../lib/runtime-config.js";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
+  loader: () => getDocsRuntimeConfig(),
   head: () => ({
     meta: [
       { charSet: "utf-8" },
@@ -40,10 +42,20 @@ export const Route = createRootRoute({
 });
 
 function RootDocument() {
+  const runtimeConfig = Route.useLoaderData();
+  const serializedConfig = JSON.stringify(runtimeConfig).replace(
+    /</g,
+    "\\u003c",
+  );
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.__SCACE_DOCS_RUNTIME_CONFIG__=${serializedConfig};`,
+          }}
+        />
       </head>
       <body>
         <DocsAppProvider>
