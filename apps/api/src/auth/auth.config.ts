@@ -1,4 +1,4 @@
-import { prisma, PlatformRole, type Prisma } from "@scace/db";
+import { disconnectPrisma, prisma, PlatformRole, type Prisma } from "@scace/db";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { passkey } from "@better-auth/passkey";
 import { redisStorage } from "@better-auth/redis-storage";
@@ -61,6 +61,44 @@ function createAuthRedisClient(): Redis {
 }
 
 export const authRedisClient: Redis = createAuthRedisClient();
+
+export async function closeAuthConnections(): Promise<void> {
+  try {
+    if (authRedisClient.status !== "end") {
+      if (authRedisClient.status === "wait") {
+        authRedisClient.disconnect();
+      } else {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            authRedisClient.quit(),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 500);
+              if (typeof timer.unref === "function") {
+                timer.unref();
+              }
+            }),
+          ]);
+        } finally {
+          if (timer) {
+            clearTimeout(timer);
+          }
+        }
+        if ((authRedisClient.status as string) !== "end") {
+          authRedisClient.disconnect();
+        }
+      }
+    }
+  } catch {
+    try {
+      authRedisClient.disconnect();
+    } catch {
+      // ignore
+    }
+  }
+
+  await disconnectPrisma();
+}
 
 async function invalidateMembershipCache(
   organizationId: string,

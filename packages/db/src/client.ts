@@ -625,10 +625,33 @@ export function forOrganization(organizationId: string): OrganizationPrismaClien
   return withOrganizationIsolation(prisma, organizationId);
 }
 
+let disconnectPromise: Promise<void> | null = null;
+
 export async function disconnectPrisma(): Promise<void> {
-  await prisma.$disconnect();
-  if (sharedPool) {
-    await sharedPool.end();
-    sharedPool = null;
+  if (disconnectPromise) {
+    return disconnectPromise;
+  }
+
+  disconnectPromise = (async () => {
+    try {
+      await prisma.$disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    if (sharedPool) {
+      const poolToEnd = sharedPool;
+      sharedPool = null;
+      try {
+        await poolToEnd.end();
+      } catch {
+        // ignore pool end errors (e.g., already ended on offline fallback)
+      }
+    }
+  })();
+
+  try {
+    await disconnectPromise;
+  } finally {
+    disconnectPromise = null;
   }
 }
