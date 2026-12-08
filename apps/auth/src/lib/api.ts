@@ -9,22 +9,6 @@ import {
 import type { usePostHog } from "@posthog/react";
 
 export const FALLBACK_API_URL = "https://auth.scace.io";
-export const TENANT_APP_DOMAIN = "app.scace.io";
-export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
-
-export interface ScaceAuthRuntimeConfig {
-  apiUrl: string;
-  publicApiUrl: string;
-  tenantAppDomain: string;
-  customerAuthDomain: string;
-  allowedRedirectOrigins: string[];
-}
-
-declare global {
-  interface Window {
-    __SCACE_RUNTIME_CONFIG__?: Partial<ScaceAuthRuntimeConfig>;
-  }
-}
 
 export type SuiteSelection = "full" | "erp" | "pos";
 
@@ -32,6 +16,7 @@ export interface PendingAuthFlow {
   email: string;
   mode: EmailOtpType;
   redirectTo?: string;
+  nextStep?: "create-organization" | "workspaces";
   pendingOrganization?: {
     name: string;
     slug: string;
@@ -110,87 +95,15 @@ export function resolveServerApiUrl(): string {
   return FALLBACK_API_URL;
 }
 
-export function getRuntimeConfig(): ScaceAuthRuntimeConfig {
-  if (typeof window !== "undefined") {
-    const winCfg = window.__SCACE_RUNTIME_CONFIG__;
-    const metaEnv =
-      typeof import.meta !== "undefined"
-        ? ((import.meta as unknown as { env?: Record<string, string | undefined> })
-            .env ?? {})
-        : {};
-    const apiUrl = normalizeApiBaseUrl(
-      winCfg?.apiUrl || metaEnv.VITE_API_URL || metaEnv.SCACE_API_URL,
-    );
-    const publicApiUrl = winCfg?.publicApiUrl?.trim()
-      ? normalizeApiBaseUrl(winCfg.publicApiUrl)
-      : apiUrl;
-    const tenantAppDomain =
-      winCfg?.tenantAppDomain?.trim() || TENANT_APP_DOMAIN;
-    const customerAuthDomain =
-      winCfg?.customerAuthDomain?.trim() || CUSTOMER_AUTH_DOMAIN;
-    const allowedRedirectOrigins = Array.isArray(winCfg?.allowedRedirectOrigins)
-      ? winCfg.allowedRedirectOrigins
-      : [];
-    return {
-      apiUrl,
-      publicApiUrl,
-      tenantAppDomain,
-      customerAuthDomain,
-      allowedRedirectOrigins,
-    };
-  }
-
-  const env = typeof process !== "undefined" ? process.env : {};
-  const apiUrl = resolveServerApiUrl();
-  const publicApiRaw =
-    env.SCACE_PUBLIC_API_URL ||
-    env.PUBLIC_API_URL ||
-    env.VITE_API_URL ||
-    "";
-  const publicApiUrl = publicApiRaw.trim()
-    ? normalizeApiBaseUrl(publicApiRaw)
-    : apiUrl;
-  const tenantAppDomain =
-    (
-      env.SCACE_TENANT_APP_DOMAIN ||
-      env.TENANT_APP_DOMAIN ||
-      TENANT_APP_DOMAIN
-    ).trim() || TENANT_APP_DOMAIN;
-  const customerAuthDomain =
-    (
-      env.SCACE_CUSTOMER_AUTH_DOMAIN ||
-      env.CUSTOMER_AUTH_DOMAIN ||
-      CUSTOMER_AUTH_DOMAIN
-    ).trim() || CUSTOMER_AUTH_DOMAIN;
-  const allowedRedirectOrigins = (
-    env.AUTH_ALLOWED_REDIRECT_ORIGINS ||
-    env.CORS_ALLOWED_ORIGINS ||
-    ""
-  )
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v.length > 0 && v !== "*");
-
-  return {
-    apiUrl,
-    publicApiUrl,
-    tenantAppDomain,
-    customerAuthDomain,
-    allowedRedirectOrigins,
-  };
-}
-
-export function getTenantAppDomain(): string {
-  return getRuntimeConfig().tenantAppDomain;
-}
-
-export function getCustomerAuthDomain(): string {
-  return getRuntimeConfig().customerAuthDomain;
-}
-
 export function resolveConfiguredFallbackUrl(): string {
-  const cfg = getRuntimeConfig();
-  return cfg.publicApiUrl || cfg.apiUrl;
+  const metaEnv =
+    typeof import.meta !== "undefined"
+      ? ((import.meta as unknown as { env?: Record<string, string | undefined> })
+          .env ?? {})
+      : {};
+  return normalizeApiBaseUrl(
+    metaEnv.VITE_API_URL || metaEnv.SCACE_API_URL || resolveServerApiUrl(),
+  );
 }
 
 export function resolveBrowserSdkBaseUrl(forceDirect = false): string {
@@ -296,7 +209,8 @@ export function formatAuthError(error: unknown): FormattedAuthError {
   };
 }
 
-// Runtime domain defaults are defined at top-level (TENANT_APP_DOMAIN, CUSTOMER_AUTH_DOMAIN)
+export const TENANT_APP_DOMAIN = "app.scace.io";
+export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
 
 export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
@@ -474,22 +388,20 @@ export function validateTenantSlug(rawSlug: string): {
 }
 
 export function buildTenantAppUrl(slug: string): string {
-  const tenantDomain = getTenantAppDomain();
   const validation = validateTenantSlug(slug);
   if (!validation.valid) {
-    return `https://${tenantDomain}`;
+    return `https://${TENANT_APP_DOMAIN}`;
   }
-  return `https://${validation.cleanSlug}.${tenantDomain}`;
+  return `https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`;
 }
 
 export function buildCustomerPortalUrl(slug: string, path = ""): string {
-  const customerDomain = getCustomerAuthDomain();
   const validation = validateTenantSlug(slug);
   const cleanPath = path.startsWith("/") ? path : path ? `/${path}` : "";
   if (!validation.valid) {
-    return `https://${customerDomain}${cleanPath}`;
+    return `https://${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
   }
-  return `https://${validation.cleanSlug}.${customerDomain}${cleanPath}`;
+  return `https://${validation.cleanSlug}.${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
 }
 
 export function extractCustomerPortalSlugFromHost(
@@ -511,7 +423,7 @@ export function extractCustomerPortalSlugFromHost(
   }
 
   const lower = hostname.trim().toLowerCase();
-  const suffix = `.${getCustomerAuthDomain()}`;
+  const suffix = `.${CUSTOMER_AUTH_DOMAIN}`;
   if (!lower.endsWith(suffix)) {
     return null;
   }
@@ -554,7 +466,7 @@ export function isAllowedTenantOrigin(origin: string): boolean {
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
-    const suffix = `.${getTenantAppDomain()}`;
+    const suffix = `.${TENANT_APP_DOMAIN}`;
     if (!host.endsWith(suffix)) return false;
     const label = host.slice(0, -suffix.length);
     return validateTenantSlug(label).valid;
@@ -581,11 +493,9 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
       return undefined;
     }
 
-    const cfg = getRuntimeConfig();
     const fallbackOrigin = new URL(resolveConfiguredFallbackUrl()).origin;
     const allowedOrigins = new Set<string>([
       fallbackOrigin,
-      `https://${cfg.tenantAppDomain}`,
       "https://auth.scace.io",
       "https://app.scace.io",
       "https://erp.scace.io",
@@ -594,7 +504,6 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
       "http://localhost:3001",
       "http://127.0.0.1:3000",
       "http://127.0.0.1:3001",
-      ...cfg.allowedRedirectOrigins,
     ]);
 
     if (typeof window !== "undefined" && window.location?.origin) {

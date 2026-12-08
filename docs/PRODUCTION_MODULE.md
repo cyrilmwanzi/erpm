@@ -40,10 +40,10 @@ All production routes live under the NestJS prefix **`/api/v1/production`** and 
 
 | Controller | `@scace/sdk` Namespace | Route Group | Endpoints |
 | --- | --- | --- | --- |
-| `ProductionEngineeringController` | `sdk.engineering` | Work Centers, Multi-Level BOMs, BOM Explosion, Routings | **17** |
+| `ProductionEngineeringController` | `sdk.engineering` | Work Centers, Multi-Level BOMs, BOM Explosion, Routings, Effective Variant Engineering | **18** |
 | `ProductionController` | `sdk.production` | Batch CRUD, Release, Start, Lot Suggestion, Material Consumption, Completion, Cancel, Traceability, Batch Files | **13** |
 | `ProductionExecutionController` | `sdk.production` | Scheduling, Dispatch Queue, Operations, Time Logs, Operation Files, QC Checkpoints & Release, QC Files, Costing, Batch Close, eBR | **22** |
-| **Total** | | | **52** |
+| **Total** | | | **53** |
 
 ### Recommended Production App Surfaces
 
@@ -717,6 +717,12 @@ When Temporal is enabled and the `PRODUCTION_BATCH` organization policy is activ
 - **Permission**: `production:update`
 - **Body Schema**: `{ makeDefault?: boolean }`
 - **Behavior**: Requires `operations.length > 0`. Sets `status: "ACTIVE"` and manages `isDefault` uniqueness per `itemId`.
+ 
+#### 17b. Effective Variant Engineering (BOM & Routing Fallback)
+- **Endpoint**: `GET /api/v1/production/items/:itemId/effective-engineering`
+- **SDK**: `sdk.engineering.getEffectiveEngineering(itemId)`
+- **Permission**: `production:read`
+- **Behavior**: For a concrete product variant or catalog item, resolves the active Bill of Materials and Routing. If the variant does not have an explicit BOM/Routing, it automatically looks up and inherits the parent product template's active BOM and Routing with `inheritedFromTemplate: true`. See [`docs/PRODUCTS_VARIANTS_ADDONS.md`](./PRODUCTS_VARIANTS_ADDONS.md) for full details.
 
 ---
 

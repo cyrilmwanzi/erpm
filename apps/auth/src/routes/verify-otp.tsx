@@ -22,6 +22,7 @@ import {
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   type FormattedAuthError,
+  type MeProfile,
   type PendingAuthFlow,
 } from "../lib/api.js";
 import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
@@ -33,6 +34,7 @@ export const Route = createFileRoute("/verify-otp")({
     email?: string;
     mode?: "sign-in" | "email-verification" | "forget-password";
     redirectTo?: string;
+    next?: "create-organization";
   } => ({
     email: typeof search.email === "string" ? search.email : undefined,
     mode:
@@ -47,6 +49,7 @@ export const Route = createFileRoute("/verify-otp")({
       search.redirectTo.trim().length <= 2048
         ? search.redirectTo.trim()
         : undefined,
+    next: search.next === "create-organization" ? "create-organization" : undefined,
   }),
   beforeLoad: async ({ search }) => {
     const hostSlug = await resolveHostCustomerPortalSlug();
@@ -228,6 +231,11 @@ function VerifyOtpPage() {
     setSubmitting(true);
     try {
       const sdk = getBrowserSdk();
+      const activeFlow = pendingFlow ?? loadPendingAuthFlow();
+      const wantsCreateOrg =
+        search.next === "create-organization" ||
+        activeFlow?.nextStep === "create-organization";
+
       if (mode === "sign-in") {
         await sdk.auth.signInWithEmailOtp(
           {
@@ -253,6 +261,9 @@ function VerifyOtpPage() {
               search: {
                 verified: "success",
                 email: targetEmail,
+                ...(wantsCreateOrg && !activeFlow?.pendingInvitationId
+                  ? { next: "create-organization" as const }
+                  : {}),
                 ...(redirectTarget ? { redirectTo: redirectTarget } : {}),
               },
             });
@@ -261,8 +272,40 @@ function VerifyOtpPage() {
         }
       }
 
-      await completePendingOnboarding(sdk, pendingFlow);
+      const onboardingResult = await completePendingOnboarding(sdk, activeFlow);
+      const acceptedOrCreated = Boolean(
+        onboardingResult.acceptedInvitationOrgId || onboardingResult.createdOrgId,
+      );
       clearPendingAuthFlow();
+
+      if (wantsCreateOrg && !acceptedOrCreated) {
+        await navigate({
+          to: "/create-organization",
+          search: {
+            onboarding: "signup",
+            ...(redirectTarget ? { redirectTo: redirectTarget } : {}),
+          },
+        });
+        return;
+      }
+
+      if (mode === "email-verification" && !acceptedOrCreated) {
+        const me = (await sdk.auth.me().catch(() => null)) as MeProfile | null;
+        if (
+          me &&
+          me.organizations.length === 0 &&
+          (me.pendingInvitations?.length ?? 0) === 0
+        ) {
+          await navigate({
+            to: "/create-organization",
+            search: {
+              onboarding: "signup",
+              ...(redirectTarget ? { redirectTo: redirectTarget } : {}),
+            },
+          });
+          return;
+        }
+      }
 
       if (redirectTarget) {
         window.location.assign(redirectTarget);

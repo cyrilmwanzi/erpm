@@ -12,6 +12,7 @@ import * as Sentry from "@sentry/nestjs";
 import { Readable } from "node:stream";
 import { AppModule } from "./app.module.js";
 import { authRedisClient } from "./auth/auth.config.js";
+import { isOriginAllowedByConfiguredCors } from "./auth/trusted-origins.utils.js";
 import { getEnv } from "./config/env.js";
 import {
   isAllowedCustomerAuthOrigin,
@@ -35,8 +36,6 @@ async function bootstrap() {
     },
   );
 
-  const allowedOriginSet = new Set(env.CORS_ALLOWED_ORIGINS);
-
   await app.register(cors, {
     origin: (origin, callback) => {
       if (!origin) {
@@ -44,7 +43,7 @@ async function bootstrap() {
         return;
       }
       if (
-        allowedOriginSet.has(origin) ||
+        isOriginAllowedByConfiguredCors(origin, env.CORS_ALLOWED_ORIGINS) ||
         origin === "https://app.scace.io" ||
         origin === `https://${env.TENANT_APP_DOMAIN}` ||
         isAllowedTenantAppOrigin(origin) ||

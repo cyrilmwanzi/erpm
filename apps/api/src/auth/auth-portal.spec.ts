@@ -13,7 +13,12 @@ import { auth } from "./auth.config.js";
 import { OAuthProviderController } from "./oauth-provider.controller.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { emailDelivery } from "../email/email.service.js";
+import { resetEnvCacheForTesting } from "../config/env.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
+import {
+  isOriginAllowedByConfiguredCors,
+  resolveBetterAuthTrustedOrigins,
+} from "./trusted-origins.utils.js";
 
 function createOrganizationsServiceWithMocks(records: {
   invitations?: Array<Record<string, unknown>>;
@@ -783,4 +788,152 @@ describe("Auth Portal API & SSR End-to-End", () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("allows CORS_ALLOWED_ORIGINS domains, subdomains, and redirect domains as Better Auth callbacks without 403", async () => {
+    const prevCors = process.env.CORS_ALLOWED_ORIGINS;
+    const prevAuthRedirects = process.env.AUTH_ALLOWED_REDIRECT_ORIGINS;
+    const prevTenantDomain = process.env.TENANT_APP_DOMAIN;
+    const prevCustomerDomain = process.env.CUSTOMER_AUTH_DOMAIN;
+
+    try {
+      process.env.CORS_ALLOWED_ORIGINS =
+        "https://erp.acme-corp.example/, portal.acme-corp.example, https://*.retail.acme-corp.example/";
+      process.env.AUTH_ALLOWED_REDIRECT_ORIGINS = "https://sso.acme-corp.example/";
+      process.env.TENANT_APP_DOMAIN = "workspaces.acme-corp.example";
+      process.env.CUSTOMER_AUTH_DOMAIN = "customers.acme-corp.example";
+      resetEnvCacheForTesting();
+
+      const patterns = resolveBetterAuthTrustedOrigins({
+        APP_URL: "http://localhost:3000",
+        AUTH_PORTAL_URL: "https://auth.scace.io",
+        BETTER_AUTH_URL: "http://localhost:3000",
+        CORS_ALLOWED_ORIGINS: [
+          "https://erp.acme-corp.example",
+          "portal.acme-corp.example",
+          "https://*.retail.acme-corp.example",
+        ],
+        AUTH_ALLOWED_REDIRECT_ORIGINS: ["https://sso.acme-corp.example"],
+        TENANT_APP_DOMAIN: "workspaces.acme-corp.example",
+        CUSTOMER_AUTH_DOMAIN: "customers.acme-corp.example",
+      });
+      assert.ok(patterns.includes("https://erp.acme-corp.example"));
+      assert.ok(patterns.includes("https://*.erp.acme-corp.example"));
+      assert.ok(patterns.includes("https://portal.acme-corp.example"));
+      assert.ok(patterns.includes("http://portal.acme-corp.example"));
+      assert.ok(patterns.includes("https://*.retail.acme-corp.example"));
+      assert.ok(patterns.includes("https://sso.acme-corp.example"));
+      assert.ok(patterns.includes("https://*.workspaces.acme-corp.example"));
+      assert.ok(patterns.includes("https://*.customers.acme-corp.example"));
+
+      assert.equal(
+        isOriginAllowedByConfiguredCors("https://erp.acme-corp.example", [
+          "https://erp.acme-corp.example/",
+        ]),
+        true,
+      );
+      assert.equal(
+        isOriginAllowedByConfiguredCors("https://sub.erp.acme-corp.example", [
+          "https://erp.acme-corp.example",
+        ]),
+        true,
+      );
+      assert.equal(
+        isOriginAllowedByConfiguredCors("https://evil.attacker.example", [
+          "https://erp.acme-corp.example",
+        ]),
+        false,
+      );
+
+      const allowedCallbacks = [
+        {
+          origin: "https://erp.acme-corp.example",
+          callbackURL: "https://erp.acme-corp.example/auth/callback",
+        },
+        {
+          origin: "https://branch-1.erp.acme-corp.example",
+          callbackURL: "https://branch-1.erp.acme-corp.example/workspaces",
+        },
+        {
+          origin: "https://portal.acme-corp.example",
+          callbackURL: "https://portal.acme-corp.example/done",
+        },
+        {
+          origin: "https://storefront.retail.acme-corp.example",
+          callbackURL: "https://storefront.retail.acme-corp.example/callback",
+        },
+        {
+          origin: "https://sso.acme-corp.example",
+          callbackURL: "https://tenant-a.workspaces.acme-corp.example/callback",
+        },
+      ];
+
+      for (const testCase of allowedCallbacks) {
+        const res = await auth.handler(
+          new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: testCase.origin,
+              cookie: "better-auth.session_token=dummy",
+            },
+            body: JSON.stringify({
+              email: "nonexistent-user@acme-corp.example",
+              password: "SomePassword123!",
+              callbackURL: testCase.callbackURL,
+            }),
+          }),
+        );
+        assert.notEqual(
+          res.status,
+          403,
+          `Expected trusted origin/callback (${testCase.origin} -> ${testCase.callbackURL}) not to return 403, got ${res.status}`,
+        );
+      }
+
+      const blockedOriginRes = await auth.handler(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://evil.attacker.example",
+            cookie: "better-auth.session_token=dummy",
+          },
+          body: JSON.stringify({
+            email: "nonexistent-user@acme-corp.example",
+            password: "SomePassword123!",
+            callbackURL: "https://erp.acme-corp.example/auth/callback",
+          }),
+        }),
+      );
+      assert.equal(blockedOriginRes.status, 403);
+
+      const blockedCallbackRes = await auth.handler(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://erp.acme-corp.example",
+            cookie: "better-auth.session_token=dummy",
+          },
+          body: JSON.stringify({
+            email: "nonexistent-user@acme-corp.example",
+            password: "SomePassword123!",
+            callbackURL: "https://evil.attacker.example/steal",
+          }),
+        }),
+      );
+      assert.equal(blockedCallbackRes.status, 403);
+    } finally {
+      if (prevCors === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
+      else process.env.CORS_ALLOWED_ORIGINS = prevCors;
+      if (prevAuthRedirects === undefined) delete process.env.AUTH_ALLOWED_REDIRECT_ORIGINS;
+      else process.env.AUTH_ALLOWED_REDIRECT_ORIGINS = prevAuthRedirects;
+      if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
+      else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
+      if (prevCustomerDomain === undefined) delete process.env.CUSTOMER_AUTH_DOMAIN;
+      else process.env.CUSTOMER_AUTH_DOMAIN = prevCustomerDomain;
+      resetEnvCacheForTesting();
+    }
+  });
 });
+
