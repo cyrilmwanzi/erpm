@@ -81,7 +81,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-scace}
       POSTGRES_PWD: ${POSTGRES_PASSWORD:-scace_dev_password}
       POSTGRES_SEEDS: postgres
-      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     networks:
       - scace-network
 

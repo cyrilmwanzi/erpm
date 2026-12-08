@@ -50,5 +50,4 @@ services:
 
 networks:
   scace-network:
-    name: scace-network
-    driver: bridge
+    external: true
