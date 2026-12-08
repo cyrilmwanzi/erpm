@@ -92,4 +92,26 @@ describe("Runtime Environment Configuration (env.ts)", () => {
     assert.equal(env.CUSTOMER_AUTH_DOMAIN, "id.acme.example");
     assert.equal(env.TEMPORAL_NAMESPACE, "acme-prod");
   });
+
+  it("normalizes CORS_ALLOWED_ORIGINS and AUTH_ALLOWED_REDIRECT_ORIGINS domains and strips trailing slashes", () => {
+    process.env.CORS_ALLOWED_ORIGINS =
+      "https://erp.acme.example/, https://pos.acme.example/callback, portal.acme.example/, *, https://*.apps.acme.example/";
+    process.env.AUTH_ALLOWED_REDIRECT_ORIGINS =
+      "https://oauth-cb.acme.example/, admin.acme.example";
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.deepEqual(env.CORS_ALLOWED_ORIGINS, [
+      "https://erp.acme.example",
+      "https://pos.acme.example",
+      "portal.acme.example",
+      "https://*.apps.acme.example",
+    ]);
+    assert.deepEqual(env.AUTH_ALLOWED_REDIRECT_ORIGINS, [
+      "https://oauth-cb.acme.example",
+      "admin.acme.example",
+    ]);
+  });
 });
+

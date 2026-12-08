@@ -704,12 +704,20 @@ function createInMemoryStore() {
 
   function hydrateAddonGroup(group: any) {
     if (!group) return null;
+    const options = [...addonOptions.values()]
+      .filter((o) => o.addonGroupId === group.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map(hydrateAddonOption);
+    const bindingsCount = [...itemAddonGroups.values()].filter(
+      (b) => b.addonGroupId === group.id,
+    ).length;
     return {
       ...group,
-      options: [...addonOptions.values()]
-        .filter((o) => o.addonGroupId === group.id)
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map(hydrateAddonOption),
+      options,
+      _count: {
+        options: options.length,
+        itemBindings: bindingsCount,
+      },
     };
   }
 
@@ -2222,5 +2230,42 @@ describe("Product Variants, Customizable Addons & Production Integration", () =>
       headers: { authorization: `Bearer ${org2Tok}` },
     });
     assert.equal(crossEng.statusCode, 404);
+  });
+
+  it("8. Blocks deleting bound AddonGroup and allows deleting unbound AddonGroup", async () => {
+    const blockedDel = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/addons/groups/${toppingGroupId}`,
+      headers: { authorization: `Bearer ${ownerTok}` },
+    });
+    assert.equal(blockedDel.statusCode, 400);
+
+    const tempGroupRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/addons/groups",
+      headers: { authorization: `Bearer ${ownerTok}` },
+      payload: {
+        code: "TEMP_GLAZE",
+        name: "Temporary Glaze",
+        options: [{ code: "CLEAR", name: "Clear Glaze", priceDeltaCents: 100 }],
+      },
+    });
+    assert.equal(tempGroupRes.statusCode, 201, tempGroupRes.body);
+    const tempGroupId = tempGroupRes.json().id;
+
+    const okDel = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/addons/groups/${tempGroupId}`,
+      headers: { authorization: `Bearer ${ownerTok}` },
+    });
+    assert.equal(okDel.statusCode, 200, okDel.body);
+    assert.equal(okDel.json().deletedGroupId, tempGroupId);
+
+    const fetchDeleted = await app.inject({
+      method: "GET",
+      url: `/api/v1/addons/groups/${tempGroupId}`,
+      headers: { authorization: `Bearer ${ownerTok}` },
+    });
+    assert.equal(fetchDeleted.statusCode, 404);
   });
 });

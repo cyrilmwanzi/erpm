@@ -166,8 +166,8 @@ const apiProc = spawn(
 const authProc = spawn(
   authViteBin ?? pnpmCmd.bin,
   authViteBin
-    ? ["dev", "--port", authPort, "--host", "0.0.0.0"]
-    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", authPort, "--host", "0.0.0.0"],
+    ? ["dev", "--port", authPort, "--host", "0.0.0.0", "--bypass-lock"]
+    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", authPort, "--host", "0.0.0.0", "--bypass-lock"],
   {
     cwd: path.join(rootDir, "apps/auth"),
     stdio: "inherit",
@@ -184,8 +184,8 @@ const authProc = spawn(
 const docsProc = spawn(
   docsViteBin ?? pnpmCmd.bin,
   docsViteBin
-    ? ["dev", "--port", docsPort, "--host", "0.0.0.0"]
-    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", docsPort, "--host", "0.0.0.0"],
+    ? ["dev", "--port", docsPort, "--host", "0.0.0.0", "--bypass-lock"]
+    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", docsPort, "--host", "0.0.0.0", "--bypass-lock"],
   {
     cwd: path.join(rootDir, "apps/docs"),
     stdio: "inherit",

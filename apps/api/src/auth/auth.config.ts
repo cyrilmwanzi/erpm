@@ -15,6 +15,7 @@ import {
   resolvePasskeyRpId,
 } from "./android-assetlinks.utils.js";
 import { ac, organizationRoles } from "./permissions.js";
+import { resolveBetterAuthTrustedOrigins } from "./trusted-origins.utils.js";
 
 const env = getEnv();
 const passkeyRpId = resolvePasskeyRpId(env);
@@ -43,7 +44,7 @@ export function registerOrganizationCreatedHook(
 
 function createAuthRedisClient(): Redis {
   if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
-    console.warn(" REDIS_URL not configured — using in-memory Redis mock for auth");
+    console.warn("[AI Studio] REDIS_URL not configured — using in-memory Redis mock for auth");
     return new MockRedis() as unknown as Redis;
   }
 
@@ -351,22 +352,10 @@ export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.APP_URL || env.BETTER_AUTH_URL,
   basePath: "/api/auth",
-  trustedOrigins: Array.from(
-    new Set([
-      ...env.CORS_ALLOWED_ORIGINS,
-      ...passkeyOrigins,
-      env.APP_URL,
-      env.AUTH_PORTAL_URL,
-      env.BETTER_AUTH_URL,
-      "http://localhost:3001",
-      "http://127.0.0.1:3001",
-      "https://auth.scace.io",
-      "https://app.scace.io",
-      "https://*.app.scace.io",
-    ]),
-  ),
+  trustedOrigins: () => resolveBetterAuthTrustedOrigins(getEnv()),
   advanced: isHttpsDeployment
     ? {
+        trustedProxyHeaders: true,
         useSecureCookies: true,
         defaultCookieAttributes: {
           sameSite: "none",
@@ -374,7 +363,9 @@ export const auth = betterAuth({
           httpOnly: true,
         },
       }
-    : undefined,
+    : {
+        trustedProxyHeaders: true,
+      },
   ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
   database: prismaAdapter(prisma, {
     provider: "postgresql",

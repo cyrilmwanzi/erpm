@@ -1,6 +1,10 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { AuthErrorAlert, AuthSplitLayout } from "../components/AuthLayout.js";
+import {
+  AuthErrorAlert,
+  AuthSplitLayout,
+  AuthStatusBanner,
+} from "../components/AuthLayout.js";
 import {
   OrganizationCreatorForm,
   type OrganizationCreatorSummary,
@@ -8,7 +12,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
-  getTenantAppDomain,
+  sanitizeRedirectUrl,
   type FormattedAuthError,
   type MeProfile,
 } from "../lib/api.js";
@@ -16,11 +20,20 @@ import {
 export const Route = createFileRoute("/create-organization")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { name?: string } => ({
+  ): {
+    name?: string;
+    redirectTo?: string;
+    onboarding?: "signup";
+  } => ({
     name:
       typeof search.name === "string" && search.name.trim().length > 0
         ? search.name.trim().slice(0, 100)
         : undefined,
+    redirectTo:
+      typeof search.redirectTo === "string"
+        ? sanitizeRedirectUrl(search.redirectTo)
+        : undefined,
+    onboarding: search.onboarding === "signup" ? "signup" : undefined,
   }),
   head: () => ({
     meta: [{ title: "Create Organization — Scace Auth" }],
@@ -38,7 +51,9 @@ function formatEnabledModulesList(summary: OrganizationCreatorSummary | null): s
 }
 
 function CreateOrganizationPage() {
-  const search = Route.useSearch() as { name?: string };
+  const search = Route.useSearch();
+  const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
+  const isSignupOnboarding = search.onboarding === "signup";
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
@@ -68,9 +83,15 @@ function CreateOrganizationPage() {
         if (cancelled) return;
         const formatted = formatAuthError(err);
         if (formatted.statusCode === 401) {
+          const returnPath = safeRedirectTo
+            ? `/create-organization?redirectTo=${encodeURIComponent(safeRedirectTo)}`
+            : "/create-organization";
           await navigate({
             to: "/sign-in",
-            search: { redirectTo: "/create-organization" },
+            search: {
+              redirectTo: returnPath,
+              ...(isSignupOnboarding ? { next: "create-organization" as const } : {}),
+            },
           });
           return;
         }
@@ -86,7 +107,7 @@ function CreateOrganizationPage() {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [isSignupOnboarding, navigate, safeRedirectTo]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -103,9 +124,13 @@ function CreateOrganizationPage() {
 
   return (
     <AuthSplitLayout
-      panelSubtitle="Tenant Provisioning"
+      panelSubtitle={
+        isSignupOnboarding
+          ? "Step 2 of 2 · Organization Setup"
+          : "Tenant Provisioning"
+      }
       panelTitle="Launch your dedicated Scace organization workspace."
-      panelDescription={`Reserve your unique ${getTenantAppDomain()} subdomain, configure operational modules and regional defaults, and open your tenant app immediately.`}
+      panelDescription="Reserve your unique app.scace.io subdomain, configure operational modules and regional defaults, and open your tenant app immediately."
       panelFooterLeft="MULTI-TENANT ISOLATION · 14-DAY TRIAL"
       formMaxWidthClass="max-w-[540px]"
       panelBody={
@@ -123,7 +148,7 @@ function CreateOrganizationPage() {
               Workspace URL
             </span>
             <span className="font-mono text-mono-sm text-light-on-primary truncate">
-              {summary?.tenantUrl || `https://your-org.${getTenantAppDomain()}`}
+              {summary?.tenantUrl || "https://your-org.app.scace.io"}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
@@ -158,6 +183,7 @@ function CreateOrganizationPage() {
         <div className="flex flex-wrap items-center justify-end gap-gutter-sm">
           <Link
             to="/workspaces"
+            search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
             className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
           >
             Workspaces
@@ -186,6 +212,7 @@ function CreateOrganizationPage() {
           <div className="flex items-center gap-gutter-md">
             <Link
               to="/workspaces"
+              search={safeRedirectTo ? { redirectTo: safeRedirectTo } : {}}
               className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap shrink-0"
             >
               Switch Existing Workspace
@@ -201,6 +228,11 @@ function CreateOrganizationPage() {
       }
     >
       <div className="flex flex-col gap-1">
+        {isSignupOnboarding ? (
+          <span className="font-label text-label-sm uppercase tracking-wider text-light-primary">
+            Step 2 of 2 · Organization Setup
+          </span>
+        ) : null}
         <h2 className="font-headline text-headline-lg text-light-on-surface text-balance">
           Create your organization
         </h2>
@@ -208,6 +240,14 @@ function CreateOrganizationPage() {
           Configure your workspace name, subdomain slug, modules, currency, and timezone.
         </p>
       </div>
+
+      {isSignupOnboarding && profile ? (
+        <AuthStatusBanner
+          tone="success"
+          icon="verified_user"
+          message={`Welcome, ${profile.user.name}. Your account (${profile.user.email}) is active — create your organization below to get started.`}
+        />
+      ) : null}
 
       <AuthErrorAlert error={error} />
 
@@ -222,8 +262,15 @@ function CreateOrganizationPage() {
         <OrganizationCreatorForm
           initialName={search.name ?? ""}
           autoNavigate={true}
+          redirectTo={safeRedirectTo}
+          cancelLabel={isSignupOnboarding ? "Skip for now" : "Cancel"}
           onSummaryChange={handleSummaryChange}
-          onCancel={() => void navigate({ to: "/workspaces", search: {} })}
+          onCancel={() =>
+            void navigate({
+              to: "/workspaces",
+              search: safeRedirectTo ? { redirectTo: safeRedirectTo } : {},
+            })
+          }
         />
       )}
     </AuthSplitLayout>

@@ -8,32 +8,32 @@ on:
       - "@scace/api@*"
       - "@scace/auth@*"
       - "@scace/docs@*"
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_ci:
+        description: "Skip CI verification gate (emergency re-push only)"
+        type: boolean
+        default: false
 
 concurrency:
   group: cd-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
   packages: write
 
-env:
-  REGISTRY: ghcr.io
-  API_IMAGE_NAME: ${{ github.repository_owner }}/scace-api
-  AUTH_IMAGE_NAME: ${{ github.repository_owner }}/scace-auth
-  DOCS_IMAGE_NAME: ${{ github.repository_owner }}/scace-docs
-
 jobs:
   prepare-version:
-    name: Resolve Changeset Version Tags
+    name: Resolve Release & Tag State
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      major_minor: ${{ steps.version.outputs.major_minor }}
-      should_tag_version: ${{ steps.version.outputs.should_tag_version }}
+      version: ${{ steps.detect.outputs.current_version }}
+      major_minor: ${{ steps.detect.outputs.major_minor }}
+      should_tag_version: ${{ steps.detect.outputs.docker_tag_version }}
+      consumed_changesets: ${{ steps.detect.outputs.consumed_changesets }}
+      should_run_cd: ${{ steps.routing.outputs.should_run_cd }}
 
     steps:
       - name: Checkout repository
@@ -45,155 +45,37 @@ jobs:
         id: detect
         run: node scripts/release.mjs check --github-commit
 
-      - name: Compute Docker version tag eligibility
-        id: version
+      - name: Determine CD execution routing
+        id: routing
         run: |
-          VERSION="${{ steps.detect.outputs.current_version }}"
-          MAJOR_MINOR="$(echo "$VERSION" | cut -d. -f1,2)"
-          SHOULD_TAG="false"
-
-          # Only tag Docker images with a semantic version when changesets were consumed
-          # in this commit or when an explicit release tag was pushed.
-          if [ "${{ steps.detect.outputs.docker_tag_version }}" = "true" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            SHOULD_TAG="true"
+          SHOULD_RUN="true"
+          # Consumed release commits on main are built, tagged, and pushed by release.yml
+          # so both workflows never race or push duplicate GHCR manifests.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ steps.detect.outputs.consumed_changesets }}" = "true" ]; then
+            SHOULD_RUN="false"
+            echo "Detected consumed release commit on main; deferring container publish to Release workflow."
           fi
+          echo "should_run_cd=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
-          echo "should_tag_version=$SHOULD_TAG" >> "$GITHUB_OUTPUT"
-          echo "Resolved version=$VERSION major_minor=$MAJOR_MINOR should_tag_version=$SHOULD_TAG"
-
-  build-and-push-api:
-    name: Build & Push Scace API Image
+  ci:
+    name: Gated CI Verification
     needs: prepare-version
-    runs-on: ubuntu-latest
+    if: ${{ needs.prepare-version.outputs.should_run_cd == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_ci) }}
+    uses: ./.github/workflows/reusable-ci.yml
+    with:
+      run_android: true
+      upload_artifacts: false
+      app_url: ${{ vars.APP_URL || 'https://scace.io' }}
+    secrets: inherit
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.API_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push API Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  build-and-push-auth:
-    name: Build & Push Scace Auth Image
-    needs: prepare-version
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.AUTH_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Auth Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/auth/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  build-and-push-docs:
-    name: Build & Push Scace Docs Image
-    needs: prepare-version
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.DOCS_IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=raw,value=${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=v${{ needs.prepare-version.outputs.version }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=raw,value=${{ needs.prepare-version.outputs.major_minor }},enable=${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Docs Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/docs/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  docker:
+    name: Smoke Test & Push Multi-Arch GHCR Images
+    needs: [prepare-version, ci]
+    if: ${{ always() && needs.prepare-version.outputs.should_run_cd == 'true' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_ci)) }}
+    uses: ./.github/workflows/reusable-docker.yml
+    with:
+      push: true
+      version: ${{ needs.prepare-version.outputs.version }}
+      major_minor: ${{ needs.prepare-version.outputs.major_minor }}
+      should_tag_version: ${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
+      push_latest: ${{ github.ref == 'refs/heads/main' }}
