@@ -22,7 +22,7 @@
     "pretypecheck": "node scripts/ensure-pnpm.mjs",
     "typecheck": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter @scace/db typecheck && pnpm --filter @scace/sdk typecheck && pnpm --filter @scace/api typecheck && pnpm --filter @scace/docs typecheck && pnpm --filter @scace/auth typecheck",
     "pretest": "node scripts/ensure-pnpm.mjs",
-    "test": "pnpm --filter @scace/db build && pnpm --filter @scace/db test && pnpm --filter @scace/api test",
+    "test": "pnpm --filter @scace/db build && pnpm --filter @scace/db test && pnpm --filter @scace/sdk build && pnpm --filter @scace/auth build && pnpm --filter @scace/docs build && pnpm --filter @scace/api test",
     "start": "node apps/api/dist/main.js",
     "db:generate": "pnpm --filter @scace/db db:generate",
     "db:push": "pnpm --filter @scace/db db:push",
