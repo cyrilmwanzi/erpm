@@ -13,8 +13,6 @@ services:
       HOST: ${HOST:-0.0.0.0}
       PORT: 3001
       SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
-    ports:
-      - "${AUTH_PORT:-3001}:3001"
     networks:
       - scace-network
     healthcheck:

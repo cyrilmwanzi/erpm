@@ -56,7 +56,9 @@ docker compose -f docker/docker-compose.full.yml ps
 docker compose -f docker/docker-compose.full.yml logs -f api
 ```
 
-API Health Endpoint: `http://localhost:3002/api/v1/health`
+All services connect to `scace-network` without exposing host ports directly. Incoming requests are routed via your reverse proxy (e.g., `https://api.yourdomain.com/api/v1/health` forwarding to `http://api:3000/api/v1/health`).
+
+Internal container health endpoint: `http://api:3000/api/v1/health`
 
 ---
 

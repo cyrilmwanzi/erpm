@@ -16,8 +16,6 @@ services:
       REDIS_URL: ${DOCKER_REDIS_URL:-${REDIS_URL:-redis://redis:6379}}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-${RUSTFS_ENDPOINT:-http://rustfs:9000}}
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-${TEMPORAL_ADDRESS:-temporal:7233}}
-    ports:
-      - "${API_PORT:-3002}:3000"
     networks:
       - scace-network
     healthcheck:

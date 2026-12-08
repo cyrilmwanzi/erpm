@@ -50,17 +50,34 @@ docker compose -f docker/docker-compose.auth.yml up -d
 docker compose -f docker/docker-compose.docs.yml up -d
 ```
 
+## Reverse Proxy Routing & Network Architecture
+
+All Compose manifests have host port bindings (`ports:`) omitted to prevent direct host port exposure. All services connect to the shared `scace-network` bridge network for ingress routing via a reverse proxy (such as Nginx, Traefik, Caddy, or Envoy):
+
+| Service | Container Name | Internal Target | Purpose |
+| :--- | :--- | :--- | :--- |
+| **API** | `scace-api` | `http://api:3000` | REST / Fastify API & Health |
+| **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
+| **Docs** | `scace-docs` | `http://docs:3000` | Developer Docs & API Spec |
+| **Postgres** | `scace-postgres` | `postgres:5432` | PostgreSQL 18 Database |
+| **Redis** | `scace-redis` | `redis:6379` | Redis 7 Cache & Queue |
+| **RustFS** | `scace-rustfs` | `http://rustfs:9000` | S3-Compatible Object Store |
+| **Temporal** | `scace-temporal` | `temporal:7233` | Temporal Orchestration |
+| **Temporal UI** | `scace-temporal-ui` | `http://temporal-ui:8080` | Temporal Web Console |
+
+Attach your reverse proxy container to `scace-network` (or run it on the host with container IP routing) to route domain names to these services without binding host ports.
+
 ## Runtime Customization on Pre-built GHCR Images
 
 All pre-built images (`scace-api`, `scace-auth`, `scace-docs`) load environment variables at container startup rather than baking them at build time:
 
-- **Direct `docker run` with flags or `--env-file`**:
+- **Direct `docker run` with flags or `--env-file` attached to a network**:
   ```bash
-  docker run --rm --env-file .env -p 3001:3001 ghcr.io/cyrilmwanzi/scace-auth:latest
+  docker run --rm --network scace-network --env-file .env ghcr.io/cyrilmwanzi/scace-auth:latest
   ```
 - **Mounted `.env` file** (`/app/.env` or custom `ENV_FILE=/config/.env`):
   ```bash
-  docker run --rm -v "$(pwd)/.env:/app/.env:ro" -p 3002:3000 ghcr.io/cyrilmwanzi/scace-api:latest
+  docker run --rm --network scace-network -v "$(pwd)/.env:/app/.env:ro" ghcr.io/cyrilmwanzi/scace-api:latest
   ```
 - **Browser & SSR runtime settings** in `scace-auth` and `scace-docs` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into SSR HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
 - Explicit `-e` / Compose `environment:` variables take precedence over `.env` files, and blank `KEY=` lines in `.env` fall back cleanly to defaults.

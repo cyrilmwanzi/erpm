@@ -7,10 +7,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-scace}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scace_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-scace_db}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
+    networks:
+      - scace-network
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scace} -d ${POSTGRES_DB:-scace_db}"]
       interval: 5s
@@ -22,33 +22,20 @@ services:
     container_name: scace-redis-7
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
+    networks:
+      - scace-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  rustfs-init:
-    image: alpine:latest
-    container_name: scace-rustfs-init
-    user: "0:0"
-    restart: "no"
-    command: ["sh", "-c", "mkdir -p /data/rustfs0 /logs && chown -R 10001:10001 /data /logs"]
-    volumes:
-      - rustfs_data:/data
-      - rustfs_logs:/logs
-
   rustfs:
     image: rustfs/rustfs:latest
     container_name: scace-rustfs
     restart: unless-stopped
-    depends_on:
-      rustfs-init:
-        condition: service_completed_successfully
     environment:
       RUSTFS_VOLUMES: /data/rustfs0
       RUSTFS_ADDRESS: 0.0.0.0:9000
@@ -56,14 +43,12 @@ services:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-scaceadmin}
       RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-scaceadmin}
-    ports:
-      - "${RUSTFS_PORT:-9000}:9000"
-      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - rustfs_data:/data
-      - rustfs_logs:/logs
+      - rustfs_data:/data/rustfs0
+    networks:
+      - scace-network
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -83,8 +68,8 @@ services:
       POSTGRES_PWD: ${POSTGRES_PASSWORD:-scace_dev_password}
       POSTGRES_SEEDS: postgres
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
-    ports:
-      - "${TEMPORAL_PORT:-7233}:7233"
+    networks:
+      - scace-network
 
   temporal-ui:
     image: temporalio/ui:latest
@@ -96,11 +81,15 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:3001
-    ports:
-      - "${TEMPORAL_UI_PORT:-8233}:8080"
+    networks:
+      - scace-network
 
 volumes:
   postgres_data:
   redis_data:
   rustfs_data:
-  rustfs_logs:
+
+networks:
+  scace-network:
+    name: scace-network
+    driver: bridge
