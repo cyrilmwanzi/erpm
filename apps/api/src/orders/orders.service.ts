@@ -1415,7 +1415,7 @@ export class OrdersService {
         include: {
           location: true,
           customer: true,
-          lines: { include: { item: true } },
+          lines: { include: { item: true, addons: true } },
         },
       });
 
@@ -2125,15 +2125,14 @@ export class OrdersService {
       optionCode: a.optionCode,
       optionName: a.optionName,
       quantity: a.quantity,
-      freeQuantity: a.freeQuantity,
-      billableQuantity: a.billableQuantity,
       chargeScope: a.chargeScope,
       unitPriceDeltaCents: a.unitPriceDeltaCents,
       totalPriceDeltaCents: a.totalPriceDeltaCents,
       componentItemId: a.componentItemId,
       componentPackId: a.componentPackId,
       componentBaseQtyPerUnit: a.componentBaseQtyPerUnit,
-      totalComponentBaseQty: a.totalComponentBaseQty,
+      scrapBps: a.scrapBps,
+      operationSequence: a.operationSequence,
       productionInstructions: a.productionInstructions,
     }));
   }

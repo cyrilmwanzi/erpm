@@ -2974,6 +2974,7 @@ export class OrderPlanningService implements OnModuleInit {
             scheduledStartAt: slotStart,
             notes: line.customNotes,
             customizationSpecs: line.customizationSpecs,
+            addons: line.addons ?? [],
           });
           createdBatches.push({
             id: batch.id,

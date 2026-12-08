@@ -244,6 +244,14 @@ model Organization {
   shiftAttendancePolicy         ShiftAttendancePolicy?
   shiftHandovers                ShiftHandover[]
   timesheetPeriods              TimesheetPeriod[]
+  addonGroups                   AddonGroup[]
+  addonOptions                  AddonOption[]
+  itemAddonGroups               ItemAddonGroup[]
+  itemAddonOptionOverrides      ItemAddonOptionOverride[]
+  orderLineAddons               OrderLineAddon[]
+  productionBatchAddons         ProductionBatchAddon[]
+  productWorkflowProfiles       ProductWorkflowProfile[]
+  productWorkflowOperations     ProductWorkflowOperation[]
 
   @@map("organization")
 }
@@ -425,6 +433,11 @@ model Item {
   productionConsumptions      ProductionConsumption[]         @relation("ConsumptionItem")
   stockExpiryAlerts           StockExpiryAlert[]
   stockExpiryWriteOffs        StockExpiryWriteOff[]
+  addonGroupBindings             ItemAddonGroup[]          @relation("ItemAddonGroupBindings")
+  addonOptionComponents          AddonOption[]             @relation("AddonOptionComponentItem")
+  orderLineAddonComponents       OrderLineAddon[]          @relation("OrderLineAddonComponentItem")
+  productionBatchAddonComponents ProductionBatchAddon[]    @relation("ProductionBatchAddonComponentItem")
+  productWorkflowProfiles        ProductWorkflowProfile[]
 
   @@unique([organizationId, sku])
   @@unique([organizationId, parentItemId, variantKey])
@@ -1714,8 +1727,11 @@ model ItemPack {
   orderLines                    OrderLine[]
   bomLinesAsPack                BomLine[]
   billsOfMaterial               BillOfMaterial[]
-  productionReservationsAsPack  ProductionMaterialReservation[]
-  productionConsumptions        ProductionConsumption[]
+  productionReservationsAsPack   ProductionMaterialReservation[]
+  productionConsumptions         ProductionConsumption[]
+  addonOptionComponents          AddonOption[]
+  orderLineAddonComponents       OrderLineAddon[]
+  productionBatchAddonComponents ProductionBatchAddon[]
 
   @@unique([organizationId, itemId, code])
   @@index([organizationId, itemId, isActive])
@@ -2221,10 +2237,12 @@ model OrderLine {
   requiredSkills             String[]           @default([])
   unitPriceCents             Int
   discountCents              Int                @default(0)
+  addonsTotalCents           Int                @default(0)
   lineTotalCents             Int
   pricingSnapshot            Json?
   createdAt                  DateTime           @default(now())
   updatedAt                  DateTime           @updatedAt
+  addons                     OrderLineAddon[]
   invoiceLines               SalesInvoiceLine[]
   productionBatches          ProductionBatch[]
 
@@ -3468,6 +3486,7 @@ model WorkCenter {
   registeredDevices         RegisteredDevice[]
   capacityPolicies          CapacityPolicy[]
   orderCapacityReservations OrderCapacityReservation[]
+  productWorkflowOperations ProductWorkflowOperation[]
 
   @@unique([organizationId, code])
   @@index([organizationId, locationId, status])
@@ -3598,6 +3617,8 @@ model ProductionBatch {
   bom                       BillOfMaterial?                 @relation(fields: [bomId], references: [id], onDelete: SetNull)
   routingId                 String?
   routing                   Routing?                        @relation(fields: [routingId], references: [id], onDelete: SetNull)
+  workflowProfileId         String?
+  workflowProfile           ProductWorkflowProfile?         @relation(fields: [workflowProfileId], references: [id], onDelete: SetNull)
   orderId                   String?
   order                     Order?                          @relation(fields: [orderId], references: [id], onDelete: SetNull)
   orderLineId               String?
@@ -3652,6 +3673,7 @@ model ProductionBatch {
   documentAttachments       DocumentAttachment[]
   timeLogs                  ProductionTimeLog[]
   workItems                 WorkItem[]
+  addons                    ProductionBatchAddon[]
 
   @@unique([organizationId, batchNumber])
   @@index([organizationId, status, priority])
@@ -3659,6 +3681,7 @@ model ProductionBatch {
   @@index([organizationId, outputItemId])
   @@index([organizationId, orderId])
   @@index([organizationId, orderLineId])
+  @@index([organizationId, workflowProfileId])
   @@map("production_batch")
 }
 
@@ -3666,33 +3689,36 @@ model ProductionMaterialReservation {
   id                  String                @id @default(cuid())
   organizationId      String
   organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  productionBatchId   String
-  productionBatch     ProductionBatch       @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
-  bomLineId           String?
-  itemId              String
-  item                Item                  @relation("ReservationItem", fields: [itemId], references: [id], onDelete: Restrict)
-  packId              String?
-  pack                ItemPack?             @relation(fields: [packId], references: [id], onDelete: SetNull)
-  locationId          String
-  location            Location              @relation(fields: [locationId], references: [id], onDelete: Restrict)
-  stockLotId          String?
-  stockLot            StockLot?             @relation(fields: [stockLotId], references: [id], onDelete: SetNull)
-  routingOperationId  String?
-  unitsPerPack        Int                   @default(1)
-  requiredBaseQty     Int
-  scrapAllowanceQty   Int                   @default(0)
-  reservedBaseQty     Int                   @default(0)
-  issuedBaseQty       Int                   @default(0)
-  issueMethod         BomIssueMethod        @default(MANUAL)
-  subAssemblyStrategy SubAssemblyStrategy   @default(CONSUME_STOCK_OR_EXPLODE)
-  allocationStrategy  LotAllocationStrategy @default(FEFO)
-  operationSequence   Int?
-  isReleased          Boolean               @default(false)
-  createdAt           DateTime              @default(now())
-  updatedAt           DateTime              @updatedAt
+  productionBatchId      String
+  productionBatch        ProductionBatch       @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  productionBatchAddonId String?
+  productionBatchAddon   ProductionBatchAddon? @relation(fields: [productionBatchAddonId], references: [id], onDelete: SetNull)
+  bomLineId              String?
+  itemId                 String
+  item                   Item                  @relation("ReservationItem", fields: [itemId], references: [id], onDelete: Restrict)
+  packId                 String?
+  pack                   ItemPack?             @relation(fields: [packId], references: [id], onDelete: SetNull)
+  locationId             String
+  location               Location              @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  stockLotId             String?
+  stockLot               StockLot?             @relation(fields: [stockLotId], references: [id], onDelete: SetNull)
+  routingOperationId     String?
+  unitsPerPack           Int                   @default(1)
+  requiredBaseQty        Int
+  scrapAllowanceQty      Int                   @default(0)
+  reservedBaseQty        Int                   @default(0)
+  issuedBaseQty          Int                   @default(0)
+  issueMethod            BomIssueMethod        @default(MANUAL)
+  subAssemblyStrategy    SubAssemblyStrategy   @default(CONSUME_STOCK_OR_EXPLODE)
+  allocationStrategy     LotAllocationStrategy @default(FEFO)
+  operationSequence      Int?
+  isReleased             Boolean               @default(false)
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
 
   @@index([organizationId, productionBatchId])
   @@index([organizationId, itemId, locationId])
+  @@index([organizationId, productionBatchAddonId], map: "pmr_org_batch_addon_idx")
   @@map("production_material_reservation")
 }
 
@@ -3700,11 +3726,13 @@ model ProductionOperation {
   id                    String                    @id @default(cuid())
   organizationId        String
   organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  productionBatchId     String
-  productionBatch       ProductionBatch           @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
-  routingOperationId    String?
-  routingOperation      RoutingOperation?         @relation(fields: [routingOperationId], references: [id], onDelete: SetNull)
-  workCenterId          String
+  productionBatchId          String
+  productionBatch            ProductionBatch           @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  routingOperationId         String?
+  routingOperation           RoutingOperation?         @relation(fields: [routingOperationId], references: [id], onDelete: SetNull)
+  productWorkflowOperationId String?
+  productWorkflowOperation   ProductWorkflowOperation? @relation(fields: [productWorkflowOperationId], references: [id], onDelete: SetNull)
+  workCenterId               String
   workCenter            WorkCenter                @relation(fields: [workCenterId], references: [id], onDelete: Restrict)
   assignedStaffId       String?
   assignedStaff         StaffProfile?             @relation("OperationAssignedStaff", fields: [assignedStaffId], references: [id], onDelete: SetNull)
@@ -3744,6 +3772,7 @@ model ProductionOperation {
   @@unique([productionBatchId, sequence])
   @@index([organizationId, productionBatchId])
   @@index([organizationId, workCenterId, status])
+  @@index([organizationId, productWorkflowOperationId])
   @@map("production_operation")
 }
 
@@ -3861,6 +3890,249 @@ model ProductionConsumption {
   @@index([organizationId, itemId])
   @@index([organizationId, stockLotId])
   @@map("production_consumption")
+}
+
+// ==========================================
+// Product Addons & Workflow Customization
+// ==========================================
+
+enum AddonSelectionMode {
+  SINGLE
+  MULTIPLE
+}
+
+enum AddonChargeScope {
+  PER_UNIT
+  FLAT_PER_LINE
+}
+
+model AddonGroup {
+  id              String             @id @default(cuid())
+  organizationId  String
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code            String
+  name            String
+  description     String?
+  selectionMode   AddonSelectionMode @default(MULTIPLE)
+  minSelections   Int                @default(0)
+  maxSelections   Int?
+  isRequired      Boolean            @default(false)
+  isActive        Boolean            @default(true)
+  sortOrder       Int                @default(0)
+  metadata        Json?
+  createdByUserId String?
+  updatedByUserId String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  options         AddonOption[]
+  itemBindings    ItemAddonGroup[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive, sortOrder])
+  @@map("addon_group")
+}
+
+model AddonOption {
+  id                     String                    @id @default(cuid())
+  organizationId         String
+  organization           Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  addonGroupId           String
+  addonGroup             AddonGroup                @relation(fields: [addonGroupId], references: [id], onDelete: Cascade)
+  code                   String
+  name                   String
+  description            String?
+  priceDeltaCents        Int                       @default(0)
+  chargeScope            AddonChargeScope          @default(PER_UNIT)
+  maxQuantity            Int                       @default(1)
+  componentItemId        String?
+  componentItem          Item?                     @relation("AddonOptionComponentItem", fields: [componentItemId], references: [id], onDelete: Restrict)
+  componentPackId        String?
+  componentPack          ItemPack?                 @relation(fields: [componentPackId], references: [id], onDelete: SetNull)
+  componentQuantity      Int                       @default(1)
+  scrapBps               Int                       @default(0)
+  operationSequence      Int?
+  productionInstructions String?
+  isDefault              Boolean                   @default(false)
+  isActive               Boolean                   @default(true)
+  sortOrder              Int                       @default(0)
+  metadata               Json?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  itemOverrides          ItemAddonOptionOverride[]
+  orderLineAddons        OrderLineAddon[]
+  productionBatchAddons  ProductionBatchAddon[]
+
+  @@unique([organizationId, addonGroupId, code])
+  @@index([organizationId, addonGroupId, sortOrder])
+  @@index([organizationId, componentItemId])
+  @@map("addon_option")
+}
+
+model ItemAddonGroup {
+  id                     String                    @id @default(cuid())
+  organizationId         String
+  organization           Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemId                 String
+  item                   Item                      @relation("ItemAddonGroupBindings", fields: [itemId], references: [id], onDelete: Cascade)
+  addonGroupId           String
+  addonGroup             AddonGroup                @relation(fields: [addonGroupId], references: [id], onDelete: Restrict)
+  isEnabled              Boolean                   @default(true)
+  isRequiredOverride     Boolean?
+  selectionModeOverride  AddonSelectionMode?
+  minSelectionsOverride  Int?
+  maxSelectionsOverride  Int?
+  includedFreeSelections Int                       @default(0)
+  sortOrder              Int                       @default(0)
+  metadata               Json?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  optionOverrides        ItemAddonOptionOverride[]
+
+  @@unique([organizationId, itemId, addonGroupId])
+  @@index([organizationId, itemId, sortOrder])
+  @@index([organizationId, addonGroupId])
+  @@map("item_addon_group")
+}
+
+model ItemAddonOptionOverride {
+  id                             String            @id @default(cuid())
+  organizationId                 String
+  organization                   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemAddonGroupId               String
+  itemAddonGroup                 ItemAddonGroup    @relation(fields: [itemAddonGroupId], references: [id], onDelete: Cascade)
+  addonOptionId                  String
+  addonOption                    AddonOption       @relation(fields: [addonOptionId], references: [id], onDelete: Cascade)
+  isEnabled                      Boolean           @default(true)
+  isDefaultOverride              Boolean?
+  priceDeltaCentsOverride        Int?
+  chargeScopeOverride            AddonChargeScope?
+  maxQuantityOverride            Int?
+  componentQuantityOverride      Int?
+  productionInstructionsOverride String?
+  sortOrderOverride              Int?
+  createdAt                      DateTime          @default(now())
+  updatedAt                      DateTime          @updatedAt
+
+  @@unique([organizationId, itemAddonGroupId, addonOptionId])
+  @@index([organizationId, itemAddonGroupId])
+  @@map("item_addon_option_override")
+}
+
+model OrderLineAddon {
+  id                      String                 @id @default(cuid())
+  organizationId          String
+  organization            Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  orderLineId             String
+  orderLine               OrderLine              @relation(fields: [orderLineId], references: [id], onDelete: Cascade)
+  addonGroupId            String?
+  addonOptionId           String?
+  addonOption             AddonOption?           @relation(fields: [addonOptionId], references: [id], onDelete: SetNull)
+  groupCode               String
+  groupName               String
+  optionCode              String
+  optionName              String
+  quantity                Int                    @default(1)
+  chargeScope             AddonChargeScope       @default(PER_UNIT)
+  unitPriceDeltaCents     Int                    @default(0)
+  totalPriceDeltaCents    Int                    @default(0)
+  componentItemId         String?
+  componentItem           Item?                  @relation("OrderLineAddonComponentItem", fields: [componentItemId], references: [id], onDelete: SetNull)
+  componentPackId         String?
+  componentPack           ItemPack?              @relation(fields: [componentPackId], references: [id], onDelete: SetNull)
+  componentBaseQtyPerUnit Int                    @default(0)
+  scrapBps                Int                    @default(0)
+  operationSequence       Int?
+  productionInstructions  String?
+  createdAt               DateTime               @default(now())
+  productionBatchAddons   ProductionBatchAddon[]
+
+  @@index([organizationId, orderLineId])
+  @@index([organizationId, addonOptionId])
+  @@map("order_line_addon")
+}
+
+model ProductionBatchAddon {
+  id                     String                          @id @default(cuid())
+  organizationId         String
+  organization           Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productionBatchId      String
+  productionBatch        ProductionBatch                 @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  orderLineAddonId       String?
+  orderLineAddon         OrderLineAddon?                 @relation(fields: [orderLineAddonId], references: [id], onDelete: SetNull)
+  addonGroupId           String?
+  addonOptionId          String?
+  addonOption            AddonOption?                    @relation(fields: [addonOptionId], references: [id], onDelete: SetNull)
+  groupCode              String
+  groupName              String
+  optionCode             String
+  optionName             String
+  quantity               Int                             @default(1)
+  componentItemId        String?
+  componentItem          Item?                           @relation("ProductionBatchAddonComponentItem", fields: [componentItemId], references: [id], onDelete: SetNull)
+  componentPackId        String?
+  componentPack          ItemPack?                       @relation(fields: [componentPackId], references: [id], onDelete: SetNull)
+  totalRequiredBaseQty   Int                             @default(0)
+  scrapAllowanceQty      Int                             @default(0)
+  operationSequence      Int?
+  productionInstructions String?
+  createdAt              DateTime                        @default(now())
+  reservations           ProductionMaterialReservation[]
+
+  @@index([organizationId, productionBatchId])
+  @@index([organizationId, componentItemId])
+  @@map("production_batch_addon")
+}
+
+model ProductWorkflowProfile {
+  id                String                     @id @default(cuid())
+  organizationId    String
+  organization      Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemId            String?
+  item              Item?                      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  code              String
+  name              String
+  description       String?
+  version           Int                        @default(1)
+  isActive          Boolean                    @default(true)
+  isDefault         Boolean                    @default(false)
+  priority          Int                        @default(100)
+  matchCriteria     Json?
+  standardRoutingId String?
+  notes             String?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  operations        ProductWorkflowOperation[]
+  productionBatches ProductionBatch[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, itemId, isActive, priority])
+  @@map("product_workflow_profile")
+}
+
+model ProductWorkflowOperation {
+  id                   String                 @id @default(cuid())
+  organizationId       String
+  organization         Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  profileId            String
+  profile              ProductWorkflowProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  workCenterId         String
+  workCenter           WorkCenter             @relation(fields: [workCenterId], references: [id], onDelete: Restrict)
+  sequence             Int
+  operationCode        String
+  name                 String
+  setupMinutes         Int                    @default(0)
+  runMinutesPerUnit    Float                  @default(0)
+  requiresQcGate       Boolean                @default(false)
+  qcChecklistTemplate  Json?
+  instructions         String?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  productionOperations ProductionOperation[]
+
+  @@unique([profileId, sequence])
+  @@index([organizationId, profileId])
+  @@index([organizationId, workCenterId])
+  @@map("product_workflow_operation")
 }
 
 // ==========================================

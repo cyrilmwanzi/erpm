@@ -114,8 +114,8 @@ function runNpm(args, extraEnv = {}, cwd = repoRoot) {
   runCommand("npm", args, extraEnv, cwd);
 }
 
-function runNpx(args, extraEnv = {}, cwd = repoRoot) {
-  runCommand("npx", args, extraEnv, cwd);
+function runPnpm(args, extraEnv = {}, cwd = repoRoot) {
+  runCommand("pnpm", args, extraEnv, cwd);
 }
 
 function parseSemver(versionStr) {
@@ -211,7 +211,7 @@ function runChangesetWithTagOutput(changesetArgs) {
   const outputFile = join(tmpDir, "events.jsonl");
 
   try {
-    runNpx(["changeset", ...changesetArgs, "--output", outputFile]);
+    runPnpm(["exec", "changeset", ...changesetArgs, "--output", outputFile]);
 
     if (existsSync(outputFile)) {
       const lines = readFileSync(outputFile, "utf8")
@@ -367,7 +367,7 @@ function publishSdkPackage({ flags }) {
   }
 
   try {
-    runNpm(["run", "build", "--workspace=@scace/sdk"]);
+    runPnpm(["--filter", "@scace/sdk", "build"]);
     runCommand("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
 
     const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
@@ -515,7 +515,7 @@ switch (command) {
     console.log(
       `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
     );
-    runNpx(["changeset", "version"]);
+    runPnpm(["exec", "changeset", "version"]);
     const nextVersion = getUnifiedVersion();
     syncUnifiedVersions(nextVersion);
     break;
@@ -534,16 +534,16 @@ switch (command) {
     );
 
     if (!flags.has("--skip-verify")) {
-      runNpm(["run", "db:generate"]);
-      runNpm(["run", "lint"]);
-      runNpm(["run", "typecheck"]);
-      runNpm(["test"]);
-      runNpm(["run", "build"]);
-      runNpm(["run", "build", "--workspace=@scace/sdk"]);
-      runNpm(["test", "--workspace=@scace/sdk"]);
+      runPnpm(["db:generate"]);
+      runPnpm(["lint"]);
+      runPnpm(["typecheck"]);
+      runPnpm(["test"]);
+      runPnpm(["build"]);
+      runPnpm(["--filter", "@scace/sdk", "build"]);
+      runPnpm(["--filter", "@scace/sdk", "test"]);
     }
 
-    runNpx(["changeset", "version"]);
+    runPnpm(["exec", "changeset", "version"]);
     const nextVersion = getUnifiedVersion();
     syncUnifiedVersions(nextVersion);
 

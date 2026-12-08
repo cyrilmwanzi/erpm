@@ -10,6 +10,7 @@ import {
 import {
   BomStatus,
   ItemStatus,
+  ItemVariantKind,
   LocationStatus,
   LotAllocationStrategy,
   NotificationEventType,
@@ -33,6 +34,11 @@ import {
   evaluateProfileMatch,
   type CustomizeBatchWorkflowInput,
 } from "./workflow-customization.types.js";
+import { AddonsService } from "../addons/addons.service.js";
+import type {
+  AddonSelectionInput,
+  ResolvedSelectedAddon,
+} from "../addons/addons.types.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import {
@@ -63,12 +69,20 @@ import {
   resolveItemStandardUnitCostCents,
 } from "./production-costing.utils.js";
 import { ProductionExecutionService } from "./production-execution.service.js";
+import {
+  resolveBomWithTemplateFallbackInTx,
+  resolveRoutingWithTemplateFallbackInTx,
+  resolveVariantFromTemplateAttributesInTx,
+  type VariantAttributeSelector,
+} from "./variant-engineering.utils.js";
 
 export interface CreateProductionBatchInput {
   batchNumber?: string;
   name?: string | null;
   locationId: string;
   outputItemId?: string | null;
+  templateItemId?: string | null;
+  variantAttributes?: VariantAttributeSelector[];
   bomId?: string | null;
   routingId?: string | null;
   workflowProfileId?: string | null;
@@ -82,6 +96,7 @@ export interface CreateProductionBatchInput {
   scheduledStartAt?: string | null;
   notes?: string | null;
   metadata?: Record<string, unknown> | null;
+  addonSelections?: AddonSelectionInput[];
   attachments?: AttachmentInput[];
 }
 
@@ -159,6 +174,9 @@ export class ProductionService {
     @Optional()
     @Inject(FulfillmentNotificationsService)
     private readonly notificationsService?: FulfillmentNotificationsService,
+    @Optional()
+    @Inject(AddonsService)
+    private readonly addonsService?: AddonsService,
   ) {}
 
   async createBatch(
@@ -232,7 +250,24 @@ export class ProductionService {
     }
 
     let resolvedOutputItemId = input.outputItemId ?? null;
-    if (resolvedOutputItemId) {
+    if (input.templateItemId) {
+      if (!input.variantAttributes?.length) {
+        throw new BadRequestException(
+          "variantAttributes are required when creating a batch from templateItemId.",
+        );
+      }
+      const variant = await resolveVariantFromTemplateAttributesInTx(tx, {
+        organizationId,
+        templateItemId: input.templateItemId,
+        attributes: input.variantAttributes,
+      });
+      if (resolvedOutputItemId && resolvedOutputItemId !== variant.id) {
+        throw new BadRequestException(
+          "Provided outputItemId conflicts with the variant resolved from templateItemId and variantAttributes.",
+        );
+      }
+      resolvedOutputItemId = variant.id;
+    } else if (resolvedOutputItemId) {
       const outputItem = await tx.item.findFirst({
         where: { id: resolvedOutputItemId, organizationId },
       });
@@ -244,11 +279,26 @@ export class ProductionService {
           `Output item "${outputItem.sku}" is archived.`,
         );
       }
+      if (outputItem.variantKind === ItemVariantKind.TEMPLATE) {
+        throw new BadRequestException(
+          `Item "${outputItem.sku}" is a product template and cannot be produced directly; provide a concrete variant SKU or templateItemId + variantAttributes.`,
+        );
+      }
     }
 
-    // Resolve BOM
+    // Resolve BOM (with variant -> template fallback)
     let bom = null;
-    if (input.bomId) {
+    let bomInheritedFromTemplate = false;
+    if (resolvedOutputItemId) {
+      const bomRes = await resolveBomWithTemplateFallbackInTx(tx, {
+        organizationId,
+        itemId: resolvedOutputItemId,
+        bomId: input.bomId,
+        useDefaultIfUnset: input.useDefaultEngineering !== false,
+      });
+      bom = bomRes.bom;
+      bomInheritedFromTemplate = bomRes.inheritedFromTemplate;
+    } else if (input.bomId) {
       bom = await tx.billOfMaterial.findFirst({
         where: { id: input.bomId, organizationId },
         include: {
@@ -266,28 +316,7 @@ export class ProductionService {
           `BOM "${bom.code}" v${bom.version} is OBSOLETE.`,
         );
       }
-      if (!resolvedOutputItemId) {
-        resolvedOutputItemId = bom.itemId;
-      } else if (bom.itemId !== resolvedOutputItemId) {
-        throw new BadRequestException(
-          "Selected BOM does not match the batch outputItemId.",
-        );
-      }
-    } else if (resolvedOutputItemId && input.useDefaultEngineering !== false) {
-      bom = await tx.billOfMaterial.findFirst({
-        where: {
-          organizationId,
-          itemId: resolvedOutputItemId,
-          status: BomStatus.ACTIVE,
-        },
-        include: {
-          lines: {
-            include: { componentItem: true },
-            orderBy: { lineNumber: "asc" },
-          },
-        },
-        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
-      });
+      resolvedOutputItemId = bom.itemId;
     }
 
     // Resolve Workflow Profile
@@ -340,45 +369,68 @@ export class ProductionService {
       }
     }
 
-    // Resolve Routing
+    // Resolve Routing (with variant -> template fallback)
     let routing = null;
-    if (input.routingId) {
-      routing = await tx.routing.findFirst({
-        where: { id: input.routingId, organizationId },
-        include: {
-          operations: {
-            include: { workCenter: true },
-            orderBy: { sequence: "asc" },
-          },
-        },
-      });
-      if (!routing) {
-        throw new NotFoundException("Routing was not found.");
-      }
-      if (routing.status === RoutingStatus.OBSOLETE) {
-        throw new BadRequestException(
-          `Routing "${routing.code}" v${routing.version} is OBSOLETE.`,
-        );
-      }
-    } else if (resolvedOutputItemId && input.useDefaultEngineering !== false && !workflowProfile) {
-      routing = await tx.routing.findFirst({
-        where: {
+    let routingInheritedFromTemplate = false;
+    if (!workflowProfile) {
+      if (resolvedOutputItemId) {
+        const routingRes = await resolveRoutingWithTemplateFallbackInTx(tx, {
           organizationId,
           itemId: resolvedOutputItemId,
-          status: RoutingStatus.ACTIVE,
-        },
-        include: {
-          operations: {
-            include: { workCenter: true },
-            orderBy: { sequence: "asc" },
+          routingId: input.routingId,
+          useDefaultIfUnset: input.useDefaultEngineering !== false,
+        });
+        routing = routingRes.routing;
+        routingInheritedFromTemplate = routingRes.inheritedFromTemplate;
+      } else if (input.routingId) {
+        routing = await tx.routing.findFirst({
+          where: { id: input.routingId, organizationId },
+          include: {
+            operations: {
+              include: { workCenter: true },
+              orderBy: { sequence: "asc" },
+            },
           },
-        },
-        orderBy: [{ isDefault: "desc" }, { version: "desc" }],
-      });
+        });
+        if (!routing) {
+          throw new NotFoundException("Routing was not found.");
+        }
+        if (routing.status === RoutingStatus.OBSOLETE) {
+          throw new BadRequestException(
+            `Routing "${routing.code}" v${routing.version} is OBSOLETE.`,
+          );
+        }
+      }
     }
 
     const plannedOutputQty = input.plannedOutputQty ?? (bom ? bom.yieldQty : 0);
     const requiresFinalQcRelease = Boolean(input.requiresFinalQcRelease);
+
+    // Resolve customizable Addons (pricing metadata, extra materials, production notes)
+    let resolvedAddons: ResolvedSelectedAddon[] = [];
+    if (input.addonSelections?.length) {
+      if (!resolvedOutputItemId) {
+        throw new BadRequestException(
+          "addonSelections require a resolved output item.",
+        );
+      }
+      if (!this.addonsService) {
+        throw new BadRequestException(
+          "Addons service is not available in this context.",
+        );
+      }
+      const addonRes = await this.addonsService.resolveAndPriceAddonSelectionsInTx(
+        tx,
+        organizationId,
+        {
+          itemId: resolvedOutputItemId,
+          lineQuantity: Math.max(1, plannedOutputQty || 1),
+          unitsPerPack: 1,
+          selections: input.addonSelections,
+        },
+      );
+      resolvedAddons = addonRes.selectedAddons;
+    }
 
     // Compute Standard Costs
     let standardMaterialCostCents = 0;
@@ -563,6 +615,55 @@ export class ProductionService {
       }
     }
 
+    // Account for addon component material costs & inject addon instructions onto matching operations
+    const addonInstructionLines: string[] = [];
+    if (resolvedAddons.length > 0) {
+      for (const a of resolvedAddons) {
+        if (a.componentItemId && a.totalRequiredBaseQty > 0) {
+          const unitCost = await resolveItemStandardUnitCostCents(
+            tx,
+            organizationId,
+            a.componentItemId,
+          );
+          standardMaterialCostCents += unitCost * a.totalRequiredBaseQty;
+        }
+      }
+
+      const knownSeqs = new Set(operationCreates.map((o) => o.sequence));
+      const perSeqNotes = new Map<number, string[]>();
+      const fallbackNotes: string[] = [];
+
+      for (const a of resolvedAddons) {
+        const noteText = a.productionInstructions
+          ? `[Addon: ${a.optionName} x${a.quantity}] ${a.productionInstructions}`
+          : a.componentItemId && a.totalRequiredBaseQty > 0
+            ? `[Addon: ${a.optionName} x${a.quantity}] Add linked component (${a.totalRequiredBaseQty} base)`
+            : null;
+        if (!noteText) continue;
+        addonInstructionLines.push(noteText);
+
+        if (a.operationSequence && knownSeqs.has(a.operationSequence)) {
+          const arr = perSeqNotes.get(a.operationSequence) ?? [];
+          arr.push(noteText);
+          perSeqNotes.set(a.operationSequence, arr);
+        } else {
+          fallbackNotes.push(noteText);
+        }
+      }
+
+      for (const op of operationCreates) {
+        const notesForOp = perSeqNotes.get(op.sequence) ?? [];
+        if (op === operationCreates[0] && fallbackNotes.length > 0) {
+          notesForOp.push(...fallbackNotes);
+        }
+        if (notesForOp.length > 0) {
+          op.instructions = [op.instructions, ...notesForOp]
+            .filter(Boolean)
+            .join("\n");
+        }
+      }
+    }
+
     const standardTotalCostCents =
       standardMaterialCostCents +
       standardLaborCostCents +
@@ -572,6 +673,37 @@ export class ProductionService {
     const hasQcGates =
       requiresFinalQcRelease ||
       operationCreates.some((op) => op.requiresQcGate);
+
+    const combinedNotes =
+      [
+        input.notes?.trim() || null,
+        addonInstructionLines.length > 0
+          ? `Addon Instructions:\n${addonInstructionLines.join("\n")}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n") || null;
+
+    const mergedMetadata =
+      input.metadata === null
+        ? Prisma.DbNull
+        : input.metadata !== undefined ||
+            bomInheritedFromTemplate ||
+            routingInheritedFromTemplate ||
+            addonInstructionLines.length > 0
+          ? ({
+              ...(input.metadata ?? {}),
+              ...(bomInheritedFromTemplate
+                ? { bomInheritedFromTemplate: true }
+                : {}),
+              ...(routingInheritedFromTemplate
+                ? { routingInheritedFromTemplate: true }
+                : {}),
+              ...(addonInstructionLines.length > 0
+                ? { addonProductionInstructions: addonInstructionLines.join("\n") }
+                : {}),
+            } as Prisma.InputJsonValue)
+          : undefined;
 
     const created = await tx.productionBatch.create({
       data: {
@@ -601,13 +733,8 @@ export class ProductionService {
         standardMachineCostCents,
         standardOverheadCostCents,
         standardTotalCostCents,
-        notes: input.notes?.trim() || null,
-        metadata:
-          input.metadata === undefined
-            ? undefined
-            : input.metadata === null
-              ? Prisma.DbNull
-              : (input.metadata as Prisma.InputJsonValue),
+        notes: combinedNotes,
+        metadata: mergedMetadata,
         createdByUserId: tenant.userId,
         updatedByUserId: tenant.userId,
         ...(reservationCreates.length > 0
@@ -618,6 +745,73 @@ export class ProductionService {
           : {}),
       },
     });
+
+    if (resolvedAddons.length > 0 && tx.productionBatchAddon) {
+      const packIds = [
+        ...new Set(
+          resolvedAddons
+            .map((a) => a.componentPackId)
+            .filter((p): p is string => Boolean(p)),
+        ),
+      ];
+      const packUnitsMap = new Map<string, number>();
+      if (packIds.length > 0 && tx.itemPack) {
+        const packs = await tx.itemPack.findMany({
+          where: { organizationId, id: { in: packIds } },
+          select: { id: true, unitsPerPack: true },
+        });
+        for (const p of packs) {
+          packUnitsMap.set(p.id, p.unitsPerPack);
+        }
+      }
+
+      for (const a of resolvedAddons) {
+        const batchAddon = await tx.productionBatchAddon.create({
+          data: {
+            organizationId,
+            productionBatchId: created.id,
+            orderLineAddonId: null,
+            addonGroupId: a.addonGroupId,
+            addonOptionId: a.addonOptionId,
+            groupCode: a.groupCode,
+            groupName: a.groupName,
+            optionCode: a.optionCode,
+            optionName: a.optionName,
+            quantity: a.quantity,
+            componentItemId: a.componentItemId,
+            componentPackId: a.componentPackId,
+            totalRequiredBaseQty: a.totalRequiredBaseQty,
+            scrapAllowanceQty: a.scrapAllowanceQty,
+            operationSequence: a.operationSequence,
+            productionInstructions: a.productionInstructions,
+          },
+        });
+
+        if (a.componentItemId && a.totalRequiredBaseQty > 0) {
+          await tx.productionMaterialReservation.create({
+            data: {
+              organizationId,
+              productionBatchId: created.id,
+              productionBatchAddonId: batchAddon.id,
+              bomLineId: null,
+              itemId: a.componentItemId,
+              locationId: location.id,
+              packId: a.componentPackId,
+              unitsPerPack: a.componentPackId
+                ? (packUnitsMap.get(a.componentPackId) ?? 1)
+                : 1,
+              requiredBaseQty: a.totalRequiredBaseQty,
+              scrapAllowanceQty: a.scrapAllowanceQty,
+              reservedBaseQty: 0,
+              issuedBaseQty: 0,
+              issueMethod: "MANUAL",
+              allocationStrategy: LotAllocationStrategy.FEFO,
+              operationSequence: a.operationSequence,
+            },
+          });
+        }
+      }
+    }
 
     if (requiresFinalQcRelease) {
       await tx.productionQcCheckpoint.create({
@@ -2212,6 +2406,9 @@ export class ProductionService {
             select: { id: true, sku: true, name: true, unitOfMeasure: true },
           },
         },
+        orderBy: { createdAt: "asc" as const },
+      },
+      addons: {
         orderBy: { createdAt: "asc" as const },
       },
       operations: {

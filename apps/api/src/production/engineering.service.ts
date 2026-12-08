@@ -33,6 +33,13 @@ import {
   resolveEffectiveEngineeringSummaryInTx,
   resolveRoutingWithTemplateFallbackInTx,
 } from "./variant-engineering.utils.js";
+import {
+  evaluateProfileMatch,
+  type CreateWorkflowProfileInput,
+  type ListWorkflowProfilesQuery,
+  type MatchWorkflowProfileInput,
+  type UpdateWorkflowProfileInput,
+} from "./workflow-customization.types.js";
 
 export interface CreateWorkCenterInput {
   code: string;
@@ -1684,6 +1691,448 @@ export class ProductionEngineeringService {
   }
 
   // ==========================================
+  // Product Workflow Profiles
+  // ==========================================
+
+  async createWorkflowProfile(
+    tenant: AuthenticatedOrganization,
+    input: CreateWorkflowProfileInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const code = input.code.trim().toUpperCase();
+    const version = input.version ?? 1;
+    const isActive = input.isActive ?? true;
+    const isDefault = input.isDefault ?? false;
+
+    try {
+      return await this.prismaService.raw.$transaction(async (tx) => {
+        if (input.itemId) {
+          const item = await tx.item.findFirst({
+            where: { id: input.itemId, organizationId },
+          });
+          if (!item) {
+            throw new NotFoundException(
+              "Product workflow profile target item was not found.",
+            );
+          }
+        }
+
+        if (input.standardRoutingId) {
+          const routing = await tx.routing.findFirst({
+            where: { id: input.standardRoutingId, organizationId },
+          });
+          if (!routing) {
+            throw new NotFoundException(
+              "Referenced standard routing was not found.",
+            );
+          }
+        }
+
+        const preparedOps = await this.prepareRoutingOperations(
+          tx,
+          organizationId,
+          input.operations,
+        );
+
+        if (isDefault && input.itemId && isActive) {
+          await tx.productWorkflowProfile.updateMany({
+            where: {
+              organizationId,
+              itemId: input.itemId,
+              isDefault: true,
+            },
+            data: { isDefault: false },
+          });
+        }
+
+        const created = await tx.productWorkflowProfile.create({
+          data: {
+            organizationId,
+            code,
+            name: input.name.trim(),
+            description: input.description?.trim() || null,
+            itemId: input.itemId ?? null,
+            version,
+            isActive,
+            isDefault,
+            priority: input.priority ?? 100,
+            matchCriteria:
+              input.matchCriteria === undefined
+                ? undefined
+                : input.matchCriteria === null
+                  ? Prisma.DbNull
+                  : (input.matchCriteria as Prisma.InputJsonValue),
+            standardRoutingId: input.standardRoutingId ?? null,
+            notes: input.notes?.trim() || null,
+            operations: {
+              create: preparedOps,
+            },
+          },
+          include: this.workflowProfileInclude(),
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: tenant.userId,
+            action: "production.workflow_profile.created",
+            resourceType: "ProductWorkflowProfile",
+            resourceId: created.id,
+            metadata: {
+              code: created.code,
+              version: created.version,
+              isActive: created.isActive,
+              isDefault: created.isDefault,
+              operationCount: created.operations.length,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return created;
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          `Product workflow profile "${code}" already exists in this organization.`,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async listWorkflowProfiles(
+    tenant: AuthenticatedOrganization,
+    query: ListWorkflowProfilesQuery,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.scoped.productWorkflowProfile.findMany({
+      where: {
+        organizationId,
+        ...(query.itemId ? { itemId: query.itemId } : {}),
+        ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
+        ...(search
+          ? {
+              OR: [
+                { code: { contains: search, mode: "insensitive" } },
+                { name: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      include: this.workflowProfileInclude(),
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ priority: "asc" }, { code: "asc" }, { version: "desc" }],
+    });
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getWorkflowProfile(
+    tenant: AuthenticatedOrganization,
+    profileId: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const profile = await this.prismaService.scoped.productWorkflowProfile.findFirst({
+      where: { id: profileId, organizationId },
+      include: this.workflowProfileInclude(),
+    });
+    if (!profile) {
+      throw new NotFoundException("Product workflow profile was not found.");
+    }
+    return profile;
+  }
+
+  async updateWorkflowProfile(
+    tenant: AuthenticatedOrganization,
+    profileId: string,
+    input: UpdateWorkflowProfileInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.productWorkflowProfile.findFirst({
+        where: { id: profileId, organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Product workflow profile was not found.");
+      }
+
+      if (input.itemId) {
+        const item = await tx.item.findFirst({
+          where: { id: input.itemId, organizationId },
+        });
+        if (!item) {
+          throw new NotFoundException(
+            "Product workflow profile target item was not found.",
+          );
+        }
+      }
+
+      if (input.standardRoutingId) {
+        const routing = await tx.routing.findFirst({
+          where: { id: input.standardRoutingId, organizationId },
+        });
+        if (!routing) {
+          throw new NotFoundException(
+            "Referenced standard routing was not found.",
+          );
+        }
+      }
+
+      if (input.operations) {
+        const prepared = await this.prepareRoutingOperations(
+          tx,
+          organizationId,
+          input.operations,
+        );
+        await tx.productWorkflowOperation.deleteMany({
+          where: { organizationId, profileId: existing.id },
+        });
+        await tx.productWorkflowOperation.createMany({
+          data: prepared.map((op) => ({
+            ...op,
+            profileId: existing.id,
+          })),
+        });
+      }
+
+      const nextItemId =
+        input.itemId !== undefined ? input.itemId : existing.itemId;
+      const nextIsActive =
+        input.isActive !== undefined ? input.isActive : existing.isActive;
+      const nextIsDefault =
+        input.isDefault !== undefined ? input.isDefault : existing.isDefault;
+
+      if (nextIsDefault && nextItemId && nextIsActive) {
+        await tx.productWorkflowProfile.updateMany({
+          where: {
+            organizationId,
+            itemId: nextItemId,
+            id: { not: existing.id },
+            isDefault: true,
+          },
+          data: { isDefault: false },
+        });
+      }
+
+      const updated = await tx.productWorkflowProfile.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.description !== undefined
+            ? { description: input.description?.trim() || null }
+            : {}),
+          ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
+          ...(input.version !== undefined ? { version: input.version } : {}),
+          ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(input.isDefault !== undefined
+            ? { isDefault: input.isDefault }
+            : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(input.matchCriteria !== undefined
+            ? {
+                matchCriteria:
+                  input.matchCriteria === null
+                    ? Prisma.DbNull
+                    : (input.matchCriteria as Prisma.InputJsonValue),
+              }
+            : {}),
+          ...(input.standardRoutingId !== undefined
+            ? { standardRoutingId: input.standardRoutingId }
+            : {}),
+          ...(input.notes !== undefined
+            ? { notes: input.notes?.trim() || null }
+            : {}),
+        },
+        include: this.workflowProfileInclude(),
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "production.workflow_profile.updated",
+          resourceType: "ProductWorkflowProfile",
+          resourceId: updated.id,
+          metadata: {
+            code: updated.code,
+            version: updated.version,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteWorkflowProfile(
+    tenant: AuthenticatedOrganization,
+    profileId: string,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.productWorkflowProfile.findFirst({
+        where: { id: profileId, organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Product workflow profile was not found.");
+      }
+
+      const batchUsage = await tx.productionBatch.count({
+        where: { organizationId, workflowProfileId: existing.id },
+      });
+
+      if (batchUsage > 0) {
+        const deactivated = await tx.productWorkflowProfile.update({
+          where: { id: existing.id },
+          data: { isActive: false, isDefault: false },
+          include: this.workflowProfileInclude(),
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: tenant.userId,
+            action: "production.workflow_profile.deactivated",
+            resourceType: "ProductWorkflowProfile",
+            resourceId: existing.id,
+            metadata: {
+              code: existing.code,
+              batchUsage,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return {
+          deleted: false,
+          deactivated: true,
+          profile: deactivated,
+        };
+      }
+
+      await tx.productWorkflowProfile.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "production.workflow_profile.deleted",
+          resourceType: "ProductWorkflowProfile",
+          resourceId: existing.id,
+          metadata: { code: existing.code } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        deleted: true,
+        deactivated: false,
+        id: existing.id,
+      };
+    });
+  }
+
+  async matchWorkflowProfile(
+    tenant: AuthenticatedOrganization,
+    input: MatchWorkflowProfileInput,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+
+    const item = await this.prismaService.scoped.item.findFirst({
+      where: { id: input.itemId, organizationId },
+      select: { id: true, sku: true, name: true },
+    });
+    if (!item) {
+      throw new NotFoundException("Catalog item was not found.");
+    }
+
+    const candidates =
+      await this.prismaService.scoped.productWorkflowProfile.findMany({
+        where: {
+          organizationId,
+          isActive: true,
+          OR: [{ itemId: input.itemId }, { itemId: null }],
+        },
+        include: this.workflowProfileInclude(),
+        orderBy: [{ priority: "asc" }, { updatedAt: "desc" }],
+      });
+
+    const specs: Record<string, unknown> = {
+      ...(input.customizationSpecs ?? {}),
+      ...(input.options
+        ? { options: input.options, ...input.options }
+        : {}),
+    };
+
+    const sortedCandidates = [...candidates].sort((a, b) => {
+      const aScope = a.itemId === input.itemId ? 0 : 1;
+      const bScope = b.itemId === input.itemId ? 0 : 1;
+      if (aScope !== bScope) return aScope - bScope;
+      return (a.priority ?? 100) - (b.priority ?? 100);
+    });
+
+    for (const profile of sortedCandidates) {
+      const criteria = profile.matchCriteria as Record<string, unknown> | null;
+      if (criteria && Object.keys(criteria).length > 0) {
+        if (evaluateProfileMatch(criteria, specs)) {
+          return {
+            matched: true,
+            matchType: "RULE_MATCH" as const,
+            profile,
+          };
+        }
+      }
+    }
+
+    const itemDefault = sortedCandidates.find(
+      (p) => p.itemId === input.itemId && p.isDefault,
+    );
+    if (itemDefault) {
+      return {
+        matched: true,
+        matchType: "ITEM_DEFAULT" as const,
+        profile: itemDefault,
+      };
+    }
+
+    const globalDefault = sortedCandidates.find(
+      (p) => p.itemId === null && p.isDefault,
+    );
+    if (globalDefault) {
+      return {
+        matched: true,
+        matchType: "GLOBAL_DEFAULT" as const,
+        profile: globalDefault,
+      };
+    }
+
+    return {
+      matched: false,
+      matchType: "NONE" as const,
+      profile: null,
+    };
+  }
+
+  // ==========================================
   // Private Helpers
   // ==========================================
 
@@ -1865,6 +2314,31 @@ export class ProductionEngineeringService {
   }
 
   private routingInclude() {
+    return {
+      item: { select: { id: true, sku: true, name: true } },
+      operations: {
+        include: {
+          workCenter: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              locationId: true,
+              status: true,
+              dailyCapacityMinutes: true,
+              hourlyLaborRateCents: true,
+              hourlyMachineRateCents: true,
+              overheadRateCents: true,
+              overheadType: true,
+            },
+          },
+        },
+        orderBy: { sequence: "asc" as const },
+      },
+    } as const;
+  }
+
+  private workflowProfileInclude() {
     return {
       item: { select: { id: true, sku: true, name: true } },
       operations: {

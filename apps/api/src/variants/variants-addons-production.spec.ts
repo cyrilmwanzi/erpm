@@ -777,10 +777,25 @@ function createInMemoryStore() {
             (a) => a.orderLineId === l.id,
           ),
         })),
-      fulfillment:
-        [...orderFulfillments.values()].find((f) => f.orderId === ord.id) ?? null,
+      fulfillment: (() => {
+        const f = [...orderFulfillments.values()].find((x) => x.orderId === ord.id);
+        if (!f) return null;
+        return {
+          ...f,
+          staffJobs: [...staffJobs.values()].filter(
+            (j) => j.orderFulfillmentId === f.id || j.fulfillmentId === f.id,
+          ),
+          _count: { notifications: 0 },
+        };
+      })(),
       invoices: [...salesInvoices.values()].filter((inv) => inv.orderId === ord.id),
       payments: [...customerPayments.values()].filter((p) => p.orderId === ord.id),
+      capacityReservations: [...orderCapacityReservations.values()].filter(
+        (r) => r.orderId === ord.id,
+      ),
+      productionBatches: [...productionBatches.values()]
+        .filter((b) => b.orderId === ord.id)
+        .map(hydrateBatch),
     };
   }
 
@@ -883,6 +898,13 @@ function createInMemoryStore() {
         const rows = sortRows([...map.values()].filter((r) => matchesWhere(r, where)), orderBy);
         const found = rows[0];
         if (!found) return null;
+        const hydrated = h(found, buildHydrateShape(include, select));
+        return select ? applySelect(hydrated, select) : hydrated;
+      },
+      findFirstOrThrow: async ({ where, include, select, orderBy }: any = {}) => {
+        const rows = sortRows([...map.values()].filter((r) => matchesWhere(r, where)), orderBy);
+        const found = rows[0];
+        if (!found) throw new Error(`Record not found in ${prefix}`);
         const hydrated = h(found, buildHydrateShape(include, select));
         return select ? applySelect(hydrated, select) : hydrated;
       },
@@ -1039,6 +1061,7 @@ function createInMemoryStore() {
         stockMovements.filter((r) => matchesWhere(r, where)),
     },
     workCenter: makeBasicDelegate(workCenters, "wc"),
+    productWorkflowProfile: makeBasicDelegate(new Map(), "wfp"),
     orderCapacityReservation: makeBasicDelegate(orderCapacityReservations, "ocr"),
     capacityPolicy: makeBasicDelegate(capacityPolicies, "cpol"),
     staffProfile: makeBasicDelegate(staffProfiles, "st"),
@@ -1982,7 +2005,7 @@ describe("Product Variants, Customizable Addons & Production Integration", () =>
 
     const b2bConfirm = await app.inject({
       method: "POST",
-      url: `/api/v1/orders/b2b/${b2bOrderId}/confirm`,
+      url: `/api/v1/orders/${b2bOrderId}/confirm`,
       headers: { authorization: `Bearer ${ownerTok}` },
       payload: { issueInvoice: false },
     });
@@ -1992,7 +2015,7 @@ describe("Product Variants, Customizable Addons & Production Integration", () =>
     const goldPreB2b = store.stockBalances.get("sb_gold").onHandQty;
     const b2bFulfill = await app.inject({
       method: "POST",
-      url: `/api/v1/orders/b2b/${b2bOrderId}/fulfill`,
+      url: `/api/v1/orders/${b2bOrderId}/fulfill`,
       headers: { authorization: `Bearer ${ownerTok}` },
       payload: {
         lines: [{ orderLineId: b2bLineId, quantity: 2 }],
@@ -2137,18 +2160,17 @@ describe("Product Variants, Customizable Addons & Production Integration", () =>
     assert.equal(submitOrderRes.statusCode, 201, submitOrderRes.body);
     const createdOrderId = submitOrderRes.json().order.id;
 
-    // Staff triggers MTO batch generation from OrderPlanningController
-    const genBatchRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/order-planning/orders/${createdOrderId}/generate-production-batches`,
+    // Fetch staff order-planning tracking view to confirm MTO variant+addon ProductionBatch was created
+    const trackingRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/order-planning/orders/${createdOrderId}/tracking`,
       headers: { authorization: `Bearer ${ownerTok}` },
-      payload: { autoRelease: false },
     });
-    assert.equal(genBatchRes.statusCode, 201, genBatchRes.body);
-    const genPayload = genBatchRes.json();
-    assert.equal(genPayload.batches.length, 1);
+    assert.equal(trackingRes.statusCode, 200, trackingRes.body);
+    const trackingPayload = trackingRes.json();
+    assert.equal(trackingPayload.production.batches.length, 1);
 
-    const mtoBatch = store.productionBatches.get(genPayload.batches[0].id);
+    const mtoBatch = store.productionBatches.get(trackingPayload.production.batches[0].id);
     assert.equal(mtoBatch.outputItemId, largeChocolateVariantId);
     const mtoAddons = [...store.productionBatchAddons.values()].filter(
       (a) => a.productionBatchId === mtoBatch.id,
