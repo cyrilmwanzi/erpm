@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import {
   CURRENCY_OPTIONS,
   buildTenantAppUrl,
@@ -7,6 +8,7 @@ import {
   getBrowserSdk,
   getTenantAppDomain,
   getTimezoneOptions,
+  posthogEnabled,
   sanitizeSlugInput,
   slugifyOrganizationName,
   validateTenantSlug,
@@ -94,6 +96,7 @@ export function OrganizationCreatorForm({
   onSuccess,
   onCancel,
 }: OrganizationCreatorFormProps) {
+  const posthog = usePostHog();
   const detectedTimezone = useMemo(() => detectBrowserTimezone(), []);
   const timezoneOptions = useMemo(
     () => getTimezoneOptions(detectedTimezone),
@@ -366,6 +369,17 @@ export function OrganizationCreatorForm({
         defaultCurrency,
         timezone,
       };
+
+      if (posthogEnabled) {
+        posthog.capture("organization_created", {
+          source: "workspace_creator",
+          module_erp: features.erp,
+          module_pos: features.pos,
+          module_production: features.production,
+          default_currency: defaultCurrency,
+          timezone,
+        });
+      }
 
       setProvisioned(outcome);
       setSubmitStep(`Launching ${resolvedSlug}.${tenantAppDomain}...`);

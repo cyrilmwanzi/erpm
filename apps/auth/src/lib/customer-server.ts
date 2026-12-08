@@ -6,13 +6,25 @@ export const getServerCustomerPortalContext = createServerFn({
 }).handler(async (): Promise<{ hostSlug: string | null }> => {
   try {
     const { getRequestHeader } = await import("@tanstack/react-start/server");
+    const { logToPostHog } = await import("../utils/posthog-logger");
     const forwardedHost = getRequestHeader("x-forwarded-host");
     const host = getRequestHeader("host");
     const hostSlug =
       extractCustomerPortalSlugFromHost(forwardedHost) ??
       extractCustomerPortalSlugFromHost(host);
+    logToPostHog("info", "customer portal host context resolved", {
+      host_slug_resolved: hostSlug !== null,
+    });
     return { hostSlug };
-  } catch {
+  } catch (error) {
+    try {
+      const { logToPostHog } = await import("../utils/posthog-logger");
+      logToPostHog("warn", "customer portal host context lookup failed", {
+        error_name: error instanceof Error ? error.name : "UnknownError",
+      });
+    } catch {
+      // Logging must never affect the request.
+    }
     return { hostSlug: null };
   }
 });

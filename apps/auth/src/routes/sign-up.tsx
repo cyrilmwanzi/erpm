@@ -1,5 +1,6 @@
 import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import {
   AuthErrorAlert,
   AuthSplitLayout,
@@ -8,6 +9,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
+  posthogEnabled,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
@@ -57,6 +59,7 @@ function SignUpPage() {
   const search = Route.useSearch();
   const safeRedirectTo = sanitizeRedirectUrl(search.redirectTo);
   const navigate = useNavigate();
+  const posthog = usePostHog();
 
   const [fullName, setFullName] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -102,6 +105,10 @@ function SignUpPage() {
         { autoApplyToken: true },
       );
 
+      if (posthogEnabled) {
+        posthog.capture("user_signed_up", { suite });
+      }
+
       if (result.user?.emailVerified && result.token) {
         const suffix = Math.random().toString(36).slice(2, 6);
         const org = await sdk.auth.createOrganization({
@@ -111,6 +118,12 @@ function SignUpPage() {
         if (org?.id) {
           await sdk.auth.setActiveOrganization({ organizationId: org.id });
           sdk.setOrganizationId(org.id);
+          if (posthogEnabled) {
+            posthog.capture("organization_created", {
+              source: "sign_up",
+              suite,
+            });
+          }
           try {
             await sdk.organizations.updateSettings({
               features: suiteToFeatures(suite),

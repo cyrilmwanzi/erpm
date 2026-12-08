@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import { AuthErrorAlert, AuthStatusBanner, PasswordField } from "./AuthLayout.js";
 import {
   formatAuthError,
   getCustomerAuthDomain,
+  posthogEnabled,
+  resetPostHogIdentity,
   type FormattedAuthError,
 } from "../lib/api.js";
 import {
@@ -36,6 +39,7 @@ export function CustomerSelfServicePortal({
   session,
   onSignedOut,
 }: CustomerSelfServicePortalProps) {
+  const posthog = usePostHog();
   const [section, setSection] = useState<PortalSection>("orders");
   const [signingOut, setSigningOut] = useState(false);
   const [globalError, setGlobalError] = useState<FormattedAuthError | null>(null);
@@ -43,6 +47,9 @@ export function CustomerSelfServicePortal({
   async function handleSignOut() {
     setSigningOut(true);
     setGlobalError(null);
+    if (posthogEnabled) {
+      posthog.capture("customer_signed_out");
+    }
     try {
       const sdk = getCustomerBrowserSdk(tenant.slug);
       await sdk.customerAuth.logout({});
@@ -50,6 +57,7 @@ export function CustomerSelfServicePortal({
       // Clear local session even if server logout call failed
     } finally {
       clearInMemoryCustomerSession(tenant.slug);
+      resetPostHogIdentity(posthog);
       setSigningOut(false);
       onSignedOut();
     }
@@ -419,6 +427,7 @@ function OrdersSection({ orgSlug }: { orgSlug: string }) {
 }
 
 function InvoicesSection({ orgSlug }: { orgSlug: string }) {
+  const posthog = usePostHog();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
@@ -490,6 +499,9 @@ function InvoicesSection({ orgSlug }: { orgSlug: string }) {
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (posthogEnabled) {
+        posthog.capture("customer_invoice_downloaded", { format: "pdf" });
+      }
     } catch (err) {
       setError(formatAuthError(err));
     } finally {

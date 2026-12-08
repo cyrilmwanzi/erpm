@@ -1,5 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import {
   AuthErrorAlert,
   AuthSplitLayout,
@@ -14,6 +15,9 @@ import {
   formatAuthError,
   getBrowserSdk,
   getTenantAppDomain,
+  identifyStaffUser,
+  posthogEnabled,
+  resetPostHogIdentity,
   sanitizeRedirectUrl,
   type FormattedAuthError,
   type MeProfile,
@@ -37,6 +41,7 @@ export const Route = createFileRoute("/workspaces")({
 function WorkspacesPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
+  const posthog = usePostHog();
 
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<MeProfile | null>(null);
@@ -63,6 +68,13 @@ function WorkspacesPage() {
       const sdk = getBrowserSdk();
       const me = (await sdk.auth.me()) as MeProfile;
       setProfile(me);
+      // Every staff sign-in path (password, OTP, passkey, SSO, social) lands here with a live session.
+      identifyStaffUser(posthog, {
+        id: me.user?.id,
+        email: me.user?.email,
+        name: me.user?.name,
+        platformRole: me.user?.platformRole,
+      });
       if (me.activeOrganizationId) {
         sdk.setOrganizationId(me.activeOrganizationId);
       }
@@ -113,6 +125,11 @@ function WorkspacesPage() {
     try {
       const sdk = getBrowserSdk();
       await sdk.invitations.acceptInvitation(invitationId);
+      if (posthogEnabled) {
+        posthog.capture("organization_invitation_accepted", {
+          source: "workspaces",
+        });
+      }
       await sdk.auth.setActiveOrganization({ organizationId });
       sdk.setOrganizationId(organizationId);
       await loadProfile();
@@ -135,6 +152,9 @@ function WorkspacesPage() {
     try {
       const sdk = getBrowserSdk();
       await sdk.invitations.rejectInvitation(invitationId);
+      if (posthogEnabled) {
+        posthog.capture("organization_invitation_declined");
+      }
       await loadProfile();
       setStatusMessage("Organization invitation declined.");
     } catch (err) {
@@ -170,6 +190,10 @@ function WorkspacesPage() {
         resend: true,
       })) as { id?: string };
 
+      if (posthogEnabled) {
+        posthog.capture("organization_invitation_sent", { role: inviteRole });
+      }
+
       const origin = typeof window !== "undefined" ? window.location.origin : "";
       if (created?.id) {
         setCreatedInviteUrl(`${origin}/accept-invite/${encodeURIComponent(created.id)}`);
@@ -196,12 +220,16 @@ function WorkspacesPage() {
 
   async function handleSignOut() {
     setSigningOut(true);
+    if (posthogEnabled) {
+      posthog.capture("user_signed_out");
+    }
     try {
       const sdk = getBrowserSdk();
       await sdk.auth.signOut();
     } catch {
       // ignore signOut errors and navigate cleanly
     } finally {
+      resetPostHogIdentity(posthog);
       setSigningOut(false);
       await navigate({ to: "/sign-in", search: {} });
     }

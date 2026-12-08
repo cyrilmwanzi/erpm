@@ -1,5 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
+import { usePostHog } from "@posthog/react";
 import {
   AuthErrorAlert,
   AuthSplitLayout,
@@ -9,6 +10,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
+  posthogEnabled,
   savePendingAuthFlow,
   type FormattedAuthError,
   type PendingOrganizationInvitation,
@@ -39,6 +41,7 @@ function getInitials(name: string): string {
 function AcceptInvitePage() {
   const { invitationId } = Route.useParams();
   const navigate = useNavigate();
+  const posthog = usePostHog();
 
   const [loading, setLoading] = useState(true);
   const [invite, setInvite] = useState<PendingOrganizationInvitation | null>(null);
@@ -174,6 +177,12 @@ function AcceptInvitePage() {
           return;
         }
         await sdk.invitations.acceptInvitation(invite.id);
+        if (posthogEnabled) {
+          posthog.capture("organization_invitation_accepted", {
+            source: "invite_page",
+            account_type: "signed_in",
+          });
+        }
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
@@ -210,6 +219,12 @@ function AcceptInvitePage() {
         }
 
         await sdk.invitations.acceptInvitation(invite.id);
+        if (posthogEnabled) {
+          posthog.capture("organization_invitation_accepted", {
+            source: "invite_page",
+            account_type: "existing",
+          });
+        }
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
@@ -231,6 +246,12 @@ function AcceptInvitePage() {
 
       if (signUpRes.user?.emailVerified && signUpRes.token) {
         await sdk.invitations.acceptInvitation(invite.id);
+        if (posthogEnabled) {
+          posthog.capture("organization_invitation_accepted", {
+            source: "invite_page",
+            account_type: "new",
+          });
+        }
         await sdk.auth.setActiveOrganization({
           organizationId: invite.organization.id,
         });
