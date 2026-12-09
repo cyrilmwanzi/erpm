@@ -15,16 +15,19 @@ permissions:
 jobs:
   verify:
     name: Workspace, Storage & Android CI
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable-ci.yml
     with:
       run_android: true
       upload_artifacts: true
-      app_url: ${{ vars.APP_URL || 'https://scace.io' }}
     secrets: inherit
 
   docker-smoke:
     name: Container Build & Runtime Smoke
     needs: verify
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable-docker.yml
     with:
       push: false

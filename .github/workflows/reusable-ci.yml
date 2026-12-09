@@ -12,9 +12,9 @@ on:
         type: boolean
         default: true
       app_url:
-        description: "Application base URL injected during workspace build"
+        description: "Application base URL override injected during workspace build"
         type: string
-        default: "https://scace.io"
+        default: ""
     secrets:
       DEBUG_KEYSTORE_BASE64:
         required: false
@@ -68,7 +68,7 @@ jobs:
       - name: Build workspace
         run: pnpm build
         env:
-          APP_URL: ${{ inputs.app_url }}
+          APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://scace.io' }}
 
       - name: Verify @scace/sdk tests and npm tarball pack
         run: |
@@ -174,7 +174,7 @@ jobs:
       - name: Build API server bundle
         run: pnpm --filter @scace/api build
         env:
-          APP_URL: ${{ inputs.app_url }}
+          APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://scace.io' }}
 
       - name: Smoke test API against PostgreSQL 18, Redis 7, and RustFS
         run: |
@@ -303,7 +303,7 @@ jobs:
         run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Upload Test Report
-        if: ${{ always() && inputs.upload_artifacts }}
+        if: ${{ (success() || failure()) && inputs.upload_artifacts }}
         uses: actions/upload-artifact@v4
         with:
           name: android-test-results

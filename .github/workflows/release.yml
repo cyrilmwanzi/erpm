@@ -41,6 +41,8 @@ jobs:
     name: Check Changeset Files
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       has_changesets: ${{ steps.detect.outputs.has_changesets }}
       consumed_changesets: ${{ steps.detect.outputs.consumed_changesets }}
@@ -58,8 +60,11 @@ jobs:
 
       - name: Detect pending or consumed changeset files
         id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_sdk_publish }}" = "true" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_SDK_PUBLISH" = "true" ]; then
             node scripts/release.mjs check --github-commit --force
           else
             node scripts/release.mjs check --github-commit
@@ -106,11 +111,12 @@ jobs:
     name: Release CI Verification
     needs: check-changesets
     if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_sdk_publish) }}
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable-ci.yml
     with:
       run_android: true
       upload_artifacts: false
-      app_url: ${{ vars.APP_URL || 'https://scace.io' }}
     secrets: inherit
 
   publish-release:
@@ -156,29 +162,39 @@ jobs:
 
       - name: Determine release publish command
         id: publish_cmd
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          CMD="pnpm release:publish-ci"
-          EXTRA=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_sdk_publish }}" = "true" ]; then
-            EXTRA="$EXTRA --force"
+          EXTRA_FLAGS=""
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_SDK_PUBLISH" = "true" ]; then
+            EXTRA_FLAGS="${EXTRA_FLAGS:+$EXTRA_FLAGS }--force"
           fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
-            EXTRA="$EXTRA --dry-run"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then
+            EXTRA_FLAGS="${EXTRA_FLAGS:+$EXTRA_FLAGS }--dry-run"
           fi
-          if [ -n "$EXTRA" ]; then
-            CMD="$CMD --$EXTRA"
+          if [ -n "$EXTRA_FLAGS" ]; then
+            echo "command=pnpm release:publish-ci -- $EXTRA_FLAGS" >> "$GITHUB_OUTPUT"
+          else
+            echo "command=pnpm release:publish-ci" >> "$GITHUB_OUTPUT"
           fi
-          echo "command=$CMD" >> "$GITHUB_OUTPUT"
 
       - name: Run release dry-run verification
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-        run: ${{ steps.publish_cmd.outputs.command }}
         env:
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
           SDK_PUBLISH_ENABLED: ${{ inputs.publish_sdk }}
           SDK_PUBLISH_AUTH_MODE: ${{ inputs.auth_mode }}
           SDK_PUBLISH_OIDC: ${{ vars.SDK_PUBLISH_OIDC || 'true' }}
           SCACE_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
+        run: |
+          if [ "$FORCE_SDK_PUBLISH" = "true" ]; then
+            pnpm release:publish-ci -- --force --dry-run
+          else
+            pnpm release:publish-ci -- --dry-run
+          fi
 
       - name: Publish @scace/sdk, Push Git Tags & Create GitHub Releases
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -190,7 +206,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SDK_PUBLISH_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_sdk }}
-          SDK_PUBLISH_AUTH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.auth_mode || vars.SDK_PUBLISH_AUTH_MODE || 'auto' }}
+          SDK_PUBLISH_AUTH_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.auth_mode) || vars.SDK_PUBLISH_AUTH_MODE || 'auto' }}
           SDK_PUBLISH_OIDC: ${{ vars.SDK_PUBLISH_OIDC || 'true' }}
           SCACE_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
@@ -302,9 +318,9 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION: ${{ needs.check-changesets.outputs.current_version }}
+          CODE: ${{ needs.check-changesets.outputs.android_version_code }}
         run: |
-          VERSION="${{ needs.check-changesets.outputs.current_version }}"
-          CODE="${{ needs.check-changesets.outputs.android_version_code }}"
           mkdir -p release-artifacts
 
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -345,6 +361,9 @@ jobs:
     name: Smoke Test & Push Release GHCR Images
     needs: [check-changesets, ci, publish-release]
     if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/reusable-docker.yml
     with:
       push: true
@@ -352,3 +371,4 @@ jobs:
       major_minor: ${{ needs.check-changesets.outputs.major_minor }}
       should_tag_version: true
       push_latest: ${{ github.ref == 'refs/heads/main' }}
+    secrets: inherit
