@@ -86,6 +86,8 @@ const envSchema = z.object({
     .default(
       "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:5173,https://auth.scace.io",
     ),
+  BETTER_AUTH_CORS: z.string().optional(),
+  BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z
     .string()
@@ -317,6 +319,8 @@ export type AppEnv = Omit<
   z.infer<typeof envSchema>,
   | "BETTER_AUTH_SECRET"
   | "CORS_ALLOWED_ORIGINS"
+  | "BETTER_AUTH_CORS"
+  | "BETTER_AUTH_TRUSTED_ORIGINS"
   | "RESEND_API_KEY"
   | "RUSTFS_ACCESS_KEY"
   | "RUSTFS_SECRET_KEY"
@@ -376,6 +380,8 @@ export type AppEnv = Omit<
 > & {
   BETTER_AUTH_SECRET: string;
   CORS_ALLOWED_ORIGINS: string[];
+  BETTER_AUTH_CORS: string[];
+  BETTER_AUTH_TRUSTED_ORIGINS: string[];
   RESEND_API_KEY: string | null;
   RUSTFS_ACCESS_KEY: string | null;
   RUSTFS_SECRET_KEY: string | null;
@@ -501,6 +507,12 @@ export function getEnv(): AppEnv {
   const rustfsSecretKey = trimOptional(parsed.RUSTFS_SECRET_KEY);
 
   const allowedOrigins = parseConfiguredOriginsList(parsed.CORS_ALLOWED_ORIGINS);
+  const parsedBetterAuthCors = parseConfiguredOriginsList(parsed.BETTER_AUTH_CORS);
+  const betterAuthCors =
+    parsedBetterAuthCors.length > 0 ? parsedBetterAuthCors : allowedOrigins;
+  const betterAuthTrustedOrigins = parseConfiguredOriginsList(
+    parsed.BETTER_AUTH_TRUSTED_ORIGINS,
+  );
 
   const crmEncryptionKey = trimOptional(parsed.CRM_ENCRYPTION_KEY);
   const appUrl = (trimOptional(parsed.APP_URL) ?? parsed.BETTER_AUTH_URL).replace(/\/+$/, "");
@@ -515,6 +527,8 @@ export function getEnv(): AppEnv {
         ? parsed.BETTER_AUTH_SECRET
         : ephemeralDevSecret,
     CORS_ALLOWED_ORIGINS: allowedOrigins,
+    BETTER_AUTH_CORS: betterAuthCors,
+    BETTER_AUTH_TRUSTED_ORIGINS: betterAuthTrustedOrigins,
     RESEND_API_KEY: resendApiKey,
     RUSTFS_ACCESS_KEY: rustfsAccessKey,
     RUSTFS_SECRET_KEY: rustfsSecretKey,

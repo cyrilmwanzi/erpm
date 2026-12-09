@@ -18,6 +18,7 @@ import { OrganizationsService } from "../organizations/organizations.service.js"
 import {
   isOriginAllowedByConfiguredCors,
   resolveBetterAuthTrustedOrigins,
+  sanitizeAuthRedirectTarget,
 } from "./trusted-origins.utils.js";
 
 function createOrganizationsServiceWithMocks(records: {
@@ -601,6 +602,9 @@ describe("Auth Portal API & SSR End-to-End", () => {
       const ssrRoutes = [
         "/sign-in",
         "/sign-up",
+        "/callback",
+        "/callback?error=access_denied&error_description=User+cancelled",
+        "/auth/callback",
         "/forgot-password",
         "/reset-password",
         "/verify-otp",
@@ -923,7 +927,66 @@ describe("Auth Portal API & SSR End-to-End", () => {
         }),
       );
       assert.equal(blockedCallbackRes.status, 403);
+
+      // Verify BETTER_AUTH_CORS + BETTER_AUTH_TRUSTED_ORIGINS + errorCallbackURL + SSO callback redirect sanitization
+      process.env.BETTER_AUTH_CORS = "https://auth-cors.acme-corp.example/";
+      process.env.BETTER_AUTH_TRUSTED_ORIGINS = "https://*.partner.acme-corp.example/";
+      resetEnvCacheForTesting();
+
+      const baCorsRes = await auth.handler(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://auth-cors.acme-corp.example",
+            cookie: "better-auth.session_token=dummy",
+          },
+          body: JSON.stringify({
+            email: "nonexistent-user@acme-corp.example",
+            password: "SomePassword123!",
+            callbackURL: "https://shop.partner.acme-corp.example/auth/callback",
+            errorCallbackURL: "https://erp.acme-corp.example/sign-in",
+          }),
+        }),
+      );
+      assert.notEqual(
+        baCorsRes.status,
+        403,
+        `Expected BETTER_AUTH_CORS origin and BETTER_AUTH_TRUSTED_ORIGINS callbackURL not to return 403, got ${baCorsRes.status}`,
+      );
+
+      const ssoAllowed = sanitizeAuthRedirectTarget(
+        "https://erp.acme-corp.example/callback?next=/dashboard",
+        {
+          APP_URL: "http://localhost:3000",
+          AUTH_PORTAL_URL: "https://auth.scace.io",
+          BETTER_AUTH_URL: "http://localhost:3000",
+          CORS_ALLOWED_ORIGINS: ["https://erp.acme-corp.example"],
+          BETTER_AUTH_CORS: ["https://auth-cors.acme-corp.example"],
+          TENANT_APP_DOMAIN: "workspaces.acme-corp.example",
+          CUSTOMER_AUTH_DOMAIN: "customers.acme-corp.example",
+        },
+      );
+      assert.equal(
+        ssoAllowed,
+        "https://erp.acme-corp.example/callback?next=/dashboard",
+      );
+
+      const ssoBlocked = sanitizeAuthRedirectTarget(
+        "https://evil.attacker.example/callback",
+        {
+          APP_URL: "http://localhost:3000",
+          AUTH_PORTAL_URL: "https://auth.scace.io",
+          BETTER_AUTH_URL: "http://localhost:3000",
+          CORS_ALLOWED_ORIGINS: ["https://erp.acme-corp.example"],
+          TENANT_APP_DOMAIN: "workspaces.acme-corp.example",
+          CUSTOMER_AUTH_DOMAIN: "customers.acme-corp.example",
+        },
+      );
+      assert.equal(ssoBlocked, null);
     } finally {
+      delete process.env.BETTER_AUTH_CORS;
+      delete process.env.BETTER_AUTH_TRUSTED_ORIGINS;
       if (prevCors === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
       else process.env.CORS_ALLOWED_ORIGINS = prevCors;
       if (prevAuthRedirects === undefined) delete process.env.AUTH_ALLOWED_REDIRECT_ORIGINS;

@@ -11,6 +11,7 @@ import {
 } from "../components/OrganizationCreatorForm.js";
 import {
   buildTenantAppUrl,
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   getTenantAppDomain,
@@ -23,10 +24,7 @@ export const Route = createFileRoute("/workspaces")({
   validateSearch: (
     search: Record<string, unknown>,
   ): { redirectTo?: string } => ({
-    redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
-        : undefined,
+    redirectTo: sanitizeRedirectUrl(extractRedirectSearchParam(search)),
   }),
   head: () => ({
     meta: [{ title: "Workspaces — Scace Auth" }],

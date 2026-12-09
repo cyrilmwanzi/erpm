@@ -89,6 +89,7 @@ export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
 export interface AuthRuntimeConfig {
   apiUrl: string;
   publicApiUrl: string;
+  authPortalUrl?: string;
   tenantAppDomain: string;
   customerAuthDomain: string;
   allowedRedirectOrigins: string[];
@@ -124,7 +125,7 @@ function parseOriginList(raw?: string | null): string[] {
   if (!raw) return [];
   return raw
     .split(",")
-    .map((v) => v.trim())
+    .map((v) => v.trim().replace(/\/+$/, ""))
     .filter((v) => v.length > 0 && v !== "*");
 }
 
@@ -135,9 +136,13 @@ export function getRuntimeConfig(): AuthRuntimeConfig {
     const publicApiUrl = winCfg.publicApiUrl?.trim()
       ? normalizeApiBaseUrl(winCfg.publicApiUrl)
       : apiUrl;
+    const authPortalUrl = winCfg.authPortalUrl?.trim()
+      ? normalizeApiBaseUrl(winCfg.authPortalUrl)
+      : FALLBACK_API_URL;
     return {
       apiUrl,
       publicApiUrl,
+      authPortalUrl,
       tenantAppDomain: normalizeDomainHost(winCfg.tenantAppDomain, TENANT_APP_DOMAIN),
       customerAuthDomain: normalizeDomainHost(winCfg.customerAuthDomain, CUSTOMER_AUTH_DOMAIN),
       allowedRedirectOrigins: Array.isArray(winCfg.allowedRedirectOrigins)
@@ -169,6 +174,12 @@ export function getRuntimeConfig(): AuthRuntimeConfig {
   const publicApiUrl = publicApiRaw.trim()
     ? normalizeApiBaseUrl(publicApiRaw)
     : apiUrl;
+  const authPortalUrl = normalizeApiBaseUrl(
+    procEnv.AUTH_PORTAL_URL ||
+      procEnv.SCACE_AUTH_PORTAL_URL ||
+      metaEnv.VITE_AUTH_PORTAL_URL ||
+      FALLBACK_API_URL,
+  );
   const tenantAppDomain = normalizeDomainHost(
     procEnv.SCACE_TENANT_APP_DOMAIN ||
       procEnv.TENANT_APP_DOMAIN ||
@@ -181,19 +192,71 @@ export function getRuntimeConfig(): AuthRuntimeConfig {
       metaEnv.VITE_CUSTOMER_AUTH_DOMAIN,
     CUSTOMER_AUTH_DOMAIN,
   );
-  const allowedRedirectOrigins = parseOriginList(
-    procEnv.AUTH_ALLOWED_REDIRECT_ORIGINS ||
-      procEnv.CORS_ALLOWED_ORIGINS ||
-      metaEnv.VITE_AUTH_ALLOWED_REDIRECT_ORIGINS,
+
+  const corsAllowed = parseOriginList(
+    procEnv.CORS_ALLOWED_ORIGINS || metaEnv.VITE_CORS_ALLOWED_ORIGINS,
+  );
+  const betterAuthCorsExplicit = parseOriginList(
+    procEnv.BETTER_AUTH_CORS || metaEnv.VITE_BETTER_AUTH_CORS,
+  );
+  const betterAuthCors =
+    betterAuthCorsExplicit.length > 0 ? betterAuthCorsExplicit : corsAllowed;
+  const betterAuthTrusted = parseOriginList(
+    procEnv.BETTER_AUTH_TRUSTED_ORIGINS || metaEnv.VITE_BETTER_AUTH_TRUSTED_ORIGINS,
+  );
+  const explicitRedirects = parseOriginList(
+    procEnv.AUTH_ALLOWED_REDIRECT_ORIGINS || metaEnv.VITE_AUTH_ALLOWED_REDIRECT_ORIGINS,
+  );
+  const urlFallbacks = parseOriginList(
+    [
+      procEnv.APP_URL,
+      procEnv.AUTH_PORTAL_URL,
+      procEnv.BETTER_AUTH_URL,
+    ]
+      .filter(Boolean)
+      .join(","),
+  );
+
+  const allowedRedirectOrigins = Array.from(
+    new Set([
+      ...explicitRedirects,
+      ...betterAuthCors,
+      ...corsAllowed,
+      ...betterAuthTrusted,
+      ...urlFallbacks,
+    ]),
   );
 
   return {
     apiUrl,
     publicApiUrl,
+    authPortalUrl,
     tenantAppDomain,
     customerAuthDomain,
     allowedRedirectOrigins,
   };
+}
+
+export function resolveCurrentPortalOrigin(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return getRuntimeConfig().authPortalUrl || FALLBACK_API_URL;
+}
+
+export function extractRedirectSearchParam(
+  search: Record<string, unknown>,
+): string | undefined {
+  for (const key of ["redirectTo", "callbackURL", "callbackUrl", "nextUrl"]) {
+    const val = search[key];
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed.length > 0 && trimmed.length <= 2048) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
 }
 
 export function getTenantAppDomain(): string {
@@ -582,12 +645,132 @@ export function isAllowedTenantOrigin(origin: string): boolean {
   }
 }
 
+const SECOND_LEVEL_PUBLIC_SUFFIXES = new Set<string>([
+  "co.uk",
+  "org.uk",
+  "ac.uk",
+  "gov.uk",
+  "com.au",
+  "net.au",
+  "org.au",
+  "co.nz",
+  "co.ke",
+  "or.ke",
+  "go.ke",
+  "ac.ke",
+  "co.za",
+  "com.br",
+  "com.mx",
+  "co.jp",
+  "co.kr",
+  "co.in",
+  "com.sg",
+  "com.hk",
+  "com.tw",
+]);
+
+function canExpandRedirectSubdomain(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase();
+  if (!clean || clean.includes("*") || clean.includes("?")) return false;
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean === "::1" ||
+    clean.includes(":") ||
+    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(clean)
+  ) {
+    return false;
+  }
+  const labels = clean.split(".").filter(Boolean);
+  if (labels.length < 2) return false;
+  if (labels.length === 2 && SECOND_LEVEL_PUBLIC_SUFFIXES.has(clean)) return false;
+  return true;
+}
+
+function wildcardOriginToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]");
+  return new RegExp(`^${escaped}$`, "i");
+}
+
+function expandConfiguredRedirectPatterns(rawEntry: string): string[] {
+  const trimmed = rawEntry.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "*" || trimmed.startsWith("android:apk-key-hash:")) {
+    return [];
+  }
+  if (/^(javascript|data|file|vbscript):/i.test(trimmed)) {
+    return [];
+  }
+
+  const patterns = new Set<string>();
+  const hasWildcard = trimmed.includes("*") || trimmed.includes("?");
+  if (hasWildcard) {
+    if (trimmed.includes("://")) {
+      const schemeIdx = trimmed.indexOf("://");
+      const scheme = trimmed.slice(0, schemeIdx).toLowerCase();
+      if (scheme !== "http" && scheme !== "https") return [];
+      const authority = trimmed.slice(schemeIdx + 3).split(/[/?#]/)[0]?.trim().toLowerCase() ?? "";
+      if (!authority || authority === "*" || authority.includes("@")) return [];
+      patterns.add(`${scheme}://${authority}`);
+    } else {
+      const authority = trimmed.split(/[/?#]/)[0]?.trim().toLowerCase() ?? "";
+      if (!authority || authority === "*" || authority.includes("@") || /\s/.test(authority)) return [];
+      patterns.add(authority);
+      patterns.add(`https://${authority}`);
+      patterns.add(`http://${authority}`);
+    }
+    return Array.from(patterns);
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) return [];
+      patterns.add(parsed.origin.toLowerCase());
+      if (canExpandRedirectSubdomain(parsed.hostname)) {
+        const portSuffix = parsed.port ? `:${parsed.port}` : "";
+        patterns.add(`${parsed.protocol}//*.${parsed.hostname.toLowerCase()}${portSuffix}`);
+      }
+    } catch {
+      return [];
+    }
+    return Array.from(patterns);
+  }
+
+  if (trimmed.includes("://")) {
+    return [];
+  }
+
+  const hostCandidate = trimmed.split(/[/?#]/)[0]?.trim().toLowerCase() ?? "";
+  if (!hostCandidate || hostCandidate.includes("@") || /\s/.test(hostCandidate)) {
+    return [];
+  }
+  patterns.add(`https://${hostCandidate}`);
+  patterns.add(`http://${hostCandidate}`);
+  try {
+    const parsed = new URL(`https://${hostCandidate}`);
+    if (canExpandRedirectSubdomain(parsed.hostname)) {
+      const portSuffix = parsed.port ? `:${parsed.port}` : "";
+      patterns.add(`https://*.${parsed.hostname.toLowerCase()}${portSuffix}`);
+      patterns.add(`http://*.${parsed.hostname.toLowerCase()}${portSuffix}`);
+    }
+  } catch {
+    // ignore malformed host
+  }
+  return Array.from(patterns);
+}
+
 export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
-  if (!trimmed) return undefined;
+  if (!trimmed || /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return undefined;
 
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
+      return undefined;
+    }
     return trimmed;
   }
 
@@ -602,12 +785,19 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
 
     const runtimeCfg = getRuntimeConfig();
     const fallbackOrigin = new URL(resolveConfiguredFallbackUrl()).origin;
-    const allowedOrigins = new Set<string>([
-      fallbackOrigin,
+    const portalOrigin = runtimeCfg.authPortalUrl
+      ? new URL(runtimeCfg.authPortalUrl).origin
+      : "https://auth.scace.io";
+    const allowedPatterns = new Set<string>([
+      fallbackOrigin.toLowerCase(),
+      portalOrigin.toLowerCase(),
       `https://${runtimeCfg.tenantAppDomain}`,
+      `https://*.${runtimeCfg.tenantAppDomain}`,
       `https://${runtimeCfg.customerAuthDomain}`,
+      `https://*.${runtimeCfg.customerAuthDomain}`,
       "https://auth.scace.io",
       "https://app.scace.io",
+      "https://*.app.scace.io",
       "https://erp.scace.io",
       "https://pos.scace.io",
       "http://localhost:3000",
@@ -617,25 +807,34 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
     ]);
 
     for (const configured of runtimeCfg.allowedRedirectOrigins) {
-      const withProto = /^https?:\/\//i.test(configured)
-        ? configured
-        : `https://${configured}`;
-      try {
-        allowedOrigins.add(new URL(withProto).origin);
-      } catch {
-        // Ignore malformed redirect entries
+      for (const expanded of expandConfiguredRedirectPatterns(configured)) {
+        allowedPatterns.add(expanded);
       }
     }
 
     if (typeof window !== "undefined" && window.location?.origin) {
-      allowedOrigins.add(window.location.origin);
+      allowedPatterns.add(window.location.origin.toLowerCase());
     }
 
-    if (
-      allowedOrigins.has(parsed.origin) ||
-      isAllowedTenantOrigin(parsed.origin)
-    ) {
+    const normalizedOrigin = parsed.origin.toLowerCase();
+    const host = parsed.host.toLowerCase();
+
+    if (isAllowedTenantOrigin(parsed.origin)) {
       return parsed.toString();
+    }
+
+    for (const pattern of allowedPatterns) {
+      if (pattern.includes("*") || pattern.includes("?")) {
+        if (pattern.includes("://")) {
+          if (wildcardOriginToRegExp(pattern).test(normalizedOrigin)) {
+            return parsed.toString();
+          }
+        } else if (wildcardOriginToRegExp(pattern).test(host)) {
+          return parsed.toString();
+        }
+      } else if (pattern === normalizedOrigin) {
+        return parsed.toString();
+      }
     }
   } catch {
     return undefined;

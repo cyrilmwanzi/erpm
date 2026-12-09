@@ -31,6 +31,8 @@ export interface BetterAuthTrustedOriginEnv {
   AUTH_PORTAL_URL: string;
   BETTER_AUTH_URL: string;
   CORS_ALLOWED_ORIGINS: string[];
+  BETTER_AUTH_CORS?: string[];
+  BETTER_AUTH_TRUSTED_ORIGINS?: string[];
   AUTH_ALLOWED_REDIRECT_ORIGINS?: string[];
   CUSTOMER_ALLOWED_REDIRECT_ORIGINS?: string[];
   PASSKEY_ALLOWED_ORIGINS?: string[];
@@ -277,11 +279,18 @@ export function resolveBetterAuthTrustedOrigins(
     "https://*.customers.auth.scace.io",
   ]);
 
+  const effectiveBetterAuthCors =
+    env.BETTER_AUTH_CORS && env.BETTER_AUTH_CORS.length > 0
+      ? env.BETTER_AUTH_CORS
+      : env.CORS_ALLOWED_ORIGINS;
+
   const passkeyOrigins = resolvePasskeyOrigins({
     APP_URL: env.APP_URL,
     AUTH_PORTAL_URL: env.AUTH_PORTAL_URL,
     BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-    CORS_ALLOWED_ORIGINS: env.CORS_ALLOWED_ORIGINS,
+    CORS_ALLOWED_ORIGINS: Array.from(
+      new Set([...env.CORS_ALLOWED_ORIGINS, ...effectiveBetterAuthCors]),
+    ),
     PASSKEY_ALLOWED_ORIGINS: env.PASSKEY_ALLOWED_ORIGINS,
     ANDROID_APP_PACKAGE_NAME: env.ANDROID_APP_PACKAGE_NAME,
     ANDROID_APP_SHA256_FINGERPRINTS: env.ANDROID_APP_SHA256_FINGERPRINTS,
@@ -289,7 +298,9 @@ export function resolveBetterAuthTrustedOrigins(
   });
 
   const rawEntries = [
+    ...effectiveBetterAuthCors,
     ...env.CORS_ALLOWED_ORIGINS,
+    ...(env.BETTER_AUTH_TRUSTED_ORIGINS ?? []),
     ...(env.AUTH_ALLOWED_REDIRECT_ORIGINS ?? []),
     ...(env.CUSTOMER_ALLOWED_REDIRECT_ORIGINS ?? []),
     ...(env.PASSKEY_ALLOWED_ORIGINS ?? []),
@@ -360,4 +371,66 @@ export function isOriginAllowedByConfiguredCors(
   }
 
   return false;
+}
+
+export function sanitizeAuthRedirectTarget(
+  raw: string | undefined | null,
+  env: BetterAuthTrustedOriginEnv,
+): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || CONTROL_CHAR_REGEX.test(trimmed)) {
+    return null;
+  }
+
+  if (trimmed.startsWith("/")) {
+    if (
+      trimmed.startsWith("//") ||
+      trimmed.startsWith("/\\") ||
+      trimmed.includes("\\")
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.username ||
+    parsed.password
+  ) {
+    return null;
+  }
+
+  const trustedPatterns = resolveBetterAuthTrustedOrigins(env);
+  const normalizedOrigin = parsed.origin.toLowerCase();
+  const host = parsed.host.toLowerCase();
+
+  for (const pattern of trustedPatterns) {
+    if (pattern.startsWith("android:apk-key-hash:")) {
+      continue;
+    }
+    if (pattern.includes("*") || pattern.includes("?")) {
+      if (pattern.includes("://")) {
+        if (wildcardToRegExp(pattern).test(normalizedOrigin)) {
+          return parsed.toString();
+        }
+      } else if (wildcardToRegExp(pattern).test(host)) {
+        return parsed.toString();
+      }
+    } else if (pattern.toLowerCase() === normalizedOrigin) {
+      return parsed.toString();
+    }
+  }
+
+  return null;
 }

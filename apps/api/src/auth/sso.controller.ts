@@ -24,6 +24,7 @@ import {
 } from "../organizations/organization.decorators.js";
 import { ORGANIZATION_ROLE_NAMES } from "./permissions.js";
 import { SsoService } from "./sso.service.js";
+import { sanitizeAuthRedirectTarget } from "./trusted-origins.utils.js";
 
 const createSsoSchema = z.object({
   providerKey: z.string().trim().min(2).max(60),
@@ -171,12 +172,7 @@ export class SsoController {
         .replace(/&/g, "\\u0026");
 
     const rawRedirect = result.redirectAfter || "/";
-    const safeRedirect =
-      rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
-        ? rawRedirect
-        : rawRedirect.startsWith(env.APP_URL)
-          ? rawRedirect
-          : "/";
+    const safeRedirect = sanitizeAuthRedirectTarget(rawRedirect, env) ?? "/";
 
     const payloadJson = safeJsonForScript({
       type: "OAUTH_AUTH_SUCCESS",

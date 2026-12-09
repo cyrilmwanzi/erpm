@@ -55,6 +55,16 @@ function normalizeApiUrl(raw) {
   return withProtocol.replace(/\/+$/, "");
 }
 
+function parseOriginEntries(raw) {
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return [];
+  }
+  return raw
+    .split(",")
+    .map((v) => v.trim().replace(/\/+$/, ""))
+    .filter((v) => v.length > 0 && v !== "*");
+}
+
 function getRuntimeConfig() {
   const apiUrl = normalizeApiUrl(
     process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_API_URL,
@@ -67,6 +77,9 @@ function getRuntimeConfig() {
   const publicApiUrl = publicApiRaw.trim()
     ? normalizeApiUrl(publicApiRaw)
     : apiUrl;
+  const authPortalUrl = normalizeApiUrl(
+    process.env.AUTH_PORTAL_URL || process.env.SCACE_AUTH_PORTAL_URL || "https://auth.scace.io",
+  );
   const tenantAppDomain =
     (
       process.env.SCACE_TENANT_APP_DOMAIN ||
@@ -79,18 +92,39 @@ function getRuntimeConfig() {
       process.env.CUSTOMER_AUTH_DOMAIN ||
       "customers.auth.scace.io"
     ).trim() || "customers.auth.scace.io";
-  const allowedRedirectOrigins = (
-    process.env.AUTH_ALLOWED_REDIRECT_ORIGINS ||
-    process.env.CORS_ALLOWED_ORIGINS ||
-    ""
-  )
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v.length > 0 && v !== "*");
+
+  const corsAllowed = parseOriginEntries(process.env.CORS_ALLOWED_ORIGINS);
+  const betterAuthCorsExplicit = parseOriginEntries(process.env.BETTER_AUTH_CORS);
+  const betterAuthCors =
+    betterAuthCorsExplicit.length > 0 ? betterAuthCorsExplicit : corsAllowed;
+  const betterAuthTrusted = parseOriginEntries(process.env.BETTER_AUTH_TRUSTED_ORIGINS);
+  const explicitRedirects = parseOriginEntries(
+    process.env.AUTH_ALLOWED_REDIRECT_ORIGINS,
+  );
+  const urlFallbacks = parseOriginEntries(
+    [
+      process.env.APP_URL,
+      process.env.AUTH_PORTAL_URL,
+      process.env.BETTER_AUTH_URL,
+    ]
+      .filter(Boolean)
+      .join(","),
+  );
+
+  const allowedRedirectOrigins = Array.from(
+    new Set([
+      ...explicitRedirects,
+      ...betterAuthCors,
+      ...corsAllowed,
+      ...betterAuthTrusted,
+      ...urlFallbacks,
+    ]),
+  );
 
   return {
     apiUrl,
     publicApiUrl,
+    authPortalUrl,
     tenantAppDomain,
     customerAuthDomain,
     allowedRedirectOrigins,
@@ -213,9 +247,14 @@ const server = http.createServer(async (req, res) => {
         ? forwardedProto.split(",")[0].trim()
         : "http";
     const isHttpsRequest = proto === "https";
+    const forwardedHost = req.headers["x-forwarded-host"];
+    const effectiveHost =
+      typeof forwardedHost === "string" && forwardedHost.trim().length > 0
+        ? forwardedHost.split(",")[0].trim()
+        : req.headers.host || `localhost:${port}`;
     const reqUrl = new URL(
       req.url || "/",
-      `${proto}://${req.headers.host || `localhost:${port}`}`,
+      `${proto}://${effectiveHost}`,
     );
     const pathname = reqUrl.pathname;
 
@@ -264,7 +303,7 @@ const server = http.createServer(async (req, res) => {
         }
         forwardHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
-      forwardHeaders.set("x-forwarded-host", req.headers.host || `localhost:${port}`);
+      forwardHeaders.set("x-forwarded-host", effectiveHost);
       forwardHeaders.set("x-forwarded-proto", proto);
 
       const body =

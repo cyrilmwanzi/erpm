@@ -112,6 +112,35 @@ describe("Runtime Environment Configuration (env.ts)", () => {
       "https://oauth-cb.acme.example",
       "admin.acme.example",
     ]);
+    assert.deepEqual(env.BETTER_AUTH_CORS, env.CORS_ALLOWED_ORIGINS);
+  });
+
+  it("defaults BETTER_AUTH_CORS to CORS_ALLOWED_ORIGINS when unset and uses explicit BETTER_AUTH_CORS + BETTER_AUTH_TRUSTED_ORIGINS when provided", () => {
+    process.env.CORS_ALLOWED_ORIGINS =
+      "https://erp.acme.example/, https://auth.acme.example/";
+    delete process.env.BETTER_AUTH_CORS;
+    process.env.BETTER_AUTH_TRUSTED_ORIGINS =
+      "https://*.widgets.acme.example/, https://pos.acme.example/";
+
+    resetEnvCacheForTesting();
+    const fallbackEnv = getEnv();
+    assert.deepEqual(fallbackEnv.BETTER_AUTH_CORS, [
+      "https://erp.acme.example",
+      "https://auth.acme.example",
+    ]);
+    assert.deepEqual(fallbackEnv.BETTER_AUTH_TRUSTED_ORIGINS, [
+      "https://*.widgets.acme.example",
+      "https://pos.acme.example",
+    ]);
+
+    process.env.BETTER_AUTH_CORS =
+      "https://identity.acme.example/, https://portal.acme.example/callback";
+    resetEnvCacheForTesting();
+    const overrideEnv = getEnv();
+    assert.deepEqual(overrideEnv.BETTER_AUTH_CORS, [
+      "https://identity.acme.example",
+      "https://portal.acme.example",
+    ]);
   });
 
   it("parses single-instance CUSTOMERMATES_* defaults and custom overrides", () => {

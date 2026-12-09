@@ -44,6 +44,9 @@ async function bootstrap() {
       }
       if (
         isOriginAllowedByConfiguredCors(origin, env.CORS_ALLOWED_ORIGINS) ||
+        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_CORS) ||
+        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_TRUSTED_ORIGINS) ||
+        origin === env.AUTH_PORTAL_URL ||
         origin === "https://app.scace.io" ||
         origin === `https://${env.TENANT_APP_DOMAIN}` ||
         isAllowedTenantAppOrigin(origin) ||

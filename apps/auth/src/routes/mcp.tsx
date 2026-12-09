@@ -7,6 +7,7 @@ import {
 } from "../components/AuthLayout.js";
 import {
   buildMcpAgentConfigSnippet,
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   resolveConfiguredFallbackUrl,
@@ -91,10 +92,7 @@ export const Route = createFileRoute("/mcp")({
     organizationId?: string;
     mode?: "pat" | "oauth";
   } => ({
-    redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
-        : undefined,
+    redirectTo: sanitizeRedirectUrl(extractRedirectSearchParam(search)),
     organizationId:
       typeof search.organizationId === "string" && search.organizationId.trim()
         ? search.organizationId.trim()
