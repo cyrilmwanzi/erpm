@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { LocationsModule } from "../locations/locations.module.js";
 import { WorkItemsModule } from "../work-items/work-items.module.js";
 import { AvailabilityService } from "./availability.service.js";
 import { AvailabilityCalendarController } from "./calendar.controller.js";
@@ -21,7 +22,7 @@ import { TeamsService } from "./teams.service.js";
 import { WorkShiftsController } from "./work-shifts.controller.js";
 
 @Module({
-  imports: [WorkItemsModule],
+  imports: [WorkItemsModule, LocationsModule],
   controllers: [
     DepartmentsController,
     StaffController,

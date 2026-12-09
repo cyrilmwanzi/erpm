@@ -15,13 +15,18 @@ import {
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   StaffShiftStatus,
+  StockTransferRequestStatus,
+  StockTransferStatus,
   TimesheetPeriodStatus,
+  TransferPriority,
+  TransferVarianceReason,
   WorkItemOutcome,
   WorkItemReviewDecision,
   WorkItemStatus,
 } from "@scace/db";
 import { z } from "zod";
 import { PrismaService } from "../database/prisma.service.js";
+import { InventoryService } from "../locations/inventory.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import { AvailabilityService } from "../staff/availability.service.js";
@@ -87,6 +92,9 @@ export class McpToolsService {
     @Optional()
     @Inject(ManagerApprovalsService)
     private readonly managerApprovalsService?: ManagerApprovalsService,
+    @Optional()
+    @Inject(InventoryService)
+    private readonly inventoryService?: InventoryService,
   ) {
     this.registerAllTools();
   }
@@ -1290,6 +1298,7 @@ export class McpToolsService {
           "WORK_ITEM_REVIEW",
           "SHIFT_SWAP",
           "SHIFT_HANDOVER",
+          "TRANSFER_REQUEST",
         ])
         .optional(),
       locationId: z.string().trim().min(1).optional(),
@@ -1302,7 +1311,7 @@ export class McpToolsService {
       category: "MANAGER_APPROVALS",
       title: "List Unified Manager Approval Inbox",
       description:
-        "List pending attendance exceptions, IN_REVIEW work items, shift swaps, and unacknowledged shift handovers.",
+        "List pending attendance exceptions, IN_REVIEW work items, shift swaps, shift handovers, and submitted inter-location transfer requests.",
       isMutation: false,
       reversible: false,
       requiredPermissions: { workShift: ["read"] },
@@ -1667,6 +1676,7 @@ export class McpToolsService {
               "WORK_ITEM_REVIEW",
               "SHIFT_SWAP",
               "SHIFT_HANDOVER",
+              "TRANSFER_REQUEST",
             ]),
             entityId: z.string().trim().min(1),
             decision: z.enum(["APPROVE", "REJECT"]),
@@ -1679,6 +1689,17 @@ export class McpToolsService {
               .nullable()
               .optional(),
             targetStatus: z.enum(["IN_PROGRESS", "TODO"]).optional(),
+            transferNotes: z.string().trim().max(1000).nullable().optional(),
+            lineApprovals: z
+              .array(
+                z.object({
+                  itemId: z.string().trim().min(1),
+                  approvedQty: z.number().int().min(0).max(1_000_000),
+                  notes: z.string().trim().max(500).nullable().optional(),
+                }),
+              )
+              .max(100)
+              .optional(),
           }),
         )
         .min(1)
@@ -1690,7 +1711,7 @@ export class McpToolsService {
       category: "MANAGER_APPROVALS",
       title: "Batch Approve Or Reject Pending Manager Approvals",
       description:
-        "Execute multiple approve/reject decisions across attendance exceptions, IN_REVIEW work items, shift swaps, and handovers.",
+        "Execute multiple approve/reject decisions across attendance exceptions, IN_REVIEW work items, shift swaps, handovers, and transfer requests.",
       isMutation: true,
       reversible: false,
       requiredPermissions: { workShift: ["read"] },
@@ -1797,6 +1818,667 @@ export class McpToolsService {
             },
           },
           resultSummary: locked as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // =====================================================
+    // Inter-Location Inventory Transfers, Requests & Packing Lists
+    // =====================================================
+
+    // inventory_list_transfer_requests
+    const listTransferRequestsMcpSchema = z.object({
+      status: z
+        .enum([
+          StockTransferRequestStatus.DRAFT,
+          StockTransferRequestStatus.SUBMITTED,
+          StockTransferRequestStatus.APPROVED,
+          StockTransferRequestStatus.CONVERTED,
+          StockTransferRequestStatus.REJECTED,
+          StockTransferRequestStatus.CANCELLED,
+        ])
+        .optional(),
+      priority: z
+        .enum([
+          TransferPriority.LOW,
+          TransferPriority.NORMAL,
+          TransferPriority.HIGH,
+          TransferPriority.URGENT,
+        ])
+        .optional(),
+      fromLocationId: z.string().trim().min(1).optional(),
+      toLocationId: z.string().trim().min(1).optional(),
+      departmentId: z.string().trim().min(1).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "inventory_list_transfer_requests",
+      category: "INVENTORY_TRANSFERS",
+      title: "List Inter-Location Transfer Requests",
+      description:
+        "List inter-location stock transfer requests filtered by status, priority, source/destination locations, or department.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listTransferRequestsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          listTransferRequestsMcpSchema,
+          raw,
+          "inventory_list_transfer_requests",
+        ),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return (await this.inventoryService.listTransferRequests(
+          tenant,
+          args as z.infer<typeof listTransferRequestsMcpSchema>,
+        )) as unknown as Record<string, unknown>;
+      },
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.inventoryService.listTransferRequests(
+            tenant,
+            args as z.infer<typeof listTransferRequestsMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_create_transfer_request
+    const createTransferRequestMcpSchema = z.object({
+      requestNumber: z
+        .string()
+        .trim()
+        .min(1)
+        .max(64)
+        .regex(/^[A-Za-z0-9._-]+$/)
+        .optional(),
+      fromLocationId: z.string().trim().min(1),
+      toLocationId: z.string().trim().min(1),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      priority: z
+        .enum([
+          TransferPriority.LOW,
+          TransferPriority.NORMAL,
+          TransferPriority.HIGH,
+          TransferPriority.URGENT,
+        ])
+        .optional(),
+      neededByAt: isoDateOrDatetime.nullable().optional(),
+      reason: z.string().trim().max(1000).nullable().optional(),
+      notes: z.string().trim().max(1000).nullable().optional(),
+      submitImmediately: z.boolean().optional(),
+      lines: z
+        .array(
+          z.object({
+            itemId: z.string().trim().min(1),
+            requestedQty: z.number().int().min(1).max(1_000_000),
+            notes: z.string().trim().max(500).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(100),
+    });
+    this.register({
+      name: "inventory_create_transfer_request",
+      category: "INVENTORY_TRANSFERS",
+      title: "Create Inter-Location Transfer Request",
+      description:
+        "Create a new inter-location stock transfer request in DRAFT or SUBMITTED state.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { inventory: ["transfer"] },
+      inputJsonSchema: zodToMcpJsonSchema(createTransferRequestMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          createTransferRequestMcpSchema,
+          raw,
+          "inventory_create_transfer_request",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof createTransferRequestMcpSchema>).lines.length,
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createTransferRequestMcpSchema>;
+        return {
+          action: "inventory_create_transfer_request",
+          fromLocationId: data.fromLocationId,
+          toLocationId: data.toLocationId,
+          priority: data.priority ?? TransferPriority.NORMAL,
+          submitImmediately: Boolean(data.submitImmediately),
+          lineCount: data.lines.length,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof createTransferRequestMcpSchema>;
+        const created = await this.inventoryService.createTransferRequest(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockTransferRequest",
+          targetEntityId: created.id,
+          targetEntityIds: [created.id],
+          rollbackStrategy: "CANCEL_CREATED_TRANSFER_REQUEST",
+          beforeSnapshot: { request: null },
+          afterSnapshot: {
+            request: {
+              id: created.id,
+              requestNumber: created.requestNumber,
+              status: created.status,
+            },
+          },
+          resultSummary: created as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_submit_transfer_request
+    const submitTransferRequestMcpSchema = z.object({
+      requestId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "inventory_submit_transfer_request",
+      category: "INVENTORY_TRANSFERS",
+      title: "Submit Draft Transfer Request For Manager Approval",
+      description:
+        "Submit a DRAFT inter-location transfer request to the manager approval inbox.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { inventory: ["transfer"] },
+      inputJsonSchema: zodToMcpJsonSchema(submitTransferRequestMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          submitTransferRequestMcpSchema,
+          raw,
+          "inventory_submit_transfer_request",
+        ),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof submitTransferRequestMcpSchema>;
+        const reqRecord = await this.inventoryService.getTransferRequest(
+          tenant,
+          data.requestId,
+        );
+        return {
+          action: "inventory_submit_transfer_request",
+          requestId: reqRecord.id,
+          requestNumber: reqRecord.requestNumber,
+          currentStatus: reqRecord.status,
+          targetStatus: StockTransferRequestStatus.SUBMITTED,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof submitTransferRequestMcpSchema>;
+        const before = await this.prismaService.raw.stockTransferRequest.findFirst({
+          where: { id: data.requestId, organizationId },
+        });
+        if (!before) {
+          throw new NotFoundException("Stock transfer request was not found.");
+        }
+
+        const submitted = await this.inventoryService.submitTransferRequest(
+          tenant,
+          data.requestId,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockTransferRequest",
+          targetEntityId: submitted.id,
+          targetEntityIds: [submitted.id],
+          rollbackStrategy: "REVERT_SUBMITTED_TRANSFER_REQUEST",
+          beforeSnapshot: {
+            request: {
+              id: before.id,
+              status: before.status,
+              submittedAt: before.submittedAt?.toISOString() ?? null,
+              submittedByUserId: before.submittedByUserId,
+            },
+          },
+          afterSnapshot: {
+            request: {
+              id: submitted.id,
+              status: submitted.status,
+            },
+          },
+          resultSummary: submitted as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_review_transfer_request
+    const reviewTransferRequestMcpSchema = z.object({
+      requestId: z.string().trim().min(1),
+      decision: z.enum(["APPROVE", "REJECT"]),
+      decisionNote: z.string().trim().max(1000).nullable().optional(),
+      transferNumber: z
+        .string()
+        .trim()
+        .min(1)
+        .max(64)
+        .regex(/^[A-Za-z0-9._-]+$/)
+        .optional(),
+      transferNotes: z.string().trim().max(1000).nullable().optional(),
+      lineApprovals: z
+        .array(
+          z.object({
+            itemId: z.string().trim().min(1),
+            approvedQty: z.number().int().min(0).max(1_000_000),
+            notes: z.string().trim().max(500).nullable().optional(),
+          }),
+        )
+        .max(100)
+        .optional(),
+    });
+    this.register({
+      name: "inventory_review_transfer_request",
+      category: "INVENTORY_TRANSFERS",
+      title: "Approve Or Reject Transfer Request",
+      description:
+        "Approve a SUBMITTED transfer request (atomically reserving source stock and creating a linked StockTransfer) or reject it.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { inventory: ["approveTransfer"] },
+      inputJsonSchema: zodToMcpJsonSchema(reviewTransferRequestMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          reviewTransferRequestMcpSchema,
+          raw,
+          "inventory_review_transfer_request",
+        ),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof reviewTransferRequestMcpSchema>;
+        const reqRecord = await this.inventoryService.getTransferRequest(
+          tenant,
+          data.requestId,
+        );
+        return {
+          action: "inventory_review_transfer_request",
+          requestId: reqRecord.id,
+          requestNumber: reqRecord.requestNumber,
+          currentStatus: reqRecord.status,
+          decision: data.decision,
+          lineCount: reqRecord.lines.length,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof reviewTransferRequestMcpSchema>;
+        if (data.decision === "APPROVE") {
+          const result = await this.inventoryService.approveTransferRequest(
+            tenant,
+            data.requestId,
+            {
+              decisionNote: data.decisionNote,
+              transferNumber: data.transferNumber,
+              transferNotes: data.transferNotes,
+              lineApprovals: data.lineApprovals,
+            },
+            ipAddress,
+          );
+          return {
+            targetEntityType: "StockTransferRequest",
+            targetEntityId: result.request.id,
+            targetEntityIds: [result.request.id, result.transfer.id],
+            resultSummary: result as unknown as Record<string, unknown>,
+          };
+        }
+
+        const rejected = await this.inventoryService.rejectTransferRequest(
+          tenant,
+          data.requestId,
+          data.decisionNote,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockTransferRequest",
+          targetEntityId: rejected.id,
+          targetEntityIds: [rejected.id],
+          resultSummary: rejected as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_list_transfers
+    const listTransfersMcpSchema = z.object({
+      status: z
+        .enum([
+          StockTransferStatus.DRAFT,
+          StockTransferStatus.PARTIALLY_DISPATCHED,
+          StockTransferStatus.IN_TRANSIT,
+          StockTransferStatus.PARTIALLY_RECEIVED,
+          StockTransferStatus.RECEIVED,
+          StockTransferStatus.RECEIVED_WITH_VARIANCE,
+          StockTransferStatus.CANCELLED,
+        ])
+        .optional(),
+      priority: z
+        .enum([
+          TransferPriority.LOW,
+          TransferPriority.NORMAL,
+          TransferPriority.HIGH,
+          TransferPriority.URGENT,
+        ])
+        .optional(),
+      fromLocationId: z.string().trim().min(1).optional(),
+      toLocationId: z.string().trim().min(1).optional(),
+      transferRequestId: z.string().trim().min(1).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "inventory_list_transfers",
+      category: "INVENTORY_TRANSFERS",
+      title: "List Inter-Location Stock Transfers",
+      description:
+        "List inter-location stock transfers filtered by status, priority, locations, or linked request.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listTransfersMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listTransfersMcpSchema, raw, "inventory_list_transfers"),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return (await this.inventoryService.listTransfers(
+          tenant,
+          args as z.infer<typeof listTransfersMcpSchema>,
+        )) as unknown as Record<string, unknown>;
+      },
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.inventoryService.listTransfers(
+            tenant,
+            args as z.infer<typeof listTransfersMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_get_transfer
+    const getTransferMcpSchema = z.object({
+      transferId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "inventory_get_transfer",
+      category: "INVENTORY_TRANSFERS",
+      title: "Get Inter-Location Stock Transfer Details",
+      description:
+        "Fetch full details for a stock transfer including line progress, reservations, variance tracking, and linked request.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getTransferMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getTransferMcpSchema, raw, "inventory_get_transfer"),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return (await this.inventoryService.getTransfer(
+          tenant,
+          (args as z.infer<typeof getTransferMcpSchema>).transferId,
+        )) as unknown as Record<string, unknown>;
+      },
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.inventoryService.getTransfer(
+            tenant,
+            (args as z.infer<typeof getTransferMcpSchema>).transferId,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_get_packing_list
+    const getPackingListMcpSchema = z.object({
+      transferId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "inventory_get_packing_list",
+      category: "INVENTORY_TRANSFERS",
+      title: "Get Transfer Packing List Manifest & Download Links",
+      description:
+        "Return the structured packing list manifest (ship-from/to addresses, carrier/seal metadata, picked/suggested FEFO/FIFO lots) and PDF/CSV download endpoints.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getPackingListMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getPackingListMcpSchema, raw, "inventory_get_packing_list"),
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const id = (args as z.infer<typeof getPackingListMcpSchema>).transferId;
+        const manifest = await this.inventoryService.getTransferPackingList(
+          tenant,
+          id,
+        );
+        return {
+          ...manifest,
+          downloadUrls: {
+            pdf: `/api/v1/inventory/transfers/${id}/packing-list/download?format=pdf`,
+            csv: `/api/v1/inventory/transfers/${id}/packing-list/download?format=csv`,
+          },
+        } as unknown as Record<string, unknown>;
+      },
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const id = (args as z.infer<typeof getPackingListMcpSchema>).transferId;
+        const manifest = await this.inventoryService.getTransferPackingList(
+          tenant,
+          id,
+        );
+        return {
+          targetEntityType: "StockTransfer",
+          targetEntityId: id,
+          targetEntityIds: [id],
+          resultSummary: {
+            ...manifest,
+            downloadUrls: {
+              pdf: `/api/v1/inventory/transfers/${id}/packing-list/download?format=pdf`,
+              csv: `/api/v1/inventory/transfers/${id}/packing-list/download?format=csv`,
+            },
+          } as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_dispatch_transfer
+    const dispatchTransferMcpSchema = z.object({
+      transferId: z.string().trim().min(1),
+      lines: z
+        .array(
+          z.object({
+            itemId: z.string().trim().min(1),
+            dispatchQty: z.number().int().min(1).max(1_000_000),
+            lotAllocations: z
+              .array(
+                z.object({
+                  stockLotId: z.string().trim().min(1),
+                  quantity: z.number().int().min(1).max(1_000_000),
+                }),
+              )
+              .max(50)
+              .optional(),
+          }),
+        )
+        .min(1)
+        .max(100)
+        .optional(),
+      closeRemainingReservation: z.boolean().optional(),
+      carrierName: z.string().trim().max(120).nullable().optional(),
+      vehicleNumber: z.string().trim().max(64).nullable().optional(),
+      trackingNumber: z.string().trim().max(120).nullable().optional(),
+      sealNumber: z.string().trim().max(64).nullable().optional(),
+      packageCount: z.number().int().min(1).max(100_000).nullable().optional(),
+      totalWeightKg: z.number().min(0).max(1_000_000).nullable().optional(),
+      packingNotes: z.string().trim().max(1000).nullable().optional(),
+      notes: z.string().trim().max(1000).nullable().optional(),
+    });
+    this.register({
+      name: "inventory_dispatch_transfer",
+      category: "INVENTORY_TRANSFERS",
+      title: "Dispatch Inter-Location Stock Transfer",
+      description:
+        "Dispatch full or partial quantities of a stock transfer from source inventory, consume reservations, and record carrier/package metadata.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { inventory: ["transfer"] },
+      inputJsonSchema: zodToMcpJsonSchema(dispatchTransferMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          dispatchTransferMcpSchema,
+          raw,
+          "inventory_dispatch_transfer",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof dispatchTransferMcpSchema>).lines?.length ?? 1,
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof dispatchTransferMcpSchema>;
+        const tr = await this.inventoryService.getTransfer(tenant, data.transferId);
+        return {
+          action: "inventory_dispatch_transfer",
+          transferId: tr.id,
+          transferNumber: tr.transferNumber,
+          currentStatus: tr.status,
+          requestedLineDispatches: data.lines?.length ?? tr.lines.length,
+          closeRemainingReservation: Boolean(data.closeRemainingReservation),
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof dispatchTransferMcpSchema>;
+        const { transferId, ...payload } = data;
+        const dispatched = await this.inventoryService.dispatchTransfer(
+          tenant,
+          transferId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockTransfer",
+          targetEntityId: dispatched.id,
+          targetEntityIds: [dispatched.id],
+          resultSummary: dispatched as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_receive_transfer
+    const receiveTransferMcpSchema = z.object({
+      transferId: z.string().trim().min(1),
+      lines: z
+        .array(
+          z.object({
+            itemId: z.string().trim().min(1),
+            receivedGoodQty: z.number().int().min(0).max(1_000_000),
+            damagedQty: z.number().int().min(0).max(1_000_000).optional(),
+            varianceReason: z
+              .enum([
+                TransferVarianceReason.NONE,
+                TransferVarianceReason.SHORT_SHIPPED,
+                TransferVarianceReason.DAMAGED_IN_TRANSIT,
+                TransferVarianceReason.EXPIRED_ON_ARRIVAL,
+                TransferVarianceReason.MISPICKED,
+                TransferVarianceReason.OTHER,
+              ])
+              .optional(),
+            varianceNotes: z.string().trim().max(1000).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(100)
+        .optional(),
+      closeWithVariance: z.boolean().optional(),
+      notes: z.string().trim().max(1000).nullable().optional(),
+    });
+    this.register({
+      name: "inventory_receive_transfer",
+      category: "INVENTORY_TRANSFERS",
+      title: "Receive Inter-Location Stock Transfer",
+      description:
+        "Receive full or partial good stock at the destination location with optional damaged/lost variance recording.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { inventory: ["transfer"] },
+      inputJsonSchema: zodToMcpJsonSchema(receiveTransferMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          receiveTransferMcpSchema,
+          raw,
+          "inventory_receive_transfer",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof receiveTransferMcpSchema>).lines?.length ?? 1,
+      preview: async (tenant, args) => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof receiveTransferMcpSchema>;
+        const tr = await this.inventoryService.getTransfer(tenant, data.transferId);
+        return {
+          action: "inventory_receive_transfer",
+          transferId: tr.id,
+          transferNumber: tr.transferNumber,
+          currentStatus: tr.status,
+          requestedLineReceipts: data.lines?.length ?? tr.lines.length,
+          closeWithVariance: Boolean(data.closeWithVariance),
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const data = args as z.infer<typeof receiveTransferMcpSchema>;
+        const { transferId, ...payload } = data;
+        const received = await this.inventoryService.receiveTransfer(
+          tenant,
+          transferId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockTransfer",
+          targetEntityId: received.id,
+          targetEntityIds: [received.id],
+          resultSummary: received as unknown as Record<string, unknown>,
         };
       },
     });
@@ -2379,6 +3061,93 @@ export class McpToolsService {
       return {
         rollbackStrategy: strategy,
         restoredPeriodId: restored.id,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "CANCEL_CREATED_TRANSFER_REQUEST") {
+      const snap = params.afterSnapshot?.request as
+        | { id: string; requestNumber?: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing afterSnapshot.request.id for rollback.",
+        );
+      }
+      const cur = await tx.stockTransferRequest.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target transfer request no longer exists.");
+      }
+      if (
+        !params.force &&
+        cur.status !== StockTransferRequestStatus.DRAFT &&
+        cur.status !== StockTransferRequestStatus.SUBMITTED &&
+        cur.status !== StockTransferRequestStatus.CANCELLED
+      ) {
+        throw new ConflictException(
+          `Cannot undo created transfer request ${cur.requestNumber}: already in status ${cur.status}.`,
+        );
+      }
+      if (cur.status !== StockTransferRequestStatus.CANCELLED) {
+        await tx.stockTransferRequest.update({
+          where: { id: cur.id },
+          data: {
+            status: StockTransferRequestStatus.CANCELLED,
+            cancelledByUserId: this.auditActorUserId(tenant),
+            cancelledAt: new Date(),
+            cancellationReason:
+              params.reason?.trim() || `Undone MCP action ${params.actionId}`,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        cancelledRequestId: cur.id,
+        status: StockTransferRequestStatus.CANCELLED,
+      };
+    }
+
+    if (strategy === "REVERT_SUBMITTED_TRANSFER_REQUEST") {
+      const snap = params.beforeSnapshot?.request as
+        | {
+            id: string;
+            status: StockTransferRequestStatus;
+            submittedAt: string | null;
+            submittedByUserId: string | null;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.request for rollback.",
+        );
+      }
+      const cur = await tx.stockTransferRequest.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target transfer request no longer exists.");
+      }
+      if (
+        !params.force &&
+        cur.status !== StockTransferRequestStatus.SUBMITTED
+      ) {
+        throw new ConflictException(
+          `Cannot revert submitted transfer request ${cur.requestNumber}: already in status ${cur.status}.`,
+        );
+      }
+      const restored = await tx.stockTransferRequest.update({
+        where: { id: cur.id },
+        data: {
+          status: snap.status,
+          submittedAt: snap.submittedAt ? new Date(snap.submittedAt) : null,
+          submittedByUserId: snap.submittedByUserId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredRequestId: restored.id,
         restoredStatus: restored.status,
       };
     }

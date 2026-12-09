@@ -11,10 +11,12 @@ import {
   Prisma,
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
+  StockTransferRequestStatus,
   WorkItemStatus,
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { InventoryService } from "../locations/inventory.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import { WorkItemsService } from "../work-items/work-items.service.js";
@@ -24,7 +26,8 @@ export type ApprovalEntityType =
   | "ATTENDANCE_APPROVAL"
   | "WORK_ITEM_REVIEW"
   | "SHIFT_SWAP"
-  | "SHIFT_HANDOVER";
+  | "SHIFT_HANDOVER"
+  | "TRANSFER_REQUEST";
 
 export interface ListManagerApprovalsQuery {
   entityType?: ApprovalEntityType;
@@ -41,6 +44,12 @@ export interface BatchApprovalDecisionItem {
   note?: string | null;
   approvedOvertimeMinutes?: number | null;
   targetStatus?: "IN_PROGRESS" | "TODO";
+  transferNotes?: string | null;
+  lineApprovals?: Array<{
+    itemId: string;
+    approvedQty: number;
+    notes?: string | null;
+  }>;
 }
 
 export interface BatchDecideApprovalsInput {
@@ -73,6 +82,9 @@ export class ManagerApprovalsService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(InventoryService)
+    private readonly inventoryService?: InventoryService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -326,6 +338,90 @@ export class ManagerApprovalsService {
       }
     }
 
+    if (
+      (includeAll || query.entityType === "TRANSFER_REQUEST") &&
+      (this.prismaService.raw as any).stockTransferRequest?.findMany
+    ) {
+      const requests = await (
+        this.prismaService.raw as any
+      ).stockTransferRequest.findMany({
+        where: {
+          organizationId,
+          status: StockTransferRequestStatus.SUBMITTED,
+          ...(query.locationId
+            ? {
+                OR: [
+                  { fromLocationId: query.locationId },
+                  { toLocationId: query.locationId },
+                ],
+              }
+            : {}),
+          ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+        },
+        include: {
+          fromLocation: { select: { id: true, code: true, name: true } },
+          toLocation: { select: { id: true, code: true, name: true } },
+          lines: {
+            include: {
+              item: { select: { id: true, sku: true, name: true, unitOfMeasure: true } },
+            },
+          },
+        },
+        orderBy: [{ submittedAt: "asc" }, { createdAt: "asc" }],
+        take: 200,
+      });
+
+      for (const req of requests) {
+        const rawDate = req.submittedAt ?? req.createdAt;
+        const submittedAtDate =
+          rawDate instanceof Date ? rawDate : new Date(rawDate);
+        const ageMinutes = Math.max(
+          0,
+          Math.round((now.getTime() - submittedAtDate.getTime()) / 60_000),
+        );
+        const lines = Array.isArray(req.lines) ? req.lines : [];
+        const totalRequestedQty = lines.reduce(
+          (sum: number, l: any) => sum + (l.requestedQty ?? 0),
+          0,
+        );
+        items.push({
+          entityType: "TRANSFER_REQUEST",
+          entityId: req.id,
+          title: `Transfer request ${req.requestNumber}: ${req.fromLocation?.code ?? req.fromLocationId} -> ${req.toLocation?.code ?? req.toLocationId}`,
+          status: req.status,
+          locationId: req.fromLocationId ?? null,
+          staffId: null,
+          staffDisplayName: null,
+          submittedAt: submittedAtDate.toISOString(),
+          ageMinutes,
+          isOverdue: ageMinutes >= escalationMinutes,
+          details: {
+            requestNumber: req.requestNumber,
+            priority: req.priority,
+            fromLocationId: req.fromLocationId,
+            fromLocationCode: req.fromLocation?.code ?? null,
+            fromLocationName: req.fromLocation?.name ?? null,
+            toLocationId: req.toLocationId,
+            toLocationCode: req.toLocation?.code ?? null,
+            toLocationName: req.toLocation?.name ?? null,
+            departmentId: req.departmentId ?? null,
+            neededByAt: req.neededByAt
+              ? new Date(req.neededByAt).toISOString()
+              : null,
+            reason: req.reason ?? null,
+            lineCount: lines.length,
+            totalRequestedQty,
+            lines: lines.map((l: any) => ({
+              itemId: l.itemId,
+              sku: l.item?.sku ?? null,
+              name: l.item?.name ?? null,
+              requestedQty: l.requestedQty,
+            })),
+          },
+        });
+      }
+    }
+
     const filtered = query.overdueOnly
       ? items.filter((item) => item.isOverdue)
       : items;
@@ -337,6 +433,7 @@ export class ManagerApprovalsService {
       WORK_ITEM_REVIEW: 0,
       SHIFT_SWAP: 0,
       SHIFT_HANDOVER: 0,
+      TRANSFER_REQUEST: 0,
     };
     let overdue = 0;
     for (const item of filtered) {
@@ -416,6 +513,17 @@ export class ManagerApprovalsService {
           );
         }
         return;
+      case "TRANSFER_REQUEST":
+        if (
+          !hasOrganizationPermission(tenant.role, {
+            inventory: ["approveTransfer"],
+          })
+        ) {
+          throw new ForbiddenException(
+            "Missing permission: inventory.approveTransfer",
+          );
+        }
+        return;
     }
   }
 
@@ -477,7 +585,7 @@ export class ManagerApprovalsService {
             },
             ipAddress,
           );
-        } else {
+        } else if (item.entityType === "SHIFT_HANDOVER") {
           record = await this.shiftSchedulingService.acknowledgeShiftHandover(
             tenant,
             item.entityId,
@@ -487,6 +595,29 @@ export class ManagerApprovalsService {
             },
             ipAddress,
           );
+        } else {
+          if (!this.inventoryService) {
+            throw new BadRequestException("InventoryService is unavailable.");
+          }
+          if (item.decision === "APPROVE") {
+            record = await this.inventoryService.approveTransferRequest(
+              tenant,
+              item.entityId,
+              {
+                decisionNote: item.note,
+                transferNotes: item.transferNotes,
+                lineApprovals: item.lineApprovals,
+              },
+              ipAddress,
+            );
+          } else {
+            record = await this.inventoryService.rejectTransferRequest(
+              tenant,
+              item.entityId,
+              item.note,
+              ipAddress,
+            );
+          }
         }
 
         results.push({

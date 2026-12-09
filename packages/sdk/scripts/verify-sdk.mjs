@@ -69,12 +69,29 @@ const mockFetch = async (url, init) => {
     );
   }
 
-  if (parsedUrl.pathname.endsWith("/pdf")) {
+  if (
+    parsedUrl.pathname.endsWith("/pdf") ||
+    (parsedUrl.pathname.endsWith("/packing-list/download") &&
+      parsedUrl.searchParams.get("format") !== "csv")
+  ) {
     return new Response(new Uint8Array([37, 80, 68, 70]), {
       status: 200,
       headers: {
         "content-type": "application/pdf",
         "content-disposition": 'attachment; filename="doc.pdf"',
+      },
+    });
+  }
+
+  if (
+    parsedUrl.pathname.endsWith("/packing-list/download") &&
+    parsedUrl.searchParams.get("format") === "csv"
+  ) {
+    return new Response("Transfer Number,SKU\nTRF-1,SKU-1\n", {
+      status: 200,
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": 'attachment; filename="packing-list.csv"',
       },
     });
   }
@@ -227,6 +244,30 @@ for (const m of [
     typeof sdk.managerApprovals[m],
     "function",
     `Missing sdk.managerApprovals.${m}`,
+  );
+}
+for (const m of [
+  "listTransferRequests",
+  "createTransferRequest",
+  "getTransferRequest",
+  "updateTransferRequest",
+  "submitTransferRequest",
+  "approveTransferRequest",
+  "rejectTransferRequest",
+  "cancelTransferRequest",
+  "listTransfers",
+  "createTransfer",
+  "getTransfer",
+  "getTransferPackingList",
+  "downloadTransferPackingList",
+  "dispatchTransfer",
+  "receiveTransfer",
+  "cancelTransfer",
+]) {
+  assert.equal(
+    typeof sdk.inventory[m],
+    "function",
+    `Missing sdk.inventory.${m}`,
   );
 }
 for (const m of [
@@ -598,6 +639,57 @@ assert.equal(pdf.contentType, "application/pdf");
 assert.equal(pdf.data.byteLength, 4);
 const html = await sdk.receipts.getReceiptHtml("rec_1");
 assert.equal(html, "<html><body>Receipt</body></html>");
+
+// Test inter-location transfer requests, transfers & packing list downloads
+await sdk.inventory.createTransferRequest({
+  fromLocationId: "loc_1",
+  toLocationId: "loc_2",
+  submitImmediately: true,
+  lines: [{ itemId: "item_1", requestedQty: 10 }],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfer-requests",
+);
+assert.equal(requests.at(-1).method, "POST");
+
+await sdk.inventory.approveTransferRequest("trq_1", {
+  decisionNote: "Approved",
+  lineApprovals: [{ itemId: "item_1", approvedQty: 8 }],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfer-requests/trq_1/approve",
+);
+
+await sdk.inventory.dispatchTransfer("trf_1");
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfers/trf_1/dispatch",
+);
+
+await sdk.inventory.receiveTransfer("trf_1", {
+  closeWithVariance: true,
+  lines: [{ itemId: "item_1", receivedGoodQty: 7, damagedQty: 1, varianceReason: "DAMAGED_IN_TRANSIT" }],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfers/trf_1/receive",
+);
+
+const packPdf = await sdk.inventory.downloadTransferPackingList("trf_1", { format: "pdf" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfers/trf_1/packing-list/download?format=pdf",
+);
+assert.equal(packPdf.contentType, "application/pdf");
+
+const packCsv = await sdk.inventory.downloadTransferPackingList("trf_1", { format: "csv" });
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/inventory/transfers/trf_1/packing-list/download?format=csv",
+);
+assert.ok(packCsv.contentType.includes("text/csv"));
 
 // Test multipart upload
 await sdk.storage.uploadDirect({

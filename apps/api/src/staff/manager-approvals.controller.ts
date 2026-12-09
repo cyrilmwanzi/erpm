@@ -23,6 +23,7 @@ const approvalEntityTypeEnum = z.enum([
   "WORK_ITEM_REVIEW",
   "SHIFT_SWAP",
   "SHIFT_HANDOVER",
+  "TRANSFER_REQUEST",
 ]);
 
 const listApprovalsQuerySchema = z.object({
@@ -52,6 +53,17 @@ const batchDecideSchema = z.object({
           .nullable()
           .optional(),
         targetStatus: z.enum(["IN_PROGRESS", "TODO"]).optional(),
+        transferNotes: z.string().trim().max(1000).nullable().optional(),
+        lineApprovals: z
+          .array(
+            z.object({
+              itemId: z.string().trim().min(1),
+              approvedQty: z.number().int().min(0).max(1_000_000),
+              notes: z.string().trim().max(500).nullable().optional(),
+            }),
+          )
+          .max(100)
+          .optional(),
       }),
     )
     .min(1)

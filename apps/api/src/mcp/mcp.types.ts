@@ -88,7 +88,8 @@ export interface McpToolDefinition {
     | "SHIFT_SCHEDULING"
     | "WORKFORCE_LOAD"
     | "ATTENDANCE_SWAPS"
-    | "MANAGER_APPROVALS";
+    | "MANAGER_APPROVALS"
+    | "INVENTORY_TRANSFERS";
   title: string;
   description: string;
   isMutation: boolean;

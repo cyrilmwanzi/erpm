@@ -119,10 +119,12 @@ model Organization {
   items              Item[]
   itemRevisions      ItemRevision[]
   locations          Location[]
-  stockBalances      StockBalance[]
-  stockMovements     StockMovement[]
-  stockTransfers     StockTransfer[]
-  stockTransferLines StockTransferLine[]
+  stockBalances         StockBalance[]
+  stockMovements        StockMovement[]
+  stockTransferRequests StockTransferRequest[]
+  stockTransferRequestLines StockTransferRequestLine[]
+  stockTransfers        StockTransfer[]
+  stockTransferLines    StockTransferLine[]
   suppliers          Supplier[]
   supplierItems      SupplierItem[]
   purchaseOrders     PurchaseOrder[]
@@ -405,9 +407,10 @@ model Item {
   templateOptions    ItemTemplateOption[]    @relation("TemplateItemOptions")
   variantAttributes  ItemVariantAttribute[]  @relation("VariantItemAttributes")
   revisions          ItemRevision[]
-  stockBalances      StockBalance[]
-  stockMovements     StockMovement[]
-  stockTransferLines StockTransferLine[]
+  stockBalances             StockBalance[]
+  stockMovements            StockMovement[]
+  stockTransferRequestLines StockTransferRequestLine[]
+  stockTransferLines        StockTransferLine[]
   supplierItems      SupplierItem[]
   purchaseOrderLines PurchaseOrderLine[]
   goodsReceiptLines  GoodsReceiptLine[]
@@ -501,9 +504,37 @@ enum LotAllocationStrategy {
 
 enum StockTransferStatus {
   DRAFT
+  PARTIALLY_DISPATCHED
   IN_TRANSIT
+  PARTIALLY_RECEIVED
   RECEIVED
+  RECEIVED_WITH_VARIANCE
   CANCELLED
+}
+
+enum StockTransferRequestStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  CONVERTED
+  REJECTED
+  CANCELLED
+}
+
+enum TransferPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TransferVarianceReason {
+  NONE
+  SHORT_SHIPPED
+  DAMAGED_IN_TRANSIT
+  EXPIRED_ON_ARRIVAL
+  MISPICKED
+  OTHER
 }
 
 model Location {
@@ -534,10 +565,12 @@ model Location {
   archivedByUserId  String?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
-  stockBalances     StockBalance[]
-  stockMovements    StockMovement[]
-  outgoingTransfers StockTransfer[] @relation("TransferFromLocation")
-  incomingTransfers StockTransfer[] @relation("TransferToLocation")
+  stockBalances            StockBalance[]
+  stockMovements           StockMovement[]
+  outgoingTransferRequests StockTransferRequest[] @relation("TransferRequestFromLocation")
+  incomingTransferRequests StockTransferRequest[] @relation("TransferRequestToLocation")
+  outgoingTransfers        StockTransfer[]        @relation("TransferFromLocation")
+  incomingTransfers        StockTransfer[]        @relation("TransferToLocation")
   purchaseOrders    PurchaseOrder[]
   goodsReceipts     GoodsReceipt[]
   staffProfiles     StaffProfile[]
@@ -615,42 +648,124 @@ model StockMovement {
   @@map("stock_movement")
 }
 
+model StockTransferRequest {
+  id                  String                     @id @default(cuid())
+  organizationId      String
+  organization        Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestNumber       String
+  fromLocationId      String
+  fromLocation        Location                   @relation("TransferRequestFromLocation", fields: [fromLocationId], references: [id], onDelete: Restrict)
+  toLocationId        String
+  toLocation          Location                   @relation("TransferRequestToLocation", fields: [toLocationId], references: [id], onDelete: Restrict)
+  departmentId        String?
+  department          Department?                @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  status              StockTransferRequestStatus @default(DRAFT)
+  priority            TransferPriority           @default(NORMAL)
+  neededByAt          DateTime?
+  reason              String?
+  notes               String?
+  requestedByUserId   String?
+  submittedByUserId   String?
+  submittedAt         DateTime?
+  reviewedByUserId    String?
+  reviewedAt          DateTime?
+  decisionNote        String?
+  cancelledByUserId   String?
+  cancelledAt         DateTime?
+  cancellationReason  String?
+  convertedTransferId String?
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  lines               StockTransferRequestLine[]
+  transfers           StockTransfer[]
+
+  @@unique([organizationId, requestNumber])
+  @@index([organizationId, status])
+  @@index([organizationId, fromLocationId, toLocationId])
+  @@index([organizationId, status, submittedAt])
+  @@map("stock_transfer_request")
+}
+
+model StockTransferRequestLine {
+  id                String               @id @default(cuid())
+  organizationId    String
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transferRequestId String
+  transferRequest   StockTransferRequest @relation(fields: [transferRequestId], references: [id], onDelete: Cascade)
+  itemId            String
+  item              Item                 @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  requestedQty      Int
+  approvedQty       Int?
+  notes             String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@unique([transferRequestId, itemId])
+  @@index([organizationId, transferRequestId])
+  @@map("stock_transfer_request_line")
+}
+
 model StockTransfer {
-  id                 String              @id @default(cuid())
+  id                 String                @id @default(cuid())
   organizationId     String
-  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization       Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   transferNumber     String
+  transferRequestId  String?
+  transferRequest    StockTransferRequest? @relation(fields: [transferRequestId], references: [id], onDelete: SetNull)
   fromLocationId     String
-  fromLocation       Location            @relation("TransferFromLocation", fields: [fromLocationId], references: [id], onDelete: Restrict)
+  fromLocation       Location              @relation("TransferFromLocation", fields: [fromLocationId], references: [id], onDelete: Restrict)
   toLocationId       String
-  toLocation         Location            @relation("TransferToLocation", fields: [toLocationId], references: [id], onDelete: Restrict)
-  status             StockTransferStatus @default(DRAFT)
+  toLocation         Location              @relation("TransferToLocation", fields: [toLocationId], references: [id], onDelete: Restrict)
+  status             StockTransferStatus   @default(DRAFT)
+  priority           TransferPriority      @default(NORMAL)
+  isStockReserved    Boolean               @default(false)
+  reservedAt         DateTime?
   notes              String?
+  packingNotes       String?
+  carrierName        String?
+  vehicleNumber      String?
+  trackingNumber     String?
+  sealNumber         String?
+  packageCount       Int?
+  totalWeightKg      Float?
   createdByUserId    String?
   dispatchedByUserId String?
   dispatchedAt       DateTime?
   receivedByUserId   String?
   receivedAt         DateTime?
+  closedAt           DateTime?
+  cancelledByUserId  String?
   cancelledAt        DateTime?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  cancellationReason String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
   lines              StockTransferLine[]
 
   @@unique([organizationId, transferNumber])
   @@index([organizationId, status])
+  @@index([organizationId, transferRequestId])
   @@map("stock_transfer")
 }
 
 model StockTransferLine {
-  id              String        @id @default(cuid())
-  organizationId  String
-  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  stockTransferId String
-  stockTransfer   StockTransfer @relation(fields: [stockTransferId], references: [id], onDelete: Cascade)
-  itemId          String
-  item            Item          @relation(fields: [itemId], references: [id], onDelete: Restrict)
-  quantity        Int
-  createdAt       DateTime      @default(now())
+  id               String                 @id @default(cuid())
+  organizationId   String
+  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockTransferId  String
+  stockTransfer    StockTransfer          @relation(fields: [stockTransferId], references: [id], onDelete: Cascade)
+  itemId           String
+  item             Item                   @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  quantity         Int
+  requestedQty     Int?
+  approvedQty      Int                    @default(0)
+  reservedQty      Int                    @default(0)
+  dispatchedQty    Int                    @default(0)
+  receivedQty      Int                    @default(0)
+  damagedOrLostQty Int                    @default(0)
+  varianceReason   TransferVarianceReason @default(NONE)
+  varianceNotes    String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
 
   @@unique([stockTransferId, itemId])
   @@index([organizationId, stockTransferId])
@@ -1314,6 +1429,7 @@ model Department {
   workItems               WorkItem[]
   performanceReviewCycles PerformanceReviewCycle[]
   timesheetPeriods        TimesheetPeriod[]
+  stockTransferRequests   StockTransferRequest[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status])
