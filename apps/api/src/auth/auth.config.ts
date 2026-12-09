@@ -356,6 +356,8 @@ export const auth = betterAuth({
   advanced: isHttpsDeployment
     ? {
         trustedProxyHeaders: true,
+        disableOriginCheck: false,
+        disableCSRFCheck: false,
         useSecureCookies: true,
         defaultCookieAttributes: {
           sameSite: "none",
@@ -365,6 +367,8 @@ export const auth = betterAuth({
       }
     : {
         trustedProxyHeaders: true,
+        disableOriginCheck: false,
+        disableCSRFCheck: false,
       },
   ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
   database: prismaAdapter(prisma, {
