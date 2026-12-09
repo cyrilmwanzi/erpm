@@ -1,5 +1,11 @@
 # @scace/docs
 
+## 1.1.1
+
+### Patch Changes
+
+- 441ddce: Update the release
+
 ## 1.1.0
 
 ### Minor Changes
