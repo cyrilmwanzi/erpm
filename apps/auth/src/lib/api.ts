@@ -72,6 +72,23 @@ export interface MeProfile {
 
 const PENDING_FLOW_STORAGE_KEY = "scace.auth.pending_flow";
 
+export const TENANT_APP_DOMAIN = "app.scace.io";
+export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
+
+export interface AuthRuntimeConfig {
+  apiUrl: string;
+  publicApiUrl: string;
+  tenantAppDomain: string;
+  customerAuthDomain: string;
+  allowedRedirectOrigins: string[];
+}
+
+declare global {
+  interface Window {
+    __SCACE_RUNTIME_CONFIG__?: Partial<AuthRuntimeConfig>;
+  }
+}
+
 export function normalizeApiBaseUrl(raw?: string | null): string {
   const trimmed = raw?.trim();
   if (!trimmed) {
@@ -83,26 +100,105 @@ export function normalizeApiBaseUrl(raw?: string | null): string {
   return withProtocol.replace(/\/+$/, "");
 }
 
-export function resolveServerApiUrl(): string {
-  if (typeof process !== "undefined" && process.env) {
-    return normalizeApiBaseUrl(
-      process.env.SCACE_API_URL ||
-        process.env.API_URL ||
-        process.env.VITE_API_URL,
-    );
+function normalizeDomainHost(raw: string | undefined | null, fallback: string): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  return trimmed
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "")
+    .toLowerCase() || fallback;
+}
+
+function parseOriginList(raw?: string | null): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0 && v !== "*");
+}
+
+export function getRuntimeConfig(): AuthRuntimeConfig {
+  if (typeof window !== "undefined" && window.__SCACE_RUNTIME_CONFIG__) {
+    const winCfg = window.__SCACE_RUNTIME_CONFIG__;
+    const apiUrl = normalizeApiBaseUrl(winCfg.apiUrl);
+    const publicApiUrl = winCfg.publicApiUrl?.trim()
+      ? normalizeApiBaseUrl(winCfg.publicApiUrl)
+      : apiUrl;
+    return {
+      apiUrl,
+      publicApiUrl,
+      tenantAppDomain: normalizeDomainHost(winCfg.tenantAppDomain, TENANT_APP_DOMAIN),
+      customerAuthDomain: normalizeDomainHost(winCfg.customerAuthDomain, CUSTOMER_AUTH_DOMAIN),
+      allowedRedirectOrigins: Array.isArray(winCfg.allowedRedirectOrigins)
+        ? winCfg.allowedRedirectOrigins.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : [],
+    };
   }
-  return FALLBACK_API_URL;
+
+  const metaEnv =
+    typeof import.meta !== "undefined"
+      ? ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {})
+      : {};
+  const procEnv = typeof process !== "undefined" && process.env ? process.env : {};
+
+  const apiUrl = normalizeApiBaseUrl(
+    procEnv.SCACE_API_URL ||
+      procEnv.API_URL ||
+      procEnv.VITE_API_URL ||
+      metaEnv.VITE_API_URL ||
+      metaEnv.SCACE_API_URL,
+  );
+  const publicApiRaw =
+    procEnv.SCACE_PUBLIC_API_URL ||
+    procEnv.PUBLIC_API_URL ||
+    procEnv.VITE_API_URL ||
+    metaEnv.VITE_API_URL ||
+    metaEnv.SCACE_PUBLIC_API_URL ||
+    "";
+  const publicApiUrl = publicApiRaw.trim()
+    ? normalizeApiBaseUrl(publicApiRaw)
+    : apiUrl;
+  const tenantAppDomain = normalizeDomainHost(
+    procEnv.SCACE_TENANT_APP_DOMAIN ||
+      procEnv.TENANT_APP_DOMAIN ||
+      metaEnv.VITE_TENANT_APP_DOMAIN,
+    TENANT_APP_DOMAIN,
+  );
+  const customerAuthDomain = normalizeDomainHost(
+    procEnv.SCACE_CUSTOMER_AUTH_DOMAIN ||
+      procEnv.CUSTOMER_AUTH_DOMAIN ||
+      metaEnv.VITE_CUSTOMER_AUTH_DOMAIN,
+    CUSTOMER_AUTH_DOMAIN,
+  );
+  const allowedRedirectOrigins = parseOriginList(
+    procEnv.AUTH_ALLOWED_REDIRECT_ORIGINS ||
+      procEnv.CORS_ALLOWED_ORIGINS ||
+      metaEnv.VITE_AUTH_ALLOWED_REDIRECT_ORIGINS,
+  );
+
+  return {
+    apiUrl,
+    publicApiUrl,
+    tenantAppDomain,
+    customerAuthDomain,
+    allowedRedirectOrigins,
+  };
+}
+
+export function getTenantAppDomain(): string {
+  return getRuntimeConfig().tenantAppDomain;
+}
+
+export function getCustomerAuthDomain(): string {
+  return getRuntimeConfig().customerAuthDomain;
+}
+
+export function resolveServerApiUrl(): string {
+  return getRuntimeConfig().apiUrl;
 }
 
 export function resolveConfiguredFallbackUrl(): string {
-  const metaEnv =
-    typeof import.meta !== "undefined"
-      ? ((import.meta as unknown as { env?: Record<string, string | undefined> })
-          .env ?? {})
-      : {};
-  return normalizeApiBaseUrl(
-    metaEnv.VITE_API_URL || metaEnv.SCACE_API_URL || resolveServerApiUrl(),
-  );
+  return getRuntimeConfig().publicApiUrl;
 }
 
 export function resolveBrowserSdkBaseUrl(forceDirect = false): string {
@@ -208,8 +304,7 @@ export function formatAuthError(error: unknown): FormattedAuthError {
   };
 }
 
-export const TENANT_APP_DOMAIN = "app.scace.io";
-export const CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
+// Domain defaults are declared near getRuntimeConfig above.
 
 export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
@@ -387,20 +482,22 @@ export function validateTenantSlug(rawSlug: string): {
 }
 
 export function buildTenantAppUrl(slug: string): string {
+  const tenantDomain = getTenantAppDomain();
   const validation = validateTenantSlug(slug);
   if (!validation.valid) {
-    return `https://${TENANT_APP_DOMAIN}`;
+    return `https://${tenantDomain}`;
   }
-  return `https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`;
+  return `https://${validation.cleanSlug}.${tenantDomain}`;
 }
 
 export function buildCustomerPortalUrl(slug: string, path = ""): string {
+  const customerDomain = getCustomerAuthDomain();
   const validation = validateTenantSlug(slug);
   const cleanPath = path.startsWith("/") ? path : path ? `/${path}` : "";
   if (!validation.valid) {
-    return `https://${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
+    return `https://${customerDomain}${cleanPath}`;
   }
-  return `https://${validation.cleanSlug}.${CUSTOMER_AUTH_DOMAIN}${cleanPath}`;
+  return `https://${validation.cleanSlug}.${customerDomain}${cleanPath}`;
 }
 
 export function extractCustomerPortalSlugFromHost(
@@ -422,7 +519,7 @@ export function extractCustomerPortalSlugFromHost(
   }
 
   const lower = hostname.trim().toLowerCase();
-  const suffix = `.${CUSTOMER_AUTH_DOMAIN}`;
+  const suffix = `.${getCustomerAuthDomain()}`;
   if (!lower.endsWith(suffix)) {
     return null;
   }
@@ -465,7 +562,7 @@ export function isAllowedTenantOrigin(origin: string): boolean {
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
-    const suffix = `.${TENANT_APP_DOMAIN}`;
+    const suffix = `.${getTenantAppDomain()}`;
     if (!host.endsWith(suffix)) return false;
     const label = host.slice(0, -suffix.length);
     return validateTenantSlug(label).valid;
@@ -492,9 +589,12 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
       return undefined;
     }
 
+    const runtimeCfg = getRuntimeConfig();
     const fallbackOrigin = new URL(resolveConfiguredFallbackUrl()).origin;
     const allowedOrigins = new Set<string>([
       fallbackOrigin,
+      `https://${runtimeCfg.tenantAppDomain}`,
+      `https://${runtimeCfg.customerAuthDomain}`,
       "https://auth.scace.io",
       "https://app.scace.io",
       "https://erp.scace.io",
@@ -504,6 +604,17 @@ export function sanitizeRedirectUrl(raw?: string | null): string | undefined {
       "http://127.0.0.1:3000",
       "http://127.0.0.1:3001",
     ]);
+
+    for (const configured of runtimeCfg.allowedRedirectOrigins) {
+      const withProto = /^https?:\/\//i.test(configured)
+        ? configured
+        : `https://${configured}`;
+      try {
+        allowedOrigins.add(new URL(withProto).origin);
+      } catch {
+        // Ignore malformed redirect entries
+      }
+    }
 
     if (typeof window !== "undefined" && window.location?.origin) {
       allowedOrigins.add(window.location.origin);
