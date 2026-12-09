@@ -1664,6 +1664,18 @@ enum CrmProvider {
   CUSTOMERMATES
 }
 
+enum CrmConnectionMode {
+  PLATFORM_MANAGED
+  CUSTOM_OVERRIDE
+}
+
+enum CrmProvisioningStatus {
+  NOT_PROVISIONED
+  PENDING
+  PROVISIONED
+  FAILED
+}
+
 enum CrmWebhookStatus {
   RECEIVED
   PROCESSED
@@ -1671,26 +1683,55 @@ enum CrmWebhookStatus {
   IGNORED
 }
 
+model PlatformCrmConfig {
+  id                          String      @id @default("default")
+  provider                    CrmProvider @default(CUSTOMERMATES)
+  isEnabled                   Boolean     @default(false)
+  autoProvisionOnOrgCreate    Boolean     @default(true)
+  baseUrl                     String?
+  provisioningApiKeyEncrypted String?
+  provisioningApiKeyLast4     String?
+  webhookSecretEncrypted      String?
+  defaultSandboxMode          Boolean     @default(false)
+  workspaceSlugPrefix         String      @default("scace-")
+  lastTestedAt                DateTime?
+  lastTestStatus              String?
+  lastTestMessage             String?
+  updatedByUserId             String?
+  createdAt                   DateTime    @default(now())
+  updatedAt                   DateTime    @updatedAt
+
+  @@map("platform_crm_config")
+}
+
 model CrmConnection {
-  id                     String      @id @default(cuid())
-  organizationId         String      @unique
-  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  provider               CrmProvider @default(CUSTOMERMATES)
+  id                     String                @id @default(cuid())
+  organizationId         String                @unique
+  organization           Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provider               CrmProvider           @default(CUSTOMERMATES)
+  connectionMode         CrmConnectionMode     @default(CUSTOM_OVERRIDE)
+  provisioningStatus     CrmProvisioningStatus @default(PROVISIONED)
   baseUrl                String
   workspaceId            String?
-  apiKeyEncrypted        String
-  apiKeyLast4            String
+  externalWorkspaceSlug  String?
+  usesPlatformApiKey     Boolean               @default(false)
+  apiKeyEncrypted        String?
+  apiKeyLast4            String?
   webhookSecretEncrypted String?
-  isEnabled              Boolean     @default(true)
-  sandboxMode            Boolean     @default(false)
+  isEnabled              Boolean               @default(true)
+  sandboxMode            Boolean               @default(false)
+  provisionedAt          DateTime?
+  lastProvisionAttemptAt DateTime?
+  lastProvisionError     String?
   lastTestedAt           DateTime?
   lastTestStatus         String?
   lastTestMessage        String?
   createdByUserId        String?
   updatedByUserId        String?
-  createdAt              DateTime    @default(now())
-  updatedAt              DateTime    @updatedAt
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
 
+  @@index([connectionMode, provisioningStatus])
   @@map("crm_connection")
 }
 

@@ -1,6 +1,7 @@
-import { Controller, Get, Inject, Req, UnauthorizedException } from "@nestjs/common";
-import { PlatformRole } from "@scace/db";
+import { Controller, Get, Inject, Optional, Req, UnauthorizedException } from "@nestjs/common";
+import { CrmConnectionMode, CrmProvisioningStatus, PlatformRole } from "@scace/db";
 import { getEnv } from "../config/env.js";
+import { PlatformCrmService } from "../crm/platform-crm.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
 
@@ -8,6 +9,9 @@ import type { OrganizationScopedRequest } from "../organizations/organization.de
 export class MeController {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
+    @Optional()
+    @Inject(PlatformCrmService)
+    private readonly platformCrmService?: PlatformCrmService,
   ) {}
 
   @Get()
@@ -132,6 +136,49 @@ export class MeController {
         : Promise.resolve([] as PendingInviteRow[]),
     ]);
 
+    type OrgCrmRow = {
+      organizationId: string;
+      connectionMode: CrmConnectionMode;
+      provisioningStatus: CrmProvisioningStatus;
+      externalWorkspaceSlug: string | null;
+      workspaceId: string | null;
+      isEnabled: boolean;
+      lastProvisionError: string | null;
+    };
+    const orgIds = memberships.map((m) => m.organization.id);
+    const crmConnectionDelegate = (
+      this.prismaService.raw as unknown as {
+        crmConnection?: {
+          findMany?: (args: unknown) => Promise<OrgCrmRow[]>;
+        };
+      }
+    ).crmConnection;
+
+    const [crmRows, platformCrmRuntime] = await Promise.all([
+      orgIds.length > 0 && typeof crmConnectionDelegate?.findMany === "function"
+        ? crmConnectionDelegate.findMany({
+            where: { organizationId: { in: orgIds } },
+            select: {
+              organizationId: true,
+              connectionMode: true,
+              provisioningStatus: true,
+              externalWorkspaceSlug: true,
+              workspaceId: true,
+              isEnabled: true,
+              lastProvisionError: true,
+            },
+          })
+        : Promise.resolve([] as OrgCrmRow[]),
+      this.platformCrmService
+        ? this.platformCrmService.resolveEffectiveRuntimeConfig().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const crmByOrg = new Map(crmRows.map((row) => [row.organizationId, row]));
+    const crmPlatformConfigured = Boolean(
+      platformCrmRuntime?.configured && platformCrmRuntime?.isEnabled,
+    );
+
     const inviteOrgIds = Array.from(
       new Set(pendingInvitesRaw.map((inv) => inv.organization.id)),
     );
@@ -168,11 +215,24 @@ export class MeController {
         userSession.session?.activeOrganizationId ??
         null,
       authContext: authContext ?? null,
-      organizations: memberships.map((m) => ({
-        memberId: m.id,
-        role: m.role,
-        ...m.organization,
-      })),
+      crmPlatformConfigured,
+      organizations: memberships.map((m) => {
+        const crm = crmByOrg.get(m.organization.id);
+        return {
+          memberId: m.id,
+          role: m.role,
+          ...m.organization,
+          crmWorkspace: {
+            connectionMode: crm?.connectionMode ?? CrmConnectionMode.PLATFORM_MANAGED,
+            provisioningStatus:
+              crm?.provisioningStatus ?? CrmProvisioningStatus.NOT_PROVISIONED,
+            workspaceId: crm?.workspaceId ?? null,
+            externalWorkspaceSlug: crm?.externalWorkspaceSlug ?? null,
+            isEnabled: crm?.isEnabled ?? false,
+            lastProvisionError: crm?.lastProvisionError ?? null,
+          },
+        };
+      }),
       pendingInvitations: pendingInvitesRaw.map((inv) => {
         const rawFeatures = featuresByOrg.get(inv.organization.id);
         const featuresObj =

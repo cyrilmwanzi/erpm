@@ -167,8 +167,29 @@ for (const key of [
   "system",
   "billing",
   "systemBilling",
+  "systemCrm",
 ]) {
   assert.ok(key in sdk, `Missing namespace sdk.${key}`);
+}
+for (const m of [
+  "getConnection",
+  "upsertConnection",
+  "provisionWorkspace",
+  "resetToManagedConnection",
+  "testConnection",
+  "deleteConnection",
+]) {
+  assert.equal(typeof sdk.crm[m], "function", `Missing sdk.crm.${m}`);
+}
+for (const m of [
+  "getPlatformConfig",
+  "upsertPlatformConfig",
+  "testPlatformConnection",
+  "listOrganizationProvisioningStates",
+  "provisionOrganizationWorkspace",
+  "provisionMissingWorkspaces",
+]) {
+  assert.equal(typeof sdk.systemCrm[m], "function", `Missing sdk.systemCrm.${m}`);
 }
 for (const m of [
   "getPolicy",

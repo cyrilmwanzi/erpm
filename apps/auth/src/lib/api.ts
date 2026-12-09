@@ -26,6 +26,15 @@ export interface PendingAuthFlow {
   rememberMe?: boolean;
 }
 
+export interface CrmWorkspaceSummary {
+  connectionMode: "PLATFORM_MANAGED" | "CUSTOM_OVERRIDE";
+  provisioningStatus: "NOT_PROVISIONED" | "PENDING" | "PROVISIONED" | "FAILED";
+  workspaceId: string | null;
+  externalWorkspaceSlug: string | null;
+  isEnabled: boolean;
+  lastProvisionError: string | null;
+}
+
 export interface WorkspaceMembership {
   memberId: string;
   role: string;
@@ -33,6 +42,7 @@ export interface WorkspaceMembership {
   name: string;
   slug: string;
   logo?: string | null;
+  crmWorkspace?: CrmWorkspaceSummary;
 }
 
 export interface PendingOrganizationInvitation {
@@ -66,6 +76,7 @@ export interface MeProfile {
     isSystemAdmin: boolean;
   };
   activeOrganizationId: string | null;
+  crmPlatformConfigured?: boolean;
   organizations: WorkspaceMembership[];
   pendingInvitations?: PendingOrganizationInvitation[];
 }

@@ -55,6 +55,8 @@ function WorkspacesPage() {
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<FormattedAuthError | null>(null);
+  const [provisioningCrmOrgId, setProvisioningCrmOrgId] = useState<string | null>(null);
+  const [batchProvisioningCrm, setBatchProvisioningCrm] = useState(false);
 
   async function loadProfile() {
     setLoading(true);
@@ -215,6 +217,61 @@ function WorkspacesPage() {
     (activeMembership.role.includes("owner") ||
       activeMembership.role.includes("admin"));
   const pendingInvites = profile?.pendingInvitations ?? [];
+  const hasUnprovisionedCrm = Boolean(
+    profile?.crmPlatformConfigured &&
+      profile?.organizations.some(
+        (org) =>
+          org.crmWorkspace?.connectionMode !== "CUSTOM_OVERRIDE" &&
+          org.crmWorkspace?.provisioningStatus !== "PROVISIONED",
+      ),
+  );
+
+  async function handleProvisionCrmWorkspace(orgId: string, orgName: string) {
+    setProvisioningCrmOrgId(orgId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk({ organizationId: orgId });
+      await sdk.auth.setActiveOrganization({ organizationId: orgId });
+      sdk.setOrganizationId(orgId);
+      const res = (await sdk.crm.provisionWorkspace({ forceRetry: true })) as {
+        externalWorkspaceSlug?: string | null;
+        workspaceId?: string | null;
+      };
+      await loadProfile();
+      setStatusMessage(
+        `CustomerMates CRM workspace provisioned for "${orgName}" (${res.externalWorkspaceSlug || res.workspaceId || "active"}).`,
+      );
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setProvisioningCrmOrgId(null);
+    }
+  }
+
+  async function handleProvisionMissingCrms() {
+    setBatchProvisioningCrm(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      const res = (await sdk.systemCrm.provisionMissingWorkspaces()) as {
+        provisionedCount?: number;
+        failedCount?: number;
+        totalCandidates?: number;
+      };
+      await loadProfile();
+      setStatusMessage(
+        `Provisioned ${res.provisionedCount ?? 0} of ${res.totalCandidates ?? 0} CustomerMates workspace(s)${
+          res.failedCount ? ` (${res.failedCount} failed)` : ""
+        }.`,
+      );
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setBatchProvisioningCrm(false);
+    }
+  }
 
   return (
     <AuthSplitLayout
@@ -298,7 +355,17 @@ function WorkspacesPage() {
             Switch organization context, accept pending invites, or launch your destination.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {profile?.user.isSystemAdmin && hasUnprovisionedCrm ? (
+            <button
+              type="button"
+              disabled={batchProvisioningCrm}
+              onClick={() => void handleProvisionMissingCrms()}
+              className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {batchProvisioningCrm ? "Provisioning CRMs..." : "Sync Missing CRMs"}
+            </button>
+          ) : null}
           {canInviteMembers ? (
             <button
               type="button"
@@ -472,6 +539,18 @@ function WorkspacesPage() {
           {profile.organizations.map((org) => {
             const isActive = profile.activeOrganizationId === org.id;
             const isSwitching = switchingOrgId === org.id;
+            const isProvisioningCrm = provisioningCrmOrgId === org.id;
+            const isOrgAdmin =
+              org.role.includes("owner") || org.role.includes("admin");
+            const crmStatus = org.crmWorkspace?.provisioningStatus ?? "NOT_PROVISIONED";
+            const crmSlug =
+              org.crmWorkspace?.externalWorkspaceSlug ||
+              org.crmWorkspace?.workspaceId;
+            const canProvisionCrm =
+              Boolean(profile.crmPlatformConfigured) &&
+              isOrgAdmin &&
+              org.crmWorkspace?.connectionMode !== "CUSTOM_OVERRIDE" &&
+              crmStatus !== "PROVISIONED";
             const tenantUrl = buildTenantAppUrl(org.slug);
             return (
               <div
@@ -496,9 +575,45 @@ function WorkspacesPage() {
                   <p className="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 truncate">
                     {org.slug}.{getTenantAppDomain()} · role: {org.role}
                   </p>
+                  {profile.crmPlatformConfigured || crmStatus !== "NOT_PROVISIONED" ? (
+                    <p
+                      className={`font-mono text-[11px] mt-0.5 truncate tabular-nums ${
+                        crmStatus === "PROVISIONED"
+                          ? "text-success"
+                          : crmStatus === "FAILED"
+                            ? "text-light-error"
+                            : "text-warning"
+                      }`}
+                    >
+                      CRM:{" "}
+                      {crmStatus === "PROVISIONED"
+                        ? `Active${crmSlug ? ` (${crmSlug})` : ""}`
+                        : crmStatus === "PENDING"
+                          ? "Provisioning..."
+                          : crmStatus === "FAILED"
+                            ? "Provisioning Failed"
+                            : "Not Provisioned"}
+                    </p>
+                  ) : null}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canProvisionCrm ? (
+                    <button
+                      type="button"
+                      disabled={isProvisioningCrm}
+                      onClick={() =>
+                        void handleProvisionCrmWorkspace(org.id, org.name)
+                      }
+                      className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors duration-100"
+                    >
+                      {isProvisioningCrm
+                        ? "Provisioning..."
+                        : crmStatus === "FAILED"
+                          ? "Retry CRM"
+                          : "Provision CRM"}
+                    </button>
+                  ) : null}
                   <a
                     href={tenantUrl}
                     className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"

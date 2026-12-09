@@ -44,6 +44,12 @@ export interface CreatedOrganizationResult {
   features: OrganizationModuleSelection;
   defaultCurrency: string;
   timezone: string;
+  crmStatus?: {
+    provisioned: boolean;
+    status: string;
+    workspaceSlug: string | null;
+    detail?: string;
+  };
 }
 
 export interface OrganizationCreatorFormProps {
@@ -357,6 +363,32 @@ export function OrganizationCreatorForm({
         features,
       });
 
+      let crmStatus: CreatedOrganizationResult["crmStatus"];
+      try {
+        setSubmitStep("Provisioning CustomerMates CRM workspace...");
+        const crmRes = (await sdk.crm.provisionWorkspace({ forceRetry: false })) as {
+          provisioned?: boolean;
+          status?: string;
+          externalWorkspaceSlug?: string | null;
+          detail?: string;
+        } | null;
+        if (crmRes) {
+          crmStatus = {
+            provisioned: Boolean(crmRes.provisioned),
+            status: crmRes.status ?? "PROVISIONED",
+            workspaceSlug: crmRes.externalWorkspaceSlug ?? null,
+            detail: crmRes.detail,
+          };
+        }
+      } catch {
+        // Non-blocking when platform CustomerMates is unconfigured or deferred
+        crmStatus = {
+          provisioned: false,
+          status: "DEFERRED",
+          workspaceSlug: null,
+        };
+      }
+
       const resolvedTenantUrl = buildTenantAppUrl(resolvedSlug);
       const launchTargetUrl = redirectTo || resolvedTenantUrl;
       const outcome: CreatedOrganizationResult = {
@@ -369,6 +401,7 @@ export function OrganizationCreatorForm({
         features,
         defaultCurrency,
         timezone,
+        crmStatus,
       };
 
       setProvisioned(outcome);
@@ -429,6 +462,22 @@ export function OrganizationCreatorForm({
               {provisioned.defaultCurrency} · {provisioned.timezone}
             </span>
           </div>
+          {provisioned.crmStatus && provisioned.crmStatus.status !== "DEFERRED" ? (
+            <div className="flex items-center justify-between gap-2 text-body-sm">
+              <span className="text-light-on-surface-variant">CustomerMates CRM</span>
+              <span
+                className={`font-mono text-mono-sm truncate ${
+                  provisioned.crmStatus.provisioned
+                    ? "text-success"
+                    : "text-warning"
+                }`}
+              >
+                {provisioned.crmStatus.provisioned
+                  ? provisioned.crmStatus.workspaceSlug || "Provisioned"
+                  : provisioned.crmStatus.status}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

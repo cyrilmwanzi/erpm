@@ -35,11 +35,34 @@ export interface CustomerMatesConnectionContext {
 
 export type CrmRecord = Record<string, unknown> & { id: string };
 
+export interface ProvisionCustomerMatesWorkspaceInput {
+  organizationId: string;
+  organizationName: string;
+  organizationSlug?: string | null;
+  workspaceSlug: string;
+  ownerEmail?: string | null;
+  ownerUserId?: string | null;
+}
+
+export interface ProvisionedCustomerMatesWorkspaceResult {
+  workspaceId: string;
+  workspaceSlug: string;
+  apiKey: string | null;
+  webhookSecret: string | null;
+  usesPlatformApiKey: boolean;
+  mode: "live" | "sandbox";
+  detail: string;
+}
+
 @Injectable()
 export class CustomerMatesClient {
   private readonly sandboxStore = new Map<
     string,
     Map<CustomerMatesResource, Map<string, CrmRecord>>
+  >();
+  private readonly sandboxWorkspaces = new Map<
+    string,
+    { workspaceId: string; workspaceSlug: string; name: string; createdAt: string }
   >();
 
   private getOrgSandboxBucket(
@@ -97,6 +120,195 @@ export class CustomerMatesClient {
           error instanceof Error ? error.message : "Connection attempt failed.",
       };
     }
+  }
+
+  async provisionWorkspace(
+    platformCtx: CustomerMatesConnectionContext,
+    input: ProvisionCustomerMatesWorkspaceInput,
+  ): Promise<ProvisionedCustomerMatesWorkspaceResult> {
+    if (platformCtx.sandboxMode) {
+      const existing = this.sandboxWorkspaces.get(input.organizationId);
+      if (existing) {
+        return {
+          workspaceId: existing.workspaceId,
+          workspaceSlug: existing.workspaceSlug,
+          apiKey: null,
+          webhookSecret: null,
+          usesPlatformApiKey: true,
+          mode: "sandbox",
+          detail: "CustomerMates sandbox workspace already provisioned.",
+        };
+      }
+      const cleanIdSuffix = input.organizationId
+        .replace(/[^a-zA-Z0-9_-]/g, "")
+        .slice(-16);
+      const workspaceId = `cm_ws_${cleanIdSuffix || randomUUID().slice(0, 12)}`;
+      this.sandboxWorkspaces.set(input.organizationId, {
+        workspaceId,
+        workspaceSlug: input.workspaceSlug,
+        name: input.organizationName,
+        createdAt: new Date().toISOString(),
+      });
+      return {
+        workspaceId,
+        workspaceSlug: input.workspaceSlug,
+        apiKey: null,
+        webhookSecret: null,
+        usesPlatformApiKey: true,
+        mode: "sandbox",
+        detail: "CustomerMates sandbox workspace provisioned.",
+      };
+    }
+
+    const env = getEnv();
+    await assertSafeResolvedTarget(platformCtx.baseUrl, env.CRM_ALLOW_PRIVATE_URLS);
+
+    let response: Response;
+    try {
+      response = await this.performFetch(platformCtx, "/api/v1/workspaces", {
+        method: "POST",
+        headers: {
+          "Idempotency-Key": `scace-org-${input.organizationId}`,
+        },
+        body: JSON.stringify({
+          externalOrganizationId: input.organizationId,
+          organizationId: input.organizationId,
+          name: input.organizationName,
+          slug: input.workspaceSlug,
+          ...(input.organizationSlug ? { organizationSlug: input.organizationSlug } : {}),
+          ...(input.ownerEmail ? { ownerEmail: input.ownerEmail } : {}),
+          ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        }),
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new BadGatewayException(
+        `Unable to reach CustomerMates provisioning endpoint: ${
+          error instanceof Error ? error.message : "Network error"
+        }`,
+      );
+    }
+
+    if (response.ok) {
+      const rawText = await response.text().catch(() => "");
+      const body = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      const workspaceObj =
+        body.workspace && typeof body.workspace === "object"
+          ? (body.workspace as Record<string, unknown>)
+          : body;
+
+      const resolvedIdRaw =
+        workspaceObj.workspaceId ??
+        workspaceObj.id ??
+        body.workspaceId ??
+        body.id ??
+        input.workspaceSlug;
+      const resolvedSlugRaw =
+        workspaceObj.slug ??
+        workspaceObj.workspaceSlug ??
+        body.slug ??
+        input.workspaceSlug;
+      const mintedApiKeyRaw =
+        workspaceObj.apiKey ??
+        workspaceObj.token ??
+        body.apiKey ??
+        body.token ??
+        null;
+      const mintedWebhookRaw =
+        workspaceObj.webhookSecret ?? body.webhookSecret ?? null;
+
+      const workspaceId = String(resolvedIdRaw).trim() || input.workspaceSlug;
+      const workspaceSlug = String(resolvedSlugRaw).trim() || input.workspaceSlug;
+      const apiKey =
+        typeof mintedApiKeyRaw === "string" && mintedApiKeyRaw.trim().length > 0
+          ? mintedApiKeyRaw.trim()
+          : null;
+      const webhookSecret =
+        typeof mintedWebhookRaw === "string" && mintedWebhookRaw.trim().length > 0
+          ? mintedWebhookRaw.trim()
+          : null;
+
+      return {
+        workspaceId,
+        workspaceSlug,
+        apiKey,
+        webhookSecret,
+        usesPlatformApiKey: !apiKey,
+        mode: "live",
+        detail: apiKey
+          ? "Provisioned isolated CustomerMates workspace with dedicated credentials."
+          : "Provisioned CustomerMates workspace linked via platform API key.",
+      };
+    }
+
+    if (response.status === 409) {
+      let recoveredId = input.workspaceSlug;
+      try {
+        const lookupResp = await this.performFetch(
+          platformCtx,
+          `/api/v1/workspaces?slug=${encodeURIComponent(input.workspaceSlug)}`,
+          { method: "GET" },
+        );
+        if (lookupResp.ok) {
+          const parsed = (await lookupResp.json().catch(() => null)) as
+            | Record<string, unknown>
+            | Array<Record<string, unknown>>
+            | null;
+          const first = Array.isArray(parsed)
+            ? parsed[0]
+            : parsed && Array.isArray(parsed.items)
+              ? (parsed.items[0] as Record<string, unknown> | undefined)
+              : parsed;
+          if (first && typeof first.id === "string" && first.id.trim().length > 0) {
+            recoveredId = first.id.trim();
+          }
+        }
+      } catch {
+        // Fallback to deterministic slug
+      }
+
+      return {
+        workspaceId: recoveredId,
+        workspaceSlug: input.workspaceSlug,
+        apiKey: null,
+        webhookSecret: null,
+        usesPlatformApiKey: true,
+        mode: "live",
+        detail: "Linked existing CustomerMates workspace idempotently.",
+      };
+    }
+
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      const scopedCtx: CustomerMatesConnectionContext = {
+        ...platformCtx,
+        workspaceId: input.workspaceSlug,
+      };
+      const probe = await this.pingWorkspace(scopedCtx);
+      if (!probe.reachable) {
+        throw new BadGatewayException(
+          `CustomerMates shared workspace verification failed: ${probe.detail}`,
+        );
+      }
+      return {
+        workspaceId: input.workspaceSlug,
+        workspaceSlug: input.workspaceSlug,
+        apiKey: null,
+        webhookSecret: null,
+        usesPlatformApiKey: true,
+        mode: "live",
+        detail:
+          "Verified CustomerMates connectivity in shared multi-workspace API key mode.",
+      };
+    }
+
+    const errText = await response.text().catch(() => "");
+    throw new BadGatewayException(
+      `CustomerMates workspace provisioning failed (HTTP ${response.status})${
+        errText ? `: ${errText.slice(0, 240)}` : "."
+      }`,
+    );
   }
 
   async listResources(
@@ -314,11 +526,16 @@ export class CustomerMatesClient {
     await assertSafeResolvedTarget(ctx.baseUrl, env.CRM_ALLOW_PRIVATE_URLS);
 
     const url = `${ctx.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+    const customHeaders =
+      init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+        ? (init.headers as Record<string, string>)
+        : {};
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${ctx.apiKey}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(ctx.workspaceId ? { "X-Workspace-Id": ctx.workspaceId } : {}),
+      ...customHeaders,
     };
 
     return fetch(url, {

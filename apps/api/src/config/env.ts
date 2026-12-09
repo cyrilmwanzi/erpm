@@ -131,6 +131,24 @@ const envSchema = z.object({
     .min(1000)
     .max(60000)
     .default(10000),
+  CUSTOMERMATES_BASE_URL: z.string().url().optional(),
+  CUSTOMERMATES_PROVISIONING_API_KEY: z.string().optional(),
+  CUSTOMERMATES_WEBHOOK_SECRET: z.string().optional(),
+  CUSTOMERMATES_AUTO_PROVISION: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  CUSTOMERMATES_SANDBOX_MODE: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: z
+    .string()
+    .trim()
+    .min(1)
+    .max(24)
+    .regex(/^[a-z0-9-]+$/)
+    .default("scace-"),
   APP_URL: z.string().url().optional(),
   AUTH_PORTAL_URL: z.string().url().optional(),
   TENANT_APP_DOMAIN: z.string().trim().min(1).default("app.scace.io"),
@@ -305,6 +323,11 @@ export type AppEnv = Omit<
   | "RUSTFS_PUBLIC_ENDPOINT"
   | "CRM_ENCRYPTION_KEY"
   | "CRM_ALLOW_PRIVATE_URLS"
+  | "CUSTOMERMATES_BASE_URL"
+  | "CUSTOMERMATES_PROVISIONING_API_KEY"
+  | "CUSTOMERMATES_WEBHOOK_SECRET"
+  | "CUSTOMERMATES_AUTO_PROVISION"
+  | "CUSTOMERMATES_SANDBOX_MODE"
   | "APP_URL"
   | "AUTH_PORTAL_URL"
   | "AUTH_TOKEN_ENCRYPTION_KEY"
@@ -359,6 +382,12 @@ export type AppEnv = Omit<
   RUSTFS_PUBLIC_ENDPOINT: string;
   CRM_ENCRYPTION_KEY: string | null;
   CRM_ALLOW_PRIVATE_URLS: boolean;
+  CUSTOMERMATES_BASE_URL: string | null;
+  CUSTOMERMATES_PROVISIONING_API_KEY: string | null;
+  CUSTOMERMATES_WEBHOOK_SECRET: string | null;
+  CUSTOMERMATES_AUTO_PROVISION: boolean;
+  CUSTOMERMATES_SANDBOX_MODE: boolean;
+  CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: string;
   APP_URL: string;
   AUTH_PORTAL_URL: string;
   AUTH_TOKEN_ENCRYPTION_KEY: string | null;
@@ -492,6 +521,12 @@ export function getEnv(): AppEnv {
     RUSTFS_PUBLIC_ENDPOINT: parsed.RUSTFS_PUBLIC_ENDPOINT ?? parsed.RUSTFS_ENDPOINT,
     CRM_ENCRYPTION_KEY: crmEncryptionKey,
     CRM_ALLOW_PRIVATE_URLS: parsed.CRM_ALLOW_PRIVATE_URLS ?? false,
+    CUSTOMERMATES_BASE_URL: trimOptional(parsed.CUSTOMERMATES_BASE_URL)?.replace(/\/+$/, "") ?? null,
+    CUSTOMERMATES_PROVISIONING_API_KEY: trimOptional(parsed.CUSTOMERMATES_PROVISIONING_API_KEY),
+    CUSTOMERMATES_WEBHOOK_SECRET: trimOptional(parsed.CUSTOMERMATES_WEBHOOK_SECRET),
+    CUSTOMERMATES_AUTO_PROVISION: parsed.CUSTOMERMATES_AUTO_PROVISION ?? true,
+    CUSTOMERMATES_SANDBOX_MODE: parsed.CUSTOMERMATES_SANDBOX_MODE ?? false,
+    CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: parsed.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX,
     APP_URL: appUrl,
     AUTH_PORTAL_URL: (
       trimOptional(parsed.AUTH_PORTAL_URL) ?? "https://auth.scace.io"

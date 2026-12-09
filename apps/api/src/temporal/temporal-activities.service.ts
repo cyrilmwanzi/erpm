@@ -16,6 +16,8 @@ import {
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { CommunicationOutboxService } from "../communications/communication-outbox.service.js";
 import { CrmBridgeService } from "../crm/crm-bridge.service.js";
+import { CrmConnectionService } from "../crm/crm-connection.service.js";
+import { PlatformCrmService } from "../crm/platform-crm.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { ExpiryService } from "../expiry/expiry.service.js";
@@ -60,6 +62,12 @@ export class TemporalActivitiesService {
     @Optional()
     @Inject(OrderPlanningService)
     private readonly orderPlanningService?: OrderPlanningService,
+    @Optional()
+    @Inject(CrmConnectionService)
+    private readonly crmConnectionService?: CrmConnectionService,
+    @Optional()
+    @Inject(PlatformCrmService)
+    private readonly platformCrmService?: PlatformCrmService,
   ) {}
 
   createBoundActivities(): TemporalActivities {
@@ -440,6 +448,33 @@ export class TemporalActivitiesService {
           where: { organizationId: input.organizationId },
         }),
       ]);
+
+      if (this.crmConnectionService) {
+        try {
+          const runtime = this.platformCrmService
+            ? await this.platformCrmService.resolveEffectiveRuntimeConfig()
+            : null;
+          if (
+            !runtime ||
+            (runtime.configured && runtime.isEnabled && runtime.autoProvisionOnOrgCreate)
+          ) {
+            await this.crmConnectionService.provisionOrganizationWorkspace(
+              input.organizationId,
+              {
+                actorUserId: "service:temporal",
+                throwIfUnconfigured: false,
+                throwOnError: false,
+              },
+            );
+          }
+        } catch (crmErr) {
+          this.logger.warn(
+            `CRM onboarding provisioning fallback skipped for ${input.organizationId}: ${
+              crmErr instanceof Error ? crmErr.message : String(crmErr)
+            }`,
+          );
+        }
+      }
 
       return {
         defaultsVerified: true,

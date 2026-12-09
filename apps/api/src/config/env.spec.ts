@@ -113,5 +113,39 @@ describe("Runtime Environment Configuration (env.ts)", () => {
       "admin.acme.example",
     ]);
   });
+
+  it("parses single-instance CUSTOMERMATES_* defaults and custom overrides", () => {
+    process.env.CUSTOMERMATES_BASE_URL = "";
+    process.env.CUSTOMERMATES_PROVISIONING_API_KEY = "";
+    process.env.CUSTOMERMATES_AUTO_PROVISION = "";
+    process.env.CUSTOMERMATES_SANDBOX_MODE = "";
+    process.env.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX = "";
+
+    resetEnvCacheForTesting();
+    const defaults = getEnv();
+
+    assert.equal(defaults.CUSTOMERMATES_BASE_URL, null);
+    assert.equal(defaults.CUSTOMERMATES_PROVISIONING_API_KEY, null);
+    assert.equal(defaults.CUSTOMERMATES_AUTO_PROVISION, true);
+    assert.equal(defaults.CUSTOMERMATES_SANDBOX_MODE, false);
+    assert.equal(defaults.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX, "scace-");
+
+    process.env.CUSTOMERMATES_BASE_URL = "https://crm.scace.example/";
+    process.env.CUSTOMERMATES_PROVISIONING_API_KEY = "cm_master_secret_1234";
+    process.env.CUSTOMERMATES_WEBHOOK_SECRET = "cm_wh_secret_5678";
+    process.env.CUSTOMERMATES_AUTO_PROVISION = "false";
+    process.env.CUSTOMERMATES_SANDBOX_MODE = "true";
+    process.env.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX = "tenant-";
+
+    resetEnvCacheForTesting();
+    const configured = getEnv();
+
+    assert.equal(configured.CUSTOMERMATES_BASE_URL, "https://crm.scace.example");
+    assert.equal(configured.CUSTOMERMATES_PROVISIONING_API_KEY, "cm_master_secret_1234");
+    assert.equal(configured.CUSTOMERMATES_WEBHOOK_SECRET, "cm_wh_secret_5678");
+    assert.equal(configured.CUSTOMERMATES_AUTO_PROVISION, false);
+    assert.equal(configured.CUSTOMERMATES_SANDBOX_MODE, true);
+    assert.equal(configured.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX, "tenant-");
+  });
 });
 

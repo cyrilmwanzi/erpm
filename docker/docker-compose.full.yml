@@ -123,6 +123,13 @@ services:
       REDIS_URL: ${DOCKER_REDIS_URL:-${REDIS_URL:-redis://redis:6379}}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-${RUSTFS_ENDPOINT:-http://rustfs:9000}}
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-${TEMPORAL_ADDRESS:-temporal:7233}}
+      CRM_ALLOW_PRIVATE_URLS: ${CRM_ALLOW_PRIVATE_URLS:-false}
+      CUSTOMERMATES_BASE_URL: ${CUSTOMERMATES_BASE_URL:-}
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+      CUSTOMERMATES_AUTO_PROVISION: ${CUSTOMERMATES_AUTO_PROVISION:-true}
+      CUSTOMERMATES_SANDBOX_MODE: ${CUSTOMERMATES_SANDBOX_MODE:-false}
+      CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: ${CUSTOMERMATES_WORKSPACE_SLUG_PREFIX:-scace-}
     networks:
       - scace-network
     healthcheck:
@@ -144,13 +151,20 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       SKIP_DB_MIGRATIONS: "true"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
       TEMPORAL_ENABLED: "true"
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
+      CRM_ALLOW_PRIVATE_URLS: ${CRM_ALLOW_PRIVATE_URLS:-false}
+      CUSTOMERMATES_BASE_URL: ${CUSTOMERMATES_BASE_URL:-}
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+      CUSTOMERMATES_AUTO_PROVISION: ${CUSTOMERMATES_AUTO_PROVISION:-true}
+      CUSTOMERMATES_SANDBOX_MODE: ${CUSTOMERMATES_SANDBOX_MODE:-false}
+      CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: ${CUSTOMERMATES_WORKSPACE_SLUG_PREFIX:-scace-}
     command: ["node", "apps/api/dist/temporal/worker.js"]
     networks:
       - scace-network
@@ -202,6 +216,26 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  customermates:
+    image: ${CUSTOMERMATES_IMAGE:-ghcr.io/cyrilmwanzi/customermates:latest}
+    container_name: scace-customermates
+    profiles: ["customermates"]
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: ${CUSTOMERMATES_PORT:-4000}
+      SCACE_WEBHOOK_BASE_URL: http://api:3000/api/v1/crm/webhooks
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+    networks:
+      scace-network:
+        aliases:
+          - customermates
+          - scace-customermates
 
 volumes:
   scace_postgres_data:

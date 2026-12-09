@@ -39,6 +39,10 @@ const upsertConnectionSchema = z.object({
   sandboxMode: z.boolean().optional(),
 });
 
+const provisionWorkspaceSchema = z.object({
+  forceRetry: z.boolean().optional(),
+});
+
 const listCrmQuerySchema = z.object({
   search: z.string().trim().min(1).max(120).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -221,6 +225,43 @@ export class CrmController {
       });
     }
     return this.connectionService.upsertConnection(tenant, parsed.data, req.ip);
+  }
+
+  @Post("provision")
+  @RequireActiveOrganization()
+  @RequiredOrgPermissions({ crm: ["configure"] })
+  async provisionWorkspace(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = provisionWorkspaceSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid CustomerMates workspace provisioning payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.connectionService.provisionOrganizationWorkspace(
+      tenant.organizationId,
+      {
+        actorUserId: tenant.userId,
+        forceRetry: parsed.data.forceRetry ?? false,
+        ipAddress: req.ip,
+        throwIfUnconfigured: true,
+        throwOnError: true,
+      },
+    );
+  }
+
+  @Post("connection/reset-managed")
+  @RequireActiveOrganization()
+  @RequiredOrgPermissions({ crm: ["configure"] })
+  async resetToManagedConnection(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.connectionService.resetToManagedConnection(tenant, req.ip);
   }
 
   @Post("connection/test")
