@@ -16,7 +16,9 @@ import { emailDelivery } from "../email/email.service.js";
 import { resetEnvCacheForTesting } from "../config/env.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
 import {
+  deriveSiblingScacePortalOrigins,
   isOriginAllowedByConfiguredCors,
+  isOriginAllowedByTrustedEnv,
   resolveBetterAuthTrustedOrigins,
   sanitizeAuthRedirectTarget,
 } from "./trusted-origins.utils.js";
@@ -991,6 +993,182 @@ describe("Auth Portal API & SSR End-to-End", () => {
       else process.env.CORS_ALLOWED_ORIGINS = prevCors;
       if (prevAuthRedirects === undefined) delete process.env.AUTH_ALLOWED_REDIRECT_ORIGINS;
       else process.env.AUTH_ALLOWED_REDIRECT_ORIGINS = prevAuthRedirects;
+      if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
+      else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
+      if (prevCustomerDomain === undefined) delete process.env.CUSTOMER_AUTH_DOMAIN;
+      else process.env.CUSTOMER_AUTH_DOMAIN = prevCustomerDomain;
+      resetEnvCacheForTesting();
+    }
+  });
+
+  it("derives sibling first-party portals safely and allows custom-domain /api/auth/sign-up/email callbackURLs without 403", async () => {
+    const prevAppUrl = process.env.APP_URL;
+    const prevBetterAuthUrl = process.env.BETTER_AUTH_URL;
+    const prevAuthPortalUrl = process.env.AUTH_PORTAL_URL;
+    const prevCors = process.env.CORS_ALLOWED_ORIGINS;
+    const prevBetterAuthCors = process.env.BETTER_AUTH_CORS;
+    const prevTenantDomain = process.env.TENANT_APP_DOMAIN;
+    const prevCustomerDomain = process.env.CUSTOMER_AUTH_DOMAIN;
+
+    try {
+      // Negative checks: shared PaaS / public suffixes must NEVER derive sibling portals
+      assert.deepEqual(
+        deriveSiblingScacePortalOrigins("https://api.onrender.com"),
+        [],
+      );
+      assert.deepEqual(
+        deriveSiblingScacePortalOrigins("https://api.myorg.up.railway.app"),
+        [],
+      );
+      assert.deepEqual(
+        deriveSiblingScacePortalOrigins("https://api.co.uk"),
+        [],
+      );
+
+      // Positive check: setting BETTER_AUTH_URL / APP_URL on api.<domain> derives sibling portals like auth.<domain>
+      process.env.APP_URL = "https://api.scace.scryme.tech";
+      process.env.BETTER_AUTH_URL = "https://api.scace.scryme.tech";
+      delete process.env.AUTH_PORTAL_URL;
+      delete process.env.CORS_ALLOWED_ORIGINS;
+      delete process.env.BETTER_AUTH_CORS;
+      process.env.TENANT_APP_DOMAIN = "app.scace.scryme.tech";
+      process.env.CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.scryme.tech";
+      resetEnvCacheForTesting();
+
+      const envDerivedPatterns = resolveBetterAuthTrustedOrigins({
+        APP_URL: "https://api.scace.scryme.tech",
+        AUTH_PORTAL_URL: "https://auth.scace.io",
+        BETTER_AUTH_URL: "https://api.scace.scryme.tech",
+        CORS_ALLOWED_ORIGINS: [],
+        TENANT_APP_DOMAIN: "app.scace.scryme.tech",
+        CUSTOMER_AUTH_DOMAIN: "customers.auth.scace.scryme.tech",
+      });
+      assert.ok(envDerivedPatterns.includes("https://auth.scace.scryme.tech"));
+      assert.ok(envDerivedPatterns.includes("https://app.scace.scryme.tech"));
+      assert.ok(envDerivedPatterns.includes("https://*.app.scace.scryme.tech"));
+      assert.equal(
+        isOriginAllowedByTrustedEnv("https://auth.scace.scryme.tech", {
+          APP_URL: "https://api.scace.scryme.tech",
+          AUTH_PORTAL_URL: "https://auth.scace.io",
+          BETTER_AUTH_URL: "https://api.scace.scryme.tech",
+          CORS_ALLOWED_ORIGINS: [],
+          TENANT_APP_DOMAIN: "app.scace.scryme.tech",
+          CUSTOMER_AUTH_DOMAIN: "customers.auth.scace.scryme.tech",
+        }),
+        true,
+      );
+      assert.equal(
+        isOriginAllowedByTrustedEnv("https://evil.scace.scryme.tech", {
+          APP_URL: "https://api.scace.scryme.tech",
+          AUTH_PORTAL_URL: "https://auth.scace.io",
+          BETTER_AUTH_URL: "https://api.scace.scryme.tech",
+          CORS_ALLOWED_ORIGINS: [],
+          TENANT_APP_DOMAIN: "app.scace.scryme.tech",
+          CUSTOMER_AUTH_DOMAIN: "customers.auth.scace.scryme.tech",
+        }),
+        false,
+      );
+
+      for (const callbackURL of [
+        "https://auth.scace.scryme.tech/create-organization?onboarding=signup",
+        "https://auth.scace.scryme.tech/callback?next=create-organization",
+      ]) {
+        const res = await auth.handler(
+          new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              host: "api.scace.scryme.tech",
+              origin: "https://auth.scace.scryme.tech",
+              cookie: "better-auth.session_token=dummy",
+            },
+            body: JSON.stringify({
+              name: "Test Operator",
+              email: "not-a-valid-email",
+              password: "SomePassword123!",
+              callbackURL,
+            }),
+          }),
+        );
+        assert.notEqual(
+          res.status,
+          403,
+          `Expected custom-domain sign-up callbackURL (${callbackURL}) not to return 403, got ${res.status}`,
+        );
+      }
+
+      // Same-parent arbitrary subdomain and completely foreign domains must still return 403
+      for (const evilCallback of [
+        "https://evil.scace.scryme.tech/steal",
+        "https://evil.attacker.example/steal",
+      ]) {
+        const blockedRes = await auth.handler(
+          new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              host: "api.scace.scryme.tech",
+              origin: "https://auth.scace.scryme.tech",
+              cookie: "better-auth.session_token=dummy",
+            },
+            body: JSON.stringify({
+              name: "Test Operator",
+              email: "not-a-valid-email",
+              password: "SomePassword123!",
+              callbackURL: evilCallback,
+            }),
+          }),
+        );
+        assert.equal(
+          blockedRes.status,
+          403,
+          `Expected untrusted callbackURL (${evilCallback}) to return 403, got ${blockedRes.status}`,
+        );
+      }
+
+      // Quoted CORS_ALLOWED_ORIGINS fallback when APP_URL is localhost
+      process.env.APP_URL = "http://localhost:3000";
+      process.env.BETTER_AUTH_URL = "http://localhost:3000";
+      process.env.TENANT_APP_DOMAIN = "app.scace.io";
+      process.env.CUSTOMER_AUTH_DOMAIN = "customers.auth.scace.io";
+      process.env.CORS_ALLOWED_ORIGINS =
+        '"https://auth.scace.scryme.tech", "https://app.scace.scryme.tech"';
+      resetEnvCacheForTesting();
+
+      const quotedCorsRes = await auth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            host: "api.scace.scryme.tech",
+            origin: "https://auth.scace.scryme.tech",
+            cookie: "better-auth.session_token=dummy",
+          },
+          body: JSON.stringify({
+            name: "Test Operator",
+            email: "not-a-valid-email",
+            password: "SomePassword123!",
+            callbackURL:
+              "https://auth.scace.scryme.tech/create-organization?onboarding=signup",
+          }),
+        }),
+      );
+      assert.notEqual(
+        quotedCorsRes.status,
+        403,
+        `Expected quoted CORS_ALLOWED_ORIGINS callbackURL not to return 403, got ${quotedCorsRes.status}`,
+      );
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
+      if (prevAuthPortalUrl === undefined) delete process.env.AUTH_PORTAL_URL;
+      else process.env.AUTH_PORTAL_URL = prevAuthPortalUrl;
+      if (prevCors === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
+      else process.env.CORS_ALLOWED_ORIGINS = prevCors;
+      if (prevBetterAuthCors === undefined) delete process.env.BETTER_AUTH_CORS;
+      else process.env.BETTER_AUTH_CORS = prevBetterAuthCors;
       if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
       else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
       if (prevCustomerDomain === undefined) delete process.env.CUSTOMER_AUTH_DOMAIN;

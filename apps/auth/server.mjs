@@ -44,8 +44,20 @@ for (const envCandidate of [
 const clientDir = path.resolve(__dirname, "dist/client");
 const serverEntryPath = path.resolve(__dirname, "dist/server/server.js");
 
-function normalizeApiUrl(raw) {
+function stripMatchingOuterQuotes(raw) {
   const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeApiUrl(raw) {
+  const trimmed = stripMatchingOuterQuotes(raw);
   if (!trimmed) {
     return "https://auth.scace.io";
   }
@@ -60,8 +72,14 @@ function parseOriginEntries(raw) {
     return [];
   }
   return raw
-    .split(",")
-    .map((v) => v.trim().replace(/\/+$/, ""))
+    .split(/[\s,;]+/)
+    .map((v) =>
+      v
+        .trim()
+        .replace(/^["']+|["']+$/g, "")
+        .trim()
+        .replace(/\/+$/, ""),
+    )
     .filter((v) => v.length > 0 && v !== "*");
 }
 

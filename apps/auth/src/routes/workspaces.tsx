@@ -15,6 +15,7 @@ import {
   formatAuthError,
   getBrowserSdk,
   getTenantAppDomain,
+  resolveCurrentPortalOrigin,
   sanitizeRedirectUrl,
   type FormattedAuthError,
   type MeProfile,
@@ -170,7 +171,7 @@ function WorkspacesPage() {
         resend: true,
       })) as { id?: string };
 
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const origin = resolveCurrentPortalOrigin();
       if (created?.id) {
         setCreatedInviteUrl(`${origin}/accept-invite/${encodeURIComponent(created.id)}`);
       }

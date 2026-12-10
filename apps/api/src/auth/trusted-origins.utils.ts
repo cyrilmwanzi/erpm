@@ -26,10 +26,52 @@ const SECOND_LEVEL_PUBLIC_SUFFIXES = new Set<string>([
   "com.tw",
 ]);
 
+const SHARED_PAAS_HOSTING_DOMAINS = new Set<string>([
+  "onrender.com",
+  "herokuapp.com",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "fly.dev",
+  "railway.app",
+  "up.railway.app",
+  "workers.dev",
+  "appspot.com",
+  "azurewebsites.net",
+  "cloudfront.net",
+  "github.io",
+  "gitlab.io",
+  "ngrok.io",
+  "ngrok-free.app",
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "trycloudflare.com",
+  "koyeb.app",
+  "zeabur.app",
+  "ondigitalocean.app",
+  "amazonaws.com",
+  "googleusercontent.com",
+  "run.app",
+  "web.app",
+  "firebaseapp.com",
+]);
+
+const SCACE_SERVICE_SUBDOMAIN_PREFIXES = [
+  "customers.auth.",
+  "api.",
+  "auth.",
+  "app.",
+  "erp.",
+  "pos.",
+  "docs.",
+] as const;
+
 export interface BetterAuthTrustedOriginEnv {
   APP_URL: string;
   AUTH_PORTAL_URL: string;
   BETTER_AUTH_URL: string;
+  OAUTH_ISSUER_URL?: string | null;
   CORS_ALLOWED_ORIGINS: string[];
   BETTER_AUTH_CORS?: string[];
   BETTER_AUTH_TRUSTED_ORIGINS?: string[];
@@ -76,8 +118,117 @@ function canExpandSubdomainWildcard(hostname: string): boolean {
   return true;
 }
 
+function isPublicOrSharedSuffix(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase();
+  if (!clean || clean.includes("*") || clean.includes("?")) {
+    return true;
+  }
+  if (isIpOrLoopbackHost(clean)) {
+    return true;
+  }
+  const labels = clean.split(".").filter(Boolean);
+  if (labels.length < 2) {
+    return true;
+  }
+  if (SECOND_LEVEL_PUBLIC_SUFFIXES.has(clean)) {
+    return true;
+  }
+  for (const paasDomain of SHARED_PAAS_HOSTING_DOMAINS) {
+    if (clean === paasDomain || clean.endsWith(`.${paasDomain}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function deriveSiblingScacePortalOrigins(
+  rawUrlOrDomain: string | undefined | null,
+): string[] {
+  if (!rawUrlOrDomain) {
+    return [];
+  }
+  const cleaned = rawUrlOrDomain
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (
+    !cleaned ||
+    cleaned === "*" ||
+    cleaned.includes("*") ||
+    cleaned.includes("?") ||
+    CONTROL_CHAR_REGEX.test(cleaned)
+  ) {
+    return [];
+  }
+
+  let protocol = "https:";
+  let hostname = "";
+  let portSuffix = "";
+
+  if (/^https?:\/\//i.test(cleaned)) {
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.username || parsed.password) {
+        return [];
+      }
+      protocol = parsed.protocol.toLowerCase();
+      hostname = parsed.hostname.toLowerCase();
+      portSuffix = parsed.port ? `:${parsed.port}` : "";
+    } catch {
+      return [];
+    }
+  } else if (cleaned.includes("://")) {
+    return [];
+  } else {
+    const hostCandidate = cleaned.split(/[/?#]/)[0]?.trim().toLowerCase() ?? "";
+    if (!hostCandidate || hostCandidate.includes("@") || /\s/.test(hostCandidate)) {
+      return [];
+    }
+    try {
+      const parsed = new URL(`https://${hostCandidate}`);
+      if (parsed.username || parsed.password || !parsed.hostname) {
+        return [];
+      }
+      hostname = parsed.hostname.toLowerCase();
+      portSuffix = parsed.port ? `:${parsed.port}` : "";
+    } catch {
+      return [];
+    }
+  }
+
+  const matchedPrefix = SCACE_SERVICE_SUBDOMAIN_PREFIXES.find((prefix) =>
+    hostname.startsWith(prefix),
+  );
+  if (!matchedPrefix) {
+    return [];
+  }
+
+  const baseDomain = hostname.slice(matchedPrefix.length);
+  if (isPublicOrSharedSuffix(baseDomain)) {
+    return [];
+  }
+
+  const baseProtocols = protocol === "http:" ? ["http:", "https:"] : ["https:"];
+  const derived = new Set<string>();
+  for (const proto of baseProtocols) {
+    derived.add(`${proto}//auth.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//app.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//*.app.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//api.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//erp.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//pos.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//docs.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//customers.auth.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//*.customers.auth.${baseDomain}${portSuffix}`);
+  }
+  return Array.from(derived);
+}
+
 export function normalizeConfiguredOriginEntry(raw: string): string | null {
-  const trimmed = raw.trim();
+  const trimmed = raw
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
   if (!trimmed || trimmed === "*" || CONTROL_CHAR_REGEX.test(trimmed)) {
     return null;
   }
@@ -171,7 +322,7 @@ export function parseConfiguredOriginsList(raw?: string | null): string[] {
   }
   const seen = new Set<string>();
   const result: string[] = [];
-  for (const part of raw.split(",")) {
+  for (const part of raw.split(/[\s,;]+/)) {
     const normalized = normalizeConfiguredOriginEntry(part);
     if (normalized && !seen.has(normalized)) {
       seen.add(normalized);
@@ -308,6 +459,7 @@ export function resolveBetterAuthTrustedOrigins(
     env.APP_URL,
     env.AUTH_PORTAL_URL,
     env.BETTER_AUTH_URL,
+    ...(env.OAUTH_ISSUER_URL ? [env.OAUTH_ISSUER_URL] : []),
   ];
 
   for (const entry of rawEntries) {
@@ -321,6 +473,19 @@ export function resolveBetterAuthTrustedOrigins(
     ...expandDomainToOriginPatterns(env.CUSTOMER_AUTH_DOMAIN),
   ]) {
     trusted.add(domainPattern);
+  }
+
+  for (const deploymentHost of [
+    env.APP_URL,
+    env.AUTH_PORTAL_URL,
+    env.BETTER_AUTH_URL,
+    env.OAUTH_ISSUER_URL,
+    env.TENANT_APP_DOMAIN,
+    env.CUSTOMER_AUTH_DOMAIN,
+  ]) {
+    for (const sibling of deriveSiblingScacePortalOrigins(deploymentHost)) {
+      trusted.add(sibling);
+    }
   }
 
   return Array.from(trusted);
@@ -373,6 +538,57 @@ export function isOriginAllowedByConfiguredCors(
   return false;
 }
 
+export function isOriginAllowedByPatterns(
+  requestOrigin: string,
+  patterns: string[],
+): boolean {
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(requestOrigin);
+  } catch {
+    return false;
+  }
+  if (
+    (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:") ||
+    parsedOrigin.username ||
+    parsedOrigin.password
+  ) {
+    return false;
+  }
+
+  const normalizedOrigin = parsedOrigin.origin.toLowerCase();
+  const host = parsedOrigin.host.toLowerCase();
+
+  for (const pattern of patterns) {
+    if (!pattern || pattern.startsWith("android:apk-key-hash:")) {
+      continue;
+    }
+    if (pattern.includes("*") || pattern.includes("?")) {
+      if (pattern.includes("://")) {
+        if (wildcardToRegExp(pattern).test(normalizedOrigin)) {
+          return true;
+        }
+      } else if (wildcardToRegExp(pattern).test(host)) {
+        return true;
+      }
+    } else if (pattern.toLowerCase() === normalizedOrigin) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function isOriginAllowedByTrustedEnv(
+  requestOrigin: string,
+  env: BetterAuthTrustedOriginEnv,
+): boolean {
+  return isOriginAllowedByPatterns(
+    requestOrigin,
+    resolveBetterAuthTrustedOrigins(env),
+  );
+}
+
 export function sanitizeAuthRedirectTarget(
   raw: string | undefined | null,
   env: BetterAuthTrustedOriginEnv,
@@ -411,25 +627,8 @@ export function sanitizeAuthRedirectTarget(
     return null;
   }
 
-  const trustedPatterns = resolveBetterAuthTrustedOrigins(env);
-  const normalizedOrigin = parsed.origin.toLowerCase();
-  const host = parsed.host.toLowerCase();
-
-  for (const pattern of trustedPatterns) {
-    if (pattern.startsWith("android:apk-key-hash:")) {
-      continue;
-    }
-    if (pattern.includes("*") || pattern.includes("?")) {
-      if (pattern.includes("://")) {
-        if (wildcardToRegExp(pattern).test(normalizedOrigin)) {
-          return parsed.toString();
-        }
-      } else if (wildcardToRegExp(pattern).test(host)) {
-        return parsed.toString();
-      }
-    } else if (pattern.toLowerCase() === normalizedOrigin) {
-      return parsed.toString();
-    }
+  if (isOriginAllowedByTrustedEnv(parsed.origin, env)) {
+    return parsed.toString();
   }
 
   return null;
