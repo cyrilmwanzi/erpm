@@ -5,9 +5,6 @@ on:
     branches: [main]
     tags:
       - "v*"
-      - "@scace/api@*"
-      - "@scace/auth@*"
-      - "@scace/docs@*"
   workflow_dispatch:
     inputs:
       skip_ci:
@@ -41,11 +38,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Detect changeset release state
         id: detect
-        run: node scripts/release.mjs check --github-commit
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          ARGS=(check --github-commit)
+          if [ -n "$GITHUB_EVENT_BEFORE" ]; then
+            ARGS+=(--before "$GITHUB_EVENT_BEFORE")
+          fi
+          node scripts/release.mjs "${ARGS[@]}"
 
       - name: Determine CD execution routing
         id: routing

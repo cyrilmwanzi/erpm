@@ -20,5 +20,8 @@ Releases in this repository are strictly gated on pending changeset files (`.cha
    ```bash
    pnpm release
    ```
-4. In GitHub Actions (`.github/workflows/release.yml`), the release job only executes when pending changeset files are present on `main` (opening/updating the `Version Packages` PR), when a `Version Packages` PR that consumed changeset files is merged to `main`, or when manually triggered via `workflow_dispatch` (`force_sdk_publish`).
-5. Publishing `@scace/sdk` supports **GitHub OIDC Trusted Publishing** (with SLSA provenance attestation via `id-token: write` and `npm >= 11.5.1`—no long-lived `NPM_TOKEN` required once Trusted Publishing is configured for `release.yml` on npmjs.com) as well as optional `NPM_TOKEN` fallback (`auth_mode`: `oidc` | `auto` | `token`).
+4. In GitHub Actions (`.github/workflows/release.yml`):
+   - Merging a PR with pending `.changeset/*.md` files to `main` opens or updates the `chore(release): version packages` PR (configure an optional `RELEASE_PR_TOKEN` secret if branch protection requires CI checks to run automatically on the generated PR).
+   - Merging the `chore(release): version packages` PR to `main` (via merge commit, squash merge, or rebase merge) automatically verifies CI, publishes `@scace/sdk`, pushes the unified `vX.Y.Z` tag and package tags, creates a single unified GitHub Release with extracted changelog notes, attaches the versioned Android APK + `.sha256`, pushes multi-arch GHCR images, and comments on the merged PR.
+   - To manually trigger or recover a release without a new changeset commit, run **Release** via `workflow_dispatch` with `force_sdk_publish: true`.
+5. Publishing `@scace/sdk` defaults to `auto` auth mode: **GitHub OIDC Trusted Publishing** (with SLSA provenance attestation via `id-token: write` and `npm >= 11.5.1`) with automatic fallback to `NPM_TOKEN` if OIDC is unavailable or not yet configured (`auth_mode`: `auto` | `oidc` | `token`).
