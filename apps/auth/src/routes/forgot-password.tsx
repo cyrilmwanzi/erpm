@@ -8,6 +8,7 @@ import {
 import {
   formatAuthError,
   getBrowserSdk,
+  resolveCurrentPortalOrigin,
   type FormattedAuthError,
 } from "../lib/api.js";
 import { resolveHostCustomerPortalSlug } from "../lib/customer-server.js";
@@ -49,7 +50,7 @@ function ForgotPasswordPage() {
 
     try {
       const sdk = getBrowserSdk();
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const origin = resolveCurrentPortalOrigin();
       const cleanEmail = email.trim().toLowerCase();
       await sdk.auth.requestPasswordReset({
         email: cleanEmail,

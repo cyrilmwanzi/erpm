@@ -350,7 +350,7 @@ if (
 export const auth = betterAuth({
   appName: "Scace",
   secret: env.BETTER_AUTH_SECRET,
-  baseURL: env.APP_URL || env.BETTER_AUTH_URL,
+  baseURL: env.BETTER_AUTH_URL || env.APP_URL,
   basePath: "/api/auth",
   trustedOrigins: () => resolveBetterAuthTrustedOrigins(getEnv()),
   advanced: isHttpsDeployment

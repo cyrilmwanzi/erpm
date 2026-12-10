@@ -80,7 +80,7 @@ const envSchema = z.object({
   REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
   REDIS_KEY_PREFIX: z.string().default("scace:"),
   BETTER_AUTH_SECRET: z.string().optional(),
-  BETTER_AUTH_URL: z.string().url().default("http://localhost:3000"),
+  BETTER_AUTH_URL: z.string().url().optional(),
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default(
@@ -319,6 +319,7 @@ const envSchema = z.object({
 export type AppEnv = Omit<
   z.infer<typeof envSchema>,
   | "BETTER_AUTH_SECRET"
+  | "BETTER_AUTH_URL"
   | "CORS_ALLOWED_ORIGINS"
   | "BETTER_AUTH_CORS"
   | "BETTER_AUTH_TRUSTED_ORIGINS"
@@ -381,6 +382,7 @@ export type AppEnv = Omit<
   | "TEMPORAL_EMBEDDED_WORKER_ENABLED"
 > & {
   BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_URL: string;
   CORS_ALLOWED_ORIGINS: string[];
   BETTER_AUTH_CORS: string[];
   BETTER_AUTH_TRUSTED_ORIGINS: string[];
@@ -457,15 +459,56 @@ function trimOptional(val: string | undefined): string | null {
   return val && val.trim().length > 0 ? val.trim() : null;
 }
 
+const UNQUOTE_ENV_KEYS = new Set<string>([
+  "APP_URL",
+  "BETTER_AUTH_URL",
+  "AUTH_PORTAL_URL",
+  "OAUTH_ISSUER_URL",
+  "TENANT_APP_DOMAIN",
+  "CUSTOMER_AUTH_DOMAIN",
+  "CORS_ALLOWED_ORIGINS",
+  "BETTER_AUTH_CORS",
+  "BETTER_AUTH_TRUSTED_ORIGINS",
+  "AUTH_ALLOWED_REDIRECT_ORIGINS",
+  "CUSTOMER_ALLOWED_REDIRECT_ORIGINS",
+  "PASSKEY_ALLOWED_ORIGINS",
+  "PASSKEY_RP_ID",
+  "RUSTFS_ENDPOINT",
+  "RUSTFS_PUBLIC_ENDPOINT",
+  "POSTHOG_HOST",
+  "CUSTOMERMATES_BASE_URL",
+  "MPESA_PUBLIC_CALLBACK_BASE_URL",
+  "OIDC_SSO_ISSUER_URL",
+]);
+
+function stripMatchingOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function normalizeProcessEnv(
   rawEnv: NodeJS.ProcessEnv,
 ): Record<string, string | undefined> {
   const normalized: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(rawEnv)) {
-    if (typeof value === "string" && value.trim() === "") {
+    if (typeof value !== "string") {
+      normalized[key] = value;
+      continue;
+    }
+    const candidate = UNQUOTE_ENV_KEYS.has(key)
+      ? stripMatchingOuterQuotes(value)
+      : value;
+    if (candidate.trim() === "") {
       normalized[key] = undefined;
     } else {
-      normalized[key] = value;
+      normalized[key] = candidate;
     }
   }
   return normalized;
@@ -517,8 +560,16 @@ export function getEnv(): AppEnv {
   );
 
   const crmEncryptionKey = trimOptional(parsed.CRM_ENCRYPTION_KEY);
-  const appUrl = (trimOptional(parsed.APP_URL) ?? parsed.BETTER_AUTH_URL).replace(/\/+$/, "");
-  const oauthIssuerUrl = (trimOptional(parsed.OAUTH_ISSUER_URL) ?? appUrl).replace(/\/+$/, "");
+  const explicitAppUrl =
+    trimOptional(parsed.APP_URL)?.replace(/\/+$/, "") ?? null;
+  const explicitBetterAuthUrl =
+    trimOptional(parsed.BETTER_AUTH_URL)?.replace(/\/+$/, "") ?? null;
+  const betterAuthUrl =
+    explicitBetterAuthUrl ?? explicitAppUrl ?? "http://localhost:3000";
+  const appUrl = explicitAppUrl ?? betterAuthUrl;
+  const oauthIssuerUrl = (
+    trimOptional(parsed.OAUTH_ISSUER_URL) ?? appUrl
+  ).replace(/\/+$/, "");
 
   cachedEnv = {
     ...parsed,
@@ -528,6 +579,7 @@ export function getEnv(): AppEnv {
       parsed.BETTER_AUTH_SECRET && parsed.BETTER_AUTH_SECRET.length > 0
         ? parsed.BETTER_AUTH_SECRET
         : ephemeralDevSecret,
+    BETTER_AUTH_URL: betterAuthUrl,
     CORS_ALLOWED_ORIGINS: allowedOrigins,
     BETTER_AUTH_CORS: betterAuthCors,
     BETTER_AUTH_TRUSTED_ORIGINS: betterAuthTrustedOrigins,

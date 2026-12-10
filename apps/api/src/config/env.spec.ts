@@ -190,5 +190,26 @@ describe("Runtime Environment Configuration (env.ts)", () => {
     assert.equal(env.POSTHOG_API_KEY, "phc_test_project_token_eu");
     assert.equal(env.POSTHOG_HOST, "https://eu.i.posthog.com");
   });
+
+  it("unquotes quoted URLs and semicolon/quoted origin lists cleanly", () => {
+    process.env.APP_URL = '"https://app.scace.scryme.tech/"';
+    process.env.BETTER_AUTH_URL = '"https://api.scace.scryme.tech/"';
+    process.env.AUTH_PORTAL_URL = "'https://auth.scace.scryme.tech/'";
+    process.env.CORS_ALLOWED_ORIGINS =
+      '"https://auth.scace.scryme.tech"; "https://app.scace.scryme.tech", \'https://docs.scace.scryme.tech/\'';
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.APP_URL, "https://app.scace.scryme.tech");
+    assert.equal(env.BETTER_AUTH_URL, "https://api.scace.scryme.tech");
+    assert.equal(env.AUTH_PORTAL_URL, "https://auth.scace.scryme.tech");
+    assert.deepEqual(env.CORS_ALLOWED_ORIGINS, [
+      "https://auth.scace.scryme.tech",
+      "https://app.scace.scryme.tech",
+      "https://docs.scace.scryme.tech",
+    ]);
+    assert.deepEqual(env.BETTER_AUTH_CORS, env.CORS_ALLOWED_ORIGINS);
+  });
 });
 
