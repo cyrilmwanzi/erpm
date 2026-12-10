@@ -2,6 +2,7 @@ package android.scace.io.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -12,6 +13,8 @@ import android.scace.io.ui.theme.TextSizeOption
 import android.scace.io.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "scace_prefs")
 
@@ -50,6 +53,14 @@ class UserPreferencesRepository(
     private val context: Context,
     private val dataStore: DataStore<Preferences> = context.dataStore
 ) {
+    private val editMutex = Mutex()
+
+    private suspend fun editPreferences(transform: (MutablePreferences) -> Unit) {
+        editMutex.withLock {
+            dataStore.edit(transform)
+        }
+    }
+
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DISPLAY_DENSITY = stringPreferencesKey("display_density")
@@ -121,7 +132,7 @@ class UserPreferencesRepository(
         highContrast: Boolean,
         reduceMotion: Boolean
     ) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.THEME_MODE] = themeMode.name
             it[Keys.DISPLAY_DENSITY] = density.name
             it[Keys.TEXT_SIZE] = textSize.name
@@ -131,14 +142,14 @@ class UserPreferencesRepository(
     }
 
     suspend fun setDefaultBranch(branchCode: String, autoGeofence: Boolean) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.DEFAULT_BRANCH] = branchCode
             it[Keys.AUTO_GEOFENCE] = autoGeofence
         }
     }
 
     suspend fun setLanguageRegion(language: String, timeZone: String, weekStart: String, use24Hour: Boolean) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.APP_LANGUAGE] = language
             it[Keys.TIME_ZONE] = timeZone
             it[Keys.WEEK_START] = weekStart
@@ -147,7 +158,7 @@ class UserPreferencesRepository(
     }
 
     suspend fun setNotificationToggles(shifts: Boolean, tasks: Boolean, swaps: Boolean) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.NOTIF_SHIFTS] = shifts
             it[Keys.NOTIF_TASKS] = tasks
             it[Keys.NOTIF_SWAPS] = swaps
@@ -155,22 +166,22 @@ class UserPreferencesRepository(
     }
 
     suspend fun setBiometric(enabled: Boolean) {
-        dataStore.edit { it[Keys.BIOMETRIC] = enabled }
+        editPreferences { it[Keys.BIOMETRIC] = enabled }
     }
 
     suspend fun setLoggedIn(loggedIn: Boolean, keepSignedIn: Boolean = true) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.IS_LOGGED_IN] = loggedIn
             it[Keys.KEEP_SIGNED_IN] = keepSignedIn
         }
     }
 
     suspend fun setSupervisorMode(enabled: Boolean) {
-        dataStore.edit { it[Keys.IS_SUPERVISOR] = enabled }
+        editPreferences { it[Keys.IS_SUPERVISOR] = enabled }
     }
 
     suspend fun applyOrgSettings(currency: String, timezone: String?) {
-        dataStore.edit {
+        editPreferences {
             if (currency.isNotBlank()) it[Keys.DEFAULT_CURRENCY] = currency.uppercase()
             if (!timezone.isNullOrBlank()) it[Keys.TIME_ZONE] = timezone
         }
@@ -185,7 +196,7 @@ class UserPreferencesRepository(
         organizationRole: String?,
         keepSignedIn: Boolean = true
     ) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.IS_LOGGED_IN] = true
             it[Keys.KEEP_SIGNED_IN] = keepSignedIn
             if (staffId.isNotBlank()) it[Keys.STAFF_ID] = staffId
@@ -206,7 +217,7 @@ class UserPreferencesRepository(
         organizationName: String,
         organizationRole: String
     ) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.ACTIVE_ORG_ID] = organizationId
             it[Keys.ACTIVE_ORG_NAME] = organizationName
             it[Keys.ACTIVE_ORG_ROLE] = organizationRole
@@ -222,7 +233,7 @@ class UserPreferencesRepository(
         emergency: String,
         newPin: String?
     ) {
-        dataStore.edit {
+        editPreferences {
             it[Keys.FULL_NAME] = fullName
             it[Keys.WORK_EMAIL] = workEmail
             it[Keys.PHONE] = phone
@@ -234,7 +245,7 @@ class UserPreferencesRepository(
     }
 
     suspend fun clearAuthenticatedUser() {
-        dataStore.edit {
+        editPreferences {
             it[Keys.IS_LOGGED_IN] = false
             it[Keys.IS_SUPERVISOR] = false
             it.remove(Keys.FULL_NAME)
