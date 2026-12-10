@@ -213,6 +213,7 @@ const envSchema = z.object({
     .transform((v) => v === "true")
     .optional(),
   POSTHOG_API_KEY: z.string().optional(),
+  POSTHOG_PROJECT_TOKEN: z.string().optional(),
   POSTHOG_HOST: z.string().url().default("https://us.i.posthog.com"),
   POSTHOG_PERSONAL_API_KEY: z.string().optional(),
   POSTHOG_ENABLED: z
@@ -350,6 +351,7 @@ export type AppEnv = Omit<
   | "SENTRY_RELEASE"
   | "SENTRY_CAPTURE_4XX"
   | "POSTHOG_API_KEY"
+  | "POSTHOG_PROJECT_TOKEN"
   | "POSTHOG_PERSONAL_API_KEY"
   | "POSTHOG_ENABLED"
   | "PAYMENTS_ENCRYPTION_KEY"
@@ -561,12 +563,15 @@ export function getEnv(): AppEnv {
       trimOptional(parsed.SENTRY_ENVIRONMENT) ?? parsed.NODE_ENV,
     SENTRY_RELEASE: trimOptional(parsed.SENTRY_RELEASE),
     SENTRY_CAPTURE_4XX: parsed.SENTRY_CAPTURE_4XX ?? true,
-    POSTHOG_API_KEY: trimOptional(parsed.POSTHOG_API_KEY),
+    POSTHOG_API_KEY:
+      trimOptional(parsed.POSTHOG_API_KEY) ??
+      trimOptional(parsed.POSTHOG_PROJECT_TOKEN),
     POSTHOG_HOST: parsed.POSTHOG_HOST.replace(/\/+$/, ""),
     POSTHOG_PERSONAL_API_KEY: trimOptional(parsed.POSTHOG_PERSONAL_API_KEY),
     POSTHOG_ENABLED:
       (parsed.POSTHOG_ENABLED ?? true) &&
-      trimOptional(parsed.POSTHOG_API_KEY) !== null,
+      (trimOptional(parsed.POSTHOG_API_KEY) ??
+        trimOptional(parsed.POSTHOG_PROJECT_TOKEN)) !== null,
     PAYMENTS_ENCRYPTION_KEY: trimOptional(parsed.PAYMENTS_ENCRYPTION_KEY),
     MPESA_PUBLIC_CALLBACK_BASE_URL: (
       trimOptional(parsed.MPESA_PUBLIC_CALLBACK_BASE_URL) ?? appUrl

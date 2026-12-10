@@ -176,5 +176,19 @@ describe("Runtime Environment Configuration (env.ts)", () => {
     assert.equal(configured.CUSTOMERMATES_SANDBOX_MODE, true);
     assert.equal(configured.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX, "tenant-");
   });
+
+  it("supports POSTHOG_PROJECT_TOKEN as a fallback for POSTHOG_API_KEY with EU ingestion host", () => {
+    delete process.env.POSTHOG_API_KEY;
+    process.env.POSTHOG_PROJECT_TOKEN = "phc_test_project_token_eu";
+    process.env.POSTHOG_HOST = "https://eu.i.posthog.com/";
+    process.env.POSTHOG_ENABLED = "true";
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.POSTHOG_ENABLED, true);
+    assert.equal(env.POSTHOG_API_KEY, "phc_test_project_token_eu");
+    assert.equal(env.POSTHOG_HOST, "https://eu.i.posthog.com");
+  });
 });
 
