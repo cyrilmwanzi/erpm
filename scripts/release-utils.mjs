@@ -8,12 +8,14 @@ export const UNIFIED_PACKAGE_PATHS = [
   "apps/api/package.json",
   "apps/auth/package.json",
   "apps/docs/package.json",
+  "apps/pos/package.json",
 ];
 
 export const CHANGELOG_PACKAGES = [
   { name: "@scace/api", relPath: "apps/api/CHANGELOG.md", label: "API (`@scace/api`)" },
   { name: "@scace/auth", relPath: "apps/auth/CHANGELOG.md", label: "Auth Portal (`@scace/auth`)" },
   { name: "@scace/docs", relPath: "apps/docs/CHANGELOG.md", label: "Docs (`@scace/docs`)" },
+  { name: "pos", relPath: "apps/pos/CHANGELOG.md", label: "POS app (`pos`)" },
   { name: "@scace/db", relPath: "packages/db/CHANGELOG.md", label: "Database (`@scace/db`)" },
   { name: "@scace/sdk", relPath: "packages/sdk/CHANGELOG.md", label: "TypeScript SDK (`@scace/sdk`)" },
 ];

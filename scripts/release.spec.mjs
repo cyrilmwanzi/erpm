@@ -10,6 +10,7 @@ import {
   buildReleaseNotes,
   detectConsumedChangesets,
   extractChangelogSection,
+  getUnifiedVersion,
   parseCliArgs,
 } from "./release-utils.mjs";
 
@@ -36,6 +37,7 @@ function createTempRepo() {
   mkdirSync(join(dir, ".changeset"), { recursive: true });
   mkdirSync(join(dir, "packages/sdk"), { recursive: true });
   mkdirSync(join(dir, "apps/api"), { recursive: true });
+  mkdirSync(join(dir, "apps/pos"), { recursive: true });
 
   writeFileSync(join(dir, ".changeset/README.md"), "# Changesets\n", "utf8");
   writeFileSync(
@@ -56,6 +58,11 @@ function createTempRepo() {
   writeFileSync(
     join(dir, "apps/api/package.json"),
     JSON.stringify({ name: "@scace/api", version: "1.1.0" }, null, 2) + "\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "apps/pos/package.json"),
+    JSON.stringify({ name: "pos", version: "1.1.0", private: true }, null, 2) + "\n",
     "utf8",
   );
 
@@ -84,6 +91,20 @@ test("parseCliArgs parses commands, flags, and option values cleanly", () => {
   assert.equal(emptyBefore.command, "publish-ci");
   assert.equal(emptyBefore.flags.has("--push-tags"), true);
   assert.equal(emptyBefore.options.get("--before"), undefined);
+});
+
+test("getUnifiedVersion includes the POS package version", () => {
+  const dir = createTempRepo();
+  try {
+    writeFileSync(
+      join(dir, "apps/pos/package.json"),
+      JSON.stringify({ name: "pos", version: "1.2.0", private: true }, null, 2) + "\n",
+      "utf8",
+    );
+    assert.equal(getUnifiedVersion(dir), "1.2.0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("detectConsumedChangesets detects GitHub merge commits (--no-ff)", () => {

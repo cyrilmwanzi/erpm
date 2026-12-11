@@ -70,10 +70,58 @@ jobs:
         env:
           APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://scace.io' }}
 
+      - name: Lint, test, and build POS frontend
+        run: |
+          pnpm --filter pos lint
+          pnpm --filter pos test
+          pnpm --filter pos build
+
       - name: Verify @scace/sdk tests and npm tarball pack
         run: |
           pnpm --filter @scace/sdk test
           pnpm --filter @scace/sdk run publish:dry-run
+
+  pos-rust:
+    name: POS Rust & Tauri Backend Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/pos/src-tauri
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libudev-dev \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/pos/src-tauri -> target
+
+      - name: Run POS Rust tests
+        run: cargo test --verbose
+
+      - name: Run POS Clippy lints
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Check POS Rust formatting
+        run: cargo fmt --all --check
 
   api-tests-and-smoke:
     name: DB Migrations, Full Test Suite & Storage Smoke
