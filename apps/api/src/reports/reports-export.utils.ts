@@ -73,13 +73,13 @@ function sanitizePdfText(input: string): string {
     .replace(/\)/g, "\\)");
 }
 
-function truncatePdfText(input: string, maxChars: number): string {
+export function truncatePdfText(input: string, maxChars: number): string {
   if (input.length <= maxChars) return input;
   if (maxChars <= 3) return input.slice(0, maxChars);
   return `${input.slice(0, maxChars - 3)}...`;
 }
 
-class MultiPagePdfBuilder {
+export class MultiPagePdfBuilder {
   private pages: string[][] = [[]];
   private currentPageIdx = 0;
   private y = 780;
@@ -153,11 +153,11 @@ class MultiPagePdfBuilder {
     this.y -= gapAfter;
   }
 
-  toBuffer(): Buffer {
+  toBuffer(footerLabel = "Scace ERP Reporting Engine"): Buffer {
     const totalPages = this.pages.length;
     for (let i = 0; i < totalPages; i += 1) {
       this.pages[i]!.push(
-        `BT /F1 8 Tf 1 0 0 1 40.00 28.00 Tm (${sanitizePdfText(`Scace ERP Reporting Engine`)}) Tj ET`,
+        `BT /F1 8 Tf 1 0 0 1 40.00 28.00 Tm (${sanitizePdfText(footerLabel)}) Tj ET`,
         `BT /F1 8 Tf 1 0 0 1 495.00 28.00 Tm (${sanitizePdfText(`Page ${i + 1} of ${totalPages}`)}) Tj ET`,
       );
     }

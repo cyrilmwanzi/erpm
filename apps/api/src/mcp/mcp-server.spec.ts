@@ -58,6 +58,10 @@ import { AvailabilityService } from "../staff/availability.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
 import { WorkShiftsController } from "../staff/work-shifts.controller.js";
 import { AttachmentsService } from "../storage/attachments.service.js";
+import { createServer } from "node:http";
+import { gunzipSync } from "node:zlib";
+import { resetEnvCacheForTesting } from "../config/env.js";
+import { McpAnalyticsService } from "./mcp-analytics.service.js";
 import { McpController } from "./mcp.controller.js";
 import { McpPolicyService } from "./mcp-policy.service.js";
 import { McpProtocolController } from "./mcp-protocol.controller.js";
@@ -1940,5 +1944,236 @@ describe("MCP Security, Drafts, Undo & Shift Scheduling E2E", () => {
       },
     );
     assert.equal(crossShiftReassign.status, 404);
+  });
+
+  it("8. Captures PostHog MCP analytics ($mcp_initialize, $mcp_tools_list, $mcp_tool_call, $mcp_unknown_tool) and flushes on shutdown", async () => {
+    const capturedBatches: Array<{ batch?: Array<Record<string, any>> }> = [];
+    const mockPosthogServer = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on("end", () => {
+        try {
+          const rawBuf = Buffer.concat(chunks);
+          const decoded =
+            req.headers["content-encoding"] === "gzip"
+              ? gunzipSync(rawBuf).toString("utf8")
+              : rawBuf.toString("utf8");
+          const parsed = JSON.parse(decoded);
+          capturedBatches.push(parsed);
+        } catch {
+          // Ignore malformed test bodies
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: "Ok" }));
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      mockPosthogServer.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const mockAddr = mockPosthogServer.address();
+    const mockPort =
+      typeof mockAddr === "object" && mockAddr ? mockAddr.port : 0;
+
+    const prevKey = process.env.POSTHOG_API_KEY;
+    const prevHost = process.env.POSTHOG_HOST;
+    const prevEnabled = process.env.POSTHOG_ENABLED;
+
+    process.env.POSTHOG_API_KEY = "phc_test_mcp_analytics";
+    process.env.POSTHOG_HOST = `http://127.0.0.1:${mockPort}`;
+    process.env.POSTHOG_ENABLED = "true";
+    resetEnvCacheForTesting();
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth,
+          isGlobal: true,
+          disableGlobalAuthGuard: true,
+          disableTrustedOriginsCors: true,
+        }),
+      ],
+      controllers: [McpProtocolController],
+      providers: [
+        { provide: PrismaService, useValue: store },
+        { provide: RedisService, useValue: createInMemoryRedisService() },
+        {
+          provide: EmailService,
+          useValue: { isEnabled: () => false, sendEmail: async () => ({ skipped: true }) },
+        },
+        {
+          provide: AnalyticsService,
+          useValue: {
+            capture: () => undefined,
+            identify: () => undefined,
+            captureDomainEvent: () => undefined,
+          },
+        },
+        {
+          provide: SentryService,
+          useValue: { captureException: () => null, captureMessage: () => null },
+        },
+        { provide: AttachmentsService, useValue: {} },
+        { provide: PricingEngineService, useValue: {} },
+        { provide: InventoryService, useValue: {} },
+        { provide: ProductionEngineeringService, useValue: {} },
+        { provide: ProductionService, useValue: {} },
+        { provide: ProductionExecutionService, useValue: {} },
+        { provide: StaffJobsService, useValue: {} },
+        { provide: FulfillmentNotificationsService, useValue: {} },
+        PatService,
+        OAuthClientsService,
+        OAuthProviderService,
+        AvailabilityService,
+        ShiftSchedulingService,
+        OrderPlanningService,
+        McpAnalyticsService,
+        McpPolicyService,
+        McpToolsService,
+        McpService,
+        { provide: APP_GUARD, useClass: UnifiedAuthGuard },
+        { provide: APP_FILTER, useClass: EnterpriseExceptionFilter },
+      ],
+    })
+    class McpAnalyticsTestModule {}
+
+    const analyticsApp = await NestFactory.create<NestFastifyApplication>(
+      McpAnalyticsTestModule,
+      new FastifyAdapter(),
+      { logger: false },
+    );
+
+    try {
+      await analyticsApp.init();
+      await analyticsApp.listen(0, "127.0.0.1");
+      const addr = analyticsApp.getHttpServer().address();
+      const analyticsBaseUrl =
+        typeof addr === "string"
+          ? addr
+          : `http://127.0.0.1:${addr?.port ?? 3000}`;
+
+      const initRes = await fetch(`${analyticsBaseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${m2mPlannerJwt}`,
+          "x-organization-id": "org_alpha",
+          "user-agent": "scace-mcp-verifier/1.0",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 101,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            clientInfo: { name: "scace-test-client", version: "1.0.0" },
+          },
+        }),
+      });
+      assert.equal(initRes.status, 200);
+      const mcpSessionHeader = initRes.headers.get("mcp-session-id");
+      assert.ok(mcpSessionHeader);
+
+      const listRes = await fetch(`${analyticsBaseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${m2mPlannerJwt}`,
+          "x-organization-id": "org_alpha",
+          "mcp-session-id": mcpSessionHeader,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 102, method: "tools/list" }),
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as any;
+      const listedReadTool = listJson.result.tools.find(
+        (t: any) => t.name === "mcp_list_actions",
+      );
+      assert.ok(listedReadTool);
+      assert.ok(listedReadTool.inputSchema?.properties?.context);
+
+      const callRes = await fetch(`${analyticsBaseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${m2mPlannerJwt}`,
+          "x-organization-id": "org_alpha",
+          "mcp-session-id": mcpSessionHeader,
+          "user-agent": "scace-mcp-verifier/1.0",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 103,
+          method: "tools/call",
+          params: {
+            name: "mcp_list_actions",
+            arguments: {
+              limit: 5,
+              context: "Inspect recent MCP actions",
+              llm_model: "claude-sonnet-4-5",
+            },
+          },
+        }),
+      });
+      assert.equal(callRes.status, 200);
+      const callJson = (await callRes.json()) as any;
+      assert.equal(callJson.result.isError, false);
+      assert.equal(callJson.result.structuredContent.outcome, "EXECUTED");
+
+      const unknownRes = await fetch(`${analyticsBaseUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${m2mPlannerJwt}`,
+          "x-organization-id": "org_alpha",
+          "mcp-session-id": mcpSessionHeader,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 104,
+          method: "tools/call",
+          params: { name: "nonexistent_tool", arguments: {} },
+        }),
+      });
+      assert.equal(unknownRes.status, 200);
+      const unknownJson = (await unknownRes.json()) as any;
+      assert.equal(unknownJson.result.isError, true);
+
+      // Closing the Nest app calls OnModuleDestroy -> PostHogMCP.shutdown() which flushes queued events
+      await analyticsApp.close();
+
+      const allEvents = capturedBatches.flatMap((b) => b.batch ?? []);
+      const initEvent = allEvents.find((e) => e.event === "$mcp_initialize");
+      const listEvent = allEvents.find((e) => e.event === "$mcp_tools_list");
+      const callEvent = allEvents.find((e) => e.event === "$mcp_tool_call");
+      const unknownEvent = allEvents.find((e) => e.event === "$mcp_unknown_tool");
+
+      assert.ok(initEvent, "expected $mcp_initialize event");
+      assert.ok(listEvent, "expected $mcp_tools_list event");
+      assert.ok(callEvent, "expected $mcp_tool_call event");
+      assert.ok(unknownEvent, "expected $mcp_unknown_tool event");
+
+      assert.equal(callEvent.properties.$mcp_tool_name, "mcp_list_actions");
+      assert.equal(callEvent.properties.$mcp_server_name, "scace-erp-mcp");
+      assert.equal(callEvent.properties.$mcp_server_version, "1.0.0");
+      assert.equal(callEvent.properties.$mcp_client_name, "scace-test-client");
+      assert.equal(callEvent.properties.$mcp_intent, "Inspect recent MCP actions");
+      assert.equal(callEvent.properties.$mcp_llm_model, "claude-sonnet-4-5");
+      assert.equal(callEvent.properties.$mcp_is_error, false);
+      assert.equal(callEvent.properties.$lib, "posthog-node-mcp");
+      assert.equal(callEvent.distinct_id, "service:cli_shift_agent");
+      assert.deepEqual(callEvent.properties.$groups, { organization: "org_alpha" });
+      assert.equal(unknownEvent.properties.$mcp_tool_name, "nonexistent_tool");
+    } finally {
+      await analyticsApp.close().catch(() => undefined);
+      await new Promise<void>((resolve) => mockPosthogServer.close(() => resolve()));
+      if (prevKey === undefined) delete process.env.POSTHOG_API_KEY;
+      else process.env.POSTHOG_API_KEY = prevKey;
+      if (prevHost === undefined) delete process.env.POSTHOG_HOST;
+      else process.env.POSTHOG_HOST = prevHost;
+      if (prevEnabled === undefined) delete process.env.POSTHOG_ENABLED;
+      else process.env.POSTHOG_ENABLED = prevEnabled;
+      resetEnvCacheForTesting();
+    }
   });
 });

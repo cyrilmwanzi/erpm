@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { ensurePnpm } from "./ensure-pnpm.mjs";
 
 const rootDir = process.cwd();
-ensurePnpm();
 const rootEnvPath = path.join(rootDir, ".env");
 if (fs.existsSync(rootEnvPath)) {
   for (const rawLine of fs.readFileSync(rootEnvPath, "utf8").split(/\r?\n/)) {
@@ -25,7 +25,11 @@ if (fs.existsSync(rootEnvPath)) {
 
 function resolvePnpmCommand() {
   const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const check = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
+  let check = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
+  if (check.error || check.status !== 0) {
+    ensurePnpm();
+    check = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
+  }
   if (!check.error && check.status === 0) {
     return { bin: pnpmBin, prefixArgs: [] };
   }
@@ -46,29 +50,45 @@ function resolveBin(workspaceRelDir, binName) {
 function resolveDocsPort() {
   const rawPort = process.env.PORT;
   if (rawPort && (!process.env.NGINX_PORT || rawPort !== process.env.NGINX_PORT)) {
-    return rawPort;
+    return Number(rawPort);
   }
-  return process.env.DOCS_PORT || process.env.DEFAULT_APP_PORT || "3000";
+  return Number(process.env.DOCS_PORT || process.env.DEFAULT_APP_PORT || "3000");
 }
 
-const apiPort = process.env.SCACE_API_PORT || process.env.API_PORT || "3002";
-const authPort = process.env.SCACE_AUTH_PORT || process.env.AUTH_PORT || "3001";
-const docsPort = resolveDocsPort();
-const apiHost = process.env.SCACE_API_HOST || "127.0.0.1";
-const apiUrl = `http://${apiHost}:${apiPort}`;
-const authPortalUrl = `http://127.0.0.1:${authPort}`;
+function isPortAvailable(port, host = "0.0.0.0") {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.unref();
+    tester.once("error", () => resolve(false));
+    tester.once("listening", () => {
+      tester.close(() => resolve(true));
+    });
+    tester.listen(port, host);
+  });
+}
 
-const defaultCorsOrigins = [
-  `http://localhost:${docsPort}`,
-  `http://127.0.0.1:${docsPort}`,
-  `http://localhost:${authPort}`,
-  `http://127.0.0.1:${authPort}`,
-  "https://auth.scace.io",
-].join(",");
+async function waitForPortAvailable(port, host, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isPortAvailable(port, host)) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return isPortAvailable(port, host);
+}
 
-const corsAllowedOrigins = process.env.CORS_ALLOWED_ORIGINS
-  ? `${process.env.CORS_ALLOWED_ORIGINS},${authPortalUrl},http://localhost:${authPort}`
-  : defaultCorsOrigins;
+async function allocateFreePort(preferredPort, excludedPorts, host = "0.0.0.0") {
+  if (!excludedPorts.has(preferredPort) && (await waitForPortAvailable(preferredPort, host, 1500))) {
+    return preferredPort;
+  }
+  for (let offset = 1; offset <= 25; offset += 1) {
+    const candidate = preferredPort + offset;
+    if (excludedPorts.has(candidate)) continue;
+    if (await isPortAvailable(candidate, host)) {
+      return candidate;
+    }
+  }
+  return preferredPort;
+}
 
 function runSyncCommand(bin, args, cwd, label) {
   return new Promise((resolve, reject) => {
@@ -143,16 +163,52 @@ if (!fs.existsSync(path.join(rootDir, "apps/docs/src/generated/api-catalog.json"
   );
 }
 
+const apiHost = process.env.SCACE_API_HOST || "127.0.0.1";
+const docsPortNum = resolveDocsPort();
+await waitForPortAvailable(docsPortNum, "0.0.0.0", 2000);
+
+const preferredAuthPort = Number(process.env.SCACE_AUTH_PORT || process.env.AUTH_PORT || "3001");
+const preferredApiPort = Number(process.env.SCACE_API_PORT || process.env.API_PORT || "3002");
+
+const usedPorts = new Set([docsPortNum]);
+const authPortNum = await allocateFreePort(preferredAuthPort, usedPorts, "0.0.0.0");
+usedPorts.add(authPortNum);
+const apiPortNum = await allocateFreePort(preferredApiPort, usedPorts, apiHost);
+usedPorts.add(apiPortNum);
+
+const docsPort = String(docsPortNum);
+const authPort = String(authPortNum);
+const apiPort = String(apiPortNum);
+const apiUrl = `http://${apiHost}:${apiPort}`;
+const authPortalUrl = `http://127.0.0.1:${authPort}`;
+
+const defaultCorsOrigins = [
+  `http://localhost:${docsPort}`,
+  `http://127.0.0.1:${docsPort}`,
+  `http://localhost:${authPort}`,
+  `http://127.0.0.1:${authPort}`,
+  "https://auth.scace.io",
+].join(",");
+
+const corsAllowedOrigins = process.env.CORS_ALLOWED_ORIGINS
+  ? `${process.env.CORS_ALLOWED_ORIGINS},${authPortalUrl},http://localhost:${authPort}`
+  : defaultCorsOrigins;
+
 const tsxBin = resolveBin("apps/api", "tsx");
 const authViteBin = resolveBin("apps/auth", "vite");
 const docsViteBin = resolveBin("apps/docs", "vite");
+
+const spawnOptionsBase = {
+  stdio: "inherit",
+  detached: process.platform !== "win32",
+};
 
 const apiProc = spawn(
   tsxBin ?? pnpmCmd.bin,
   tsxBin ? ["watch", "src/main.ts"] : [...pnpmCmd.prefixArgs, "run", "dev"],
   {
+    ...spawnOptionsBase,
     cwd: path.join(rootDir, "apps/api"),
-    stdio: "inherit",
     env: {
       ...process.env,
       PORT: apiPort,
@@ -166,11 +222,22 @@ const apiProc = spawn(
 const authProc = spawn(
   authViteBin ?? pnpmCmd.bin,
   authViteBin
-    ? ["dev", "--port", authPort, "--host", "0.0.0.0", "--bypass-lock"]
-    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", authPort, "--host", "0.0.0.0", "--bypass-lock"],
+    ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+    : [
+        ...pnpmCmd.prefixArgs,
+        "run",
+        "dev",
+        "--",
+        "--port",
+        authPort,
+        "--strictPort",
+        "--host",
+        "0.0.0.0",
+        "--bypass-lock",
+      ],
   {
+    ...spawnOptionsBase,
     cwd: path.join(rootDir, "apps/auth"),
-    stdio: "inherit",
     env: {
       ...process.env,
       PORT: authPort,
@@ -184,51 +251,105 @@ const authProc = spawn(
 const docsProc = spawn(
   docsViteBin ?? pnpmCmd.bin,
   docsViteBin
-    ? ["dev", "--port", docsPort, "--host", "0.0.0.0", "--bypass-lock"]
-    : [...pnpmCmd.prefixArgs, "run", "dev", "--", "--port", docsPort, "--host", "0.0.0.0", "--bypass-lock"],
+    ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+    : [
+        ...pnpmCmd.prefixArgs,
+        "run",
+        "dev",
+        "--",
+        "--port",
+        docsPort,
+        "--strictPort",
+        "--host",
+        "0.0.0.0",
+        "--bypass-lock",
+      ],
   {
+    ...spawnOptionsBase,
     cwd: path.join(rootDir, "apps/docs"),
-    stdio: "inherit",
     env: {
       ...process.env,
       PORT: docsPort,
+      DOCS_PORT: docsPort,
       SCACE_API_URL: apiUrl,
     },
   },
 );
 
+const children = [apiProc, authProc, docsProc];
 let shuttingDown = false;
-function shutdown(signal = "SIGTERM") {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  if (!apiProc.killed) apiProc.kill(signal);
-  if (!authProc.killed) authProc.kill(signal);
-  if (!docsProc.killed) docsProc.kill(signal);
+
+function killChildTree(child, signal) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform !== "win32") {
+      process.kill(-child.pid, signal);
+    } else {
+      child.kill(signal);
+    }
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // Ignore already-exited processes
+    }
+  }
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+function shutdown(signal = "SIGTERM", exitCode = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  for (const child of children) {
+    killChildTree(child, signal);
+  }
+
+  const forceKillTimer = setTimeout(() => {
+    for (const child of children) {
+      killChildTree(child, "SIGKILL");
+    }
+    process.exit(exitCode);
+  }, 2000);
+  forceKillTimer.unref();
+
+  Promise.all(
+    children.map(
+      (child) =>
+        new Promise((resolve) => {
+          if (child.exitCode !== null || child.signalCode !== null) {
+            resolve();
+            return;
+          }
+          child.once("exit", resolve);
+        }),
+    ),
+  ).then(() => {
+    clearTimeout(forceKillTimer);
+    process.exit(exitCode);
+  });
+}
+
+process.on("SIGINT", () => shutdown("SIGINT", 0));
+process.on("SIGTERM", () => shutdown("SIGTERM", 0));
+process.on("SIGHUP", () => shutdown("SIGTERM", 0));
 
 apiProc.on("exit", (code) => {
   if (!shuttingDown) {
     console.error(`[dev-preview] @scace/api exited with code ${code}`);
-    shutdown("SIGTERM");
-    process.exit(code ?? 1);
+    shutdown("SIGTERM", code ?? 1);
   }
 });
 
 authProc.on("exit", (code) => {
   if (!shuttingDown) {
     console.error(`[dev-preview] @scace/auth exited with code ${code}`);
-    shutdown("SIGTERM");
-    process.exit(code ?? 1);
+    shutdown("SIGTERM", code ?? 1);
   }
 });
 
 docsProc.on("exit", (code) => {
   if (!shuttingDown) {
     console.error(`[dev-preview] @scace/docs exited with code ${code}`);
-    shutdown("SIGTERM");
-    process.exit(code ?? 1);
+    shutdown("SIGTERM", code ?? 1);
   }
 });

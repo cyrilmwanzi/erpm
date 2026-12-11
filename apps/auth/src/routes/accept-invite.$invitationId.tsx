@@ -11,6 +11,7 @@ import {
   formatAuthError,
   getBrowserSdk,
   posthogEnabled,
+  resolveCurrentPortalOrigin,
   savePendingAuthFlow,
   type FormattedAuthError,
   type PendingOrganizationInvitation,
@@ -233,7 +234,7 @@ function AcceptInvitePage() {
         return;
       }
 
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const origin = resolveCurrentPortalOrigin();
       const signUpRes = await sdk.auth.signUpWithEmail(
         {
           name: fullName.trim(),

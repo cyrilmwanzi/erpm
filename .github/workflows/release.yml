@@ -13,12 +13,16 @@ on:
         description: "npm publish authentication mode"
         type: choice
         options:
-          - oidc
           - auto
+          - oidc
           - token
-        default: oidc
+        default: auto
       force_sdk_publish:
-        description: "Run release/publish even without pending or consumed changeset files"
+        description: "Generate full release (GitHub Release, npm SDK, Android APK, GHCR images) even without newly consumed changesets"
+        type: boolean
+        default: false
+      skip_ci:
+        description: "Skip CI verification gate (manual workflow_dispatch recovery only)"
         type: boolean
         default: false
       dry_run:
@@ -38,14 +42,19 @@ permissions:
 
 jobs:
   check-changesets:
-    name: Check Changeset Files
+    name: Check Changeset & Release State
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       has_changesets: ${{ steps.detect.outputs.has_changesets }}
       consumed_changesets: ${{ steps.detect.outputs.consumed_changesets }}
       should_release: ${{ steps.detect.outputs.should_release }}
+      should_publish_release: ${{ steps.routing.outputs.should_publish_release }}
       changeset_files: ${{ steps.detect.outputs.changeset_files }}
+      consumed_changeset_files: ${{ steps.detect.outputs.consumed_changeset_files }}
+      detection_reason: ${{ steps.detect.outputs.detection_reason }}
       current_version: ${{ steps.detect.outputs.current_version }}
       major_minor: ${{ steps.detect.outputs.major_minor }}
       android_version_code: ${{ steps.detect.outputs.android_version_code }}
@@ -54,16 +63,49 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Detect pending or consumed changeset files
         id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_sdk_publish }}" = "true" ]; then
-            node scripts/release.mjs check --github-commit --force
-          else
-            node scripts/release.mjs check --github-commit
+          ARGS=(check --github-commit)
+          if [ -n "$GITHUB_EVENT_BEFORE" ]; then
+            ARGS+=(--before "$GITHUB_EVENT_BEFORE")
           fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_SDK_PUBLISH" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          node scripts/release.mjs "${ARGS[@]}"
+
+      - name: Compute release routing
+        id: routing
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CONSUMED_CHANGESETS: ${{ steps.detect.outputs.consumed_changesets }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
+          HAS_CHANGESETS: ${{ steps.detect.outputs.has_changesets }}
+          CURRENT_VERSION: ${{ steps.detect.outputs.current_version }}
+          DETECTION_REASON: ${{ steps.detect.outputs.detection_reason }}
+        run: |
+          SHOULD_PUBLISH="false"
+          if [ "$CONSUMED_CHANGESETS" = "true" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_SDK_PUBLISH" = "true" ]; }; then
+            SHOULD_PUBLISH="true"
+          fi
+          echo "should_publish_release=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Release Detection"
+            echo ""
+            echo "- **Version**: \`v${CURRENT_VERSION}\`"
+            echo "- **Pending changesets**: \`${HAS_CHANGESETS}\`"
+            echo "- **Consumed changesets / merged release PR**: \`${CONSUMED_CHANGESETS}\` (\`${DETECTION_REASON}\`)"
+            echo "- **Publish release**: \`${SHOULD_PUBLISH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   version-pr:
     name: Create or Update Version Packages PR
@@ -80,6 +122,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -94,29 +137,46 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Open or update Changesets Release Pull Request
+        id: changesets
         uses: changesets/action@v1
         with:
           version: pnpm release:version
           title: "chore(release): version packages"
           commit: "chore(release): version packages"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Write Version PR summary
+        env:
+          PR_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          {
+            echo "### Changesets Release PR"
+            echo ""
+            if [ -n "$PR_NUMBER" ]; then
+              echo "Opened/updated **Version Packages** PR [#${PR_NUMBER}](https://github.com/${GITHUB_REPOSITORY}/pull/${PR_NUMBER}). Merging this PR to \`main\` will automatically publish the unified \`vX.Y.Z\` GitHub Release, \`@scace/sdk\`, POS web and desktop bundles, Android APK, and GHCR images."
+            else
+              echo "No Version Packages PR changes were required."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   ci:
     name: Release CI Verification
     needs: check-changesets
-    if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_sdk_publish) }}
+    if: ${{ needs.check-changesets.outputs.should_publish_release == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_ci) }}
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable-ci.yml
     with:
       run_android: true
       upload_artifacts: false
-      app_url: ${{ vars.APP_URL || 'https://scace.io' }}
     secrets: inherit
 
   publish-release:
-    name: Publish SDK, Tags & GitHub Release
+    name: Publish SDK, Tags & Unified GitHub Release
     needs: [check-changesets, ci]
-    if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_sdk_publish) }}
+    if: ${{ !cancelled() && needs.check-changesets.outputs.should_publish_release == 'true' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.skip_ci)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -130,6 +190,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -154,51 +215,262 @@ jobs:
         env:
           APP_URL: ${{ vars.APP_URL || 'https://scace.io' }}
 
-      - name: Determine release publish command
-        id: publish_cmd
-        run: |
-          CMD="pnpm release:publish-ci"
-          EXTRA=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_sdk_publish }}" = "true" ]; then
-            EXTRA="$EXTRA --force"
-          fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
-            EXTRA="$EXTRA --dry-run"
-          fi
-          if [ -n "$EXTRA" ]; then
-            CMD="$CMD --$EXTRA"
-          fi
-          echo "command=$CMD" >> "$GITHUB_OUTPUT"
+      - name: Build unified release notes
+        env:
+          RELEASE_VERSION: ${{ needs.check-changesets.outputs.current_version }}
+        run: node scripts/release.mjs notes --version "$RELEASE_VERSION" --out .release-notes.md
 
       - name: Run release dry-run verification
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-        run: ${{ steps.publish_cmd.outputs.command }}
         env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
           SDK_PUBLISH_ENABLED: ${{ inputs.publish_sdk }}
           SDK_PUBLISH_AUTH_MODE: ${{ inputs.auth_mode }}
           SDK_PUBLISH_OIDC: ${{ vars.SDK_PUBLISH_OIDC || 'true' }}
           SCACE_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
+        run: |
+          ARGS=(--dry-run)
+          if [ -n "$GITHUB_EVENT_BEFORE" ]; then
+            ARGS+=(--before "$GITHUB_EVENT_BEFORE")
+          fi
+          if [ "$FORCE_SDK_PUBLISH" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          pnpm release:publish-ci -- "${ARGS[@]}"
 
-      - name: Publish @scace/sdk, Push Git Tags & Create GitHub Releases
+      - name: Publish @scace/sdk and push git release tags
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
-        id: changesets
-        uses: changesets/action@v1
-        with:
-          publish: ${{ steps.publish_cmd.outputs.command }}
-          createGithubReleases: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
           SDK_PUBLISH_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_sdk }}
-          SDK_PUBLISH_AUTH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.auth_mode || vars.SDK_PUBLISH_AUTH_MODE || 'auto' }}
+          SDK_PUBLISH_AUTH_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.auth_mode) || vars.SDK_PUBLISH_AUTH_MODE || 'auto' }}
           SDK_PUBLISH_OIDC: ${{ vars.SDK_PUBLISH_OIDC || 'true' }}
           SCACE_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          ARGS=(--push-tags)
+          if [ -n "$GITHUB_EVENT_BEFORE" ]; then
+            ARGS+=(--before "$GITHUB_EVENT_BEFORE")
+          fi
+          if [ "$FORCE_SDK_PUBLISH" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          pnpm release:publish-ci -- "${ARGS[@]}"
+
+      - name: Create or update Unified GitHub Release
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        id: gh_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-changesets.outputs.current_version }}
+          name: Scace v${{ needs.check-changesets.outputs.current_version }}
+          body_path: .release-notes.md
+          generate_release_notes: true
+          make_latest: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Comment on merged Changeset PR
+        if: ${{ github.event_name == 'push' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          RELEASE_VERSION: ${{ needs.check-changesets.outputs.current_version }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          OWNER_LOWER: ${{ github.repository_owner }}
+        with:
+          script: |
+            const version = process.env.RELEASE_VERSION;
+            const releaseUrl = process.env.RELEASE_URL;
+            const ownerLower = String(process.env.OWNER_LOWER || "").toLowerCase();
+            const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+            });
+            if (!pulls || pulls.length === 0) {
+              core.info("No associated PR found for release commit.");
+              return;
+            }
+            const body = [
+              `### Release \`v${version}\` Published`,
+              "",
+              `- **GitHub Release**: ${releaseUrl}`,
+              `- **TypeScript SDK**: \`npm install @scace/sdk@${version}\``,
+              `- **POS**: web bundle and cross-platform desktop installers`,
+              `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs}:${version}\``,
+              `- **Android APK**: \`scace-v${version}.apk\` (building and attaching to release)`,
+            ].join("\n");
+
+            for (const pr of pulls) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                body,
+              });
+            }
+
+      - name: Write release summary
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        env:
+          RELEASE_VERSION: ${{ needs.check-changesets.outputs.current_version }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          OWNER_LOWER: ${{ github.repository_owner }}
+        run: |
+          {
+            echo "### Unified Release \`v${RELEASE_VERSION}\`"
+            echo ""
+            echo "- **GitHub Release**: ${RELEASE_URL}"
+            echo "- **npm SDK**: \`@scace/sdk@${RELEASE_VERSION}\`"
+            echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs}:${RELEASE_VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pos-web-release:
+    name: Build POS Web Release Bundle
+    needs: [check-changesets, ci, publish-release]
+    if: ${{ needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build POS web bundle
+        run: pnpm --filter pos build
+
+      - name: Package POS web bundle
+        run: tar -czf scace-pos-web.tar.gz -C apps/pos dist package.json
+
+      - name: Upload POS web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-pos-web
+          path: scace-pos-web.tar.gz
+          retention-days: 7
+
+  pos-desktop-release:
+    name: Build POS Desktop Installers (${{ matrix.platform }})
+    needs: [check-changesets, ci, publish-release]
+    if: ${{ needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            bundle_path: apps/pos/src-tauri/target/release/bundle
+            rust_targets: ""
+            args: ""
+          - platform: windows-latest
+            bundle_path: apps/pos/src-tauri/target/release/bundle
+            rust_targets: ""
+            args: ""
+          - platform: macos-latest
+            bundle_path: apps/pos/src-tauri/target/universal-apple-darwin/release/bundle
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libudev-dev \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/pos/src-tauri -> target
+
+      - name: Build POS Tauri installer
+        run: pnpm --filter pos tauri build ${{ matrix.args }}
+
+      - name: Upload POS desktop installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-pos-${{ matrix.platform }}
+          path: ${{ matrix.bundle_path }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  attach-pos-release-assets:
+    name: Attach POS Assets to Unified GitHub Release
+    needs: [check-changesets, publish-release, pos-web-release, pos-desktop-release]
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' && needs.pos-web-release.result == 'success' && needs.pos-desktop-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download POS release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: scace-pos-*
+          path: release-assets
+          merge-multiple: false
+
+      - name: Attach POS assets to unified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.check-changesets.outputs.current_version }}
+        run: |
+          mapfile -d '' assets < <(find release-assets -type f -print0)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "ERROR: No POS release assets were downloaded."
+            exit 1
+          fi
+          gh release upload "$TAG" "${assets[@]}" --clobber
 
   android-release:
     name: Build & Attach Android APK Release
     needs: [check-changesets, ci, publish-release]
-    if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    if: ${{ !cancelled() && needs.check-changesets.outputs.should_publish_release == 'true' && needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -295,16 +567,17 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           fi
 
-      - name: Run Android Unit Tests
+      - name: Run Android Unit Tests (when Release CI was skipped)
+        if: ${{ needs.ci.result == 'skipped' }}
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Versioned Android APK
+      - name: Build Versioned Android APK & Checksum
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION: ${{ needs.check-changesets.outputs.current_version }}
+          CODE: ${{ needs.check-changesets.outputs.android_version_code }}
         run: |
-          VERSION="${{ needs.check-changesets.outputs.current_version }}"
-          CODE="${{ needs.check-changesets.outputs.android_version_code }}"
           mkdir -p release-artifacts
 
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -323,28 +596,31 @@ jobs:
 
           if [ -f "$APK_FILE" ]; then
             cp "$APK_FILE" "release-artifacts/scace-v${VERSION}.apk"
+            (cd release-artifacts && sha256sum "scace-v${VERSION}.apk" > "scace-v${VERSION}.apk.sha256")
             echo "Built APK: release-artifacts/scace-v${VERSION}.apk"
           else
             echo "ERROR: APK output not found!"
             exit 1
           fi
 
-      - name: Attach Android APK to Unified GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.check-changesets.outputs.current_version }}
-          name: Scace v${{ needs.check-changesets.outputs.current_version }}
-          generate_release_notes: true
-          files: apps/android/release-artifacts/*.apk
-          draft: false
-          prerelease: false
+      - name: Attach Android APK & Checksum to Unified GitHub Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check-changesets.outputs.current_version }}
+        run: |
+          TAG="v${VERSION}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Scace ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" release-artifacts/* --clobber
 
   docker-release:
     name: Smoke Test & Push Release GHCR Images
     needs: [check-changesets, ci, publish-release]
-    if: ${{ needs.check-changesets.outputs.consumed_changesets == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    if: ${{ !cancelled() && needs.check-changesets.outputs.should_publish_release == 'true' && needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/reusable-docker.yml
     with:
       push: true
@@ -352,3 +628,4 @@ jobs:
       major_minor: ${{ needs.check-changesets.outputs.major_minor }}
       should_tag_version: true
       push_latest: ${{ github.ref == 'refs/heads/main' }}
+    secrets: inherit

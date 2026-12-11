@@ -16,6 +16,7 @@ import {
   clearPendingAuthFlow,
   completePendingOnboarding,
   detectClientDeviceLabel,
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   loadPendingAuthFlow,
@@ -43,12 +44,7 @@ export const Route = createFileRoute("/verify-otp")({
       search.mode === "forget-password"
         ? search.mode
         : undefined,
-    redirectTo:
-      typeof search.redirectTo === "string" &&
-      search.redirectTo.trim().length > 0 &&
-      search.redirectTo.trim().length <= 2048
-        ? search.redirectTo.trim()
-        : undefined,
+    redirectTo: extractRedirectSearchParam(search),
     next: search.next === "create-organization" ? "create-organization" : undefined,
   }),
   beforeLoad: async ({ search }) => {

@@ -24,10 +24,6 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  packages: write
-
 env:
   REGISTRY: ghcr.io
 
@@ -66,7 +62,7 @@ jobs:
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
 
       - name: Extract Docker metadata
         id: meta

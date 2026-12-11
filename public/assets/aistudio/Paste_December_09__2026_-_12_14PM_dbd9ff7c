@@ -1,0 +1,941 @@
+Run pnpm test && pnpm --filter @scace/sdk test
+$ node scripts/ensure-pnpm.mjs
+$ pnpm --filter @scace/db build && pnpm --filter @scace/db test && pnpm --filter @scace/sdk build && pnpm --filter @scace/auth build && pnpm --filter @scace/docs build && pnpm --filter @scace/api test
+$ prisma generate && node -e "const fs=require('node:fs');if(!fs.existsSync('dist/index.d.ts')||!fs.existsSync('dist/generated/prisma/client.d.ts')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}" && tsc -p tsconfig.json
+Loaded Prisma config from prisma.config.ts.
+
+Prisma schema loaded from prisma/schema.prisma.
+
+✔ Generated Prisma Client (7.10.1) to ./src/generated/prisma in 1.81s
+
+$ tsc -p tsconfig.json
+$ pnpm run sdk:generate
+$ node scripts/generate-sdk.mjs
+[scace-sdk] Generated typed SDK from 62 controllers (698 endpoints) -> src/generated
+$ tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/write-dist-pkg.mjs
+$ vite build
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 221 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/client/assets/styles-DP-A9jBF.css                       27.30 kB │ gzip:   6.01 kB
+dist/client/assets/c._orgSlug-BBeN-lig.js                     0.46 kB │ gzip:   0.33 kB
+dist/client/assets/routes-D_rmXbi-.js                         0.48 kB │ gzip:   0.34 kB
+dist/client/assets/oauth.device-Crc4vAYC.js                   6.56 kB │ gzip:   2.05 kB
+dist/client/assets/forgot-password-CNranFSm.js                7.82 kB │ gzip:   2.18 kB
+dist/client/assets/reset-password-B0Xx2ioq.js                 8.51 kB │ gzip:   2.32 kB
+dist/client/assets/AuthLayout-vUmu44r3.js                     8.64 kB │ gzip:   1.86 kB
+dist/client/assets/create-organization-hZde1j-j.js            9.03 kB │ gzip:   2.31 kB
+dist/client/assets/sign-up-BAoG6mjZ.js                        9.54 kB │ gzip:   2.54 kB
+dist/client/assets/accept-invite.index-DWstyH6l.js            9.65 kB │ gzip:   2.61 kB
+dist/client/assets/oauth.consent-gCNCLUAa.js                  9.77 kB │ gzip:   2.51 kB
+dist/client/assets/verify-otp-CNf0hAbe.js                    11.60 kB │ gzip:   3.42 kB
+dist/client/assets/accept-invite._invitationId-Ber6hoo2.js   16.99 kB │ gzip:   4.03 kB
+dist/client/assets/OrganizationCreatorForm-COdNJfRe.js       19.54 kB │ gzip:   4.34 kB
+dist/client/assets/workspaces-_CCcsoSd.js                    19.85 kB │ gzip:   3.88 kB
+dist/client/assets/sign-in-BicGdOQf.js                       24.76 kB │ gzip:   6.24 kB
+dist/client/assets/mcp-Bp8GcAe8.js                           43.92 kB │ gzip:   7.76 kB
+dist/client/assets/CustomerAuthPortalView-CiTqpuhH.js        93.22 kB │ gzip:  14.38 kB
+dist/client/assets/index-Avvr_k7J.js                        699.70 kB │ gzip: 203.31 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 769ms
+vite v8.4.1 building ssr environment for production...
+transforming...
+✓ 166 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/server/assets/empty-plugin-adapters-nck8Ehqd.js          0.26 kB │ gzip:  0.17 kB
+dist/server/assets/start-DqaY3JQX.js                          0.27 kB │ gzip:  0.20 kB
+dist/server/assets/c._orgSlug-CBRnMJ6l.js                     0.79 kB │ gzip:  0.44 kB
+dist/server/assets/routes-B45zjFwo.js                         0.89 kB │ gzip:  0.48 kB
+dist/server/assets/customer-server-BNbkz3iQ.js                1.40 kB │ gzip:  0.63 kB
+dist/server/assets/_tanstack-start-manifest_v-WwhYYYo7.js     3.78 kB │ gzip:  0.79 kB
+dist/server/assets/oauth.device-BHyegQ7Y.js                   9.87 kB │ gzip:  2.51 kB
+dist/server/assets/forgot-password-CmULZ00x.js               11.66 kB │ gzip:  2.69 kB
+dist/server/assets/AuthLayout-CM8sj7ZK.js                    12.53 kB │ gzip:  2.31 kB
+dist/server/assets/reset-password-BOPDFzXv.js                12.81 kB │ gzip:  2.89 kB
+dist/server/assets/create-organization-CzaT2CG9.js           13.85 kB │ gzip:  2.95 kB
+dist/server/assets/sign-up-BotpKrWP.js                       14.46 kB │ gzip:  3.16 kB
+dist/server/assets/accept-invite.index-llSiGL-b.js           14.76 kB │ gzip:  3.30 kB
+dist/server/assets/oauth.consent-DXND4QTM.js                 14.81 kB │ gzip:  3.24 kB
+dist/server/assets/verify-otp-D_cBVA8w.js                    18.76 kB │ gzip:  4.47 kB
+dist/server/assets/router-Bxy5sBx-.js                        20.62 kB │ gzip:  4.70 kB
+dist/server/assets/accept-invite._invitationId-ChQvcKrx.js   27.19 kB │ gzip:  5.31 kB
+dist/server/assets/workspaces-ffpqp9wX.js                    30.75 kB │ gzip:  5.03 kB
+dist/server/assets/OrganizationCreatorForm-C-PDnh57.js       31.29 kB │ gzip:  5.70 kB
+dist/server/assets/sign-in-DXRCyYb6.js                       32.71 kB │ gzip:  5.83 kB
+dist/server/assets/mcp-10DAwiMW.js                           72.48 kB │ gzip: 10.57 kB
+dist/server/assets/CustomerAuthPortalView-ED-gU4zy.js       150.66 kB │ gzip: 19.60 kB
+dist/server/assets/api-DxgMQnlF.js                          160.04 kB │ gzip: 22.26 kB
+dist/server/server.js                                       273.28 kB │ gzip: 66.95 kB
+
+✓ built in 527ms
+$ node scripts/generate-docs.mjs
+[scace-docs] Generated API catalog from 62 controllers (698 endpoints across 65 namespaces)
+$ vite build
+vite v8.4.1 building client environment for production...
+transforming...
+✓ 2361 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/client/assets/styles-BSk3qvua.css           34.58 kB │ gzip:   7.25 kB
+dist/client/assets/arrow-right-C3YQwec-.js        0.19 kB │ gzip:   0.17 kB
+dist/client/assets/CodeBlock-4UejdT5g.js          4.68 kB │ gzip:   1.81 kB
+dist/client/assets/SdkInitBanner-CWq85oLa.js      5.14 kB │ gzip:   1.49 kB
+dist/client/assets/api-CMufzB6D.js                5.65 kB │ gzip:   1.75 kB
+dist/client/assets/_slug-DYZVC5qK.js              7.17 kB │ gzip:   1.73 kB
+dist/client/assets/routes-DbeFhaHy.js            13.39 kB │ gzip:   2.92 kB
+dist/client/assets/_namespace-BbgwnnhY.js        29.30 kB │ gzip:   6.10 kB
+dist/client/assets/index-Dy2XocTq.js          3,393.82 kB │ gzip: 406.09 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 597ms
+vite v8.4.1 building ssr environment for production...
+transforming...
+✓ 136 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/server/assets/empty-plugin-adapters-nck8Ehqd.js           0.26 kB │ gzip:   0.17 kB
+dist/server/assets/start-DqaY3JQX.js                           0.27 kB │ gzip:   0.20 kB
+dist/server/assets/_tanstack-start-manifest_v-CmePBR6l.js      1.38 kB │ gzip:   0.46 kB
+dist/server/assets/CodeBlock-DGsGSB0q.js                       6.75 kB │ gzip:   1.97 kB
+dist/server/assets/SdkInitBanner-DJz_XQsZ.js                   7.08 kB │ gzip:   1.62 kB
+dist/server/assets/api---pkqu8-.js                             9.35 kB │ gzip:   2.29 kB
+dist/server/assets/_slug-BkaY3TRk.js                          11.49 kB │ gzip:   2.22 kB
+dist/server/assets/routes-QWNohDcW.js                         20.33 kB │ gzip:   3.30 kB
+dist/server/assets/_namespace-BRc6aHLI.js                     47.27 kB │ gzip:   7.61 kB
+dist/server/server.js                                        264.43 kB │ gzip:  64.35 kB
+dist/server/assets/router-BoxIWx9d.js                      4,235.45 kB │ gzip: 291.32 kB
+
+✓ built in 258ms
+$ node -e "const fs=require('node:fs'),cp=require('node:child_process');const run=(f)=>cp.execFileSync('pnpm',['--filter',f,'build'],{stdio:'inherit',shell:process.platform==='win32'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('@scace/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('@scace/auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('@scace/docs');"
+$ tsc -p tsconfig.json && node scripts/run-tests.mjs
+[api-tests] Running 17 compiled spec files...
+TAP version 13
+# Subtest: Android Digital Asset Links & Passkey Authentication
+    # Subtest: normalizes SHA-256 certificate fingerprints and derives android:apk-key-hash origins
+    ok 1 - normalizes SHA-256 certificate fingerprints and derives android:apk-key-hash origins
+      ---
+      duration_ms: 0.776758
+      type: 'test'
+      ...
+    # Subtest: builds /.well-known/assetlinks.json for android.scace.io and merges additional builds
+    ok 2 - builds /.well-known/assetlinks.json for android.scace.io and merges additional builds
+      ---
+      duration_ms: 0.586899
+      type: 'test'
+      ...
+    # Subtest: resolves RP ID and combined web + Android origins cleanly
+    ok 3 - resolves RP ID and combined web + Android origins cleanly
+      ---
+      duration_ms: 0.180463
+      type: 'test'
+      ...
+    # Subtest: registers and authenticates an Android Credential Manager passkey via android:apk-key-hash origin and issues a bearer session
+    ok 4 - registers and authenticates an Android Credential Manager passkey via android:apk-key-hash origin and issues a bearer session
+      ---
+      duration_ms: 15.235779
+      type: 'test'
+      ...
+    # Subtest: rejects untrusted Android origins, cross-user challenge tampering, duplicate credentials, and unauthorized management
+    ok 5 - rejects untrusted Android origins, cross-user challenge tampering, duplicate credentials, and unauthorized management
+      ---
+      duration_ms: 4.756388
+      type: 'test'
+      ...
+    1..5
+ok 1 - Android Digital Asset Links & Passkey Authentication
+  ---
+  duration_ms: 22.416372
+  type: 'suite'
+  ...
+# [Nest] 4165  - 12/09/2026, 9:04:30 AM     LOG [EmailService] [DEV OTP FALLBACK] To=cfo@apexretail.com | Type=sign-in | Code=482913 | Expires=10m
+# Subtest: Auth Portal API & SSR End-to-End
+    # Subtest: exposes Better Auth Email OTP methods and formats offline OTP delivery safely
+    ok 1 - exposes Better Auth Email OTP methods and formats offline OTP delivery safely
+      ---
+      duration_ms: 1.657432
+      type: 'test'
+      ...
+    # Subtest: returns sanitized public invitation previews and enforces verified email on acceptance
+    ok 2 - returns sanitized public invitation previews and enforces verified email on acceptance
+      ---
+      duration_ms: 2.153674
+      type: 'test'
+      ...
+    # Subtest: previews OAuth2 PKCE consent metadata and validates redirect URI, scopes, and challenge
+    ok 3 - previews OAuth2 PKCE consent metadata and validates redirect URI, scopes, and challenge
+      ---
+      duration_ms: 1.043742
+      type: 'test'
+      ...
+    # Subtest: renders all apps/auth SSR routes, defaults API URL to https://auth.scace.io, and proxies API requests
+    ok 4 - renders all apps/auth SSR routes, defaults API URL to https://auth.scace.io, and proxies API requests
+      ---
+      duration_ms: 890.086607
+      type: 'test'
+      ...
+    # Subtest: loads custom ENV_FILE and runtime overrides into prebuilt auth and docs bundles without rebuilding
+    ok 5 - loads custom ENV_FILE and runtime overrides into prebuilt auth and docs bundles without rebuilding
+      ---
+      duration_ms: 699.338827
+      type: 'test'
+      ...
+# 2026-12-09T09:04:32.369Z WARN [Better Auth]: User not found
+# 2026-12-09T09:04:32.447Z WARN [Better Auth]: User not found
+# 2026-12-09T09:04:32.525Z WARN [Better Auth]: User not found
+# 2026-12-09T09:04:32.590Z WARN [Better Auth]: User not found
+# 2026-12-09T09:04:32.658Z WARN [Better Auth]: User not found
+# 2026-12-09T09:04:32.721Z WARN [Better Auth]: User not found
+    # Subtest: allows CORS_ALLOWED_ORIGINS domains, subdomains, and redirect domains as Better Auth callbacks without 403
+    not ok 6 - allows CORS_ALLOWED_ORIGINS domains, subdomains, and redirect domains as Better Auth callbacks without 403
+      ---
+      duration_ms: 640.456564
+      type: 'test'
+      location: '/home/runner/work/erpm/erpm/apps/api/dist/auth/auth-portal.spec.js:576:5'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        401 !== 403
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 403
+      actual: 401
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///home/runner/work/erpm/erpm/apps/api/dist/auth/auth-portal.spec.js:669:20)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    1..6
+not ok 2 - Auth Portal API & SSR End-to-End
+  ---
+  duration_ms: 2236.136026
+  type: 'suite'
+  location: '/home/runner/work/erpm/erpm/apps/api/dist/auth/auth-portal.spec.js:145:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# (node:4171) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: MCP & Agent Authentication End-to-End Pipeline
+    # Subtest: exposes RFC 9728 protected resource metadata, RFC 8414 server metadata, OIDC config, and JWKS
+    ok 1 - exposes RFC 9728 protected resource metadata, RFC 8414 server metadata, OIDC config, and JWKS
+      ---
+      duration_ms: 22.577755
+      type: 'test'
+      ...
+    # Subtest: returns RFC 9728 WWW-Authenticate *** on 401 and blocks invalid *** to session cookies
+    ok 2 - returns RFC 9728 WWW-Authenticate *** on 401 and blocks invalid *** to session cookies
+      ---
+      duration_ms: 6.352386
+      type: 'test'
+      ...
+    # Subtest: supports OAuth 2.1 Authorization Code + PKCE S256 redirect, form-urlencoded token exchange, resource indicator, refresh rotation & reuse detection
+    ok 3 - supports OAuth 2.1 Authorization Code + PKCE S256 redirect, form-urlencoded token exchange, resource indicator, refresh rotation & reuse detection
+      ---
+      duration_ms: 279.474448
+      type: 'test'
+      ...
+    # Subtest: supports M2M client_credentials (Basic, Post, private_key_jwt), service-principal AuditLog FK safety, introspection, and revocation
+    ok 4 - supports M2M client_credentials (Basic, Post, private_key_jwt), service-principal AuditLog FK safety, introspection, and revocation
+      ---
+      duration_ms: 35.625248
+      type: 'test'
+      ...
+    # Subtest: supports PAT (scace_pat_*) *** X-API-Key agent authentication with scope & organization enforcement
+    ok 5 - supports PAT (scace_pat_*) *** X-API-Key agent authentication with scope & organization enforcement
+      ---
+      duration_ms: 11.863118
+      type: 'test'
+      ...
+    # Subtest: advertises valid ERP scopes consistent with ALL_ERP_SCOPES
+    ok 6 - advertises valid ERP scopes consistent with ALL_ERP_SCOPES
+      ---
+      duration_ms: 0.235917
+      type: 'test'
+      ...
+    1..6
+ok 3 - MCP & Agent Authentication End-to-End Pipeline
+  ---
+  duration_ms: 456.739284
+  type: 'suite'
+  ...
+# Subtest: Organization Billing, Free Trials & System Admin Governance
+    # Subtest: encrypts platform billing secrets with AES-256-GCM and computes invoice totals
+    ok 1 - encrypts platform billing secrets with AES-256-GCM and computes invoice totals
+      ---
+      duration_ms: 13.201877
+      type: 'test'
+      ...
+    # Subtest: grants billing RBAC permissions strictly to authorized organization roles
+    ok 2 - grants billing RBAC permissions strictly to authorized organization roles
+      ---
+      duration_ms: 1.039124
+      type: 'test'
+      ...
+    # Subtest: evaluates trial -> grace period -> full lockout lifecycle accurately
+    ok 3 - evaluates trial -> grace period -> full lockout lifecycle accurately
+      ---
+      duration_ms: 0.708303
+      type: 'test'
+      ...
+    # Subtest: applies system admin overrides for exemptions, forced statuses, quotas, and features
+    ok 4 - applies system admin overrides for exemptions, forced statuses, quotas, and features
+      ---
+      duration_ms: 0.466878
+      type: 'test'
+      ...
+    # Subtest: verifies SystemAdminGuard blocks non-admins, service principals, and unverified users
+    ok 5 - verifies SystemAdminGuard blocks non-admins, service principals, and unverified users
+      ---
+      duration_ms: 1.154289
+      type: 'test'
+      ...
+    # Subtest: enforces billing lockouts and feature gates system-wide in OrganizationGuard while exempting billing recovery routes
+    ok 6 - enforces billing lockouts and feature gates system-wide in OrganizationGuard while exempting billing recovery routes
+      ---
+      duration_ms: 1.424549
+      type: 'test'
+      ...
+    # Subtest: verifies quota enforcement and idempotent M-Pesa subscription settlement
+    ok 7 - verifies quota enforcement and idempotent M-Pesa subscription settlement
+      ---
+      duration_ms: 2.485176
+      type: 'test'
+      ...
+    1..7
+ok 4 - Organization Billing, Free Trials & System Admin Governance
+  ---
+  duration_ms: 21.417226
+  type: 'suite'
+  ...
+# Subtest: Runtime Environment Configuration (env.ts)
+    # Subtest: treats blank .env.example-style empty strings as unset defaults without throwing
+    ok 1 - treats blank .env.example-style empty strings as unset defaults without throwing
+      ---
+      duration_ms: 9.512846
+      type: 'test'
+      ...
+    # Subtest: loads custom ENV_FILE at runtime while giving explicit non-empty env vars precedence
+    ok 2 - loads custom ENV_FILE at runtime while giving explicit non-empty env vars precedence
+      ---
+      duration_ms: 2.94264
+      type: 'test'
+      ...
+    # Subtest: normalizes CORS_ALLOWED_ORIGINS and AUTH_ALLOWED_REDIRECT_ORIGINS domains and strips trailing slashes
+    ok 3 - normalizes CORS_ALLOWED_ORIGINS and AUTH_ALLOWED_REDIRECT_ORIGINS domains and strips trailing slashes
+      ---
+      duration_ms: 1.863584
+      type: 'test'
+      ...
+    1..3
+ok 5 - Runtime Environment Configuration (env.ts)
+  ---
+  duration_ms: 16.346372
+  type: 'suite'
+  ...
+# Subtest: Customer Authentication & Customer Portal API
+    # Subtest: registers a customer by email + password, links existing unportalized Customer, and verifies registration via OTP with HttpOnly/Partitioned cookie
+    ok 1 - registers a customer by email + password, links existing unportalized Customer, and verifies registration via OTP with HttpOnly/Partitioned cookie
+      ---
+      duration_ms: 90.734552
+      type: 'test'
+      ...
+    # Subtest: registers a phone-only customer in a separate organization with isolated uniqueness and verifies via SMS OTP
+    ok 2 - registers a phone-only customer in a separate organization with isolated uniqueness and verifies via SMS OTP
+      ---
+      duration_ms: 6.147625
+      type: 'test'
+      ...
+    # Subtest: enforces OTP cooldown, OTP sign-in, and non-enumerating unknown-account response
+    ok 3 - enforces OTP cooldown, OTP sign-in, and non-enumerating unknown-account response
+      ---
+      duration_ms: 7.003872
+      type: 'test'
+      ...
+    # Subtest: enforces refresh CSRF on cookie-only calls, rotates refresh tokens, and revokes the token family on reuse detection
+    ok 4 - enforces refresh CSRF on cookie-only calls, rotates refresh tokens, and revokes the token family on reuse detection
+      ---
+      duration_ms: 7.439893
+      type: 'test'
+      ...
+    # Subtest: enforces strict isolation between customer JWTs and ERP staff routes/tokens, plus org/customer tenant scoping
+    ok 5 - enforces strict isolation between customer JWTs and ERP staff routes/tokens, plus org/customer tenant scoping
+      ---
+      duration_ms: 16.517622
+      type: 'test'
+      ...
+    # Subtest: serves customer portal profile, orders, invoices (JSON/HTML/PDF), deliveries, and PO submission/cancellation
+    ok 6 - serves customer portal profile, orders, invoices (JSON/HTML/PDF), deliveries, and PO submission/cancellation
+      ---
+      duration_ms: 30.414855
+      type: 'test'
+      ...
+    # Subtest: supports contact OTP verification, password change/reset session invalidation, and lockout after 5 wrong passwords
+    ok 7 - supports contact OTP verification, password change/reset session invalidation, and lockout after 5 wrong passwords
+      ---
+      duration_ms: 222.919968
+      type: 'test'
+      ...
+    # Subtest: allows ERP admins to provision, inspect, suspend, reactivate, and revoke sessions for customer portal accounts
+    ok 8 - allows ERP admins to provision, inspect, suspend, reactivate, and revoke sessions for customer portal accounts
+      ---
+      duration_ms: 76.33292
+      type: 'test'
+      ...
+    # Subtest: supports <org-slug>.customers.auth.scace.io tenant lookup, host org resolution, CSRF origin check, and single-use ecommerce exchange handoff
+    ok 9 - supports <org-slug>.customers.auth.scace.io tenant lookup, host org resolution, CSRF origin check, and single-use ecommerce exchange handoff
+      ---
+      duration_ms: 32.02149
+      type: 'test'
+      ...
+    1..9
+ok 6 - Customer Authentication & Customer Portal API
+  ---
+  duration_ms: 584.228732
+  type: 'suite'
+  ...
+# (node:4269) [FSTDEP022] FastifyWarning: The router options for ignoreTrailingSlash property access is deprecated. Please use "options.routerOptions" instead for accessing router options. The router options will be removed in `fastify@6`.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Branch Devices, Initialization & User Check-In Pipeline
+    # Subtest: configures RBAC permissions for device actions across organization roles
+    ok 1 - configures RBAC permissions for device actions across organization roles
+      ---
+      duration_ms: 1.204124
+      type: 'test'
+      ...
+    # Subtest: validates branch/work-center constraints on creation, initializes via one-time setup code, and rejects replay
+    ok 2 - validates branch/work-center constraints on creation, initializes via one-time setup code, and rejects replay
+      ---
+      duration_ms: 227.824132
+      type: 'test'
+      ...
+    # Subtest: enforces staff PIN/badge setup, check-in attribution, operator RBAC & scope ceiling, branch isolation, lockout, and force-checkout
+    ok 3 - enforces staff PIN/badge setup, check-in attribution, operator RBAC & scope ceiling, branch isolation, lockout, and force-checkout
+      ---
+      duration_ms: 563.6299
+      type: 'test'
+      ...
+    1..3
+ok 7 - Branch Devices, Initialization & User Check-In Pipeline
+  ---
+  duration_ms: 856.349323
+  type: 'suite'
+  ...
+# Subtest: Stock Expiry Utilities, FEFO Allocation & Permissions
+    # Subtest: calculates shelf-life expiration dates and classifies buckets accurately
+    ok 1 - calculates shelf-life expiration dates and classifies buckets accurately
+      ---
+      duration_ms: 0.690386
+      type: 'test'
+      ...
+    # Subtest: allocates lots strictly in FEFO order and blocks expired lots under BLOCK_EXPIRED
+    ok 2 - allocates lots strictly in FEFO order and blocks expired lots under BLOCK_EXPIRED
+      ---
+      duration_ms: 2.657226
+      type: 'test'
+      ...
+    # Subtest: enforces inventory expiry, reporting, and communication RBAC permissions
+    ok 3 - enforces inventory expiry, reporting, and communication RBAC permissions
+      ---
+      duration_ms: 0.809727
+      type: 'test'
+      ...
+    1..3
+ok 8 - Stock Expiry Utilities, FEFO Allocation & Permissions
+  ---
+  duration_ms: 4.851841
+  type: 'suite'
+  ...
+# Subtest: Expiry Scanner, Auto-Quarantine, Write-Offs & Communication Outbox
+    # Subtest: scans lots idempotently, auto-quarantines expired stock, and routes outbox alerts with AlertRule cooldowns
+    ok 1 - scans lots idempotently, auto-quarantines expired stock, and routes outbox alerts with AlertRule cooldowns
+      ---
+      duration_ms: 4.470774
+      type: 'test'
+      ...
+    # Subtest: enforces SSRF guards, AES-256-GCM encryption, HMAC signing & HTML escaping for webhooks/email
+    ok 2 - enforces SSRF guards, AES-256-GCM encryption, HMAC signing & HTML escaping for webhooks/email
+      ---
+      duration_ms: 3.863865
+      type: 'test'
+      ...
+    1..2
+ok 9 - Expiry Scanner, Auto-Quarantine, Write-Offs & Communication Outbox
+  ---
+  duration_ms: 8.524466
+  type: 'suite'
+  ...
+# Subtest: Multi-Domain Operational Reporting, Exports & Schedules
+    # Subtest: generates all 4 report domains with strict organization isolation, safe CSV, and valid PDF exports
+    ok 1 - generates all 4 report domains with strict organization isolation, safe CSV, and valid PDF exports
+      ---
+      duration_ms: 4.250931
+      type: 'test'
+      ...
+    1..1
+ok 10 - Multi-Domain Operational Reporting, Exports & Schedules
+  ---
+  duration_ms: 4.471716
+  type: 'suite'
+  ...
+# Subtest: Delivery Security Utilities & RBAC Matrix
+    # Subtest: encrypts/decrypts carrier secrets and verifies HMAC signatures securely
+    ok 1 - encrypts/decrypts carrier secrets and verifies HMAC signatures securely
+      ---
+      duration_ms: 1.158755
+      type: 'test'
+      ...
+    # Subtest: blocks private/non-HTTPS SSRF carrier URLs and verifies OTP/tracking hashes
+    ok 2 - blocks private/non-HTTPS SSRF carrier URLs and verifies OTP/tracking hashes
+      ---
+      duration_ms: 3.104834
+      type: 'test'
+      ...
+    # Subtest: enforces delivery RBAC permissions across roles
+    ok 3 - enforces delivery RBAC permissions across roles
+      ---
+      duration_ms: 0.790017
+      type: 'test'
+      ...
+    1..3
+ok 11 - Delivery Security Utilities & RBAC Matrix
+  ---
+  duration_ms: 5.581727
+  type: 'suite'
+  ...
+# Subtest: Fleet, Dispatch Runs, COD Settlement, POD, Retries & Public Tracking
+    # Subtest: enforces vehicle capacity, dispatches runs, settles COD, and completes on POD
+    ok 1 - enforces vehicle capacity, dispatches runs, settles COD, and completes on POD
+      ---
+      duration_ms: 5.680598
+      type: 'test'
+      ...
+    # Subtest: handles failed attempts, auto-reschedule, return stock release, and masked public tracking
+    ok 2 - handles failed attempts, auto-reschedule, return stock release, and masked public tracking
+      ---
+      duration_ms: 1.516679
+      type: 'test'
+      ...
+    1..2
+ok 12 - Fleet, Dispatch Runs, COD Settlement, POD, Retries & Public Tracking
+  ---
+  duration_ms: 7.309346
+  type: 'suite'
+  ...
+# Subtest: Third-Party Carriers, Manual Fallback & Signed Webhooks
+    # Subtest: encrypts carrier credentials, falls back to manual on API failure, and verifies signed webhooks idempotently
+    ok 1 - encrypts carrier credentials, falls back to manual on API failure, and verifies signed webhooks idempotently
+      ---
+      duration_ms: 4.067614
+      type: 'test'
+      ...
+    1..1
+ok 13 - Third-Party Carriers, Manual Fallback & Signed Webhooks
+  ---
+  duration_ms: 4.300836
+  type: 'suite'
+  ...
+# Subtest: MCP Security, Drafts, Undo & Shift Scheduling E2E
+    # Subtest: 1. Supports Streamable HTTP /mcp initialize, ping, notification 202, and GET summary
+    ok 1 - 1. Supports Streamable HTTP /mcp initialize, ping, notification 202, and GET summary
+      ---
+      duration_ms: 45.057042
+      type: 'test'
+      ...
+    # Subtest: 2. Enforces MCP org policy, per-client executionMode/allowlist, batch limits & READ_ONLY blocks
+    ok 2 - 2. Enforces MCP org policy, per-client executionMode/allowlist, batch limits & READ_ONLY blocks
+      ---
+      duration_ms: 237.24395
+      type: 'test'
+      ...
+    # Subtest: 3. Detects shift conflicts, approved leave, holidays, missing skills & attendance exceptions
+    ok 3 - 3. Detects shift conflicts, approved leave, holidays, missing skills & attendance exceptions
+      ---
+      duration_ms: 26.751535
+      type: 'test'
+      ...
+    # Subtest: 4. Stages draft shift reassignment (service principal -> actorUserId null in AuditLog), publishes, and undoes cleanly
+    ok 4 - 4. Stages draft shift reassignment (service principal -> actorUserId null in AuditLog), publishes, and undoes cleanly
+      ---
+      duration_ms: 25.645577
+      type: 'test'
+      ...
+    # Subtest: 5. Generates entity-native DRAFT roster shifts, batch-publishes, and reverts back to DRAFT via undo
+    ok 5 - 5. Generates entity-native DRAFT roster shifts, batch-publishes, and reverts back to DRAFT via undo
+      ---
+      duration_ms: 43.610769
+      type: 'test'
+      ...
+    # Subtest: 6. Approves swap & assigns load-balanced work via MCP, and undoes both safely
+    ok 6 - 6. Approves swap & assigns load-balanced work via MCP, and undoes both safely
+      ---
+      duration_ms: 32.007199
+      type: 'test'
+      ...
+    # Subtest: 7. Enforces strict cross-organization isolation on MCP policies, rules, actions & shifts
+    ok 7 - 7. Enforces strict cross-organization isolation on MCP policies, rules, actions & shifts
+      ---
+      duration_ms: 16.029559
+      type: 'test'
+      ...
+    1..7
+ok 14 - MCP Security, Drafts, Undo & Shift Scheduling E2E
+  ---
+  duration_ms: 513.085879
+  type: 'suite'
+  ...
+# Subtest: Order Planning, Custom/Preorder Scheduling, Load Management & Production Integration
+    # Subtest: evaluates stock + BOM material readiness accurately (READY_FROM_STOCK vs MAKE_TO_ORDER_READY vs MATERIAL_CONSTRAINED)
+    ok 1 - evaluates stock + BOM material readiness accurately (READY_FROM_STOCK vs MAKE_TO_ORDER_READY vs MATERIAL_CONSTRAINED)
+      ---
+      duration_ms: 23.816617
+      type: 'test'
+      ...
+    # Subtest: enforces capacity policies, prevents slot overbooking, allows authorized override with AuditLog, and supports reschedule/cancel release
+    ok 2 - enforces capacity policies, prevents slot overbooking, allows authorized override with AuditLog, and supports reschedule/cancel release
+      ---
+      duration_ms: 31.274458
+      type: 'test'
+      ...
+    # Subtest: performs shift-aware load balancing across skilled workers and enforces utilization limits
+    ok 3 - performs shift-aware load balancing across skilled workers and enforces utilization limits
+      ---
+      duration_ms: 7.49736
+      type: 'test'
+      ...
+    # Subtest: closes the loop from Custom/Preorder -> MTO Production Batch -> QC Release / Direct Completion -> Order Ready -> Customer Portal Tracking
+    ok 4 - closes the loop from Custom/Preorder -> MTO Production Batch -> QC Release / Direct Completion -> Order Ready -> Customer Portal Tracking
+      ---
+      duration_ms: 37.436525
+      type: 'test'
+      ...
+    # Subtest: pauses short-stock pre-order with manager alerts, resumes on restock into balanced WorkItem/StaffShift scheduling, supports inventory auto-resume, and completes to READY
+    ok 5 - pauses short-stock pre-order with manager alerts, resumes on restock into balanced WorkItem/StaffShift scheduling, supports inventory auto-resume, and completes to READY
+      ---
+      duration_ms: 19.244259
+      type: 'test'
+      ...
+    1..5
+ok 15 - Order Planning, Custom/Preorder Scheduling, Load Management & Production Integration
+  ---
+  duration_ms: 197.697553
+  type: 'suite'
+  ...
+# Subtest: M-Pesa Security & Daraja Utilities
+    # Subtest: encrypts and decrypts payment secrets with AES-256-GCM and masks tails
+    ok 1 - encrypts and decrypts payment secrets with AES-256-GCM and masks tails
+      ---
+      duration_ms: 8.120274
+      type: 'test'
+      ...
+    # Subtest: normalizes Kenyan phone numbers and rejects invalid formats
+    ok 2 - normalizes Kenyan phone numbers and rejects invalid formats
+      ---
+      duration_ms: 0.598877
+      type: 'test'
+      ...
+    # Subtest: generates EAT timestamps and base64 STK passwords accurately
+    ok 3 - generates EAT timestamps and base64 STK passwords accurately
+      ---
+      duration_ms: 0.265883
+      type: 'test'
+      ...
+    # Subtest: validates whole shilling amounts and C2B decimal amounts
+    ok 4 - validates whole shilling amounts and C2B decimal amounts
+      ---
+      duration_ms: 0.179733
+      type: 'test'
+      ...
+    # Subtest: validates IP allowlist CIDRs and scrubs M-Pesa secrets in telemetry
+    ok 5 - validates IP allowlist CIDRs and scrubs M-Pesa secrets in telemetry
+      ---
+      duration_ms: 4.312084
+      type: 'test'
+      ...
+    # Subtest: restricts M-Pesa configuration permission to owner and admin roles
+    ok 6 - restricts M-Pesa configuration permission to owner and admin roles
+      ---
+      duration_ms: 0.784679
+      type: 'test'
+      ...
+    1..6
+ok 16 - M-Pesa Security & Daraja Utilities
+  ---
+  duration_ms: 15.153531
+  type: 'suite'
+  ...
+# Subtest: M-Pesa Multi-Organization Isolation, Callback Hardening & Settlement
+    # Subtest: enforces strict org isolation, IP allowlist, txToken verification, and idempotent POS STK settlement
+    ok 1 - enforces strict org isolation, IP allowlist, txToken verification, and idempotent POS STK settlement
+      ---
+      duration_ms: 8.803355
+      type: 'test'
+      ...
+    # Subtest: validates and settles C2B invoice payments and captures unmatched C2B safely
+    ok 2 - validates and settles C2B invoice payments and captures unmatched C2B safely
+      ---
+      duration_ms: 1.641527
+      type: 'test'
+      ...
+    1..2
+ok 17 - M-Pesa Multi-Organization Isolation, Callback Hardening & Settlement
+  ---
+  duration_ms: 10.624814
+  type: 'suite'
+  ...
+# Subtest: Staff Scheduling, Work Items, Production Capacity & Performance Valuations
+    # Subtest: enforces RBAC scopes for workShift, workItem, and performanceReview across roles
+    ok 1 - enforces RBAC scopes for workShift, workItem, and performanceReview across roles
+      ---
+      duration_ms: 0.949198
+      type: 'test'
+      ...
+    # Subtest: generates shift rosters skipping holidays & approved time off, claims open shifts with skill validation, swaps shifts, and tracks attendance
+    ok 2 - generates shift rosters skipping holidays & approved time off, claims open shifts with skill validation, swaps shifts, and tracks attendance
+      ---
+      duration_ms: 5.459282
+      type: 'test'
+      ...
+    # Subtest: manages unified work items, FINISH_TO_START dependency blocking & cycle checks, SLA detection, and production time/cost sync
+    ok 3 - manages unified work items, FINISH_TO_START dependency blocking & cycle checks, SLA detection, and production time/cost sync
+      ---
+      duration_ms: 2.780373
+      type: 'test'
+      ...
+    # Subtest: schedules production batches against published staff shifts, auto-assigns skilled operators, and generates work items
+    ok 4 - schedules production batches against published staff shifts, auto-assigns skilled operators, and generates work items
+      ---
+      duration_ms: 1.196743
+      type: 'test'
+      ...
+    # Subtest: computes automated staff KPIs, manages goals, and runs full supervisor performance review cycles
+    ok 5 - computes automated staff KPIs, manages goals, and runs full supervisor performance review cycles
+      ---
+      duration_ms: 3.099076
+      type: 'test'
+      ...
+    1..5
+ok 18 - Staff Scheduling, Work Items, Production Capacity & Performance Valuations
+  ---
+  duration_ms: 14.154747
+  type: 'suite'
+  ...
+# Subtest: Product Workflow Customization & QC Engine
+    # Subtest: evaluates workflow profile match criteria accurately
+    ok 1 - evaluates workflow profile match criteria accurately
+      ---
+      duration_ms: 0.447888
+      type: 'test'
+      ...
+    # Subtest: validates PASS_FAIL, NUMERIC_MEASUREMENT tolerances, and role-gated SIGN_OFFs
+    ok 2 - validates PASS_FAIL, NUMERIC_MEASUREMENT tolerances, and role-gated SIGN_OFFs
+      ---
+      duration_ms: 1.786096
+      type: 'test'
+      ...
+    # Subtest: auto-applies matching workflow profile to new batches and enforces QC during inspection
+    ok 3 - auto-applies matching workflow profile to new batches and enforces QC during inspection
+      ---
+      duration_ms: 3.222112
+      type: 'test'
+      ...
+    # Subtest: previews and applies manual overrides on PLANNED batches and blocks overrides on RELEASED batches
+    ok 4 - previews and applies manual overrides on PLANNED batches and blocks overrides on RELEASED batches
+      ---
+      duration_ms: 1.286389
+      type: 'test'
+      ...
+    1..4
+ok 19 - Product Workflow Customization & QC Engine
+  ---
+  duration_ms: 7.348474
+  type: 'suite'
+  ...
+# Subtest: Enterprise Shift Check-In, Work Items Execution & Manager Approvals E2E
+    # Subtest: 1. Enforces policy RBAC and configures enterprise geofence, device, work-item, and approval policy
+    ok 1 - 1. Enforces policy RBAC and configures enterprise geofence, device, work-item, and approval policy
+      ---
+      duration_ms: 213.333686
+      type: 'test'
+      ...
+    # Subtest: 2. Reports shift readiness and blocks clock-in on early window, missing device session, and outside geofence
+    ok 2 - 2. Reports shift readiness and blocks clock-in on early window, missing device session, and outside geofence
+      ---
+      duration_ms: 41.472615
+      type: 'test'
+      ...
+    # Subtest: 3. Enforces active clock-in gate on work items, auto-links shift, and validates checklist review gate
+    ok 3 - 3. Enforces active clock-in gate on work items, auto-links shift, and validates checklist review gate
+      ---
+      duration_ms: 70.945943
+      type: 'test'
+      ...
+    # Subtest: 4. Blocks clock-out on open timer when BLOCK, then auto-stops under AUTO_STOP_AND_LOG and enforces handover on carryover items
+    ok 4 - 4. Blocks clock-out on open timer when BLOCK, then auto-stops under AUTO_STOP_AND_LOG and enforces handover on carryover items
+      ---
+      duration_ms: 39.237984
+      type: 'test'
+      ...
+    # Subtest: 5. Unified Manager Approvals Inbox: rejects work item with rework tracking, then batch-decides approvals
+    ok 5 - 5. Unified Manager Approvals Inbox: rejects work item with rework tracking, then batch-decides approvals
+      ---
+      duration_ms: 48.636806
+      type: 'test'
+      ...
+    # Subtest: 6. Payroll TimesheetPeriod lifecycle blocks locked adjustments & Temporal sweep escalates overdue approvals
+    ok 6 - 6. Payroll TimesheetPeriod lifecycle blocks locked adjustments & Temporal sweep escalates overdue approvals
+      ---
+      duration_ms: 33.66568
+      type: 'test'
+      ...
+    # Subtest: 7. Enforces MCP tool execution + snapshot undo for lock & enforces strict cross-organization tenant isolation
+    ok 7 - 7. Enforces MCP tool execution + snapshot undo for lock & enforces strict cross-organization tenant isolation
+      ---
+      duration_ms: 20.363365
+      type: 'test'
+      ...
+    1..7
+ok 20 - Enterprise Shift Check-In, Work Items Execution & Manager Approvals E2E
+  ---
+  duration_ms: 574.889196
+  type: 'suite'
+  ...
+# [Nest] 4397  - 12/09/2026, 9:04:37 AM    WARN [TemporalService] Failed updating Temporal schedule org-schedule:org_1:CRM_SYNC: Schedule not found
+# Subtest: Temporal Global Integration & Organization Workflows
+    # Subtest: resolves settings across disabled, self-hosted gRPC, Temporal Cloud API key, and mTLS PEMs
+    ok 1 - resolves settings across disabled, self-hosted gRPC, Temporal Cloud API key, and mTLS PEMs
+      ---
+      duration_ms: 5.675189
+      type: 'test'
+      ...
+    # Subtest: builds deterministic tenant-prefixed workflow and schedule IDs
+    ok 2 - builds deterministic tenant-prefixed workflow and schedule IDs
+      ---
+      duration_ms: 0.17796
+      type: 'test'
+      ...
+    # Subtest: records graceful offline fallback when Temporal global client is unavailable
+    ok 3 - records graceful offline fallback when Temporal global client is unavailable
+      ---
+      duration_ms: 0.67982
+      type: 'test'
+      ...
+    # Subtest: starts programmatic workflows on the global Temporal client and isolates runs by organization
+    ok 4 - starts programmatic workflows on the global Temporal client and isolates runs by organization
+      ---
+      duration_ms: 1.514194
+      type: 'test'
+      ...
+    # Subtest: validates and syncs per-organization Temporal schedules
+    ok 5 - validates and syncs per-organization Temporal schedules
+      ---
+      duration_ms: 1.633115
+      type: 'test'
+      ...
+    # Subtest: orchestrates PREORDER_PRODUCTION workflow start, signals, state query, and inventory restock event bridge
+    ok 6 - orchestrates PREORDER_PRODUCTION workflow start, signals, state query, and inventory restock event bridge
+      ---
+      duration_ms: 0.67979
+      type: 'test'
+      ...
+    1..6
+ok 21 - Temporal Global Integration & Organization Workflows
+  ---
+  duration_ms: 11.139118
+  type: 'suite'
+  ...
+# Subtest: Product Variants, Customizable Addons & Production Integration
+    # Subtest: 1. Creates variant options, product template, generates concrete variants, and resolves by attributes
+    ok 1 - 1. Creates variant options, product template, generates concrete variants, and resolves by attributes
+      ---
+      duration_ms: 29.319214
+      type: 'test'
+      ...
+    # Subtest: 2. Resolves variant BOM/routing via parent template fallback and allows variant-specific BOM overrides
+    ok 2 - 2. Resolves variant BOM/routing via parent template fallback and allows variant-specific BOM overrides
+      ---
+      duration_ms: 10.729708
+      type: 'test'
+      ...
+    # Subtest: 3. Configures reusable AddonGroups with per-template free allowance, per-variant price overrides, and inventory-linked components
+    ok 3 - 3. Configures reusable AddonGroups with per-template free allowance, per-variant price overrides, and inventory-linked components
+      ---
+      duration_ms: 9.105117
+      type: 'test'
+      ...
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [b4f3c84d-1569-4758-9997-638b342d11c0] POST /api/v1/orders/pos/checkout -> 400 BAD_REQUEST: Item "CAKE-CUSTOM" is a product template. Select a concrete variant SKU instead.
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [1e44bb42-e29d-4646-85dc-08e332b27ca8] POST /api/v1/pricing/quote -> 400 BAD_REQUEST: Selected addon "SPRINKLES" is not available or is disabled for this product.
+    # Subtest: 4. Quotes prices with addons & free allowances, blocks direct TEMPLATE usage on orders, and deducts addon stock on POS & B2B fulfillment
+    ok 4 - 4. Quotes prices with addons & free allowances, blocks direct TEMPLATE usage on orders, and deducts addon stock on POS & B2B fulfillment
+      ---
+      duration_ms: 18.448824
+      type: 'test'
+      ...
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [03ad8e4a-6b68-460d-a8e7-a2eede355d4d] POST /api/v1/production/batches -> 400 BAD_REQUEST: Item "CAKE-CUSTOM" is a product template and cannot be produced directly; provide a concrete variant SKU or templateItemId + variantAttributes.
+    # Subtest: 5. Creates stock ProductionBatch by templateItemId + variantAttributes + addonSelections with BOM/routing fallback & operation notes
+    ok 5 - 5. Creates stock ProductionBatch by templateItemId + variantAttributes + addonSelections with BOM/routing fallback & operation notes
+      ---
+      duration_ms: 10.03183
+      type: 'test'
+      ...
+    # Subtest: 6. Exposes redacted catalog + addons in Customer Portal and creates MTO variant+addon ProductionBatch
+    ok 6 - 6. Exposes redacted catalog + addons in Customer Portal and creates MTO variant+addon ProductionBatch
+      ---
+      duration_ms: 13.788012
+      type: 'test'
+      ...
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [24772954-d052-46d7-88ed-15ad10685d65] POST /api/v1/addons/groups -> 403 FORBIDDEN: Insufficient organization permissions or token scope for the requested action.
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [18356db4-6e24-4a1c-8902-b6f916cfda2f] GET /api/v1/addons/groups/ag_47 -> 404 NOT_FOUND: Addon group was not found.
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [7da484d7-730d-44e5-9523-0a38d350a9d6] GET /api/v1/variants/itm_30 -> 404 NOT_FOUND: Product variant was not found.
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [0ce82c42-c247-404c-bbef-443e91dfa2c9] GET /api/v1/production/items/itm_30/effective-engineering -> 404 NOT_FOUND: Catalog item was not found.
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [9a3c0956-7063-41d8-b089-b982d042d39d] DELETE /api/v1/addons/groups/ag_47 -> 400 BAD_REQUEST: Cannot delete addon group "Cake Toppings" because it is currently attached to 2 product(s). Remove the bindings first.
+    # Subtest: 7. Enforces RBAC permissions and strict cross-organization tenant isolation
+    ok 7 - 7. Enforces RBAC permissions and strict cross-organization tenant isolation
+      ---
+      duration_ms: 3.355775
+      type: 'test'
+      ...
+# [Nest] 4405  - 12/09/2026, 9:04:39 AM    WARN [EnterpriseExceptionFilter] [dd6208e8-0d2e-4a30-87eb-a2cbfff2cbee] GET /api/v1/addons/groups/ag_100 -> 404 NOT_FOUND: Addon group was not found.
+    # Subtest: 8. Blocks deleting bound AddonGroup and allows deleting unbound AddonGroup
+    ok 8 - 8. Blocks deleting bound AddonGroup and allows deleting unbound AddonGroup
+      ---
+      duration_ms: 3.633455
+      type: 'test'
+      ...
+    1..8
+ok 22 - Product Variants, Customizable Addons & Production Integration
+  ---
+  duration_ms: 186.24452
+  type: 'suite'
+  ...
+1..22
+# tests 101
+# suites 22
+# pass 100
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 13246.754372
+[ELIFECYCLE] Test failed. See above for more details.
+Error: ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL
+
+  × "pnpm recursive run" failed in /home/runner/work/erpm/erpm/apps/api
+
+[ELIFECYCLE] Test failed. See above for more details.
+Error: Process completed with exit code 1.

@@ -10,6 +10,7 @@ import {
   type OrganizationCreatorSummary,
 } from "../components/OrganizationCreatorForm.js";
 import {
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   sanitizeRedirectUrl,
@@ -29,10 +30,7 @@ export const Route = createFileRoute("/create-organization")({
       typeof search.name === "string" && search.name.trim().length > 0
         ? search.name.trim().slice(0, 100)
         : undefined,
-    redirectTo:
-      typeof search.redirectTo === "string"
-        ? sanitizeRedirectUrl(search.redirectTo)
-        : undefined,
+    redirectTo: sanitizeRedirectUrl(extractRedirectSearchParam(search)),
     onboarding: search.onboarding === "signup" ? "signup" : undefined,
   }),
   head: () => ({

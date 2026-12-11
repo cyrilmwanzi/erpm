@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildReleaseNotes,
+  detectConsumedChangesets,
+  extractChangelogSection,
+  getUnifiedVersion,
+  parseCliArgs,
+} from "./release-utils.mjs";
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+const repoRoot = resolve(__dirname, "..");
+
+function git(cwd, args) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test Bot",
+      GIT_AUTHOR_EMAIL: "test@scace.io",
+      GIT_COMMITTER_NAME: "Test Bot",
+      GIT_COMMITTER_EMAIL: "test@scace.io",
+    },
+  }).trim();
+}
+
+function createTempRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "scace-release-test-"));
+  git(dir, ["init", "-b", "main"]);
+  mkdirSync(join(dir, ".changeset"), { recursive: true });
+  mkdirSync(join(dir, "packages/sdk"), { recursive: true });
+  mkdirSync(join(dir, "apps/api"), { recursive: true });
+  mkdirSync(join(dir, "apps/pos"), { recursive: true });
+
+  writeFileSync(join(dir, ".changeset/README.md"), "# Changesets\n", "utf8");
+  writeFileSync(
+    join(dir, ".changeset/fancy-owl.md"),
+    '---\n"@scace/api": patch\n"@scace/sdk": patch\n---\n\nAdd release automation\n',
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "scace-monorepo", version: "1.1.0" }, null, 2) + "\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "packages/sdk/package.json"),
+    JSON.stringify({ name: "@scace/sdk", version: "1.1.0" }, null, 2) + "\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "apps/api/package.json"),
+    JSON.stringify({ name: "@scace/api", version: "1.1.0" }, null, 2) + "\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "apps/pos/package.json"),
+    JSON.stringify({ name: "pos", version: "1.1.0", private: true }, null, 2) + "\n",
+    "utf8",
+  );
+
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-m", "feat: initial release state"]);
+  return dir;
+}
+
+test("parseCliArgs parses commands, flags, and option values cleanly", () => {
+  const parsed = parseCliArgs([
+    "check",
+    "--github-commit",
+    "--before",
+    "abc1234",
+    "--version=1.2.3",
+    "--force",
+  ]);
+
+  assert.equal(parsed.command, "check");
+  assert.equal(parsed.flags.has("--github-commit"), true);
+  assert.equal(parsed.flags.has("--force"), true);
+  assert.equal(parsed.options.get("--before"), "abc1234");
+  assert.equal(parsed.options.get("--version"), "1.2.3");
+
+  const emptyBefore = parseCliArgs(["publish-ci", "--before", "--push-tags"]);
+  assert.equal(emptyBefore.command, "publish-ci");
+  assert.equal(emptyBefore.flags.has("--push-tags"), true);
+  assert.equal(emptyBefore.options.get("--before"), undefined);
+});
+
+test("getUnifiedVersion includes the POS package version", () => {
+  const dir = createTempRepo();
+  try {
+    writeFileSync(
+      join(dir, "apps/pos/package.json"),
+      JSON.stringify({ name: "pos", version: "1.2.0", private: true }, null, 2) + "\n",
+      "utf8",
+    );
+    assert.equal(getUnifiedVersion(dir), "1.2.0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectConsumedChangesets detects GitHub merge commits (--no-ff)", () => {
+  const dir = createTempRepo();
+  try {
+    const beforeSha = git(dir, ["rev-parse", "HEAD"]);
+    git(dir, ["checkout", "-b", "changeset-release/main"]);
+
+    rmSync(join(dir, ".changeset/fancy-owl.md"));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "scace-monorepo", version: "1.1.1" }, null, 2) + "\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "packages/sdk/package.json"),
+      JSON.stringify({ name: "@scace/sdk", version: "1.1.1" }, null, 2) + "\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "apps/api/package.json"),
+      JSON.stringify({ name: "@scace/api", version: "1.1.1" }, null, 2) + "\n",
+      "utf8",
+    );
+
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-m", "chore(release): version packages"]);
+
+    git(dir, ["checkout", "main"]);
+    git(dir, ["merge", "--no-ff", "changeset-release/main", "-m", "Merge pull request #42"]);
+
+    // With explicit beforeSha
+    const withBefore = detectConsumedChangesets({
+      repoRoot: dir,
+      beforeSha,
+      headRef: "HEAD",
+      hasPendingChangesets: false,
+      targetVersion: "1.1.1",
+    });
+    assert.equal(withBefore.consumed, true);
+    assert.deepEqual(withBefore.deletedChangesets, ["fancy-owl.md"]);
+
+    // Without beforeSha (fallback to git diff-tree -m --first-parent HEAD)
+    const withoutBefore = detectConsumedChangesets({
+      repoRoot: dir,
+      beforeSha: "",
+      headRef: "HEAD",
+      hasPendingChangesets: false,
+      targetVersion: "1.1.1",
+    });
+    assert.equal(withoutBefore.consumed, true);
+    assert.deepEqual(withoutBefore.deletedChangesets, ["fancy-owl.md"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectConsumedChangesets detects multi-commit rebase merges via beforeSha..HEAD", () => {
+  const dir = createTempRepo();
+  try {
+    const beforeSha = git(dir, ["rev-parse", "HEAD"]);
+
+    // Commit 1: consumes changeset and bumps versions
+    rmSync(join(dir, ".changeset/fancy-owl.md"));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "scace-monorepo", version: "1.2.0" }, null, 2) + "\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "packages/sdk/package.json"),
+      JSON.stringify({ name: "@scace/sdk", version: "1.2.0" }, null, 2) + "\n",
+      "utf8",
+    );
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-m", "chore(release): version packages"]);
+
+    // Commit 2: trailing docs tweak in the same PR before rebase-merge
+    writeFileSync(join(dir, "apps/api/CHANGELOG.md"), "# @scace/api\n\n## 1.2.0\n", "utf8");
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-m", "docs: tidy changelog"]);
+
+    const detected = detectConsumedChangesets({
+      repoRoot: dir,
+      beforeSha,
+      headRef: "HEAD",
+      hasPendingChangesets: false,
+      targetVersion: "1.2.0",
+    });
+    assert.equal(detected.consumed, true);
+    assert.deepEqual(detected.deletedChangesets, ["fancy-owl.md"]);
+    assert.equal(detected.detectionReason, "deleted-changesets");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("detectConsumedChangesets does not trigger on ordinary commits or already-tagged versions", () => {
+  const dir = createTempRepo();
+  try {
+    const beforeSha = git(dir, ["rev-parse", "HEAD"]);
+    writeFileSync(join(dir, "README.md"), "# Updated readme\n", "utf8");
+    git(dir, ["add", "README.md"]);
+    git(dir, ["commit", "-m", "docs: update readme"]);
+
+    const res = detectConsumedChangesets({
+      repoRoot: dir,
+      beforeSha,
+      headRef: "HEAD",
+      hasPendingChangesets: true,
+      targetVersion: "1.1.0",
+    });
+    assert.equal(res.consumed, false);
+    assert.equal(res.detectionReason, "none");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extractChangelogSection and buildReleaseNotes produce unified deduplicated notes", () => {
+  const sampleChangelog = `# @scace/api
+
+## 1.1.1
+
+### Patch Changes
+
+- 441ddce: Update the release
+- Updated dependencies [441ddce]
+  - @scace/db@1.1.1
+
+## 1.1.0
+
+### Patch Changes
+
+- @scace/db@1.1.0
+`;
+
+  const section = extractChangelogSection(sampleChangelog, "1.1.1");
+  assert.match(section, /Update the release/);
+  assert.doesNotMatch(section, /## 1\.1\.0/);
+
+  const notes = buildReleaseNotes({
+    repoRoot,
+    version: "1.1.1",
+    githubRepository: "acme/scace",
+    repositoryOwner: "acme",
+  });
+  assert.match(notes, /^## Scace v1\.1\.1/m);
+  assert.match(notes, /npm install @scace\/sdk@1\.1\.1/);
+  assert.match(notes, /ghcr\.io\/acme\/scace-api:1\.1\.1/);
+  assert.match(notes, /scace-v1\.1\.1\.apk/);
+  assert.doesNotMatch(notes, /Updated dependencies/);
+});

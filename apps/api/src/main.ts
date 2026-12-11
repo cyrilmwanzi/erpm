@@ -12,7 +12,10 @@ import * as Sentry from "@sentry/nestjs";
 import { Readable } from "node:stream";
 import { AppModule } from "./app.module.js";
 import { authRedisClient } from "./auth/auth.config.js";
-import { isOriginAllowedByConfiguredCors } from "./auth/trusted-origins.utils.js";
+import {
+  isOriginAllowedByConfiguredCors,
+  isOriginAllowedByTrustedEnv,
+} from "./auth/trusted-origins.utils.js";
 import { getEnv } from "./config/env.js";
 import {
   isAllowedCustomerAuthOrigin,
@@ -43,7 +46,11 @@ async function bootstrap() {
         return;
       }
       if (
+        isOriginAllowedByTrustedEnv(origin, env) ||
         isOriginAllowedByConfiguredCors(origin, env.CORS_ALLOWED_ORIGINS) ||
+        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_CORS) ||
+        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_TRUSTED_ORIGINS) ||
+        origin === env.AUTH_PORTAL_URL ||
         origin === "https://app.scace.io" ||
         origin === `https://${env.TENANT_APP_DOMAIN}` ||
         isAllowedTenantAppOrigin(origin) ||

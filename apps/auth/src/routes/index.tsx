@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { CustomerAuthPortalView } from "../components/CustomerAuthPortalView.js";
 import {
   createServerSdk,
+  extractRedirectSearchParam,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   validateTenantSlug,
@@ -36,12 +37,7 @@ export const Route = createFileRoute("/")({
     const rawOrg =
       typeof search.org === "string" ? validateTenantSlug(search.org) : null;
     return {
-      redirectTo:
-        typeof search.redirectTo === "string" &&
-        search.redirectTo.trim().length > 0 &&
-        search.redirectTo.trim().length <= 2048
-          ? search.redirectTo.trim()
-          : undefined,
+      redirectTo: extractRedirectSearchParam(search),
       org: rawOrg?.valid ? rawOrg.cleanSlug : undefined,
       state:
         typeof search.state === "string" && search.state.trim().length > 0

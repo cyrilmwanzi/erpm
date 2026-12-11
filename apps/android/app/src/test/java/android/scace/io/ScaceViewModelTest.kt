@@ -586,17 +586,21 @@ class ScaceViewModelTest {
 
     @Test
     fun testSupervisorModeToggle(): Unit = runBlocking {
-        viewModel.setSupervisorMode(false)
-        val disabled = withTimeout(5000) {
-            prefsRepository.preferencesFlow.first { !it.isSupervisorMode }
-        }
-        assertFalse(disabled.isSupervisorMode)
-
         viewModel.setSupervisorMode(true)
-        val enabled = withTimeout(5000) {
-            prefsRepository.preferencesFlow.first { it.isSupervisorMode }
+        val enabled = withTimeout(15000) {
+            val prefs = prefsRepository.preferencesFlow.first { it.isSupervisorMode }
+            viewModel.preferences.first { it.isSupervisorMode }
+            prefs
         }
         assertTrue(enabled.isSupervisorMode)
+
+        viewModel.setSupervisorMode(false)
+        val disabled = withTimeout(15000) {
+            val prefs = prefsRepository.preferencesFlow.first { !it.isSupervisorMode }
+            viewModel.preferences.first { !it.isSupervisorMode }
+            prefs
+        }
+        assertFalse(disabled.isSupervisorMode)
     }
 
     @Test

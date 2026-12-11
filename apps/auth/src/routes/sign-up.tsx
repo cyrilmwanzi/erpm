@@ -8,9 +8,11 @@ import {
 } from "../components/AuthLayout.js";
 import {
   clearPendingAuthFlow,
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   posthogEnabled,
+  resolveCurrentPortalOrigin,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
@@ -22,12 +24,7 @@ export const Route = createFileRoute("/sign-up")({
   validateSearch: (
     search: Record<string, unknown>,
   ): { redirectTo?: string; state?: string } => ({
-    redirectTo:
-      typeof search.redirectTo === "string" &&
-      search.redirectTo.trim().length > 0 &&
-      search.redirectTo.trim().length <= 2048
-        ? search.redirectTo.trim()
-        : undefined,
+    redirectTo: extractRedirectSearchParam(search),
     state:
       typeof search.state === "string" && search.state.trim().length > 0
         ? search.state.trim().slice(0, 512)
@@ -87,17 +84,17 @@ function SignUpPage() {
 
     try {
       const sdk = getBrowserSdk();
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const portalOrigin = resolveCurrentPortalOrigin();
       const postSignupPath = safeRedirectTo
-        ? `/create-organization?onboarding=signup&redirectTo=${encodeURIComponent(safeRedirectTo)}`
-        : "/create-organization?onboarding=signup";
+        ? `/callback?next=create-organization&redirectTo=${encodeURIComponent(safeRedirectTo)}`
+        : "/callback?next=create-organization";
 
       const result = await sdk.auth.signUpWithEmail(
         {
           name: fullName.trim(),
           email: cleanEmail,
           password,
-          callbackURL: `${origin}${postSignupPath}`,
+          callbackURL: `${portalOrigin}${postSignupPath}`,
         },
         { autoApplyToken: true },
       );

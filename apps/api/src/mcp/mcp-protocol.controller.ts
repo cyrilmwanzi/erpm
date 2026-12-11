@@ -6,10 +6,21 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Optional,
   Post,
   Req,
   Res,
 } from "@nestjs/common";
+import {
+  MCP_SESSION_HEADER,
+  PostHogMCPAnalyticsProperty,
+  decodeSessionId,
+  encodeSessionId,
+  getToolInputProperties,
+  newSessionId,
+  type PostHogMCP,
+  type PreparedToolCall,
+} from "@posthog/mcp";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import {
@@ -17,14 +28,59 @@ import {
   RequireActiveOrganization,
   RequiredOrgPermissions,
   type AuthenticatedOrganization,
+  type OrganizationScopedRequest,
 } from "../organizations/organization.decorators.js";
+import { McpAnalyticsService } from "./mcp-analytics.service.js";
+import { McpToolsService } from "./mcp-tools.service.js";
 import { McpService } from "./mcp.service.js";
 import type { McpJsonRpcRequest } from "./mcp.types.js";
+
+const MCP_PROTOCOL_VERSION = "2025-03-26";
+const MCP_SERVER_NAME = "scace-erp-mcp";
+const MCP_SERVER_VERSION = "1.0.0";
+
+function readSingleHeader(
+  headers: FastifyRequest["headers"],
+  name: string,
+): string | undefined {
+  const val = headers[name.toLowerCase()];
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (Array.isArray(val)) {
+    const first = val.find((item) => typeof item === "string" && item.trim().length > 0);
+    return first?.trim();
+  }
+  return undefined;
+}
+
+function extractClientInfo(
+  params: Record<string, unknown> | undefined,
+): { name?: string; version?: string } | undefined {
+  const raw = params?.clientInfo;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : undefined;
+  const version =
+    typeof obj.version === "string" && obj.version.trim() ? obj.version.trim() : undefined;
+  return name || version ? { name, version } : undefined;
+}
 
 @Controller("mcp")
 @RequireActiveOrganization()
 export class McpProtocolController {
-  constructor(@Inject(McpService) private readonly mcpService: McpService) {}
+  constructor(
+    @Inject(McpService) private readonly mcpService: McpService,
+    @Optional()
+    @Inject(McpToolsService)
+    private readonly mcpToolsService?: McpToolsService,
+    @Optional()
+    @Inject(McpAnalyticsService)
+    private readonly mcpAnalytics?: McpAnalyticsService,
+  ) {}
 
   @Get()
   @RequiredOrgPermissions({ mcp: ["read"] })
@@ -34,11 +90,11 @@ export class McpProtocolController {
     const catalog = await this.mcpService.listTools(tenant);
     return {
       protocol: "modelcontextprotocol",
-      protocolVersion: "2025-03-26",
+      protocolVersion: MCP_PROTOCOL_VERSION,
       transport: "streamable-http",
       serverInfo: {
-        name: "scace-erp-mcp",
-        version: "1.0.0",
+        name: MCP_SERVER_NAME,
+        version: MCP_SERVER_VERSION,
       },
       organizationId: catalog.organizationId,
       effectiveExecutionMode: catalog.effectiveExecutionMode,
@@ -61,7 +117,8 @@ export class McpProtocolController {
         const res = await this.dispatchSingle(
           tenant,
           item as McpJsonRpcRequest,
-          req.ip,
+          req,
+          reply,
         );
         if (res !== null) {
           responses.push(res);
@@ -81,7 +138,8 @@ export class McpProtocolController {
     const res = await this.dispatchSingle(
       tenant,
       body as McpJsonRpcRequest,
-      req.ip,
+      req,
+      reply,
     );
     if (res === null) {
       reply.status(202);
@@ -90,13 +148,84 @@ export class McpProtocolController {
     return res;
   }
 
+  private buildRequestAnalyticsFields(
+    tenant: AuthenticatedOrganization,
+    req: FastifyRequest,
+    rpc: McpJsonRpcRequest,
+    sessionHeaderOverride?: string,
+  ) {
+    const clientUserAgent = readSingleHeader(req.headers, "user-agent");
+    const vendorClient = readSingleHeader(req.headers, "x-anthropic-client");
+    const sessionHeader =
+      sessionHeaderOverride ?? readSingleHeader(req.headers, MCP_SESSION_HEADER);
+    const decodedSession = sessionHeader ? decodeSessionId(sessionHeader) : null;
+    const paramClientInfo = extractClientInfo(rpc.params);
+    const clientName = decodedSession?.clientName ?? paramClientInfo?.name;
+    const clientVersion = decodedSession?.clientVersion ?? paramClientInfo?.version;
+    const protocolVersion =
+      decodedSession?.protocolVersion ??
+      (typeof rpc.params?.protocolVersion === "string" &&
+      rpc.params.protocolVersion.trim().length > 0
+        ? rpc.params.protocolVersion.trim()
+        : MCP_PROTOCOL_VERSION);
+
+    const distinctId =
+      tenant.userId && tenant.userId.trim().length > 0
+        ? tenant.userId.trim()
+        : undefined;
+    const groups = tenant.organizationId
+      ? { organization: tenant.organizationId }
+      : undefined;
+
+    const scopedReq = req as OrganizationScopedRequest;
+    const setProperties: Record<string, unknown> =
+      !tenant.isServicePrincipal && scopedReq.session?.user
+        ? {
+            name: scopedReq.session.user.name,
+            email: scopedReq.session.user.email,
+            role: tenant.role,
+          }
+        : {
+            role: tenant.role,
+            auth_method: tenant.authMethod ?? "COOKIE_SESSION",
+            ...(tenant.clientId ? { client_id: tenant.clientId } : {}),
+          };
+
+    const properties: Record<string, unknown> = {
+      [PostHogMCPAnalyticsProperty.ServerName]: MCP_SERVER_NAME,
+      [PostHogMCPAnalyticsProperty.ServerVersion]: MCP_SERVER_VERSION,
+      ...(clientName ? { [PostHogMCPAnalyticsProperty.ClientName]: clientName } : {}),
+      ...(clientVersion
+        ? { [PostHogMCPAnalyticsProperty.ClientVersion]: clientVersion }
+        : {}),
+      organization_id: tenant.organizationId,
+      auth_method: tenant.authMethod ?? "COOKIE_SESSION",
+    };
+
+    return {
+      clientUserAgent,
+      vendorClient,
+      sessionHeader,
+      clientName,
+      clientVersion,
+      protocolVersion,
+      distinctId,
+      groups,
+      setProperties,
+      properties,
+    };
+  }
+
   private async dispatchSingle(
     tenant: AuthenticatedOrganization,
     rpc: McpJsonRpcRequest,
-    ipAddress?: string,
+    req: FastifyRequest,
+    reply: FastifyReply,
   ): Promise<Record<string, unknown> | null> {
     const id = rpc.id ?? null;
     const isNotification = rpc.id === undefined;
+    const ipAddress = req.ip;
+    const posthog: PostHogMCP | null = this.mcpAnalytics?.getClient() ?? null;
 
     if (rpc.jsonrpc && rpc.jsonrpc !== "2.0") {
       return {
@@ -117,21 +246,68 @@ export class McpProtocolController {
     try {
       switch (rpc.method) {
         case "initialize": {
+          const startedAt = Date.now();
+          const initResult = {
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            capabilities: {
+              tools: { listChanged: false },
+            },
+            serverInfo: {
+              name: MCP_SERVER_NAME,
+              version: MCP_SERVER_VERSION,
+            },
+            instructions:
+              "Scace ERP MCP server enforcing organization security policies, per-client allowlists, draft staging/publishing, undo snapshots, and workforce shift scheduling.",
+          };
+
+          if (posthog) {
+            const clientInfo = extractClientInfo(rpc.params);
+            const existingSessionHeader = readSingleHeader(
+              req.headers,
+              MCP_SESSION_HEADER,
+            );
+            const sessionHeader =
+              existingSessionHeader ??
+              encodeSessionId({
+                sessionId: newSessionId(),
+                clientName: clientInfo?.name,
+                clientVersion: clientInfo?.version,
+                protocolVersion: MCP_PROTOCOL_VERSION,
+              });
+            if (!existingSessionHeader) {
+              reply.header(MCP_SESSION_HEADER, sessionHeader);
+            }
+            const ctx = this.buildRequestAnalyticsFields(
+              tenant,
+              req,
+              rpc,
+              sessionHeader,
+            );
+            const resolvedSession = posthog.resolveSession({
+              sessionId: ctx.sessionHeader,
+            });
+            posthog.captureInitialize({
+              clientName: ctx.clientName,
+              clientVersion: ctx.clientVersion,
+              protocolVersion: ctx.protocolVersion,
+              parameters: rpc.params,
+              response: initResult,
+              durationMs: Date.now() - startedAt,
+              sessionId: resolvedSession.sessionId,
+              sessionSource: resolvedSession.sessionSource,
+              clientUserAgent: ctx.clientUserAgent,
+              vendorClient: ctx.vendorClient,
+              distinctId: ctx.distinctId,
+              groups: ctx.groups,
+              setProperties: ctx.setProperties,
+              properties: ctx.properties,
+            });
+          }
+
           return {
             jsonrpc: "2.0",
             id,
-            result: {
-              protocolVersion: "2025-03-26",
-              capabilities: {
-                tools: { listChanged: false },
-              },
-              serverInfo: {
-                name: "scace-erp-mcp",
-                version: "1.0.0",
-              },
-              instructions:
-                "Scace ERP MCP server enforcing organization security policies, per-client allowlists, draft staging/publishing, undo snapshots, and workforce shift scheduling.",
-            },
+            result: initResult,
           };
         }
 
@@ -145,6 +321,7 @@ export class McpProtocolController {
         }
 
         case "tools/list": {
+          const startedAt = Date.now();
           const canReadOrExec =
             hasOrganizationPermission(
               tenant.role,
@@ -162,39 +339,92 @@ export class McpProtocolController {
               tenant.grantedScopes,
             );
           if (!canReadOrExec) {
+            const errMsg = "Missing mcp:read, mcp:stageDraft, or mcp:execute scope.";
+            if (posthog) {
+              const ctx = this.buildRequestAnalyticsFields(tenant, req, rpc);
+              const resolvedSession = posthog.resolveSession({
+                sessionId: ctx.sessionHeader,
+              });
+              posthog.captureToolsList({
+                parameters: rpc.params,
+                durationMs: Date.now() - startedAt,
+                isError: true,
+                error: new Error(errMsg),
+                errorType: "permission",
+                sessionId: resolvedSession.sessionId,
+                sessionSource: resolvedSession.sessionSource,
+                protocolVersion: ctx.protocolVersion,
+                clientUserAgent: ctx.clientUserAgent,
+                vendorClient: ctx.vendorClient,
+                distinctId: ctx.distinctId,
+                groups: ctx.groups,
+                setProperties: ctx.setProperties,
+                properties: ctx.properties,
+              });
+            }
             return {
               jsonrpc: "2.0",
               id,
               error: {
                 code: -32003,
-                message: "Missing mcp:read, mcp:stageDraft, or mcp:execute scope.",
+                message: errMsg,
               },
             };
           }
 
           const catalog = await this.mcpService.listTools(tenant);
+          const baseTools = catalog.tools.map((t) => ({
+            name: t.name,
+            title: t.title,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            annotations: {
+              readOnlyHint: !t.isMutation,
+              destructiveHint: t.name === "shift_cancel_shift",
+              idempotentHint: !t.isMutation,
+              reversible: t.reversible,
+              policyBehavior: t.policyBehavior,
+            },
+          }));
+
+          const tools = posthog
+            ? posthog.prepareToolList(baseTools, { headers: req.headers })
+            : baseTools;
+
+          if (posthog) {
+            const ctx = this.buildRequestAnalyticsFields(tenant, req, rpc);
+            const resolvedSession = posthog.resolveSession({
+              sessionId: ctx.sessionHeader,
+            });
+            posthog.captureToolsList({
+              toolNames: tools.map((t) => t.name),
+              parameters: rpc.params,
+              response: { tools },
+              durationMs: Date.now() - startedAt,
+              isError: false,
+              sessionId: resolvedSession.sessionId,
+              sessionSource: resolvedSession.sessionSource,
+              protocolVersion: ctx.protocolVersion,
+              clientUserAgent: ctx.clientUserAgent,
+              vendorClient: ctx.vendorClient,
+              distinctId: ctx.distinctId,
+              groups: ctx.groups,
+              setProperties: ctx.setProperties,
+              properties: ctx.properties,
+            });
+          }
+
           return {
             jsonrpc: "2.0",
             id,
             result: {
-              tools: catalog.tools.map((t) => ({
-                name: t.name,
-                title: t.title,
-                description: t.description,
-                inputSchema: t.inputSchema,
-                annotations: {
-                  readOnlyHint: !t.isMutation,
-                  destructiveHint: t.name === "shift_cancel_shift",
-                  idempotentHint: !t.isMutation,
-                  reversible: t.reversible,
-                  policyBehavior: t.policyBehavior,
-                },
-              })),
+              tools,
             },
           };
         }
 
         case "tools/call": {
+          const startedAt = Date.now();
           const params = rpc.params ?? {};
           const toolName =
             typeof params.name === "string" ? params.name.trim() : "";
@@ -208,8 +438,10 @@ export class McpProtocolController {
               },
             };
           }
-          const args =
-            params.arguments && typeof params.arguments === "object"
+          const rawArgs =
+            params.arguments &&
+            typeof params.arguments === "object" &&
+            !Array.isArray(params.arguments)
               ? (params.arguments as Record<string, unknown>)
               : {};
           const rawMode = params.mode;
@@ -218,26 +450,104 @@ export class McpProtocolController {
               ? rawMode
               : undefined;
 
+          const requestMeta =
+            params._meta &&
+            typeof params._meta === "object" &&
+            !Array.isArray(params._meta)
+              ? (params._meta as Record<string, unknown>)
+              : undefined;
+
+          const originalTool = this.mcpToolsService?.getDefinition(toolName);
+          const isUnknownTool = Boolean(this.mcpToolsService && !originalTool);
+          const ctx = posthog
+            ? this.buildRequestAnalyticsFields(tenant, req, rpc)
+            : null;
+
+          let preparedCall: PreparedToolCall | null = null;
+          let toolArgs = rawArgs;
+          let toolInputProps: Record<string, unknown> = {};
+
+          if (posthog && ctx && !isUnknownTool) {
+            preparedCall = posthog.prepareToolCall(toolName, rawArgs, {
+              originalTool: originalTool
+                ? { inputSchema: originalTool.inputJsonSchema }
+                : undefined,
+              requestMeta,
+              headers: req.headers,
+              sessionId: ctx.sessionHeader,
+              clientInfo:
+                ctx.clientName || ctx.clientVersion
+                  ? { name: ctx.clientName, version: ctx.clientVersion }
+                  : undefined,
+            });
+            toolArgs = preparedCall.args ?? rawArgs;
+            toolInputProps = getToolInputProperties(
+              toolArgs,
+              originalTool?.inputJsonSchema,
+            );
+          }
+
           try {
             const callOutcome = await this.mcpService.callTool(
               tenant,
               toolName,
-              { arguments: args, mode },
+              { arguments: toolArgs, mode },
               ipAddress,
             );
+            const rpcResult = {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(callOutcome),
+                },
+              ],
+              structuredContent: callOutcome as Record<string, unknown>,
+              isError: false,
+            };
+
+            if (posthog && ctx && preparedCall) {
+              const preparedResult = posthog.prepareToolResult(
+                rpcResult,
+                preparedCall,
+              );
+              posthog.captureToolCall({
+                toolName,
+                toolDescription: originalTool?.description,
+                category: originalTool?.category,
+                intent: preparedCall.intent,
+                intentSource: preparedCall.intentSource,
+                llmModel: preparedCall.llmModel,
+                llmModelSource: preparedCall.llmModelSource,
+                parameters: toolArgs,
+                response: preparedResult.result,
+                requestMeta,
+                durationMs: Date.now() - startedAt,
+                isError: false,
+                sessionId: preparedResult.sessionId,
+                sessionSource: preparedResult.sessionSource,
+                conversationId: preparedResult.conversationId,
+                protocolVersion: ctx.protocolVersion,
+                clientUserAgent: ctx.clientUserAgent,
+                vendorClient: ctx.vendorClient,
+                distinctId: ctx.distinctId,
+                groups: ctx.groups,
+                setProperties: ctx.setProperties,
+                properties: {
+                  ...ctx.properties,
+                  ...toolInputProps,
+                },
+              });
+              return {
+                jsonrpc: "2.0",
+                id,
+                result: preparedResult.result,
+              };
+            }
+
             return {
               jsonrpc: "2.0",
               id,
-              result: {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify(callOutcome),
-                  },
-                ],
-                structuredContent: callOutcome,
-                isError: false,
-              },
+              result: rpcResult,
             };
           } catch (err) {
             let code = "MCP_TOOL_ERROR";
@@ -253,14 +563,77 @@ export class McpProtocolController {
               }
             }
             const errPayload = { error: true, code, message, details };
+            const errResult = {
+              content: [
+                { type: "text" as const, text: JSON.stringify(errPayload) },
+              ],
+              structuredContent: errPayload,
+              isError: true,
+            };
+
+            if (posthog && ctx) {
+              if (isUnknownTool) {
+                const resolvedSession = posthog.resolveSession({
+                  sessionId: ctx.sessionHeader,
+                });
+                posthog.captureUnknownTool({
+                  toolName,
+                  sessionId: resolvedSession.sessionId,
+                  sessionSource: resolvedSession.sessionSource,
+                  protocolVersion: ctx.protocolVersion,
+                  clientUserAgent: ctx.clientUserAgent,
+                  vendorClient: ctx.vendorClient,
+                  distinctId: ctx.distinctId,
+                  groups: ctx.groups,
+                  setProperties: ctx.setProperties,
+                  properties: ctx.properties,
+                });
+              } else if (preparedCall) {
+                const preparedResult = posthog.prepareToolResult(
+                  errResult,
+                  preparedCall,
+                );
+                posthog.captureToolCall({
+                  toolName,
+                  toolDescription: originalTool?.description,
+                  category: originalTool?.category,
+                  intent: preparedCall.intent,
+                  intentSource: preparedCall.intentSource,
+                  llmModel: preparedCall.llmModel,
+                  llmModelSource: preparedCall.llmModelSource,
+                  parameters: toolArgs,
+                  response: preparedResult.result,
+                  requestMeta,
+                  durationMs: Date.now() - startedAt,
+                  isError: true,
+                  error: err,
+                  errorType: code,
+                  sessionId: preparedResult.sessionId,
+                  sessionSource: preparedResult.sessionSource,
+                  conversationId: preparedResult.conversationId,
+                  protocolVersion: ctx.protocolVersion,
+                  clientUserAgent: ctx.clientUserAgent,
+                  vendorClient: ctx.vendorClient,
+                  distinctId: ctx.distinctId,
+                  groups: ctx.groups,
+                  setProperties: ctx.setProperties,
+                  properties: {
+                    ...ctx.properties,
+                    ...toolInputProps,
+                  },
+                });
+                return {
+                  jsonrpc: "2.0",
+                  id,
+                  result: preparedResult.result,
+                };
+              }
+            }
+
             return {
               jsonrpc: "2.0",
               id,
-              result: {
-                content: [{ type: "text", text: JSON.stringify(errPayload) }],
-                structuredContent: errPayload,
-                isError: true,
-              },
+              result: errResult,
             };
           }
         }

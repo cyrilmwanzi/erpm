@@ -350,12 +350,14 @@ if (
 export const auth = betterAuth({
   appName: "Scace",
   secret: env.BETTER_AUTH_SECRET,
-  baseURL: env.APP_URL || env.BETTER_AUTH_URL,
+  baseURL: env.BETTER_AUTH_URL || env.APP_URL,
   basePath: "/api/auth",
   trustedOrigins: () => resolveBetterAuthTrustedOrigins(getEnv()),
   advanced: isHttpsDeployment
     ? {
         trustedProxyHeaders: true,
+        disableOriginCheck: false,
+        disableCSRFCheck: false,
         useSecureCookies: true,
         defaultCookieAttributes: {
           sameSite: "none",
@@ -365,6 +367,8 @@ export const auth = betterAuth({
       }
     : {
         trustedProxyHeaders: true,
+        disableOriginCheck: false,
+        disableCSRFCheck: false,
       },
   ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
   database: prismaAdapter(prisma, {

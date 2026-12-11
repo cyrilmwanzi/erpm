@@ -771,6 +771,7 @@ function mapControllerMethodToNamespace(controllerName, fullPath, methodName) {
     CustomerAuthController: ["customerAuth"],
     CustomerPortalController: ["customerPortal"],
     CrmController: ["crm"],
+    SystemCrmController: ["systemCrm"],
     OrdersController: ["orders"],
     OrderPlanningController: ["orderPlanning"],
     InvoicesController: ["invoices"],

@@ -112,6 +112,104 @@ describe("Runtime Environment Configuration (env.ts)", () => {
       "https://oauth-cb.acme.example",
       "admin.acme.example",
     ]);
+    assert.deepEqual(env.BETTER_AUTH_CORS, env.CORS_ALLOWED_ORIGINS);
+  });
+
+  it("defaults BETTER_AUTH_CORS to CORS_ALLOWED_ORIGINS when unset and uses explicit BETTER_AUTH_CORS + BETTER_AUTH_TRUSTED_ORIGINS when provided", () => {
+    process.env.CORS_ALLOWED_ORIGINS =
+      "https://erp.acme.example/, https://auth.acme.example/";
+    delete process.env.BETTER_AUTH_CORS;
+    process.env.BETTER_AUTH_TRUSTED_ORIGINS =
+      "https://*.widgets.acme.example/, https://pos.acme.example/";
+
+    resetEnvCacheForTesting();
+    const fallbackEnv = getEnv();
+    assert.deepEqual(fallbackEnv.BETTER_AUTH_CORS, [
+      "https://erp.acme.example",
+      "https://auth.acme.example",
+    ]);
+    assert.deepEqual(fallbackEnv.BETTER_AUTH_TRUSTED_ORIGINS, [
+      "https://*.widgets.acme.example",
+      "https://pos.acme.example",
+    ]);
+
+    process.env.BETTER_AUTH_CORS =
+      "https://identity.acme.example/, https://portal.acme.example/callback";
+    resetEnvCacheForTesting();
+    const overrideEnv = getEnv();
+    assert.deepEqual(overrideEnv.BETTER_AUTH_CORS, [
+      "https://identity.acme.example",
+      "https://portal.acme.example",
+    ]);
+  });
+
+  it("parses single-instance CUSTOMERMATES_* defaults and custom overrides", () => {
+    process.env.CUSTOMERMATES_BASE_URL = "";
+    process.env.CUSTOMERMATES_PROVISIONING_API_KEY = "";
+    process.env.CUSTOMERMATES_AUTO_PROVISION = "";
+    process.env.CUSTOMERMATES_SANDBOX_MODE = "";
+    process.env.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX = "";
+
+    resetEnvCacheForTesting();
+    const defaults = getEnv();
+
+    assert.equal(defaults.CUSTOMERMATES_BASE_URL, null);
+    assert.equal(defaults.CUSTOMERMATES_PROVISIONING_API_KEY, null);
+    assert.equal(defaults.CUSTOMERMATES_AUTO_PROVISION, true);
+    assert.equal(defaults.CUSTOMERMATES_SANDBOX_MODE, false);
+    assert.equal(defaults.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX, "scace-");
+
+    process.env.CUSTOMERMATES_BASE_URL = "https://crm.scace.example/";
+    process.env.CUSTOMERMATES_PROVISIONING_API_KEY = "cm_master_secret_1234";
+    process.env.CUSTOMERMATES_WEBHOOK_SECRET = "cm_wh_secret_5678";
+    process.env.CUSTOMERMATES_AUTO_PROVISION = "false";
+    process.env.CUSTOMERMATES_SANDBOX_MODE = "true";
+    process.env.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX = "tenant-";
+
+    resetEnvCacheForTesting();
+    const configured = getEnv();
+
+    assert.equal(configured.CUSTOMERMATES_BASE_URL, "https://crm.scace.example");
+    assert.equal(configured.CUSTOMERMATES_PROVISIONING_API_KEY, "cm_master_secret_1234");
+    assert.equal(configured.CUSTOMERMATES_WEBHOOK_SECRET, "cm_wh_secret_5678");
+    assert.equal(configured.CUSTOMERMATES_AUTO_PROVISION, false);
+    assert.equal(configured.CUSTOMERMATES_SANDBOX_MODE, true);
+    assert.equal(configured.CUSTOMERMATES_WORKSPACE_SLUG_PREFIX, "tenant-");
+  });
+
+  it("supports POSTHOG_PROJECT_TOKEN as a fallback for POSTHOG_API_KEY with EU ingestion host", () => {
+    delete process.env.POSTHOG_API_KEY;
+    process.env.POSTHOG_PROJECT_TOKEN = "phc_test_project_token_eu";
+    process.env.POSTHOG_HOST = "https://eu.i.posthog.com/";
+    process.env.POSTHOG_ENABLED = "true";
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.POSTHOG_ENABLED, true);
+    assert.equal(env.POSTHOG_API_KEY, "phc_test_project_token_eu");
+    assert.equal(env.POSTHOG_HOST, "https://eu.i.posthog.com");
+  });
+
+  it("unquotes quoted URLs and semicolon/quoted origin lists cleanly", () => {
+    process.env.APP_URL = '"https://app.scace.scryme.tech/"';
+    process.env.BETTER_AUTH_URL = '"https://api.scace.scryme.tech/"';
+    process.env.AUTH_PORTAL_URL = "'https://auth.scace.scryme.tech/'";
+    process.env.CORS_ALLOWED_ORIGINS =
+      '"https://auth.scace.scryme.tech"; "https://app.scace.scryme.tech", \'https://docs.scace.scryme.tech/\'';
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.APP_URL, "https://app.scace.scryme.tech");
+    assert.equal(env.BETTER_AUTH_URL, "https://api.scace.scryme.tech");
+    assert.equal(env.AUTH_PORTAL_URL, "https://auth.scace.scryme.tech");
+    assert.deepEqual(env.CORS_ALLOWED_ORIGINS, [
+      "https://auth.scace.scryme.tech",
+      "https://app.scace.scryme.tech",
+      "https://docs.scace.scryme.tech",
+    ]);
+    assert.deepEqual(env.BETTER_AUTH_CORS, env.CORS_ALLOWED_ORIGINS);
   });
 });
 

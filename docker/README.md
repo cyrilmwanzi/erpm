@@ -38,6 +38,11 @@ With Temporal workflow server and worker enabled:
 TEMPORAL_ENABLED=true docker compose -f docker/docker-compose.full.yml --profile temporal --profile worker up -d
 ```
 
+With the shared single-instance CustomerMates CRM service enabled (`CRM_ALLOW_PRIVATE_URLS=true` and `CUSTOMERMATES_BASE_URL=http://customermates:4000` in `.env`):
+```bash
+docker compose -f docker/docker-compose.full.yml --profile customermates up -d
+```
+
 ### Individual Services (using external DB/API or combined with `docker-compose.infra.yml`)
 ```bash
 # Infrastructure + API only
@@ -64,6 +69,7 @@ All Compose manifests have host port bindings (`ports:`) omitted to prevent dire
 | **RustFS** | `scace-rustfs` | `http://rustfs:9000` | S3-Compatible Object Store |
 | **Temporal** | `scace-temporal` | `temporal:7233` | Temporal Orchestration |
 | **Temporal UI** | `scace-temporal-ui` | `http://temporal-ui:8080` | Temporal Web Console |
+| **CustomerMates** | `scace-customermates` | `http://customermates:4000` | Single-Instance CRM (`customermates` profile) |
 
 Attach your reverse proxy container to `scace-network` (or run it on the host with container IP routing) to route domain names to these services without binding host ports.
 

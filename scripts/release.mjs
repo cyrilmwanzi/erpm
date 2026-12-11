@@ -14,22 +14,25 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  buildReleaseNotes,
+  compareSemver,
+  computeAndroidVersionCode,
+  computeMajorMinor,
+  detectConsumedChangesets,
+  getUnifiedVersion as getUnifiedVersionFromRoot,
+  parseCliArgs,
+  parseSemver,
+  UNIFIED_PACKAGE_PATHS,
+} from "./release-utils.mjs";
+
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const changesetDir = resolve(repoRoot, ".changeset");
 const sdkDir = resolve(repoRoot, "packages/sdk");
 const sdkPkgPath = resolve(sdkDir, "package.json");
-const rootPkgPath = resolve(repoRoot, "package.json");
 const androidGradlePropsPath = resolve(repoRoot, "apps/android/gradle.properties");
 const NPM_REGISTRY_URL = "https://registry.npmjs.org/";
-
-const UNIFIED_PACKAGE_PATHS = [
-  "packages/db/package.json",
-  "packages/sdk/package.json",
-  "apps/api/package.json",
-  "apps/auth/package.json",
-  "apps/docs/package.json",
-];
 
 function findChangesetFiles() {
   if (!existsSync(changesetDir)) {
@@ -43,46 +46,6 @@ function findChangesetFiles() {
     })
     .map((entry) => entry.name)
     .sort();
-}
-
-function detectConsumedChangesetsInHeadCommit() {
-  const res = spawnSync(
-    "git",
-    ["diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD"],
-    { cwd: repoRoot, encoding: "utf8" },
-  );
-  if (res.status !== 0 || !res.stdout) {
-    return { consumed: false, deletedChangesets: [] };
-  }
-
-  let touchedPackageJson = false;
-  const deletedChangesets = [];
-
-  for (const rawLine of res.stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const [status, ...pathParts] = line.split(/\s+/);
-    const filePath = pathParts.join(" ");
-    if (
-      status?.startsWith("D") &&
-      filePath.startsWith(".changeset/") &&
-      filePath.toLowerCase().endsWith(".md") &&
-      filePath.toLowerCase() !== ".changeset/readme.md"
-    ) {
-      deletedChangesets.push(filePath.replace(/^\.changeset\//, ""));
-    }
-    if (
-      status?.startsWith("M") &&
-      (filePath === "package.json" || filePath.endsWith("/package.json"))
-    ) {
-      touchedPackageJson = true;
-    }
-  }
-
-  return {
-    consumed: deletedChangesets.length > 0 && touchedPackageJson,
-    deletedChangesets,
-  };
 }
 
 function writeGithubOutputs(outputs) {
@@ -119,32 +82,8 @@ function runPnpm(args, extraEnv = {}, cwd = repoRoot) {
   runCommand("pnpm", args, extraEnv, cwd);
 }
 
-function parseSemver(versionStr) {
-  const match = String(versionStr || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function compareSemver(aStr, bStr) {
-  const a = parseSemver(aStr);
-  const b = parseSemver(bStr);
-  if (!a || !b) return 0;
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] > b[i]) return 1;
-    if (a[i] < b[i]) return -1;
-  }
-  return 0;
-}
-
 function isVersionAtLeast(current, minimum) {
   return compareSemver(current, minimum) >= 0;
-}
-
-function computeAndroidVersionCode(versionStr) {
-  const parsed = parseSemver(versionStr);
-  if (!parsed) return 1;
-  const [major, minor, patch] = parsed;
-  return major * 10000 + minor * 100 + patch;
 }
 
 function resolveVersionFromGitRef(fallbackVersion) {
@@ -160,23 +99,8 @@ function resolveVersionFromGitRef(fallbackVersion) {
   return { version: fallbackVersion, isTagRef: true };
 }
 
-function computeMajorMinor(versionStr) {
-  const parsed = parseSemver(versionStr);
-  if (!parsed) return "1.0";
-  return `${parsed[0]}.${parsed[1]}`;
-}
-
 function getUnifiedVersion() {
-  let highest = "1.0.0";
-  for (const relPath of UNIFIED_PACKAGE_PATHS) {
-    const absPath = resolve(repoRoot, relPath);
-    if (!existsSync(absPath)) continue;
-    const pkg = JSON.parse(readFileSync(absPath, "utf8"));
-    if (pkg.version && compareSemver(pkg.version, highest) > 0) {
-      highest = pkg.version;
-    }
-  }
-  return highest;
+  return getUnifiedVersionFromRoot(repoRoot);
 }
 
 function syncUnifiedVersions(targetVersion) {
@@ -218,17 +142,20 @@ function ensureUnifiedGitTag(version) {
   const tagName = `v${version}`;
   const existsRes = runCapture("git", ["rev-parse", "--verify", `refs/tags/${tagName}`]);
   if (existsRes.status === 0) {
-    return;
+    return { tagName, created: false };
   }
   const tagRes = runCapture("git", ["tag", tagName]);
   if (tagRes.status === 0) {
     console.log(`New tag: ${tagName}`);
+    return { tagName, created: true };
   }
+  return { tagName, created: false };
 }
 
 function runChangesetWithTagOutput(changesetArgs) {
   const tmpDir = mkdtempSync(join(tmpdir(), "scace-changeset-"));
   const outputFile = join(tmpDir, "events.jsonl");
+  const createdTags = [];
 
   try {
     runPnpm(["exec", "changeset", ...changesetArgs, "--output", outputFile]);
@@ -245,6 +172,7 @@ function runChangesetWithTagOutput(changesetArgs) {
           if (event?.type === "git-tag" && typeof event.tag === "string") {
             // Standard format expected by changesets/action for creating GitHub Releases
             console.log(`New tag: ${event.tag}`);
+            createdTags.push(event.tag);
           }
         } catch {
           // Ignore non-JSON lines if any
@@ -254,6 +182,63 @@ function runChangesetWithTagOutput(changesetArgs) {
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
+
+  return createdTags;
+}
+
+function collectVersionTags(version, extraTags = []) {
+  const tags = new Set([`v${version}`, ...extraTags]);
+  for (const relPath of UNIFIED_PACKAGE_PATHS) {
+    const absPath = resolve(repoRoot, relPath);
+    if (!existsSync(absPath)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(absPath, "utf8"));
+      if (pkg?.name && pkg?.version) {
+        const candidate = `${pkg.name}@${pkg.version}`;
+        const exists = runCapture("git", ["rev-parse", "--verify", `refs/tags/${candidate}`]);
+        if (exists.status === 0) {
+          tags.add(candidate);
+        }
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+  return [...tags];
+}
+
+function pushTagsIdempotently(tags) {
+  if (!tags || tags.length === 0) return;
+
+  const remoteTagsRes = runCapture("git", ["ls-remote", "--tags", "origin"]);
+  const existingRemoteTags = new Set();
+  if (remoteTagsRes.status === 0 && remoteTagsRes.stdout) {
+    for (const line of remoteTagsRes.stdout.split(/\r?\n/)) {
+      const match = line.trim().match(/refs\/tags\/([^\^]+)$/);
+      if (match?.[1]) {
+        existingRemoteTags.add(match[1]);
+      }
+    }
+  }
+
+  const tagsToPush = [];
+  for (const tag of tags) {
+    const localExists = runCapture("git", ["rev-parse", "--verify", `refs/tags/${tag}`]);
+    if (localExists.status !== 0) continue;
+    if (existingRemoteTags.has(tag)) {
+      console.log(`[release] Tag ${tag} already exists on origin; skipping push.`);
+      continue;
+    }
+    tagsToPush.push(`refs/tags/${tag}`);
+  }
+
+  if (tagsToPush.length === 0) {
+    console.log("[release] All release tags are already present on origin.");
+    return;
+  }
+
+  console.log(`[release] Pushing ${tagsToPush.length} release tag(s) to origin...`);
+  runCommand("git", ["push", "origin", ...tagsToPush]);
 }
 
 function hasGithubOidcEnvironment() {
@@ -417,51 +402,68 @@ function publishSdkPackage({ flags }) {
     }
     const tarballPath = join(packDir, tarballs[0]);
 
-    const publishEnv = { ...process.env };
-    delete publishEnv.NODE_AUTH_TOKEN;
-    delete publishEnv.NPM_TOKEN;
-    delete publishEnv.SCACE_NPM_TOKEN;
-    delete publishEnv.npm_config__authToken;
-    delete publishEnv.NPM_CONFIG__AUTHTOKEN;
+    const buildPublishAttempt = (attemptMode) => {
+      const publishEnv = { ...process.env };
+      delete publishEnv.NODE_AUTH_TOKEN;
+      delete publishEnv.NPM_TOKEN;
+      delete publishEnv.SCACE_NPM_TOKEN;
+      delete publishEnv.npm_config__authToken;
+      delete publishEnv.NPM_CONFIG__AUTHTOKEN;
 
-    const npmArgs = [
-      "publish",
-      tarballPath,
-      "--access",
-      "public",
-      "--registry",
-      NPM_REGISTRY_URL,
-    ];
+      const npmArgs = [
+        "publish",
+        tarballPath,
+        "--access",
+        "public",
+        "--registry",
+        NPM_REGISTRY_URL,
+      ];
 
-    if (dryRun) {
-      npmArgs.push("--dry-run");
-    }
+      if (dryRun) {
+        npmArgs.push("--dry-run");
+      }
 
-    if (mode === "oidc") {
-      publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
-      publishEnv.NPM_CONFIG_PROVENANCE = "true";
-      npmArgs.push("--provenance");
-    } else if (mode === "token" && token) {
-      const tokenNpmrcPath = join(tmpDir, ".npmrc-token");
-      writeFileSync(
-        tokenNpmrcPath,
-        `//registry.npmjs.org/:_authToken=${token}\n`,
-        "utf8",
-      );
-      publishEnv.NPM_CONFIG_USERCONFIG = tokenNpmrcPath;
-      if (oidcAvailable) {
+      if (attemptMode === "oidc") {
+        publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
         publishEnv.NPM_CONFIG_PROVENANCE = "true";
         npmArgs.push("--provenance");
+      } else if (attemptMode === "token" && token) {
+        const tokenNpmrcPath = join(tmpDir, ".npmrc-token");
+        writeFileSync(
+          tokenNpmrcPath,
+          `//registry.npmjs.org/:_authToken=${token}\n`,
+          "utf8",
+        );
+        publishEnv.NPM_CONFIG_USERCONFIG = tokenNpmrcPath;
+        if (oidcAvailable) {
+          publishEnv.NPM_CONFIG_PROVENANCE = "true";
+          npmArgs.push("--provenance");
+        }
+      } else {
+        publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
       }
-    } else {
-      publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
+
+      return spawnSync("npm", npmArgs, {
+        cwd: sdkDir,
+        stdio: "inherit",
+        env: publishEnv,
+      });
+    };
+
+    const requestedMode = flags.has("--oidc")
+      ? "oidc"
+      : flags.has("--token")
+        ? "token"
+        : (process.env.SDK_PUBLISH_AUTH_MODE || "auto").trim().toLowerCase();
+
+    let res = buildPublishAttempt(mode);
+    if (res.status !== 0 && !dryRun && requestedMode === "auto" && mode === "oidc" && token) {
+      console.warn(
+        "[release] OIDC Trusted Publishing failed; retrying @scace/sdk publish with NPM_TOKEN...",
+      );
+      res = buildPublishAttempt("token");
     }
 
-    const res = spawnSync("npm", npmArgs, {
-      cwd: sdkDir,
-      stdio: "inherit",
-      env: publishEnv,
-    });
     if (res.status !== 0) {
       process.exit(res.status ?? 1);
     }
@@ -473,9 +475,9 @@ function publishSdkPackage({ flags }) {
   }
 }
 
-const args = process.argv.slice(2);
-const command = args[0] && !args[0].startsWith("-") ? args[0] : "check";
-const flags = new Set(args.filter((a) => a.startsWith("-")));
+const { command, flags, options } = parseCliArgs(process.argv.slice(2));
+const beforeSha = options.get("--before") || process.env.GITHUB_EVENT_BEFORE || "";
+const headRef = options.get("--head") || "HEAD";
 
 const pendingFiles = findChangesetFiles();
 const hasChangesets = pendingFiles.length > 0;
@@ -485,15 +487,21 @@ switch (command) {
     const githubCommitCheck = flags.has("--github-commit");
     const requireChangesets = flags.has("--require");
     const forceRelease = flags.has("--force");
-    const consumedInfo = githubCommitCheck
-      ? detectConsumedChangesetsInHeadCommit()
-      : { consumed: false, deletedChangesets: [] };
-    const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
     const baseVersion = getUnifiedVersion();
     const { version: currentVersion, isTagRef } = resolveVersionFromGitRef(baseVersion);
+    const consumedInfo = githubCommitCheck
+      ? detectConsumedChangesets({
+          repoRoot,
+          beforeSha,
+          headRef,
+          hasPendingChangesets: hasChangesets,
+          targetVersion: currentVersion,
+        })
+      : { consumed: false, deletedChangesets: [], detectionReason: "none" };
+    const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
     const majorMinor = computeMajorMinor(currentVersion);
     const androidVersionCode = computeAndroidVersionCode(currentVersion);
-    const shouldTagDockerVersion = consumedInfo.consumed || isTagRef;
+    const shouldTagDockerVersion = consumedInfo.consumed || isTagRef || forceRelease;
 
     if (hasChangesets) {
       console.log(
@@ -501,7 +509,11 @@ switch (command) {
       );
     } else if (consumedInfo.consumed) {
       console.log(
-        `[release] HEAD commit consumed ${consumedInfo.deletedChangesets.length} changeset file(s) (${consumedInfo.deletedChangesets.join(", ")}); proceeding with v${currentVersion} release.`,
+        `[release] Detected merged release PR (${consumedInfo.detectionReason}) for v${currentVersion}` +
+          (consumedInfo.deletedChangesets.length > 0
+            ? ` (consumed: ${consumedInfo.deletedChangesets.join(", ")})`
+            : "") +
+          ".",
       );
     } else if (isTagRef) {
       console.log(
@@ -512,7 +524,7 @@ switch (command) {
         `[release] Force release requested for v${currentVersion}.`,
       );
     } else {
-      console.log("[release] No changeset files found in .changeset/.");
+      console.log("[release] No pending or consumed changesets detected.");
     }
 
     writeGithubOutputs({
@@ -523,6 +535,8 @@ switch (command) {
       is_tag_ref: String(isTagRef),
       changeset_count: String(pendingFiles.length),
       changeset_files: pendingFiles.join(","),
+      consumed_changeset_files: consumedInfo.deletedChangesets.join(","),
+      detection_reason: consumedInfo.detectionReason || "none",
       current_version: currentVersion,
       major_minor: majorMinor,
       android_version_code: String(androidVersionCode),
@@ -548,6 +562,20 @@ switch (command) {
     runPnpm(["exec", "changeset", "version"]);
     const nextVersion = getUnifiedVersion();
     syncUnifiedVersions(nextVersion);
+    break;
+  }
+
+  case "notes": {
+    const version = (options.get("--version") || getUnifiedVersion()).replace(/^v/, "");
+    const outPath = options.get("--out") || options.get("--notes-file");
+    const markdown = buildReleaseNotes({ repoRoot, version });
+    if (outPath) {
+      const absOut = resolve(repoRoot, outPath);
+      writeFileSync(absOut, markdown, "utf8");
+      console.log(`[release] Wrote release notes for v${version} to ${outPath}`);
+    } else {
+      process.stdout.write(markdown);
+    }
     break;
   }
 
@@ -581,8 +609,11 @@ switch (command) {
       publishSdkPackage({ flags });
     }
     if (!flags.has("--no-tag")) {
-      runChangesetWithTagOutput(["tag"]);
+      const createdTags = runChangesetWithTagOutput(["tag"]);
       ensureUnifiedGitTag(nextVersion);
+      if (flags.has("--push-tags")) {
+        pushTagsIdempotently(collectVersionTags(nextVersion, createdTags));
+      }
     }
     break;
   }
@@ -593,9 +624,16 @@ switch (command) {
   }
 
   case "publish-ci": {
-    const consumedInfo = detectConsumedChangesetsInHeadCommit();
     const forcePublish = flags.has("--force");
     const dryRun = flags.has("--dry-run");
+    const currentVersion = getUnifiedVersion();
+    const consumedInfo = detectConsumedChangesets({
+      repoRoot,
+      beforeSha,
+      headRef,
+      hasPendingChangesets: hasChangesets,
+      targetVersion: currentVersion,
+    });
     if (!hasChangesets && !consumedInfo.consumed && !forcePublish) {
       console.log(
         "[release] Neither pending nor consumed changeset files were detected. Skipping publish/tag.",
@@ -603,7 +641,6 @@ switch (command) {
       process.exit(0);
     }
 
-    const currentVersion = getUnifiedVersion();
     const sdkPublishEnabled =
       (process.env.SDK_PUBLISH_ENABLED ?? "true").trim().toLowerCase() !== "false";
 
@@ -617,8 +654,11 @@ switch (command) {
       if (dryRun) {
         console.log(`[release] Dry-run enabled; skipping git tag creation for v${currentVersion}.`);
       } else {
-        runChangesetWithTagOutput(["tag"]);
+        const createdTags = runChangesetWithTagOutput(["tag"]);
         ensureUnifiedGitTag(currentVersion);
+        if (flags.has("--push-tags")) {
+          pushTagsIdempotently(collectVersionTags(currentVersion, createdTags));
+        }
       }
     }
     break;
@@ -626,7 +666,7 @@ switch (command) {
 
   default: {
     console.error(
-      `Unknown release command "${command}". Expected one of: check, version, run, publish-sdk, publish-ci`,
+      `Unknown release command "${command}". Expected one of: check, version, notes, run, publish-sdk, publish-ci`,
     );
     process.exit(1);
   }

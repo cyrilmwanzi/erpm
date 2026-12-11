@@ -1,6 +1,6 @@
 {
   "name": "@scace/api",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -27,6 +27,7 @@
     "@nestjs/common": "^12.6.0",
     "@nestjs/core": "^12.6.0",
     "@nestjs/platform-fastify": "^12.6.0",
+    "@posthog/mcp": "^1.14.1",
     "@scace/db": "workspace:*",
     "@sentry/nestjs": "^11.17.0",
     "@simplewebauthn/server": "^13.3.3",

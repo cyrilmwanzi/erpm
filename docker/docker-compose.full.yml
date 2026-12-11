@@ -116,13 +116,34 @@ services:
       rustfs:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-${DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}}
-      REDIS_URL: ${DOCKER_REDIS_URL:-${REDIS_URL:-redis://redis:6379}}
-      RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-${RUSTFS_ENDPOINT:-http://rustfs:9000}}
-      TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-${TEMPORAL_ADDRESS:-temporal:7233}}
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3000
+      - DATABASE_URL=${DOCKER_DATABASE_URL:-${DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}}
+      - REDIS_URL=${DOCKER_REDIS_URL:-${REDIS_URL:-redis://redis:6379}}
+      - RUSTFS_ENDPOINT=${DOCKER_RUSTFS_ENDPOINT:-${RUSTFS_ENDPOINT:-http://rustfs:9000}}
+      - TEMPORAL_ADDRESS=${DOCKER_TEMPORAL_ADDRESS:-${TEMPORAL_ADDRESS:-temporal:7233}}
+      - CRM_ALLOW_PRIVATE_URLS=${CRM_ALLOW_PRIVATE_URLS:-false}
+      - CUSTOMERMATES_BASE_URL=${CUSTOMERMATES_BASE_URL:-}
+      - CUSTOMERMATES_PROVISIONING_API_KEY=${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      - CUSTOMERMATES_WEBHOOK_SECRET=${CUSTOMERMATES_WEBHOOK_SECRET:-}
+      - CUSTOMERMATES_AUTO_PROVISION=${CUSTOMERMATES_AUTO_PROVISION:-true}
+      - CUSTOMERMATES_SANDBOX_MODE=${CUSTOMERMATES_SANDBOX_MODE:-false}
+      - CUSTOMERMATES_WORKSPACE_SLUG_PREFIX=${CUSTOMERMATES_WORKSPACE_SLUG_PREFIX:-scace-}
+      - APP_URL
+      - AUTH_PORTAL_URL
+      - BETTER_AUTH_URL
+      - BETTER_AUTH_SECRET
+      - OAUTH_ISSUER_URL
+      - CORS_ALLOWED_ORIGINS
+      - BETTER_AUTH_CORS
+      - BETTER_AUTH_TRUSTED_ORIGINS
+      - AUTH_ALLOWED_REDIRECT_ORIGINS
+      - CUSTOMER_ALLOWED_REDIRECT_ORIGINS
+      - TENANT_APP_DOMAIN
+      - CUSTOMER_AUTH_DOMAIN
+      - PASSKEY_RP_ID
+      - PASSKEY_ALLOWED_ORIGINS
     networks:
       - scace-network
     healthcheck:
@@ -144,13 +165,20 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       SKIP_DB_MIGRATIONS: "true"
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-scace}:${POSTGRES_PASSWORD:-scace_dev_password}@postgres:5432/${POSTGRES_DB:-scace_db}?schema=public}
       REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       RUSTFS_ENDPOINT: ${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}
       TEMPORAL_ENABLED: "true"
       TEMPORAL_ADDRESS: ${DOCKER_TEMPORAL_ADDRESS:-temporal:7233}
+      CRM_ALLOW_PRIVATE_URLS: ${CRM_ALLOW_PRIVATE_URLS:-false}
+      CUSTOMERMATES_BASE_URL: ${CUSTOMERMATES_BASE_URL:-}
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+      CUSTOMERMATES_AUTO_PROVISION: ${CUSTOMERMATES_AUTO_PROVISION:-true}
+      CUSTOMERMATES_SANDBOX_MODE: ${CUSTOMERMATES_SANDBOX_MODE:-false}
+      CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: ${CUSTOMERMATES_WORKSPACE_SLUG_PREFIX:-scace-}
     command: ["node", "apps/api/dist/temporal/worker.js"]
     networks:
       - scace-network
@@ -166,10 +194,24 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3001
-      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3001
+      - SCACE_API_URL=${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - SCACE_PUBLIC_API_URL
+      - PUBLIC_API_URL
+      - AUTH_PORTAL_URL
+      - SCACE_AUTH_PORTAL_URL
+      - TENANT_APP_DOMAIN
+      - SCACE_TENANT_APP_DOMAIN
+      - CUSTOMER_AUTH_DOMAIN
+      - SCACE_CUSTOMER_AUTH_DOMAIN
+      - CORS_ALLOWED_ORIGINS
+      - BETTER_AUTH_CORS
+      - BETTER_AUTH_TRUSTED_ORIGINS
+      - AUTH_ALLOWED_REDIRECT_ORIGINS
+      - APP_URL
+      - BETTER_AUTH_URL
     networks:
       - scace-network
     healthcheck:
@@ -190,10 +232,14 @@ services:
       api:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3000
+      - SCACE_API_URL=${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - SCACE_PUBLIC_API_URL
+      - PUBLIC_API_URL
+      - AUTH_PORTAL_URL
+      - SCACE_AUTH_PORTAL_URL
     networks:
       - scace-network
     healthcheck:
@@ -202,6 +248,26 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  customermates:
+    image: ${CUSTOMERMATES_IMAGE:-ghcr.io/cyrilmwanzi/customermates:latest}
+    container_name: scace-customermates
+    profiles: ["customermates"]
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: ${CUSTOMERMATES_PORT:-4000}
+      SCACE_WEBHOOK_BASE_URL: http://api:3000/api/v1/crm/webhooks
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+    networks:
+      scace-network:
+        aliases:
+          - customermates
+          - scace-customermates
 
 volumes:
   scace_postgres_data:

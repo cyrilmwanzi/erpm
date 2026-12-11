@@ -15,11 +15,13 @@ import {
 import {
   clearPendingAuthFlow,
   completePendingOnboarding,
+  extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
   identifyStaffUser,
   loadPendingAuthFlow,
   posthogEnabled,
+  resolveCurrentPortalOrigin,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   savePendingAuthFlow,
@@ -49,13 +51,10 @@ export const Route = createFileRoute("/sign-in")({
     verified?: "success";
     email?: string;
     next?: "create-organization";
+    error?: string;
+    error_description?: string;
   } => ({
-    redirectTo:
-      typeof search.redirectTo === "string" &&
-      search.redirectTo.trim().length > 0 &&
-      search.redirectTo.trim().length <= 2048
-        ? search.redirectTo.trim()
-        : undefined,
+    redirectTo: extractRedirectSearchParam(search),
     state:
       typeof search.state === "string" && search.state.trim().length > 0
         ? search.state.trim().slice(0, 512)
@@ -64,6 +63,15 @@ export const Route = createFileRoute("/sign-in")({
     verified: search.verified === "success" ? "success" : undefined,
     email: typeof search.email === "string" ? search.email : undefined,
     next: search.next === "create-organization" ? "create-organization" : undefined,
+    error:
+      typeof search.error === "string" && search.error.trim().length > 0
+        ? search.error.trim().slice(0, 200)
+        : undefined,
+    error_description:
+      typeof search.error_description === "string" &&
+      search.error_description.trim().length > 0
+        ? search.error_description.trim().slice(0, 500)
+        : undefined,
   }),
   beforeLoad: async ({ search }) => {
     const hostSlug = await resolveHostCustomerPortalSlug();
@@ -98,7 +106,17 @@ function SignInPage() {
   const [submitting, setSubmitting] = useState(false);
   const [passkeySigningIn, setPasskeySigningIn] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
-  const [error, setError] = useState<FormattedAuthError | null>(null);
+  const [error, setError] = useState<FormattedAuthError | null>(() =>
+    search.error
+      ? {
+          message:
+            search.error_description ||
+            `Authentication failed (${search.error}). Please try again.`,
+          code: search.error,
+          needsEmailVerification: false,
+        }
+      : null,
+  );
 
   const [ssoOpen, setSsoOpen] = useState(false);
   const [ssoLookupInput, setSsoLookupInput] = useState("");
@@ -195,12 +213,16 @@ function SignInPage() {
 
     try {
       const sdk = getBrowserSdk();
+      const portalOrigin = resolveCurrentPortalOrigin();
+      const emailCallbackUrl = safeRedirectTo
+        ? `${portalOrigin}/callback?redirectTo=${encodeURIComponent(safeRedirectTo)}`
+        : `${portalOrigin}/callback`;
       const result = await sdk.auth.signInWithEmail(
         {
           email: email.trim(),
           password,
           rememberMe,
-          callbackURL: safeRedirectTo,
+          callbackURL: emailCallbackUrl,
         },
         { autoApplyToken: true },
       );
@@ -363,10 +385,14 @@ function SignInPage() {
     setSsoError(null);
     try {
       const sdk = getBrowserSdk();
+      const portalOrigin = resolveCurrentPortalOrigin();
+      const redirectAfter = safeRedirectTo
+        ? `${portalOrigin}/callback?redirectTo=${encodeURIComponent(safeRedirectTo)}`
+        : `${portalOrigin}/callback`;
       const res = await sdk.auth.sso.getAuthorizationUrl(provider.providerKey, {
         ...(provider.organizationId ? { organizationId: provider.organizationId } : {}),
         mode: "redirect",
-        redirectAfter: safeRedirectTo || "/workspaces",
+        redirectAfter,
       });
       if (res.url) {
         window.location.assign(res.url);
@@ -380,12 +406,21 @@ function SignInPage() {
     setSsoError(null);
     try {
       const sdk = getBrowserSdk();
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const callbackURL = safeRedirectTo || `${origin}/workspaces`;
+      const portalOrigin = resolveCurrentPortalOrigin();
+      const callbackQuery = new URLSearchParams();
+      if (safeRedirectTo) {
+        callbackQuery.set("redirectTo", safeRedirectTo);
+      }
+      if (search.next) {
+        callbackQuery.set("next", search.next);
+      }
+      const querySuffix = callbackQuery.toString() ? `?${callbackQuery.toString()}` : "";
+      const callbackURL = `${portalOrigin}/callback${querySuffix}`;
+      const errorCallbackURL = `${portalOrigin}/callback${querySuffix}`;
       const res = await sdk.auth.signInSocial({
         provider,
         callbackURL,
-        errorCallbackURL: `${origin}/sign-in`,
+        errorCallbackURL,
       });
       if (res.url) {
         window.location.assign(res.url);

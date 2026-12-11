@@ -324,6 +324,7 @@ export async function allocateAndDeductLotsInTx(
     currentBalanceOnHand: number;
     baseQty: number;
     allowExpiredOverride?: boolean;
+    preferredLots?: Array<{ stockLotId: string; quantity: number }>;
     now?: Date;
   },
 ): Promise<{
@@ -345,6 +346,11 @@ export async function allocateAndDeductLotsInTx(
   });
 
   if (lots.length === 0) {
+    if (params.preferredLots && params.preferredLots.length > 0) {
+      throw new BadRequestException(
+        `Requested stock lots for SKU "${params.sku}" were not found at "${params.locationCode}".`,
+      );
+    }
     if (params.trackExpiry && !params.allowNegativeStock) {
       throw new BadRequestException(
         `SKU "${params.sku}" tracks expiry and has no eligible stock lots on hand at "${params.locationCode}".`,
@@ -389,11 +395,55 @@ export async function allocateAndDeductLotsInTx(
     takeQty: number;
   }> = [];
 
+  const remainingLotBalance = new Map<string, number>(
+    lots.map((l) => [l.id, l.onHandQty]),
+  );
+  const lotById = new Map(lots.map((l) => [l.id, l]));
+
+  if (params.preferredLots && params.preferredLots.length > 0) {
+    let preferredTotal = 0;
+    for (const pref of params.preferredLots) {
+      if (pref.quantity <= 0) continue;
+      preferredTotal += pref.quantity;
+      const matchedLot = lotById.get(pref.stockLotId);
+      if (!matchedLot) {
+        throw new BadRequestException(
+          `Stock lot "${pref.stockLotId}" is unavailable at "${params.locationCode}" for SKU "${params.sku}".`,
+        );
+      }
+      if (
+        !allowExpired &&
+        matchedLot.expiresAt &&
+        matchedLot.expiresAt.getTime() <= now.getTime()
+      ) {
+        throw new BadRequestException(
+          `Stock lot "${matchedLot.lotNumber}" for SKU "${params.sku}" is expired and blocked by FEFO policy.`,
+        );
+      }
+      const availInLot = remainingLotBalance.get(matchedLot.id) ?? 0;
+      if (pref.quantity > availInLot) {
+        throw new BadRequestException(
+          `Insufficient quantity in stock lot "${matchedLot.lotNumber}" (available: ${availInLot}, requested: ${pref.quantity}).`,
+        );
+      }
+      chosen.push({ lot: matchedLot, takeQty: pref.quantity });
+      remainingLotBalance.set(matchedLot.id, availInLot - pref.quantity);
+      remaining -= pref.quantity;
+    }
+    if (preferredTotal > params.baseQty) {
+      throw new BadRequestException(
+        `Lot allocations sum (${preferredTotal}) exceeds dispatch quantity (${params.baseQty}) for SKU "${params.sku}".`,
+      );
+    }
+  }
+
   for (const lot of orderedPool) {
     if (remaining <= 0) break;
-    const takeQty = Math.min(lot.onHandQty, remaining);
+    const availInLot = remainingLotBalance.get(lot.id) ?? 0;
+    const takeQty = Math.min(availInLot, remaining);
     if (takeQty > 0) {
       chosen.push({ lot, takeQty });
+      remainingLotBalance.set(lot.id, availInLot - takeQty);
       remaining -= takeQty;
     }
   }

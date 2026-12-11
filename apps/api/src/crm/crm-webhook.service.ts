@@ -6,7 +6,7 @@ import {
   Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import { CrmWebhookStatus, type Prisma } from "@scace/db";
+import { CrmConnectionMode, CrmWebhookStatus, type Prisma } from "@scace/db";
 import type { IncomingHttpHeaders } from "node:http";
 import { PrismaService } from "../database/prisma.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
@@ -15,6 +15,7 @@ import {
   decryptCrmSecret,
   verifyHmacSha256Signature,
 } from "./crm-security.utils.js";
+import { PlatformCrmService } from "./platform-crm.service.js";
 
 export interface ListWebhookEventsQuery {
   eventType?: string;
@@ -46,6 +47,9 @@ export class CrmWebhookService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(PlatformCrmService)
+    private readonly platformCrmService?: PlatformCrmService,
   ) {}
 
   async ingestWebhook(
@@ -69,13 +73,24 @@ export class CrmWebhookService {
       );
     }
 
-    if (!conn.webhookSecretEncrypted) {
+    let secret: string | null = conn.webhookSecretEncrypted
+      ? decryptCrmSecret(conn.webhookSecretEncrypted)
+      : null;
+
+    if (
+      !secret &&
+      conn.connectionMode === CrmConnectionMode.PLATFORM_MANAGED &&
+      this.platformCrmService
+    ) {
+      const runtime = await this.platformCrmService.resolveEffectiveRuntimeConfig();
+      secret = runtime.webhookSecret;
+    }
+
+    if (!secret) {
       throw new UnauthorizedException(
         "Webhook signing secret is not configured for this organization.",
       );
     }
-
-    const secret = decryptCrmSecret(conn.webhookSecretEncrypted);
     const signatureHeader = readHeader(headers, [
       "x-customermates-signature",
       "x-webhook-signature",
