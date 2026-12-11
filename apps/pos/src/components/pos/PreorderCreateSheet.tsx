@@ -531,29 +531,6 @@ export function PreorderCreateSheet({
                   )}
               </div>
 
-              <div className="space-y-1">
-                <Label htmlFor="preorder-deposit-code" className="text-xs text-muted-foreground">
-                  Manual Payment Code (Optional · min 3 digits)
-                </Label>
-                <Input
-                  id="preorder-deposit-code"
-                  type="text"
-                  value={depositPaymentCode}
-                  onChange={(e) => setDepositPaymentCode(e.target.value)}
-                  disabled={parsedDeposit <= 0}
-                  placeholder="e.g. 4092 or MP4092"
-                  className="h-8 text-xs font-mono-tabular uppercase"
-                  autoComplete="off"
-                />
-                {parsedDeposit > 0 &&
-                  depositPaymentCode.trim().length > 0 &&
-                  !isValidPaymentCode(depositPaymentCode) && (
-                    <p className="text-[11px] text-destructive">
-                      Payment code must contain at least 3 digits.
-                    </p>
-                  )}
-              </div>
-
               <div className="grid grid-cols-3 gap-3 rounded border border-border bg-surface-low px-3.5 py-2.5">
                 <div>
                   <p className="text-[11px] text-muted-foreground">Order Total</p>

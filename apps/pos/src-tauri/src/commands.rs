@@ -1,9 +1,14 @@
+use base64::Engine;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::pos_client::{PosState, ScaceApiErrorPayload};
+use crate::models::MobileUploadSession;
+use crate::pos_client::{
+    MachineAuthStatusDto, PosState, ScaceApiErrorPayload, DESKTOP_OAUTH_CLIENT_ID,
+};
+use crate::AppState;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +27,34 @@ pub struct SanitizedInitResult {
     pub branch: Value,
     pub work_center: Option<Value>,
     pub require_user_check_in: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDeviceCodeFlowInput {
+    pub api_base_url: Option<String>,
+    pub organization_slug: Option<String>,
+    pub organization_id: Option<String>,
+    pub terminal_name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCodeStartDto {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: String,
+    pub expires_in: i64,
+    pub interval: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCodePollDto {
+    pub status: String,
+    pub message: Option<String>,
+    pub context: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,7 +78,14 @@ pub struct SanitizedCheckInResult {
 
 #[tauri::command]
 pub async fn pos_is_paired(state: State<'_, PosState>) -> Result<bool, ScaceApiErrorPayload> {
-    Ok(state.device_credential.read().await.is_some())
+    Ok(state.is_paired().await)
+}
+
+#[tauri::command]
+pub async fn pos_get_auth_status(
+    state: State<'_, PosState>,
+) -> Result<MachineAuthStatusDto, ScaceApiErrorPayload> {
+    Ok(state.auth_status().await)
 }
 
 #[tauri::command]
@@ -68,6 +108,16 @@ pub async fn pos_set_api_base_url(
     api_base_url: String,
 ) -> Result<String, ScaceApiErrorPayload> {
     state.set_api_base_url(&api_base_url).await
+}
+
+#[tauri::command]
+pub async fn pos_set_bound_location(
+    state: State<'_, PosState>,
+    location_id: Option<String>,
+) -> Result<(), ScaceApiErrorPayload> {
+    state
+        .set_bound_context(Some(location_id.as_deref().unwrap_or("")), None)
+        .await
 }
 
 #[tauri::command]
@@ -129,10 +179,13 @@ pub async fn pos_initialize_device(
         .pointer("/branch/id")
         .and_then(|v| v.as_str())
         .or_else(|| res.pointer("/device/locationId").and_then(|v| v.as_str()));
+    let org_id = res
+        .pointer("/device/organizationId")
+        .and_then(|v| v.as_str())
+        .or_else(|| res.pointer("/organization/id").and_then(|v| v.as_str()));
 
-    // Store raw credential ONLY in OS keychain + Rust state
     state
-        .persist_pairing(&base_url, credential, branch_id)
+        .persist_pairing(&base_url, credential, branch_id, org_id)
         .await?;
 
     Ok(SanitizedInitResult {
@@ -147,18 +200,207 @@ pub async fn pos_initialize_device(
 }
 
 #[tauri::command]
+pub async fn pos_start_device_code_flow(
+    state: State<'_, PosState>,
+    input: StartDeviceCodeFlowInput,
+) -> Result<DeviceCodeStartDto, ScaceApiErrorPayload> {
+    let base_url = match input.api_base_url {
+        Some(ref u) if !u.trim().is_empty() => {
+            state.set_api_base_url(u).await?;
+            u.trim().trim_end_matches('/').to_string()
+        }
+        _ => state.api_base_url.read().await.clone(),
+    };
+    *state.api_base_url.write().await = base_url;
+
+    let hw_id = machine_uid::get().unwrap_or_else(|_| "tauri-pos-host".to_string());
+    let payload = json!({
+        "client_id": DESKTOP_OAUTH_CLIENT_ID,
+        "organization_slug": input.organization_slug.filter(|s| !s.trim().is_empty()),
+        "organization_id": input.organization_id.filter(|s| !s.trim().is_empty()),
+        "device_identifier": format!("tauri:{hw_id}"),
+        "device_name": input.terminal_name.filter(|s| !s.trim().is_empty()),
+    });
+
+    let res: Value = state
+        .request_json(
+            Method::POST,
+            "/api/v1/oauth/device/code",
+            Some(&payload),
+            false,
+        )
+        .await?;
+
+    Ok(DeviceCodeStartDto {
+        device_code: res
+            .get("device_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        user_code: res
+            .get("user_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        verification_uri: res
+            .get("verification_uri")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        verification_uri_complete: res
+            .get("verification_uri_complete")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        expires_in: res.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(600),
+        interval: res.get("interval").and_then(|v| v.as_i64()).unwrap_or(5),
+    })
+}
+
+#[tauri::command]
+pub async fn pos_poll_device_code_token(
+    state: State<'_, PosState>,
+    device_code: String,
+) -> Result<DeviceCodePollDto, ScaceApiErrorPayload> {
+    let payload = json!({
+        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+        "client_id": DESKTOP_OAUTH_CLIENT_ID,
+        "device_code": device_code,
+    });
+
+    let base_url = state.api_base_url.read().await.clone();
+    let res = state
+        .http
+        .post(format!("{base_url}/api/v1/oauth/token"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| ScaceApiErrorPayload {
+            status_code: 0,
+            code: "NETWORK_ERROR".into(),
+            message: format!("Device code poll request failed: {e}"),
+            request_id: None,
+            issues: None,
+        })?;
+
+    if !res.status().is_success() {
+        let err_json: Value = res.json().await.unwrap_or(Value::Null);
+        let code = err_json
+            .get("error")
+            .or_else(|| err_json.get("code"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("oauth_error");
+        let desc = err_json
+            .get("error_description")
+            .or_else(|| err_json.get("message"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Authorization failed.")
+            .to_string();
+        return match code {
+            "authorization_pending" => Ok(DeviceCodePollDto {
+                status: "PENDING".to_string(),
+                message: Some(desc),
+                context: None,
+            }),
+            "slow_down" => Ok(DeviceCodePollDto {
+                status: "SLOW_DOWN".to_string(),
+                message: Some(desc),
+                context: None,
+            }),
+            "access_denied" => Ok(DeviceCodePollDto {
+                status: "DENIED".to_string(),
+                message: Some(desc),
+                context: None,
+            }),
+            "expired_token" => Ok(DeviceCodePollDto {
+                status: "EXPIRED".to_string(),
+                message: Some(desc),
+                context: None,
+            }),
+            _ => Err(ScaceApiErrorPayload {
+                status_code: 400,
+                code: code.to_uppercase(),
+                message: desc,
+                request_id: None,
+                issues: None,
+            }),
+        };
+    }
+
+    let token_json: Value = res.json().await.map_err(|e| ScaceApiErrorPayload {
+        status_code: 500,
+        code: "PARSE_ERROR".into(),
+        message: format!("Invalid device token response: {e}"),
+        request_id: None,
+        issues: None,
+    })?;
+
+    let access_token = token_json
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ScaceApiErrorPayload {
+            status_code: 500,
+            code: "MISSING_ACCESS_TOKEN".into(),
+            message: "Token response did not include access_token.".into(),
+            request_id: None,
+            issues: None,
+        })?;
+    let refresh_token = token_json.get("refresh_token").and_then(|v| v.as_str());
+    let expires_in = token_json.get("expires_in").and_then(|v| v.as_i64());
+
+    state
+        .persist_oauth_device_pairing(
+            &base_url,
+            DESKTOP_OAUTH_CLIENT_ID,
+            access_token,
+            refresh_token,
+            expires_in,
+            None,
+            None,
+        )
+        .await?;
+
+    let ctx: Value = state
+        .request_json::<Value, Value>(Method::GET, "/api/v1/devices/current", None, true)
+        .await?;
+
+    let branch_id = ctx
+        .pointer("/branch/id")
+        .and_then(|v| v.as_str())
+        .or_else(|| ctx.pointer("/device/locationId").and_then(|v| v.as_str()));
+    let org_id = ctx
+        .pointer("/device/organizationId")
+        .and_then(|v| v.as_str())
+        .or_else(|| ctx.pointer("/organization/id").and_then(|v| v.as_str()));
+
+    if branch_id.is_some() || org_id.is_some() {
+        state.set_bound_context(branch_id, org_id).await?;
+    }
+
+    Ok(DeviceCodePollDto {
+        status: "APPROVED".to_string(),
+        message: None,
+        context: Some(ctx),
+    })
+}
+
+#[tauri::command]
 pub async fn pos_get_device_context(
     state: State<'_, PosState>,
 ) -> Result<Value, ScaceApiErrorPayload> {
     let res: Value = state
         .request_json::<Value, Value>(Method::GET, "/api/v1/devices/current", None, true)
         .await?;
-    if let Some(loc) = res
+    let branch_id = res
         .pointer("/branch/id")
         .and_then(|v| v.as_str())
-        .or_else(|| res.pointer("/device/locationId").and_then(|v| v.as_str()))
-    {
-        *state.bound_location_id.write().await = Some(loc.to_string());
+        .or_else(|| res.pointer("/device/locationId").and_then(|v| v.as_str()));
+    let org_id = res
+        .pointer("/device/organizationId")
+        .and_then(|v| v.as_str())
+        .or_else(|| res.pointer("/organization/id").and_then(|v| v.as_str()));
+    if branch_id.is_some() || org_id.is_some() {
+        let _ = state.set_bound_context(branch_id, org_id).await;
     }
     Ok(res)
 }
@@ -227,6 +469,20 @@ pub async fn pos_operator_check_out(
         .await?;
     *state.checkin_token.write().await = None;
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn pos_list_locations(
+    state: State<'_, PosState>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json::<Value, Value>(
+            Method::GET,
+            "/api/v1/locations?status=ACTIVE&limit=100",
+            None,
+            true,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -320,19 +576,274 @@ pub async fn pos_resolve_variant(
 #[tauri::command]
 pub async fn pos_get_branch_balances(
     state: State<'_, PosState>,
-    location_id: String,
+    location_id: Option<String>,
     item_id: Option<String>,
+    search: Option<String>,
 ) -> Result<Value, ScaceApiErrorPayload> {
-    let mut path = format!(
-        "/api/v1/inventory/balances?locationId={}&limit=100",
-        urlencoding::encode(&location_id)
-    );
+    let mut path = "/api/v1/inventory/balances?limit=100".to_string();
+    if let Some(loc) = location_id.filter(|l| !l.trim().is_empty()) {
+        path.push_str(&format!("&locationId={}", urlencoding::encode(loc.trim())));
+    }
     if let Some(id) = item_id.filter(|i| !i.trim().is_empty()) {
         path.push_str(&format!("&itemId={}", urlencoding::encode(id.trim())));
+    }
+    if let Some(s) = search.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&search={}", urlencoding::encode(s.trim())));
     }
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)
         .await
+}
+
+#[tauri::command]
+pub async fn pos_list_transfer_requests(
+    state: State<'_, PosState>,
+    status: Option<String>,
+    to_location_id: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let mut path = "/api/v1/inventory/transfer-requests?limit=50".to_string();
+    if let Some(st) = status.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
+    }
+    if let Some(loc) = to_location_id.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&toLocationId={}", urlencoding::encode(loc.trim())));
+    }
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_create_transfer_request(
+    state: State<'_, PosState>,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json(
+            Method::POST,
+            "/api/v1/inventory/transfer-requests",
+            Some(&body),
+            true,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_submit_transfer_request(
+    state: State<'_, PosState>,
+    request_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/inventory/transfer-requests/{}/submit",
+        urlencoding::encode(&request_id)
+    );
+    let body = json!({});
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_cancel_transfer_request(
+    state: State<'_, PosState>,
+    request_id: String,
+    reason: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/inventory/transfer-requests/{}/cancel",
+        urlencoding::encode(&request_id)
+    );
+    let body = json!({ "reason": reason.unwrap_or_else(|| "POS_OPERATOR_CANCELLED".into()) });
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_list_transfers(
+    state: State<'_, PosState>,
+    status: Option<String>,
+    to_location_id: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let mut path = "/api/v1/inventory/transfers?limit=50".to_string();
+    if let Some(st) = status.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
+    }
+    if let Some(loc) = to_location_id.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&toLocationId={}", urlencoding::encode(loc.trim())));
+    }
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_receive_transfer(
+    state: State<'_, PosState>,
+    transfer_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/inventory/transfers/{}/receive",
+        urlencoding::encode(&transfer_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_list_deliveries(
+    state: State<'_, PosState>,
+    status: Option<String>,
+    location_id: Option<String>,
+    search: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let mut path = "/api/v1/deliveries?limit=50".to_string();
+    if let Some(st) = status.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
+    }
+    if let Some(loc) = location_id.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&locationId={}", urlencoding::encode(loc.trim())));
+    }
+    if let Some(s) = search.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&search={}", urlencoding::encode(s.trim())));
+    }
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_delivery(
+    state: State<'_, PosState>,
+    delivery_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!("/api/v1/deliveries/{}", urlencoding::encode(&delivery_id));
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_record_delivery_qc(
+    state: State<'_, PosState>,
+    delivery_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/deliveries/{}/qc",
+        urlencoding::encode(&delivery_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_accept_delivery(
+    state: State<'_, PosState>,
+    delivery_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/deliveries/{}/accept",
+        urlencoding::encode(&delivery_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_list_delivery_files(
+    state: State<'_, PosState>,
+    delivery_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/deliveries/{}/files",
+        urlencoding::encode(&delivery_id)
+    );
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_upload_delivery_file(
+    state: State<'_, PosState>,
+    delivery_id: String,
+    file_name: String,
+    mime_type: String,
+    base64_data: String,
+    notes: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let raw_b64 = base64_data
+        .split(',')
+        .next_back()
+        .unwrap_or(&base64_data)
+        .trim();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|e| ScaceApiErrorPayload {
+            status_code: 400,
+            code: "INVALID_FILE_ENCODING".into(),
+            message: format!("Unable to decode attachment bytes: {e}"),
+            request_id: None,
+            issues: None,
+        })?;
+    let path = format!(
+        "/api/v1/deliveries/{}/files",
+        urlencoding::encode(&delivery_id)
+    );
+    let mut fields = Vec::new();
+    if let Some(n) = notes.filter(|v| !v.trim().is_empty()) {
+        fields.push(("notes".to_string(), n));
+    }
+    state
+        .request_multipart(&path, bytes, file_name, mime_type, fields)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_delete_delivery_file(
+    state: State<'_, PosState>,
+    delivery_id: String,
+    attachment_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/deliveries/{}/files/{}",
+        urlencoding::encode(&delivery_id),
+        urlencoding::encode(&attachment_id)
+    );
+    state
+        .request_json::<Value, Value>(Method::DELETE, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_storage_object_content(
+    state: State<'_, PosState>,
+    object_id: String,
+) -> Result<Vec<u8>, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/storage/objects/{}/content",
+        urlencoding::encode(&object_id)
+    );
+    state.request_bytes(&path).await
+}
+
+#[tauri::command]
+pub fn pos_start_delivery_mobile_upload(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    delivery_id: String,
+    po_number: String,
+    supplier_name: String,
+) -> Result<MobileUploadSession, String> {
+    app_state
+        .mobile_upload
+        .start_live_session(app, &delivery_id, &po_number, &supplier_name)
 }
 
 #[tauri::command]
@@ -391,13 +902,68 @@ pub async fn pos_checkout(
 }
 
 #[tauri::command]
+pub async fn pos_hold_order(
+    state: State<'_, PosState>,
+    hold_input: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json(
+            Method::POST,
+            "/api/v1/orders/pos/hold",
+            Some(&hold_input),
+            true,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_update_held_order(
+    state: State<'_, PosState>,
+    order_id: String,
+    hold_input: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!("/api/v1/orders/pos/hold/{}", urlencoding::encode(&order_id));
+    state
+        .request_json(Method::PATCH, &path, Some(&hold_input), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_list_held_orders(
+    state: State<'_, PosState>,
+    location_id: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let mut path = "/api/v1/orders?channel=POS&status=DRAFT&limit=50".to_string();
+    if let Some(loc) = location_id.filter(|l| !l.trim().is_empty()) {
+        path.push_str(&format!("&locationId={}", urlencoding::encode(loc.trim())));
+    }
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
 pub async fn pos_list_orders(
     state: State<'_, PosState>,
     search: Option<String>,
     location_id: Option<String>,
+    order_type: Option<String>,
+    status: Option<String>,
+    channel: Option<String>,
     limit: Option<u32>,
 ) -> Result<Value, ScaceApiErrorPayload> {
-    let mut path = format!("/api/v1/orders?channel=POS&limit={}", limit.unwrap_or(50));
+    let mut path = format!("/api/v1/orders?limit={}", limit.unwrap_or(50));
+    if let Some(ch) = channel.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&channel={}", urlencoding::encode(ch.trim())));
+    } else if order_type.as_deref().unwrap_or("").is_empty() {
+        path.push_str("&channel=POS");
+    }
+    if let Some(ot) = order_type.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&orderType={}", urlencoding::encode(ot.trim())));
+    }
+    if let Some(st) = status.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
+    }
     if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
         path.push_str(&format!("&search={}", urlencoding::encode(s.trim())));
     }
@@ -417,6 +983,198 @@ pub async fn pos_get_order(
     let path = format!("/api/v1/orders/{}", urlencoding::encode(&order_id));
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_create_planned_order(
+    state: State<'_, PosState>,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json(
+            Method::POST,
+            "/api/v1/order-planning/orders",
+            Some(&body),
+            true,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_available_slots(
+    state: State<'_, PosState>,
+    location_id: String,
+    order_type: Option<String>,
+    from_date: Option<String>,
+    to_date: Option<String>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let mut path = format!(
+        "/api/v1/order-planning/slots?locationId={}",
+        urlencoding::encode(&location_id)
+    );
+    if let Some(ot) = order_type.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&orderType={}", urlencoding::encode(ot.trim())));
+    }
+    if let Some(fd) = from_date.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&from={}", urlencoding::encode(fd.trim())));
+    }
+    if let Some(td) = to_date.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&to={}", urlencoding::encode(td.trim())));
+    }
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_order_tracking(
+    state: State<'_, PosState>,
+    order_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/tracking",
+        urlencoding::encode(&order_id)
+    );
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_reschedule_order_slot(
+    state: State<'_, PosState>,
+    order_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/reschedule",
+        urlencoding::encode(&order_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_schedule_order_production(
+    state: State<'_, PosState>,
+    order_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/schedule-production",
+        urlencoding::encode(&order_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_preorder_workflow(
+    state: State<'_, PosState>,
+    order_id: String,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/preorder-workflow",
+        urlencoding::encode(&order_id)
+    );
+    state
+        .request_json::<Value, Value>(Method::GET, &path, None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_complete_order_production(
+    state: State<'_, PosState>,
+    order_id: String,
+    body: Option<Value>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/complete-production",
+        urlencoding::encode(&order_id)
+    );
+    let payload = body.unwrap_or_else(|| json!({}));
+    state
+        .request_json(Method::POST, &path, Some(&payload), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_restock_resume_preorder(
+    state: State<'_, PosState>,
+    order_id: String,
+    body: Option<Value>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/order-planning/orders/{}/restock-resume",
+        urlencoding::encode(&order_id)
+    );
+    let payload = body.unwrap_or_else(|| json!({}));
+    state
+        .request_json(Method::POST, &path, Some(&payload), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_record_fulfillment_payment(
+    state: State<'_, PosState>,
+    fulfillment_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/fulfillments/{}/payments",
+        urlencoding::encode(&fulfillment_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_initiate_fulfillment_mpesa_stk(
+    state: State<'_, PosState>,
+    fulfillment_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/fulfillments/{}/payments/mpesa/stk-push",
+        urlencoding::encode(&fulfillment_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_create_order_invoice(
+    state: State<'_, PosState>,
+    order_id: String,
+    body: Option<Value>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/orders/{}/invoices",
+        urlencoding::encode(&order_id)
+    );
+    let payload = body.unwrap_or_else(|| json!({}));
+    state
+        .request_json(Method::POST, &path, Some(&payload), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_record_invoice_payment(
+    state: State<'_, PosState>,
+    invoice_id: String,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/invoices/{}/payments",
+        urlencoding::encode(&invoice_id)
+    );
+    state
+        .request_json(Method::POST, &path, Some(&body), true)
         .await
 }
 
@@ -542,6 +1300,22 @@ pub async fn pos_get_receipt_pdf(
     let encoded = urlencoding::encode(&receipt_id);
     let path = format!("/api/v1/receipts/{encoded}/pdf");
     state.request_bytes(&path).await
+}
+
+#[tauri::command]
+pub async fn pos_refund_receipt(
+    state: State<'_, PosState>,
+    receipt_id: String,
+    body: Option<Value>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/receipts/{}/refund",
+        urlencoding::encode(&receipt_id)
+    );
+    let payload = body.unwrap_or_else(|| json!({}));
+    state
+        .request_json(Method::POST, &path, Some(&payload), true)
+        .await
 }
 
 #[tauri::command]

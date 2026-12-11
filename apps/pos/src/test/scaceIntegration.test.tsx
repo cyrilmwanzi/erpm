@@ -4,6 +4,7 @@ import { MobileMoneyDialog } from '@/src/components/pos/MobileMoneyDialog';
 import { SalesRegisterView } from '@/src/components/pos/SalesRegisterView';
 import { SignInView } from '@/src/components/pos/SignInView';
 import { ThermalReceiptDialog } from '@/src/components/pos/ThermalReceiptDialog';
+import * as utils from '@/src/lib/utils';
 import {
   centsToCurrency,
   currencyToCents,
@@ -73,11 +74,11 @@ describe('Scace Cloud SDK & Bridge', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url1, init1] = fetchSpy.mock.calls[0];
-    const headers1 = (init1?.headers ?? {}) as Record<string, string>;
-    expect(url1).toContain('https://api.scace.io/api/v1/items');
-    expect(headers1['Authorization']).toBe('Bearer scace_dev_secret_123');
-    expect(headers1['X-Device-Checkin-Token']).toBe('scace_dchk_live_456');
-    expect(headers1['X-Location-Id']).toBe('loc-nairobi-01');
+    const headers1 = new Headers(init1?.headers);
+    expect(String(url1)).toContain('https://api.scace.io/api/v1/items');
+    expect(headers1.get('Authorization')).toBe('Bearer scace_dev_secret_123');
+    expect(headers1.get('X-Device-Checkin-Token')).toBe('scace_dchk_live_456');
+    expect(headers1.get('X-Location-Id')).toBe('loc-nairobi-01');
 
     await expect(scaceSdk.orders.posCheckout({ orderNumber: 'POS-1' })).rejects.toThrow(
       /cashier session expired/i,
@@ -244,29 +245,275 @@ describe('Scace Cloud SDK & Bridge', () => {
     expect(result.receipt.cloudReceiptId).toBe('rec-99');
     expect(result.receipt.totalAmount).toBe(500);
   });
+
+  it('persists held orders, stock transfer requests, delivery QC + multipart files, preorders, and receipt refunds via Scace SDK', async () => {
+    persistBrowserPairing({
+      apiBaseUrl: 'https://api.scace.io',
+      credential: 'scace_dev_secret_123',
+      locationId: 'loc-main',
+    });
+    persistBrowserCheckInToken('scace_dchk_live_456');
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      // 1. holdOrder
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            order: {
+              id: 'ord-hold-1',
+              orderNumber: 'POS-HOLD-01',
+              totalCents: 15000,
+              lines: [{ itemId: 'item-1', sku: 'SKU-1', description: 'Label Roll', quantity: 2, unitPriceCents: 7500 }],
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      // 2. createStockTransferRequest
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            transferRequest: {
+              id: 'tr-1',
+              requestNumber: 'REQ-3108',
+              fromLocationId: 'loc-wh',
+              toLocationId: 'loc-main',
+              status: 'SUBMITTED',
+              priority: 'URGENT',
+              lines: [{ item: { sku: 'SKU-1', name: 'Label Roll' }, requestedQty: 10 }],
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      // 3. submitQcInspection
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      // 4. acceptDelivery
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            delivery: {
+              id: 'del-10',
+              status: 'ACCEPTED',
+              poNumber: 'PO-10',
+              receiptNumber: 'GRN-10',
+              lines: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      // 5. uploadDeliveryAttachment (multipart)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            attachment: {
+              id: 'att-55',
+              storedObjectId: 'obj-55',
+              fileName: 'waybill.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 1200,
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      // 6. refundReceipt
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            receipt: {
+              id: 'rec-55',
+              receiptNumber: 'RCP-0055',
+              status: 'VOIDED',
+              totalCents: 15000,
+              lines: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const held = await scaceBridge.holdOrder({
+      orderNumber: 'POS-HOLD-01',
+      locationId: 'loc-main',
+      items: [
+        {
+          productId: 'item-1',
+          sku: 'SKU-1',
+          name: 'Label Roll',
+          unitPrice: 75,
+          quantity: 2,
+          lineTotal: 150,
+        },
+      ],
+    });
+    expect(held.id).toBe('ord-hold-1');
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('/api/v1/orders/pos/hold');
+
+    const createdReq = await scaceBridge.createStockTransferRequest({
+      request: {
+        requestId: 'REQ-3108',
+        priority: 'Urgent',
+        sourceWarehouse: 'Warehouse B',
+        sku: 'SKU-1',
+        quantity: 10,
+        neededBy: '2026-12-20',
+        requestedBy: 'Amina',
+        notes: 'Need urgently',
+      },
+      fromLocationId: 'loc-wh',
+      toLocationId: 'loc-main',
+      itemId: 'item-1',
+    });
+    expect(createdReq[0].requestId).toBe('REQ-3108');
+    expect(String(fetchSpy.mock.calls[1][0])).toContain('/api/v1/inventory/transfer-requests');
+
+    const acceptedDel = await scaceBridge.submitDeliveryQcAndAccept(
+      {
+        id: 'del-10',
+        poNumber: 'PO-10',
+        grnNumber: 'GRN-10',
+        supplierName: 'Acme',
+        deliveredAt: '2026-12-10',
+        status: 'Pending QC Sign-Off',
+        inspectorName: 'Amina',
+        batchRef: 'LOT-1',
+        qcNotes: 'Good',
+        checklistPackaging: true,
+        checklistBatch: true,
+        checklistQuantities: true,
+        checklistNoDamage: true,
+        lines: [
+          {
+            deliveryLineId: 'dline-1',
+            productId: 'item-1',
+            sku: 'SKU-1',
+            name: 'Label Roll',
+            unitPrice: 75,
+            orderedQty: 10,
+            deliveredQty: 10,
+            passedQty: 10,
+            damagedQty: 0,
+          },
+        ],
+      },
+      { acceptAfterQc: true, locationId: 'loc-main' },
+    );
+    expect(acceptedDel.status).toBe('Posted to Branch');
+
+    const uploaded = await scaceBridge.uploadDeliveryAttachment({
+      deliveryId: 'del-10',
+      fileName: 'waybill.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 1200,
+      dataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
+      source: 'web',
+    });
+    expect(uploaded.objectId).toBe('obj-55');
+    expect(fetchSpy.mock.calls[4][1]?.body).toBeInstanceOf(FormData);
+
+    const refunded = await scaceBridge.refundReceipt(
+      'rec-55',
+      { managerPin: '654321' },
+      'Nairobi HQ',
+      'Amina',
+    );
+    expect(refunded.status).toBe('Refunded');
+    expect(String(fetchSpy.mock.calls[5][0])).toContain('/api/v1/receipts/rec-55/refund');
+  });
 });
 
 describe('Scace Cloud UI Flows', () => {
-  it('supports Cloud Terminal Pairing, Cashier PIN check-in with disambiguation, and mode switching', async () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('uses Web OAuth PKCE redirect + organization/branch selection exclusively in browser runtime with no demo mode', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    const onStartWebOAuth = vi.fn().mockResolvedValue(undefined);
+    const onSelectWebOrganization = vi.fn().mockResolvedValue(undefined);
+    const onConfirmWebBranch = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <SignInView
+        apiBaseUrl="https://api.scace.io"
+        authPortalUrl="https://auth.scace.io"
+        onStartWebOAuth={onStartWebOAuth}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: /switch to local demo/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/setup code or setup token/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /device code/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in with scace auth/i }));
+    await waitFor(() =>
+      expect(onStartWebOAuth).toHaveBeenCalledWith({
+        apiBaseUrl: 'https://api.scace.io',
+        authPortalUrl: 'https://auth.scace.io',
+      }),
+    );
+
+    rerender(
+      <SignInView
+        webUser={{ id: 'usr-1', name: 'Amina Hassan', email: 'amina@scace.io' }}
+        organizations={[
+          { id: 'org-1', name: 'Meridian Retail', role: 'OWNER' },
+          { id: 'org-2', name: 'East Coast Hub', role: 'CASHIER' },
+        ]}
+        selectedOrganizationId="org-1"
+        locations={[
+          { id: 'loc-nairobi', code: 'NBO-01', name: 'Nairobi Flagship' },
+          { id: 'loc-mombasa', code: 'MBA-02', name: 'Mombasa Branch' },
+        ]}
+        selectedLocationId="loc-nairobi"
+        onSelectWebOrganization={onSelectWebOrganization}
+        onConfirmWebBranch={onConfirmWebBranch}
+      />,
+    );
+
+    expect(screen.getByText(/select workspace & branch/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /open register/i }));
+    await waitFor(() => expect(onConfirmWebBranch).toHaveBeenCalledWith('loc-nairobi'));
+  });
+
+  it('uses Machine Auth exclusively in Desktop Tauri runtime (Setup Code, RFC 8628 Device Code, and Cashier Check-In)', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(true);
+
     const onPairTerminal = vi.fn().mockResolvedValue(undefined);
+    const onStartDeviceCode = vi.fn().mockResolvedValue({
+      deviceCode: 'dev-code-xyz',
+      userCode: 'WXYZ-1234',
+      verificationUri: 'https://auth.scace.io/oauth/device',
+      verificationUriComplete: 'https://auth.scace.io/oauth/device?user_code=WXYZ-1234',
+      expiresIn: 600,
+      interval: 5,
+    });
+    const onPollDeviceCode = vi.fn().mockResolvedValue({ status: 'APPROVED' });
     const onOperatorCheckIn = vi
       .fn()
       .mockRejectedValueOnce(new Error('Multiple staff share that PIN. Provide employee code.'))
       .mockResolvedValueOnce(undefined);
-    const onSwitchMode = vi.fn().mockResolvedValue(undefined);
 
     const { rerender } = render(
       <SignInView
-        defaultBranchRegister="BR-04 Chicago · Register #02"
-        defaultEmail="amina@scace.io"
-        onSignIn={vi.fn()}
-        connectionMode="cloud"
         isPaired={false}
         onPairTerminal={onPairTerminal}
+        onStartDeviceCode={onStartDeviceCode}
+        onPollDeviceCode={onPollDeviceCode}
         onOperatorCheckIn={onOperatorCheckIn}
-        onSwitchConnectionMode={onSwitchMode}
       />,
     );
+
+    expect(screen.queryByRole('button', { name: /sign in with scace auth/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /switch to local demo/i })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/setup code or setup token/i), {
       target: { value: 'ABCD-1234' },
@@ -281,12 +528,17 @@ describe('Scace Cloud UI Flows', () => {
       ),
     );
 
+    // Verify RFC 8628 Device Code tab
+    fireEvent.click(screen.getByRole('tab', { name: /device code \(rfc 8628\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /request device code/i }));
+
+    await waitFor(() => expect(screen.getByText('WXYZ-1234')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /check approval now/i }));
+    await waitFor(() => expect(onPollDeviceCode).toHaveBeenCalledWith('dev-code-xyz'));
+
+    // Paired state transitions to Cashier PIN / Badge Check-In
     rerender(
       <SignInView
-        defaultBranchRegister="BR-04 Chicago · Register #02"
-        defaultEmail="amina@scace.io"
-        onSignIn={vi.fn()}
-        connectionMode="cloud"
         isPaired={true}
         deviceContext={{
           device: {
@@ -301,7 +553,6 @@ describe('Scace Cloud UI Flows', () => {
         }}
         onPairTerminal={onPairTerminal}
         onOperatorCheckIn={onOperatorCheckIn}
-        onSwitchConnectionMode={onSwitchMode}
       />,
     );
 
@@ -323,9 +574,6 @@ describe('Scace Cloud UI Flows', () => {
         employeeCode: 'EMP-014',
       }),
     );
-
-    fireEvent.click(screen.getByRole('button', { name: /switch to local demo/i }));
-    await waitFor(() => expect(onSwitchMode).toHaveBeenCalledWith('demo'));
   });
 
   it('handles async Cloud M-Pesa STK flow, Verify Status Now, Sandbox Simulator, and Cancel & Switch to Cash', async () => {
@@ -448,7 +696,6 @@ describe('Scace Cloud UI Flows', () => {
         onOpenDrawer={vi.fn().mockResolvedValue(undefined)}
         onOpenHeldOrders={vi.fn()}
         onOpenCameraScanner={vi.fn()}
-        connectionMode="cloud"
         cloudOnline={false}
         shiftWorkspace={{ status: 'OFF_SHIFT' }}
         onRetryCloudHealth={onRetryCloudHealth}

@@ -16,7 +16,7 @@ interface ConsentPreview {
   client: {
     clientId: string;
     name: string;
-    description: string | null;
+    description?: string | null;
     clientType: string;
     appCategory: string;
     isFirstParty: boolean;
@@ -27,6 +27,12 @@ interface ConsentPreview {
     name: string;
     slug: string;
   };
+  organizations?: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    role: string;
+  }>;
   activeOrganizationId?: string | null;
   requiresOrganizationSwitch?: boolean;
   redirectUri: string;
@@ -40,6 +46,7 @@ export const Route = createFileRoute("/oauth/consent")({
   ): {
     client_id: string;
     redirect_uri: string;
+    organization_id?: string;
     scope?: string;
     state?: string;
     code_challenge: string;
@@ -59,6 +66,12 @@ export const Route = createFileRoute("/oauth/consent")({
         : typeof search.redirectUri === "string"
           ? search.redirectUri
           : "",
+    organization_id:
+      typeof search.organization_id === "string"
+        ? search.organization_id
+        : typeof search.organizationId === "string"
+          ? search.organizationId
+          : undefined,
     scope: typeof search.scope === "string" ? search.scope : undefined,
     state: typeof search.state === "string" ? search.state : undefined,
     code_challenge:
@@ -82,6 +95,7 @@ function OAuthConsentPage() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [switchingOrg, setSwitchingOrg] = useState(false);
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [preview, setPreview] = useState<ConsentPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -109,6 +123,7 @@ function OAuthConsentPage() {
           sdk.auth.oauth.authorizePreview({
             client_id: search.client_id,
             redirect_uri: search.redirect_uri,
+            organization_id: search.organization_id,
             scope: search.scope,
             state: search.state,
             resource: search.resource,
@@ -151,11 +166,42 @@ function OAuthConsentPage() {
     search.client_id,
     search.code_challenge,
     search.code_challenge_method,
+    search.organization_id,
     search.redirect_uri,
     search.resource,
     search.scope,
     search.state,
   ]);
+
+  async function handleWorkspaceSwitch(nextOrgId: string) {
+    if (!nextOrgId || nextOrgId === preview?.organization.id) return;
+    setSwitchingOrg(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      await sdk.auth.setActiveOrganization({ organizationId: nextOrgId });
+      sdk.setOrganizationId(nextOrgId);
+      const [meRes, previewRes] = await Promise.all([
+        sdk.auth.me(),
+        sdk.auth.oauth.authorizePreview({
+          client_id: search.client_id,
+          redirect_uri: search.redirect_uri,
+          organization_id: nextOrgId,
+          scope: search.scope,
+          state: search.state,
+          resource: search.resource,
+          code_challenge: search.code_challenge,
+          code_challenge_method: search.code_challenge_method,
+        }),
+      ]);
+      setProfile(meRes as MeProfile);
+      setPreview(previewRes as ConsentPreview);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSwitchingOrg(false);
+    }
+  }
 
   async function handleApprove() {
     if (!preview) return;
@@ -178,6 +224,7 @@ function OAuthConsentPage() {
           responseType: "code",
           clientId: search.client_id,
           redirectUri: search.redirect_uri,
+          organizationId: preview.organization.id,
           scope: search.scope,
           state: search.state,
           resource: search.resource,
@@ -330,6 +377,30 @@ function OAuthConsentPage() {
               icon="info"
               message={preview.client.description}
             />
+          ) : null}
+
+          {preview.organizations && preview.organizations.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="consent-workspace"
+                className="font-label text-label-md text-light-on-surface"
+              >
+                Target Workspace Organization
+              </label>
+              <select
+                id="consent-workspace"
+                value={preview.organization.id}
+                onChange={(e) => void handleWorkspaceSwitch(e.target.value)}
+                disabled={switchingOrg || submitting}
+                className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none"
+              >
+                {preview.organizations.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name} ({org.slug}) — {org.role}
+                  </option>
+                ))}
+              </select>
+            </div>
           ) : null}
 
           <div className="p-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-2">

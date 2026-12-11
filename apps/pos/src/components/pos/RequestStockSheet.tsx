@@ -19,16 +19,27 @@ import {
   SheetTitle,
 } from '@/src/components/ui/sheet';
 import { cn } from '@/src/lib/utils';
-import type { NewStockRequest, Product, ShiftSession } from '@/src/types/pos';
+import type {
+  NewStockRequest,
+  Product,
+  ScaceBranchInfo,
+  ShiftSession,
+} from '@/src/types/pos';
 
 interface RequestStockSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   products: Product[];
   shift: ShiftSession;
+  locations?: ScaceBranchInfo[];
+  activeLocationId?: string | null;
   initialSku?: string;
   nextRequestSeq: number;
   onSubmit: (req: NewStockRequest) => Promise<void>;
+}
+
+function defaultNeededByDate(): string {
+  return new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 }
 
 export function RequestStockSheet({
@@ -36,6 +47,8 @@ export function RequestStockSheet({
   onOpenChange,
   products,
   shift,
+  locations = [],
+  activeLocationId = null,
   initialSku,
   nextRequestSeq,
   onSubmit,
@@ -45,22 +58,28 @@ export function RequestStockSheet({
     [products],
   );
 
+  const sourceBranches = useMemo(
+    () => locations.filter((l) => l.id !== activeLocationId),
+    [locations, activeLocationId],
+  );
+
   const defaultSku = useMemo(() => {
     if (initialSku && physicalProducts.some((p) => p.sku === initialSku)) {
       return initialSku;
     }
-    return physicalProducts.find((p) => p.sku === 'SKU-7804')?.sku ?? physicalProducts[0]?.sku ?? '';
+    return physicalProducts[0]?.sku ?? '';
   }, [initialSku, physicalProducts]);
 
   const [priority, setPriority] = useState<'Standard' | 'Urgent'>('Urgent');
   const [requestId, setRequestId] = useState(`REQ-${3108 + nextRequestSeq}`);
-  const [sourceWarehouse, setSourceWarehouse] = useState('WH-02 Austin Center');
+  const [sourceLocationId, setSourceLocationId] = useState(sourceBranches[0]?.id ?? '');
+  const [sourceWarehouseFallback, setSourceWarehouseFallback] = useState('Central Warehouse');
   const [sku, setSku] = useState(defaultSku);
   const [quantity, setQuantity] = useState('12');
-  const [neededBy, setNeededBy] = useState('2026-11-28');
+  const [neededBy, setNeededBy] = useState(defaultNeededByDate);
   const [requestedBy, setRequestedBy] = useState(shift.cashierName);
   const [notes, setNotes] = useState(
-    `Low floor stock on ${shift.registerName}; urgent restock needed before weekend.`,
+    `Low floor stock on ${shift.registerName}; restock requested for ${shift.branchName}.`,
   );
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -70,13 +89,22 @@ export function RequestStockSheet({
       setRequestId(`REQ-${3108 + nextRequestSeq}`);
       setSku(defaultSku);
       setRequestedBy(shift.cashierName);
+      setNeededBy(defaultNeededByDate());
+      setSourceLocationId((prev) =>
+        prev && sourceBranches.some((b) => b.id === prev) ? prev : (sourceBranches[0]?.id ?? ''),
+      );
       setError('');
     }
-  }, [open, nextRequestSeq, defaultSku, shift.cashierName]);
+  }, [open, nextRequestSeq, defaultSku, shift.cashierName, sourceBranches]);
 
   const selectedProduct = useMemo(
     () => physicalProducts.find((p) => p.sku === sku) ?? physicalProducts[0],
     [physicalProducts, sku],
+  );
+
+  const selectedSourceBranch = useMemo(
+    () => sourceBranches.find((b) => b.id === sourceLocationId) ?? sourceBranches[0] ?? null,
+    [sourceBranches, sourceLocationId],
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -87,13 +115,30 @@ export function RequestStockSheet({
       setError('Enter a valid replenishment quantity greater than 0.');
       return;
     }
+    if (!selectedProduct) {
+      setError('Select a catalog item to request.');
+      return;
+    }
+    if (locations.length > 0 && !selectedSourceBranch) {
+      setError('No secondary branch is available to source stock from.');
+      return;
+    }
+
+    const sourceLabel = selectedSourceBranch
+      ? selectedSourceBranch.code
+        ? `${selectedSourceBranch.code} · ${selectedSourceBranch.name}`
+        : selectedSourceBranch.name
+      : sourceWarehouseFallback.trim() || 'Central Warehouse';
+
     setSubmitting(true);
     try {
       await onSubmit({
         requestId,
         priority,
-        sourceWarehouse,
-        sku,
+        sourceWarehouse: sourceLabel,
+        fromLocationId: selectedSourceBranch?.id,
+        itemId: selectedProduct.id,
+        sku: selectedProduct.sku,
         quantity: qtyNum,
         neededBy,
         requestedBy,
@@ -192,19 +237,38 @@ export function RequestStockSheet({
               </div>
               <div className="col-span-2 space-y-1">
                 <Label className="text-xs text-muted-foreground">Source Warehouse / Branch</Label>
-                <Select value={sourceWarehouse} onValueChange={setSourceWarehouse}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="WH-02 Austin Center">
-                      WH-02 Austin Center ({selectedProduct?.whStock ?? 0} in stock)
-                    </SelectItem>
-                    <SelectItem value="HQ-01 Manhattan">
-                      HQ-01 Manhattan ({selectedProduct?.hqStock ?? 0} in stock)
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+                {sourceBranches.length > 0 ? (
+                  <Select value={sourceLocationId} onValueChange={setSourceLocationId}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Select source branch..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {sourceBranches.map((loc) => {
+                        const avail =
+                          selectedProduct?.locationStocks?.find((s) => s.locationId === loc.id)
+                            ?.availableQty ?? 0;
+                        return (
+                          <SelectItem key={loc.id} value={loc.id}>
+                            {loc.code ? `${loc.code} · ${loc.name}` : loc.name} ({avail} in stock)
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                ) : locations.length > 0 ? (
+                  <Input
+                    value="No secondary branch configured"
+                    readOnly
+                    className="h-8 text-xs bg-surface-low text-muted-foreground"
+                  />
+                ) : (
+                  <Input
+                    value={sourceWarehouseFallback}
+                    onChange={(e) => setSourceWarehouseFallback(e.target.value)}
+                    className="h-8 text-xs"
+                    required
+                  />
+                )}
               </div>
             </div>
 
@@ -213,7 +277,7 @@ export function RequestStockSheet({
                 <Label className="text-xs text-muted-foreground">Requested Item / SKU</Label>
                 <Select value={sku} onValueChange={setSku}>
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
+                    <SelectValue placeholder="Select catalog item..." />
                   </SelectTrigger>
                   <SelectContent>
                     {physicalProducts.map((p) => (
@@ -309,7 +373,12 @@ export function RequestStockSheet({
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" form="request-stock-form" size="sm" disabled={submitting}>
+          <Button
+            type="submit"
+            form="request-stock-form"
+            size="sm"
+            disabled={submitting || (locations.length > 0 && sourceBranches.length === 0)}
+          >
             <PackagePlus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{submitting ? 'Submitting...' : 'Submit Stock Request'}</span>
           </Button>

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Cloud,
   Lock,
+  LogOut,
   Printer,
   RefreshCw,
   ScanBarcode,
@@ -36,9 +37,12 @@ import {
   reconnectWebSerialPrinter,
 } from '@/src/services/webHardware';
 import type {
-  PosConnectionMode,
   PrintJob,
+  ScaceAuthUser,
+  ScaceBranchInfo,
   ScaceDeviceContext,
+  ScaceMachineAuthStatus,
+  ScaceOrganizationSummary,
   SerialPortInfoDto,
   ShiftSession,
   TerminalSettings,
@@ -50,12 +54,17 @@ interface SettingsViewProps {
   salesCountToday: number;
   serialPorts: SerialPortInfoDto[];
   printJobs?: PrintJob[];
-  connectionMode?: PosConnectionMode;
   apiBaseUrl?: string;
   isPaired?: boolean;
   cloudOnline?: boolean;
   deviceContext?: ScaceDeviceContext | null;
-  onSwitchConnectionMode?: (mode: PosConnectionMode) => Promise<void>;
+  machineAuthStatus?: ScaceMachineAuthStatus | null;
+  webUser?: ScaceAuthUser | null;
+  activeOrganization?: ScaceOrganizationSummary | null;
+  locations?: ScaceBranchInfo[];
+  activeLocationId?: string | null;
+  onSelectBranchLocation?: (locationId: string) => Promise<void>;
+  onSignOutWeb?: () => Promise<void>;
   onSaveApiBaseUrl?: (url: string) => Promise<void>;
   onTestCloudHealth?: () => Promise<{ ok: boolean; message?: string }>;
   onUnpairTerminal?: () => Promise<void>;
@@ -77,12 +86,17 @@ export function SettingsView({
   salesCountToday,
   serialPorts,
   printJobs = [],
-  connectionMode = 'demo',
   apiBaseUrl = DEFAULT_SCACE_API_URL,
   isPaired = false,
   cloudOnline = true,
   deviceContext = null,
-  onSwitchConnectionMode,
+  machineAuthStatus = null,
+  webUser = null,
+  activeOrganization = null,
+  locations = [],
+  activeLocationId = null,
+  onSelectBranchLocation,
+  onSignOutWeb,
   onSaveApiBaseUrl,
   onTestCloudHealth,
   onUnpairTerminal,
@@ -199,7 +213,10 @@ export function SettingsView({
 
   const failedJobsCount = printJobs.filter((j) => j.status === 'failed').length;
   const completedJobsCount = printJobs.filter((j) => j.status === 'completed').length;
-  const isCloudMode = connectionMode === 'cloud';
+  const terminalCode =
+    deviceContext?.device?.deviceCode || (inTauri ? 'DESKTOP-POS' : 'WEB-POS');
+  const branchBadge =
+    deviceContext?.branch?.code || shift.branchName || draft.branchLocation;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
@@ -207,15 +224,14 @@ export function SettingsView({
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-semibold text-foreground">Terminal &amp; Register Settings</h1>
           <span className="font-mono-tabular text-xs px-2 py-0.5 rounded bg-surface-container text-muted-foreground">
-            {deviceContext?.device?.deviceCode || 'TERM-CHI-02'} ·{' '}
-            {deviceContext?.branch?.code || draft.branchLocation.split(' ')[0]}
+            {terminalCode} · {branchBadge}
           </span>
         </div>
 
         <div className="flex items-center gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onLockTerminal}>
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Lock Terminal</span>
+            <span>{inTauri ? 'Lock Terminal' : 'Switch Branch'}</span>
           </Button>
           <Button type="button" size="sm" disabled={saving} onClick={handleSave}>
             <span>{saving ? 'Saving...' : 'Save Settings'}</span>
@@ -226,106 +242,111 @@ export function SettingsView({
       <main className="flex-1 p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start overflow-y-auto">
         {/* Left Column */}
         <section className="lg:col-span-5 flex flex-col gap-4">
-          {onSwitchConnectionMode && (
-            <article className="bg-card border border-border rounded-md p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-border pb-2.5 gap-2">
-                <div className="flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-primary" aria-hidden="true" />
-                  <h2 className="font-display text-[15px] font-semibold text-foreground">
-                    Scace Cloud Integration
-                  </h2>
-                </div>
-                <span
-                  className={cn(
-                    'text-[11px] font-medium',
-                    isCloudMode
-                      ? cloudOnline
-                        ? 'text-success'
-                        : 'text-destructive'
-                      : 'text-warning',
-                  )}
-                >
-                  {isCloudMode
+          <article className="bg-card border border-border rounded-md p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between border-b border-border pb-2.5 gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-primary" aria-hidden="true" />
+                <h2 className="font-display text-[15px] font-semibold text-foreground">
+                  Scace Cloud Connection
+                </h2>
+              </div>
+              <span
+                className={cn(
+                  'text-[11px] font-medium',
+                  cloudOnline ? 'text-success' : 'text-destructive',
+                )}
+              >
+                {cloudOnline
+                  ? inTauri
                     ? isPaired
-                      ? cloudOnline
-                        ? 'Cloud Paired'
-                        : 'Cloud Offline'
-                      : 'Unpaired'
-                    : 'Local Demo Mode'}
-                </span>
-              </div>
+                      ? 'Machine Authorized'
+                      : 'Online (Unpaired)'
+                    : 'SDK Connected'
+                  : 'Cloud Offline'}
+              </span>
+            </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="settings-api-url" className="text-[11px]">
-                  Scace API Host
-                </Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="settings-api-url"
-                    type="url"
-                    value={apiUrlInput}
-                    onChange={(e) => setApiUrlInput(e.target.value)}
-                    placeholder="https://api.scace.io"
-                    className="h-8 text-xs font-mono-tabular flex-1"
-                  />
-                  {onTestCloudHealth && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={testingHealth}
-                      onClick={() => void handleTestHealth()}
-                      className="h-8 px-2.5 text-[11px] shrink-0"
-                    >
-                      <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{testingHealth ? 'Checking...' : 'Test Health'}</span>
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {deviceContext && (
-                <div className="rounded border border-border bg-surface-low p-2.5 text-[11px] space-y-1">
-                  <p className="font-medium text-foreground">
-                    {deviceContext.branch?.name} ·{' '}
-                    <span className="font-mono-tabular">{deviceContext.device?.deviceCode}</span>
-                  </p>
-                  <p className="font-mono-tabular text-muted-foreground truncate">
-                    Location: {deviceContext.branch?.id} · Idle Lock:{' '}
-                    {deviceContext.device?.idleTimeoutMinutes ?? 30}m
-                  </p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void onSwitchConnectionMode(isCloudMode ? 'demo' : 'cloud')
-                  }
-                  className="text-xs"
-                >
-                  <span>
-                    {isCloudMode ? 'Switch to Local Demo Mode' : 'Switch to Cloud Mode (api.scace.io)'}
-                  </span>
-                </Button>
-                {isPaired && onUnpairTerminal && (
+            <div className="space-y-1.5">
+              <Label htmlFor="settings-api-url" className="text-[11px]">
+                Scace API Host
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="settings-api-url"
+                  type="url"
+                  value={apiUrlInput}
+                  onChange={(e) => setApiUrlInput(e.target.value)}
+                  placeholder="https://api.scace.io"
+                  className="h-8 text-xs font-mono-tabular flex-1"
+                />
+                {onTestCloudHealth && (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => void onUnpairTerminal()}
-                    className="text-xs text-muted-foreground hover:text-destructive"
+                    disabled={testingHealth}
+                    onClick={() => void handleTestHealth()}
+                    className="h-8 px-2.5 text-[11px] shrink-0"
                   >
-                    <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Unpair Terminal</span>
+                    <Activity className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{testingHealth ? 'Checking...' : 'Test Health'}</span>
                   </Button>
                 )}
               </div>
-            </article>
-          )}
+            </div>
+
+            {!inTauri && webUser && (
+              <div className="rounded border border-border bg-surface-low p-2.5 text-[11px] space-y-1">
+                <p className="font-medium text-foreground">
+                  {webUser.name || webUser.email}
+                  {activeOrganization ? ` · ${activeOrganization.name}` : ''}
+                </p>
+                <p className="font-mono-tabular text-muted-foreground truncate">
+                  {webUser.email} · OAuth 2.1 PKCE
+                </p>
+              </div>
+            )}
+
+            {inTauri && deviceContext && (
+              <div className="rounded border border-border bg-surface-low p-2.5 text-[11px] space-y-1">
+                <p className="font-medium text-foreground">
+                  {deviceContext.branch?.name} ·{' '}
+                  <span className="font-mono-tabular">{deviceContext.device?.deviceCode}</span>
+                </p>
+                <p className="font-mono-tabular text-muted-foreground truncate">
+                  Auth: {machineAuthStatus?.authKind || 'DEVICE_CREDENTIAL'} · Idle Lock:{' '}
+                  {deviceContext.device?.idleTimeoutMinutes ?? 30}m
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!inTauri && onSignOutWeb && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void onSignOutWeb()}
+                  className="text-xs text-muted-foreground hover:text-destructive"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Sign Out</span>
+                </Button>
+              )}
+              {inTauri && isPaired && onUnpairTerminal && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void onUnpairTerminal()}
+                  className="text-xs text-muted-foreground hover:text-destructive"
+                >
+                  <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unpair Terminal</span>
+                </Button>
+              )}
+            </div>
+          </article>
 
           <article className="bg-card border border-border rounded-md p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -333,25 +354,42 @@ export function SettingsView({
                 Register &amp; Branch
               </h2>
               <span className="inline-flex items-center px-2 py-0.5 rounded bg-success-container text-on-success-container text-[11px] font-medium">
-                {inTauri ? 'Rust SQLite' : 'IndexedDB Synced'}
+                {inTauri ? 'Rust Machine Backend' : 'Scace Web SDK'}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-[11px]">Branch Location</Label>
-                <Select
-                  value={draft.branchLocation}
-                  onValueChange={(v) => setDraft({ ...draft, branchLocation: v })}
-                >
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="BR-04 Chicago">BR-04 Chicago</SelectItem>
-                    <SelectItem value="HQ-01 Manhattan">HQ-01 Manhattan</SelectItem>
-                  </SelectContent>
-                </Select>
+                {locations.length > 0 && onSelectBranchLocation ? (
+                  <Select
+                    value={activeLocationId || locations[0]?.id || ''}
+                    onValueChange={(locId) => {
+                      const matched = locations.find((l) => l.id === locId);
+                      if (matched) {
+                        setDraft({ ...draft, branchLocation: matched.name });
+                      }
+                      void onSelectBranchLocation(locId);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Select branch..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {locations.map((loc) => (
+                        <SelectItem key={loc.id} value={loc.id}>
+                          {loc.code ? `${loc.code} · ${loc.name}` : loc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    value={deviceContext?.branch?.name || shift.branchName || draft.branchLocation}
+                    readOnly
+                    className="h-8 text-xs bg-surface-low"
+                  />
+                )}
               </div>
 
               <div className="space-y-1">

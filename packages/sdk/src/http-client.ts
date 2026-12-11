@@ -7,6 +7,7 @@ import {
 import type {
   ScaceAuthConfig,
   ScaceClientConfig,
+  ScaceOAuth2TokenSet,
   SdkBinaryInput,
   SdkBinaryResponse,
   SdkRequestOptions,
@@ -100,6 +101,7 @@ export class ScaceHttpClient {
   private readonly onError?: ScaceClientConfig["onError"];
   private authConfig: ScaceAuthConfig;
   private organizationId?: string;
+  private locationId?: string;
   private deviceCheckInToken?: string;
 
   private cachedOAuthToken: {
@@ -108,6 +110,7 @@ export class ScaceHttpClient {
   } | null = null;
   private inFlightOAuthPromise: Promise<string> | null = null;
   private inFlightCustomerRefreshPromise: Promise<string | null> | null = null;
+  private inFlightOAuthBearerRefreshPromise: Promise<string | null> | null = null;
 
   constructor(config: ScaceClientConfig) {
     if (!config?.baseUrl || config.baseUrl.trim().length === 0) {
@@ -124,6 +127,7 @@ export class ScaceHttpClient {
     this.fetchImpl = fetchFn.bind(globalThis);
     this.authConfig = config.auth ?? { type: "cookie", credentials: "include" };
     this.organizationId = config.organizationId;
+    this.locationId = config.locationId;
     if (this.authConfig.type === "deviceCredential" && this.authConfig.checkInToken) {
       this.deviceCheckInToken = this.authConfig.checkInToken;
     }
@@ -147,10 +151,32 @@ export class ScaceHttpClient {
     this.cachedOAuthToken = null;
     this.inFlightOAuthPromise = null;
     this.inFlightCustomerRefreshPromise = null;
+    this.inFlightOAuthBearerRefreshPromise = null;
   }
 
   setBearerToken(token: string): void {
     this.setAuth({ type: "bearer", token });
+  }
+
+  setOAuthTokens(
+    accessToken: string,
+    options: {
+      refreshToken?: string;
+      clientId: string;
+      tokenEndpoint?: string;
+      onTokenRefreshed?: (tokens: ScaceOAuth2TokenSet) => void | Promise<void>;
+      onAuthInvalid?: () => void | Promise<void>;
+    },
+  ): void {
+    this.setAuth({
+      type: "oauth2Bearer",
+      accessToken,
+      refreshToken: options.refreshToken,
+      clientId: options.clientId,
+      tokenEndpoint: options.tokenEndpoint,
+      onTokenRefreshed: options.onTokenRefreshed,
+      onAuthInvalid: options.onAuthInvalid,
+    });
   }
 
   setCustomerToken(
@@ -209,6 +235,14 @@ export class ScaceHttpClient {
 
   setOrganizationId(organizationId: string | undefined): void {
     this.organizationId = organizationId;
+  }
+
+  getLocationId(): string | undefined {
+    return this.locationId;
+  }
+
+  setLocationId(locationId: string | undefined): void {
+    this.locationId = locationId;
   }
 
   buildUrl(path: string, query?: Record<string, unknown>): string {
@@ -270,12 +304,9 @@ export class ScaceHttpClient {
             : {}),
         };
         break;
-      case "customerBearer":
+      case "oauth2Bearer":
         result = {
-          headers: { Authorization: `Bearer ${this.authConfig.token}` },
-          ...(this.authConfig.useCookieRefresh
-            ? { credentials: "include" as RequestCredentials }
-            : {}),
+          headers: { Authorization: `Bearer ${this.authConfig.accessToken}` },
         };
         break;
       case "apiKey":
@@ -428,6 +459,78 @@ export class ScaceHttpClient {
     }
   }
 
+  private async tryRefreshOAuthBearerToken(): Promise<string | null> {
+    if (this.authConfig.type !== "oauth2Bearer") {
+      return null;
+    }
+    const current = this.authConfig;
+    if (!current.refreshToken) {
+      if (current.onAuthInvalid) {
+        await current.onAuthInvalid();
+      }
+      return null;
+    }
+
+    if (this.inFlightOAuthBearerRefreshPromise) {
+      return this.inFlightOAuthBearerRefreshPromise;
+    }
+
+    this.inFlightOAuthBearerRefreshPromise = (async () => {
+      try {
+        const endpoint = current.tokenEndpoint ?? "/api/v1/oauth/token";
+        const refreshed = await this.request<{
+          token_type?: string;
+          access_token: string;
+          refresh_token?: string;
+          expires_in?: number;
+          scope?: string;
+        }>({
+          method: "POST",
+          path: endpoint,
+          skipAuth: true,
+          _retriedAfterRefresh: true,
+          body: {
+            grant_type: "refresh_token",
+            client_id: current.clientId,
+            refresh_token: current.refreshToken,
+          },
+        });
+
+        if (this.authConfig.type === "oauth2Bearer") {
+          const nextAccessToken = refreshed.access_token;
+          const nextRefreshToken =
+            refreshed.refresh_token ?? this.authConfig.refreshToken;
+          this.authConfig = {
+            ...this.authConfig,
+            accessToken: nextAccessToken,
+            refreshToken: nextRefreshToken,
+          };
+          if (this.authConfig.onTokenRefreshed) {
+            await this.authConfig.onTokenRefreshed({
+              accessToken: nextAccessToken,
+              refreshToken: nextRefreshToken,
+              expiresIn: refreshed.expires_in,
+              scope: refreshed.scope,
+              tokenType: refreshed.token_type,
+            });
+          }
+        }
+        return refreshed.access_token;
+      } catch {
+        if (current.onAuthInvalid) {
+          await current.onAuthInvalid();
+        }
+        return null;
+      }
+    })();
+
+    try {
+      return await this.inFlightOAuthBearerRefreshPromise;
+    } finally {
+      this.inFlightOAuthBearerRefreshPromise = null;
+    }
+  }
+
   private async emitError(error: ScaceApiError): Promise<never> {
     if (this.onError) {
       await this.onError(error);
@@ -540,6 +643,10 @@ export class ScaceHttpClient {
     const orgId = spec.options?.organizationId ?? this.organizationId;
     if (orgId) {
       headers.set("X-Organization-Id", orgId);
+    }
+    const locId = spec.options?.locationId ?? this.locationId;
+    if (locId) {
+      headers.set("X-Location-Id", locId);
     }
     headers.set("X-Request-Id", requestId);
 
@@ -660,6 +767,22 @@ export class ScaceHttpClient {
         !spec.path.startsWith("/api/v1/customer-auth/")
       ) {
         const refreshedToken = await this.tryRefreshCustomerSession();
+        if (refreshedToken) {
+          return this.request<T>({
+            ...spec,
+            _retriedAfterRefresh: true,
+          });
+        }
+      }
+
+      if (
+        response.status === 401 &&
+        !spec.skipAuth &&
+        !spec._retriedAfterRefresh &&
+        this.authConfig.type === "oauth2Bearer" &&
+        !spec.path.startsWith("/api/v1/oauth/")
+      ) {
+        const refreshedToken = await this.tryRefreshOAuthBearerToken();
         if (refreshedToken) {
           return this.request<T>({
             ...spec,

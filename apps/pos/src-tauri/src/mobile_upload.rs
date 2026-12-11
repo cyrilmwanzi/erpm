@@ -2,6 +2,7 @@ use crate::models::{
     DeliveryAttachment, MobileUploadReceivedEvent, MobileUploadSession,
     NewDeliveryAttachmentRequest,
 };
+use crate::pos_client::PosState;
 use crate::pos_engine::{
     add_delivery_attachment, get_delivery_order, is_allowed_attachment_mime, MAX_ATTACHMENT_BYTES,
 };
@@ -17,7 +18,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
 
@@ -117,6 +118,186 @@ impl MobileUploadManager {
                     let _ = app.emit("mobile-upload-received", evt);
                 },
             );
+        });
+
+        Ok(session)
+    }
+
+    pub fn start_live_session(
+        &self,
+        app: AppHandle,
+        delivery_id: &str,
+        po_number: &str,
+        supplier_name: &str,
+    ) -> Result<MobileUploadSession, String> {
+        self.stop_session();
+
+        let server = Server::http("0.0.0.0:0")
+            .map_err(|e| format!("Failed to start LAN mobile upload server: {}", e))?;
+        let port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .ok_or_else(|| "Unable to inspect bound LAN server port".to_string())?;
+
+        let lan_ip = local_ip_address::local_ip()
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|_| "127.0.0.1".to_string());
+
+        let token = Uuid::new_v4().simple().to_string();
+        let expires_at = (Utc::now() + ChronoDuration::minutes(15)).to_rfc3339();
+        let upload_url = format!("http://{}:{}/upload/{}", lan_ip, port, token);
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        {
+            let mut flag_guard = self
+                .shutdown_flag
+                .lock()
+                .map_err(|_| "Mobile upload lock poisoned".to_string())?;
+            *flag_guard = Some(shutdown.clone());
+        }
+        {
+            let mut tok_guard = self
+                .active_token
+                .lock()
+                .map_err(|_| "Mobile upload token lock poisoned".to_string())?;
+            *tok_guard = Some(token.clone());
+        }
+
+        let session = MobileUploadSession {
+            token: token.clone(),
+            delivery_id: delivery_id.to_string(),
+            po_number: po_number.to_string(),
+            supplier_name: supplier_name.to_string(),
+            upload_url,
+            expires_at,
+        };
+
+        let po_copy = po_number.to_string();
+        let supplier_copy = supplier_name.to_string();
+        let del_id = delivery_id.to_string();
+
+        thread::spawn(move || {
+            let expected_path = format!("/upload/{}", token);
+            while !shutdown.load(Ordering::SeqCst) {
+                match server.recv_timeout(Duration::from_millis(250)) {
+                    Ok(Some(mut req)) => {
+                        let path = req.url().split('?').next().unwrap_or("");
+                        if path != expected_path {
+                            let resp = Response::from_string("Upload link expired or invalid.")
+                                .with_status_code(StatusCode(404));
+                            let _ = req.respond(resp);
+                            continue;
+                        }
+                        match *req.method() {
+                            Method::Get => {
+                                let html =
+                                    build_mobile_upload_html(&token, &po_copy, &supplier_copy);
+                                let mut resp =
+                                    Response::from_string(html).with_status_code(StatusCode(200));
+                                if let Ok(header) =
+                                    Header::from_bytes("Content-Type", "text/html; charset=utf-8")
+                                {
+                                    resp.add_header(header);
+                                }
+                                let _ = req.respond(resp);
+                            }
+                            Method::Post => {
+                                let max_body = (MAX_ATTACHMENT_BYTES as usize) * 2;
+                                let mut body = Vec::new();
+                                let upload_res = req
+                                    .as_reader()
+                                    .take(max_body as u64)
+                                    .read_to_end(&mut body)
+                                    .map_err(|e| format!("Failed reading upload body: {e}"))
+                                    .and_then(|_| {
+                                        serde_json::from_slice::<MobileUploadPayload>(&body)
+                                            .map_err(|_| "Invalid upload payload format.".to_string())
+                                    })
+                                    .and_then(|payload| {
+                                        if !is_allowed_attachment_mime(&payload.mime_type) {
+                                            return Err("Only PDF, PNG, JPG, or WebP files are allowed.".to_string());
+                                        }
+                                        let raw_b64 = payload
+                                            .base64_data
+                                            .split(',')
+                                            .next_back()
+                                            .unwrap_or(&payload.base64_data);
+                                        let decoded = base64::engine::general_purpose::STANDARD
+                                            .decode(raw_b64.trim())
+                                            .map_err(|_| "Unable to decode uploaded file bytes.".to_string())?;
+                                        let size_bytes = decoded.len() as i64;
+                                        if size_bytes <= 0 || size_bytes > MAX_ATTACHMENT_BYTES {
+                                            return Err("File must be between 1 byte and 10 MB.".to_string());
+                                        }
+                                        let mime_clean = payload.mime_type.trim().to_ascii_lowercase();
+                                        let api_path = format!(
+                                            "/api/v1/deliveries/{}/files",
+                                            urlencoding::encode(&del_id)
+                                        );
+                                        let pos_state = app.state::<PosState>();
+                                        tauri::async_runtime::block_on(pos_state.request_multipart(
+                                            &api_path,
+                                            decoded,
+                                            payload.file_name,
+                                            mime_clean,
+                                            vec![("notes".to_string(), "Uploaded via POS LAN Mobile QR".to_string())],
+                                        ))
+                                        .map_err(|e| e.message)
+                                    });
+
+                                match upload_res {
+                                    Ok(file_val) => {
+                                        let _ = app.emit(
+                                            "mobile-delivery-upload-received",
+                                            serde_json::json!({
+                                                "token": token,
+                                                "deliveryId": del_id,
+                                                "file": file_val,
+                                            }),
+                                        );
+                                        let ok_body = serde_json::json!({
+                                            "ok": true,
+                                            "file": file_val,
+                                        })
+                                        .to_string();
+                                        let mut resp = Response::from_string(ok_body)
+                                            .with_status_code(StatusCode(200));
+                                        if let Ok(header) =
+                                            Header::from_bytes("Content-Type", "application/json")
+                                        {
+                                            resp.add_header(header);
+                                        }
+                                        let _ = req.respond(resp);
+                                    }
+                                    Err(msg) => {
+                                        let err_body = serde_json::json!({
+                                            "ok": false,
+                                            "error": msg,
+                                        })
+                                        .to_string();
+                                        let mut resp = Response::from_string(err_body)
+                                            .with_status_code(StatusCode(400));
+                                        if let Ok(header) =
+                                            Header::from_bytes("Content-Type", "application/json")
+                                        {
+                                            resp.add_header(header);
+                                        }
+                                        let _ = req.respond(resp);
+                                    }
+                                }
+                            }
+                            _ => {
+                                let resp = Response::from_string("Method Not Allowed")
+                                    .with_status_code(StatusCode(405));
+                                let _ = req.respond(resp);
+                            }
+                        }
+                    }
+                    Ok(None) => continue,
+                    Err(_) => break,
+                }
+            }
         });
 
         Ok(session)

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ClipboardCheck, PackagePlus, Search } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ClipboardCheck, PackagePlus, Search } from 'lucide-react';
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
 import {
@@ -20,6 +20,8 @@ import {
 import type {
   NewStockRequest,
   Product,
+  ScaceBranchInfo,
+  ScaceStockTransfer,
   ShiftSession,
   StockRequest,
 } from '@/src/types/pos';
@@ -30,10 +32,14 @@ interface BranchStockViewProps {
   products: Product[];
   stockRequests: StockRequest[];
   pendingDeliveriesCount: number;
+  locations?: ScaceBranchInfo[];
+  activeLocationId?: string | null;
+  incomingTransfers?: ScaceStockTransfer[];
   onBackToRegister: () => void;
   onOpenDeliveries: () => void;
   onAddToSale: (productId: string) => Promise<void>;
   onSubmitStockRequest: (req: NewStockRequest) => Promise<void>;
+  onReceiveTransfer?: (transfer: ScaceStockTransfer) => Promise<void>;
 }
 
 type StockFilter = 'All' | 'In Stock' | 'Low Stock' | 'Out of Stock';
@@ -43,15 +49,30 @@ export function BranchStockView({
   products,
   stockRequests,
   pendingDeliveriesCount,
+  locations = [],
+  activeLocationId = null,
+  incomingTransfers = [],
   onBackToRegister,
   onOpenDeliveries,
   onAddToSale,
   onSubmitStockRequest,
+  onReceiveTransfer,
 }: BranchStockViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<StockFilter>('All');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState<string | undefined>(undefined);
+  const [receivingTransferId, setReceivingTransferId] = useState<string | null>(null);
+
+  const activeBranch = useMemo(
+    () => locations.find((l) => l.id === activeLocationId) ?? null,
+    [locations, activeLocationId],
+  );
+
+  const secondaryBranches = useMemo(
+    () => locations.filter((l) => l.id !== activeLocationId).slice(0, 2),
+    [locations, activeLocationId],
+  );
 
   const counts = useMemo(() => {
     const all = products.length;
@@ -98,6 +119,18 @@ export function BranchStockView({
     setSelectedSku(sku);
     setSheetOpen(true);
   };
+
+  const handleReceive = async (transfer: ScaceStockTransfer) => {
+    if (!onReceiveTransfer) return;
+    setReceivingTransferId(transfer.id);
+    try {
+      await onReceiveTransfer(transfer);
+    } finally {
+      setReceivingTransferId(null);
+    }
+  };
+
+  const activeBranchHeader = `${(activeBranch?.code || activeBranch?.name || shift.branchName).toUpperCase()} (HERE)`;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
@@ -169,9 +202,12 @@ export function BranchStockView({
               <TableHead>SKU</TableHead>
               <TableHead>ITEM NAME</TableHead>
               <TableHead className="text-right">PRICE</TableHead>
-              <TableHead className="text-right">BR-04 (HERE)</TableHead>
-              <TableHead className="text-right">HQ-01</TableHead>
-              <TableHead className="text-right">WH-02</TableHead>
+              <TableHead className="text-right">{activeBranchHeader}</TableHead>
+              {secondaryBranches.map((loc) => (
+                <TableHead key={loc.id} className="text-right">
+                  {(loc.code || loc.name).toUpperCase()}
+                </TableHead>
+              ))}
               <TableHead>STATUS</TableHead>
               <TableHead className="text-right">ACTION</TableHead>
             </TableRow>
@@ -179,7 +215,10 @@ export function BranchStockView({
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-8 text-xs text-muted-foreground">
+                <TableCell
+                  colSpan={6 + secondaryBranches.length}
+                  className="text-center py-8 text-xs text-muted-foreground"
+                >
                   No SKUs match the active filter.
                 </TableCell>
               </TableRow>
@@ -187,12 +226,6 @@ export function BranchStockView({
               filtered.map((product) => {
                 const effectiveStock = getProductEffectiveStock(product);
                 const priceSummary = getProductPriceSummary(product);
-                const hqTotal = product.variants?.length
-                  ? product.variants.reduce((sum, v) => sum + v.hqStock, 0)
-                  : product.hqStock;
-                const whTotal = product.variants?.length
-                  ? product.variants.reduce((sum, v) => sum + v.whStock, 0)
-                  : product.whStock;
                 const isOut = !product.isService && effectiveStock <= 0;
                 const isLow = !product.isService && effectiveStock > 0 && effectiveStock <= 10;
 
@@ -236,16 +269,24 @@ export function BranchStockView({
                         {product.isService ? '—' : effectiveStock}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right">
-                      <span className="font-mono-tabular text-xs text-muted-foreground">
-                        {product.isService ? '—' : hqTotal}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <span className="font-mono-tabular text-xs text-muted-foreground">
-                        {product.isService ? '—' : whTotal}
-                      </span>
-                    </TableCell>
+                    {secondaryBranches.map((loc, idx) => {
+                      const locStock =
+                        product.locationStocks?.find((s) => s.locationId === loc.id)?.availableQty ??
+                        (idx === 0
+                          ? product.variants?.length
+                            ? product.variants.reduce((sum, v) => sum + v.hqStock, 0)
+                            : product.hqStock
+                          : product.variants?.length
+                            ? product.variants.reduce((sum, v) => sum + v.whStock, 0)
+                            : product.whStock);
+                      return (
+                        <TableCell key={loc.id} className="text-right">
+                          <span className="font-mono-tabular text-xs text-muted-foreground">
+                            {product.isService ? '—' : locStock}
+                          </span>
+                        </TableCell>
+                      );
+                    })}
                     <TableCell>
                       {product.isService ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded bg-info-container text-on-info-container text-[11px] font-medium whitespace-nowrap">
@@ -294,6 +335,89 @@ export function BranchStockView({
             )}
           </TableBody>
         </Table>
+
+        {incomingTransfers.length > 0 && (
+          <section className="pt-2 flex flex-col gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Incoming Branch Transfers ({incomingTransfers.length})
+            </h3>
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>TRANSFER #</TableHead>
+                  <TableHead>FROM BRANCH</TableHead>
+                  <TableHead>ITEMS</TableHead>
+                  <TableHead>PRIORITY</TableHead>
+                  <TableHead>STATUS</TableHead>
+                  <TableHead className="text-right">ACTION</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {incomingTransfers.map((transfer) => {
+                  const statusUpper = transfer.status.toUpperCase();
+                  const canReceive =
+                    Boolean(onReceiveTransfer) &&
+                    (statusUpper === 'IN_TRANSIT' ||
+                      statusUpper === 'DISPATCHED' ||
+                      statusUpper === 'PARTIALLY_RECEIVED' ||
+                      statusUpper === 'APPROVED');
+                  const totalUnits = transfer.lines.reduce(
+                    (sum, line) => sum + (line.dispatchedQty ?? line.quantity),
+                    0,
+                  );
+
+                  return (
+                    <TableRow key={transfer.id}>
+                      <TableCell>
+                        <span className="font-mono-tabular text-xs font-medium text-foreground">
+                          {transfer.transferNumber}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs text-muted-foreground">
+                          {transfer.fromLocationName}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs text-foreground">
+                          {transfer.lines.length} SKUs · {totalUnits} units
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs text-muted-foreground">{transfer.priority}</span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-info-container text-on-info-container text-[11px] font-medium whitespace-nowrap">
+                          {transfer.status}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {canReceive ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={receivingTransferId === transfer.id}
+                            onClick={() => void handleReceive(transfer)}
+                            className="h-7 px-2.5 text-[11px]"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {receivingTransferId === transfer.id
+                                ? 'Receiving...'
+                                : 'Receive Transfer'}
+                            </span>
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </section>
+        )}
 
         {stockRequests.length > 0 && (
           <section className="pt-2 flex flex-col gap-2">
@@ -368,6 +492,8 @@ export function BranchStockView({
         onOpenChange={setSheetOpen}
         products={products}
         shift={shift}
+        locations={locations}
+        activeLocationId={activeLocationId}
         initialSku={selectedSku}
         nextRequestSeq={stockRequests.length}
         onSubmit={onSubmitStockRequest}

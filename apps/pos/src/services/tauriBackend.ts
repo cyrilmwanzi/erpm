@@ -21,6 +21,9 @@ import {
   Product,
   Receipt,
   RecordPreorderPaymentRequest,
+  ScaceDeviceCodePoll,
+  ScaceDeviceCodeStart,
+  ScaceMachineAuthStatus,
   SerialPortInfoDto,
   ShiftSession,
   StockRequest,
@@ -95,12 +98,15 @@ export const tauriBackend = {
   recordPreorderPayment: (req: RecordPreorderPaymentRequest): Promise<Preorder> =>
     invoke('record_preorder_payment', { req }),
 
-  // Scace Cloud POS Commands (Rust Keychain + reqwest)
+  // Scace Machine Auth & Cloud API Commands (Rust Keychain + reqwest)
   posIsPaired: (): Promise<boolean> => invoke('pos_is_paired'),
+  posGetAuthStatus: (): Promise<ScaceMachineAuthStatus> => invoke('pos_get_auth_status'),
   posHasCheckinToken: (): Promise<boolean> => invoke('pos_has_checkin_token'),
   posGetApiBaseUrl: (): Promise<string> => invoke('pos_get_api_base_url'),
   posSetApiBaseUrl: (apiBaseUrl: string): Promise<string> =>
     invoke('pos_set_api_base_url', { apiBaseUrl }),
+  posSetBoundLocation: (locationId?: string | null): Promise<void> =>
+    invoke('pos_set_bound_location', { locationId: locationId ?? null }),
   posUnpairDevice: (): Promise<void> => invoke('pos_unpair_device'),
   posHealthCheck: (): Promise<Record<string, unknown>> => invoke('pos_health_check'),
   posInitializeDevice: (input: {
@@ -110,6 +116,14 @@ export const tauriBackend = {
     terminalName?: string;
     appVersion?: string;
   }): Promise<Record<string, unknown>> => invoke('pos_initialize_device', { input }),
+  posStartDeviceCodeFlow: (input: {
+    apiBaseUrl?: string;
+    organizationSlug?: string;
+    organizationId?: string;
+    terminalName?: string;
+  }): Promise<ScaceDeviceCodeStart> => invoke('pos_start_device_code_flow', { input }),
+  posPollDeviceCodeToken: (deviceCode: string): Promise<ScaceDeviceCodePoll> =>
+    invoke('pos_poll_device_code_token', { deviceCode }),
   posGetDeviceContext: (): Promise<Record<string, unknown>> => invoke('pos_get_device_context'),
   posOperatorCheckIn: (input: {
     pin?: string;
@@ -119,6 +133,7 @@ export const tauriBackend = {
   }): Promise<Record<string, unknown>> => invoke('pos_operator_check_in', { input }),
   posOperatorCheckOut: (reason?: string): Promise<Record<string, unknown>> =>
     invoke('pos_operator_check_out', { reason: reason ?? 'END_OF_SHIFT' }),
+  posListLocations: (): Promise<Record<string, unknown>> => invoke('pos_list_locations'),
   posGetLocation: (locationId: string): Promise<Record<string, unknown>> =>
     invoke('pos_get_location', { locationId }),
   posListItems: (params?: {
@@ -144,8 +159,98 @@ export const tauriBackend = {
     attributes: Array<{ optionCode: string; valueCode: string }>,
   ): Promise<Record<string, unknown>> =>
     invoke('pos_resolve_variant', { templateId, attributes }),
-  posGetBranchBalances: (locationId: string, itemId?: string): Promise<Record<string, unknown>> =>
-    invoke('pos_get_branch_balances', { locationId, itemId: itemId ?? null }),
+  posGetBranchBalances: (
+    locationId?: string,
+    itemId?: string,
+    search?: string,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_get_branch_balances', {
+      locationId: locationId ?? null,
+      itemId: itemId ?? null,
+      search: search ?? null,
+    }),
+  posListTransferRequests: (params?: {
+    status?: string;
+    toLocationId?: string;
+  }): Promise<Record<string, unknown>> =>
+    invoke('pos_list_transfer_requests', {
+      status: params?.status ?? null,
+      toLocationId: params?.toLocationId ?? null,
+    }),
+  posCreateTransferRequest: (body: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    invoke('pos_create_transfer_request', { body }),
+  posSubmitTransferRequest: (requestId: string): Promise<Record<string, unknown>> =>
+    invoke('pos_submit_transfer_request', { requestId }),
+  posCancelTransferRequest: (requestId: string, reason?: string): Promise<Record<string, unknown>> =>
+    invoke('pos_cancel_transfer_request', { requestId, reason: reason ?? null }),
+  posListTransfers: (params?: {
+    status?: string;
+    toLocationId?: string;
+  }): Promise<Record<string, unknown>> =>
+    invoke('pos_list_transfers', {
+      status: params?.status ?? null,
+      toLocationId: params?.toLocationId ?? null,
+    }),
+  posReceiveTransfer: (
+    transferId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_receive_transfer', { transferId, body }),
+  posListDeliveries: (params?: {
+    status?: string;
+    locationId?: string;
+    search?: string;
+  }): Promise<Record<string, unknown>> =>
+    invoke('pos_list_deliveries', {
+      status: params?.status ?? null,
+      locationId: params?.locationId ?? null,
+      search: params?.search ?? null,
+    }),
+  posGetDelivery: (deliveryId: string): Promise<Record<string, unknown>> =>
+    invoke('pos_get_delivery', { deliveryId }),
+  posRecordDeliveryQc: (
+    deliveryId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_record_delivery_qc', { deliveryId, body }),
+  posAcceptDelivery: (
+    deliveryId: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_accept_delivery', { deliveryId, body: body ?? {} }),
+  posListDeliveryFiles: (deliveryId: string): Promise<Record<string, unknown>> =>
+    invoke('pos_list_delivery_files', { deliveryId }),
+  posUploadDeliveryFile: (params: {
+    deliveryId: string;
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+    notes?: string;
+  }): Promise<Record<string, unknown>> =>
+    invoke('pos_upload_delivery_file', {
+      deliveryId: params.deliveryId,
+      fileName: params.fileName,
+      mimeType: params.mimeType,
+      base64Data: params.base64Data,
+      notes: params.notes ?? null,
+    }),
+  posDeleteDeliveryFile: (
+    deliveryId: string,
+    attachmentId: string,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_delete_delivery_file', { deliveryId, attachmentId }),
+  posGetStorageObjectContent: (objectId: string): Promise<number[]> =>
+    invoke('pos_get_storage_object_content', { objectId }),
+  posStartDeliveryMobileUpload: (params: {
+    deliveryId: string;
+    poNumber: string;
+    supplierName: string;
+  }): Promise<MobileUploadSession> =>
+    invoke('pos_start_delivery_mobile_upload', {
+      deliveryId: params.deliveryId,
+      poNumber: params.poNumber,
+      supplierName: params.supplierName,
+    }),
   posQuoteCart: (quoteRequest: Record<string, unknown>): Promise<Record<string, unknown>> =>
     invoke('pos_quote_cart', { quoteRequest }),
   posSearchCustomers: (search?: string): Promise<Record<string, unknown>> =>
@@ -154,18 +259,91 @@ export const tauriBackend = {
     invoke('pos_create_customer', { customerInput }),
   posCheckout: (checkoutInput: Record<string, unknown>): Promise<Record<string, unknown>> =>
     invoke('pos_checkout', { checkoutInput }),
+  posHoldOrder: (holdInput: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    invoke('pos_hold_order', { holdInput }),
+  posUpdateHeldOrder: (
+    orderId: string,
+    holdInput: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_update_held_order', { orderId, holdInput }),
+  posListHeldOrders: (locationId?: string): Promise<Record<string, unknown>> =>
+    invoke('pos_list_held_orders', { locationId: locationId ?? null }),
   posListOrders: (params?: {
     search?: string;
     locationId?: string;
+    orderType?: string;
+    status?: string;
+    channel?: string;
     limit?: number;
   }): Promise<Record<string, unknown>> =>
     invoke('pos_list_orders', {
       search: params?.search ?? null,
       locationId: params?.locationId ?? null,
+      orderType: params?.orderType ?? null,
+      status: params?.status ?? null,
+      channel: params?.channel ?? null,
       limit: params?.limit ?? 50,
     }),
   posGetOrder: (orderId: string): Promise<Record<string, unknown>> =>
     invoke('pos_get_order', { orderId }),
+  posCreatePlannedOrder: (body: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    invoke('pos_create_planned_order', { body }),
+  posGetAvailableSlots: (params: {
+    locationId: string;
+    orderType?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<Record<string, unknown>> =>
+    invoke('pos_get_available_slots', {
+      locationId: params.locationId,
+      orderType: params.orderType ?? null,
+      fromDate: params.fromDate ?? null,
+      toDate: params.toDate ?? null,
+    }),
+  posGetOrderTracking: (orderId: string): Promise<Record<string, unknown>> =>
+    invoke('pos_get_order_tracking', { orderId }),
+  posRescheduleOrderSlot: (
+    orderId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_reschedule_order_slot', { orderId, body }),
+  posScheduleOrderProduction: (
+    orderId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_schedule_order_production', { orderId, body }),
+  posGetPreorderWorkflow: (orderId: string): Promise<Record<string, unknown>> =>
+    invoke('pos_get_preorder_workflow', { orderId }),
+  posCompleteOrderProduction: (
+    orderId: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_complete_order_production', { orderId, body: body ?? null }),
+  posRestockResumePreorder: (
+    orderId: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_restock_resume_preorder', { orderId, body: body ?? null }),
+  posRecordFulfillmentPayment: (
+    fulfillmentId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_record_fulfillment_payment', { fulfillmentId, body }),
+  posInitiateFulfillmentMpesaStk: (
+    fulfillmentId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_initiate_fulfillment_mpesa_stk', { fulfillmentId, body }),
+  posCreateOrderInvoice: (
+    orderId: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_create_order_invoice', { orderId, body: body ?? null }),
+  posRecordInvoicePayment: (
+    invoiceId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_record_invoice_payment', { invoiceId, body }),
   posInitiateOrderMpesaStk: (
     orderId: string,
     body?: Record<string, unknown>,
@@ -193,6 +371,11 @@ export const tauriBackend = {
     invoke('pos_get_receipt_html', { receiptId }),
   posGetReceiptPdf: (receiptId: string): Promise<number[]> =>
     invoke('pos_get_receipt_pdf', { receiptId }),
+  posRefundReceipt: (
+    receiptId: string,
+    body?: { reason?: string; managerPin?: string },
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_refund_receipt', { receiptId, body: body ?? null }),
   posGetShiftWorkspace: (params?: {
     deviceId?: string;
     locationId?: string;
@@ -224,4 +407,3 @@ export const tauriBackend = {
       to: params?.to ?? null,
     }),
 };
-

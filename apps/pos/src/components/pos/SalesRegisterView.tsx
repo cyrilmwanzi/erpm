@@ -87,7 +87,6 @@ interface SalesRegisterViewProps {
   shiftWorkspace?: ScaceShiftWorkspace | null;
   onRefreshCloudCatalog?: () => Promise<void>;
   onRetryCloudHealth?: () => Promise<void>;
-  onSwitchToDemoMode?: () => Promise<void>;
   onLoadItemAddons?: (
     itemId: string,
   ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
@@ -142,7 +141,6 @@ export function SalesRegisterView({
   shiftWorkspace = null,
   onRefreshCloudCatalog,
   onRetryCloudHealth,
-  onSwitchToDemoMode,
   onLoadItemAddons,
   onApplyPromoCode,
   onRemovePromoCode,
@@ -171,15 +169,14 @@ export function SalesRegisterView({
   );
   const [shiftBusy, setShiftBusy] = useState(false);
 
-  const isCloudMode = connectionMode === 'cloud';
+  const isCloudMode = connectionMode === 'cloud' || true;
 
   const categories = useMemo(() => {
-    if (!isCloudMode) return DEFAULT_CATEGORIES;
     const dynamic = Array.from(
       new Set(products.map((p) => p.category).filter((c) => Boolean(c && c !== 'All Items'))),
     );
     return dynamic.length > 0 ? ['All Items', ...dynamic] : DEFAULT_CATEGORIES;
-  }, [isCloudMode, products]);
+  }, [products]);
 
   const customerNames = useMemo(() => {
     const names = customers.map((c) => c.name);
@@ -303,27 +300,19 @@ export function SalesRegisterView({
             <span
               className={cn(
                 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap',
-                isCloudMode
-                  ? cloudOnline
-                    ? 'bg-success-container text-on-success-container'
-                    : 'bg-destructive/15 text-destructive'
-                  : 'bg-warning-container text-on-warning-container',
+                cloudOnline
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-destructive/15 text-destructive',
               )}
             >
               <span
                 className={cn(
                   'w-1.5 h-1.5 rounded-full',
-                  isCloudMode ? (cloudOnline ? 'bg-success' : 'bg-destructive') : 'bg-warning',
+                  cloudOnline ? 'bg-success' : 'bg-destructive',
                 )}
                 aria-hidden="true"
               />
-              <span>
-                {isCloudMode
-                  ? cloudOnline
-                    ? 'Cloud Connected'
-                    : 'Cloud Offline'
-                  : 'Local Demo'}
-              </span>
+              <span>{cloudOnline ? 'Cloud Connected' : 'Cloud Offline'}</span>
             </span>
           </div>
 
@@ -390,7 +379,7 @@ export function SalesRegisterView({
           </div>
         </header>
 
-        {isCloudMode && !cloudOnline && (
+        {!cloudOnline && (
           <div
             role="status"
             className="bg-destructive/10 border-b border-destructive/20 px-6 py-2 flex items-center justify-between gap-3 text-xs"
@@ -398,7 +387,7 @@ export function SalesRegisterView({
             <div className="flex items-center gap-2 text-destructive font-medium">
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>
-                Unable to reach api.scace.io. Draft cart preserved — check network or use Local Demo.
+                Unable to reach api.scace.io. Draft cart preserved — check network connectivity and retry.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -411,17 +400,6 @@ export function SalesRegisterView({
                   className="h-7 px-2.5 text-[11px]"
                 >
                   Retry Health
-                </Button>
-              )}
-              {onSwitchToDemoMode && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void onSwitchToDemoMode()}
-                  className="h-7 px-2.5 text-[11px]"
-                >
-                  Switch to Local Demo
                 </Button>
               )}
             </div>
@@ -529,9 +507,7 @@ export function SalesRegisterView({
               </TabsList>
             </Tabs>
             <span className="text-[11px] font-medium text-muted-foreground whitespace-nowrap">
-              {isCloudMode
-                ? `Branch Stock · ${cart.quoteCurrency || 'KES'}`
-                : `Price List: ${settings.priceList.replace(' Tier', '')}`}
+              Branch Stock · {cart.quoteCurrency || 'KES'}
             </span>
           </div>
 

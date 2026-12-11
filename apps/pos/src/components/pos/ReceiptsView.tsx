@@ -476,7 +476,7 @@ export function ReceiptsView({
 
             {requireManagerPin && (
               <div className="space-y-1.5">
-                <Label htmlFor="manager-pin">Supervisor 6-Digit PIN (Demo: 999999)</Label>
+                <Label htmlFor="manager-pin">Supervisor Approval PIN</Label>
                 <Input
                   id="manager-pin"
                   type="password"

@@ -22,8 +22,17 @@ export interface SdkRequestOptions {
   signal?: AbortSignal;
   requestId?: string;
   organizationId?: string;
+  locationId?: string;
   timeoutMs?: number;
   credentials?: RequestCredentials;
+}
+
+export interface ScaceOAuth2TokenSet {
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  scope?: string;
+  tokenType?: string;
 }
 
 export type ScaceAuthConfig =
@@ -42,6 +51,15 @@ export type ScaceAuthConfig =
         expiresAt: string;
         refreshExpiresAt: string;
       }) => void | Promise<void>;
+    }
+  | {
+      type: "oauth2Bearer";
+      accessToken: string;
+      refreshToken?: string;
+      clientId: string;
+      tokenEndpoint?: string;
+      onTokenRefreshed?: (tokens: ScaceOAuth2TokenSet) => void | Promise<void>;
+      onAuthInvalid?: () => void | Promise<void>;
     }
   | { type: "deviceCredential"; credential: string; checkInToken?: string }
   | { type: "cookie"; credentials?: RequestCredentials }
@@ -69,6 +87,7 @@ export interface ScaceClientConfig {
   baseUrl: string;
   auth?: ScaceAuthConfig;
   organizationId?: string;
+  locationId?: string;
   headers?: Record<string, string>;
   fetch?: typeof globalThis.fetch;
   credentials?: RequestCredentials;

@@ -13,6 +13,7 @@ import {
 } from '@/src/components/ui/dialog';
 import { isTauriRuntime } from '@/src/lib/utils';
 import { posBackend } from '@/src/services/posBackend';
+import { scaceBridge } from '@/src/services/scaceBridge';
 import type { DeliveryAttachment, MobileUploadSession } from '@/src/types/pos';
 
 interface QrMobileUploadDialogProps {
@@ -20,6 +21,7 @@ interface QrMobileUploadDialogProps {
   onOpenChange: (open: boolean) => void;
   deliveryId: string;
   poNumber: string;
+  supplierName?: string;
   onAttachmentReceived: (attachment: DeliveryAttachment, alreadyPersisted: boolean) => Promise<void>;
 }
 
@@ -28,6 +30,7 @@ export function QrMobileUploadDialog({
   onOpenChange,
   deliveryId,
   poNumber,
+  supplierName,
   onAttachmentReceived,
 }: QrMobileUploadDialogProps) {
   const [session, setSession] = useState<MobileUploadSession | null>(null);
@@ -60,8 +63,12 @@ export function QrMobileUploadDialog({
       return;
     }
 
-    posBackend
-      .startMobileUploadSession(deliveryId)
+    scaceBridge
+      .startDeliveryMobileUploadSession({
+        deliveryId,
+        poNumber,
+        supplierName: supplierName || 'Supplier',
+      })
       .then(async (created) => {
         if (cancelled) {
           void posBackend.stopMobileUploadSession(created.token);
@@ -103,7 +110,7 @@ export function QrMobileUploadDialog({
         void posBackend.stopMobileUploadSession(activeToken);
       }
     };
-  }, [open, deliveryId, onAttachmentReceived]);
+  }, [open, deliveryId, poNumber, supplierName, onAttachmentReceived]);
 
   const handleCopyUrl = async () => {
     if (!session) return;

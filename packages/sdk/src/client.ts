@@ -9,7 +9,11 @@ import {
   type GeneratedSdkNamespaces,
 } from "./generated/namespaces.js";
 import { ScaceHttpClient } from "./http-client.js";
-import type { ScaceAuthConfig, ScaceClientConfig } from "./types.js";
+import type {
+  ScaceAuthConfig,
+  ScaceClientConfig,
+  ScaceOAuth2TokenSet,
+} from "./types.js";
 
 export type ScaceAuthNamespace = BetterAuthClientNamespace & AuthNamespace;
 
@@ -24,6 +28,17 @@ export type ScaceSdk = Omit<GeneratedSdkNamespaces, "auth"> & {
   setAuth(auth: ScaceAuthConfig): void;
   /** Convenience helper to configure Bearer JWT or Better Auth session token. */
   setBearerToken(token: string): void;
+  /** Configure OAuth2 Bearer access + refresh tokens with automatic 401 rotation. */
+  setOAuthTokens(
+    accessToken: string,
+    options: {
+      refreshToken?: string;
+      clientId: string;
+      tokenEndpoint?: string;
+      onTokenRefreshed?: (tokens: ScaceOAuth2TokenSet) => void | Promise<void>;
+      onAuthInvalid?: () => void | Promise<void>;
+    },
+  ): void;
   /** Convenience helper to configure a customer portal JWT with optional automatic refresh. */
   setCustomerToken(
     token: string,
@@ -48,6 +63,8 @@ export type ScaceSdk = Omit<GeneratedSdkNamespaces, "auth"> & {
   clearAuth(): void;
   /** Set or clear the default `X-Organization-Id` header for organization-scoped requests. */
   setOrganizationId(organizationId: string | undefined): void;
+  /** Set or clear the default `X-Location-Id` header for branch-scoped requests. */
+  setLocationId(locationId: string | undefined): void;
 };
 
 export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
@@ -69,6 +86,8 @@ export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
     safe: toScaceResult,
     setAuth: (nextAuth) => http.setAuth(nextAuth),
     setBearerToken: (token) => http.setBearerToken(token),
+    setOAuthTokens: (accessToken, options) =>
+      http.setOAuthTokens(accessToken, options),
     setCustomerToken: (token, options) => http.setCustomerToken(token, options),
     setPat: (token) => http.setPat(token),
     setDeviceCredential: (credential, checkInToken) =>
@@ -76,5 +95,6 @@ export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
     setDeviceCheckInToken: (token) => http.setDeviceCheckInToken(token),
     clearAuth: () => http.clearAuth(),
     setOrganizationId: (organizationId) => http.setOrganizationId(organizationId),
+    setLocationId: (locationId) => http.setLocationId(locationId),
   };
 }

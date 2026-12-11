@@ -29,11 +29,25 @@ export type {
   JsonValue,
   ScaceAuthConfig,
   ScaceClientConfig,
+  ScaceOAuth2TokenSet,
   ScaceRequestHookContext,
   SdkBinaryInput,
   SdkBinaryResponse,
   SdkRequestOptions,
 } from "./types.js";
+export {
+  buildOAuthAuthorizeUrl,
+  createPkceChallenge,
+  deriveCodeChallengeS256,
+  exchangeOAuthAuthorizationCode,
+  generateCodeVerifier,
+  refreshOAuthAccessToken,
+  requestOAuthDeviceCode,
+  revokeOAuthToken,
+  type OAuthDeviceCodeResponse,
+  type OAuthTokenResponse,
+  type PkceChallengePair,
+} from "./auth/oauth-helpers.js";
 export type {
   BetterAuthAuthResult,
   BetterAuthClientNamespace,

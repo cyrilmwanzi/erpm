@@ -1,6 +1,6 @@
 {
   "name": "Scace POS",
-  "description": "Cross-platform Tauri v2 and Web Point-of-Sale terminal with Rust native ESC/POS receipt printing, barcode scanning, and IndexedDB web persistence.",
+  "description": "Cross-platform Tauri v2 Desktop and Web Point-of-Sale terminal connected to Scace Cloud API with machine authorization, Web OAuth PKCE, ESC/POS receipt printing, and M-Pesa STK checkout.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": []
 }

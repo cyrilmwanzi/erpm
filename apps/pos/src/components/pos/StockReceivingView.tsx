@@ -53,6 +53,7 @@ interface StockReceivingViewProps {
     attachment: DeliveryAttachment,
     alreadyPersisted: boolean,
   ) => Promise<void>;
+  onLoadAttachmentPreview?: (attachment: DeliveryAttachment) => Promise<string>;
 }
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -89,6 +90,7 @@ export function StockReceivingView({
   onAddAttachment,
   onDeleteAttachment,
   onMobileAttachmentReceived,
+  onLoadAttachmentPreview,
 }: StockReceivingViewProps) {
   const [draft, setDraft] = useState<DeliveryOrder>(deliveryOrder);
   const [saving, setSaving] = useState(false);
@@ -96,11 +98,35 @@ export function StockReceivingView({
   const [dragOver, setDragOver] = useState(false);
   const [qrDialogOpen, setQrDialogOpen] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<DeliveryAttachment | null>(null);
+  const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraft(deliveryOrder);
   }, [deliveryOrder]);
+
+  useEffect(() => {
+    if (!onLoadAttachmentPreview) return;
+    let cancelled = false;
+    const pendingImages = attachments.filter(
+      (att) =>
+        !att.dataUrl &&
+        Boolean(att.objectId) &&
+        att.mimeType.startsWith('image/') &&
+        !resolvedUrls[att.id],
+    );
+    for (const att of pendingImages) {
+      void onLoadAttachmentPreview(att)
+        .then((url) => {
+          if (cancelled || !url) return;
+          setResolvedUrls((prev) => ({ ...prev, [att.id]: url }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [attachments, onLoadAttachmentPreview, resolvedUrls]);
 
   const isPosted = draft.status === 'Posted to Branch';
 
@@ -173,6 +199,7 @@ export function StockReceivingView({
           mimeType: mime,
           sizeBytes: file.size,
           dataUrl,
+          file,
           source: isTauriRuntime() ? 'desktop' : 'web',
         });
       }
@@ -182,6 +209,23 @@ export function StockReceivingView({
         fileInputRef.current.value = '';
       }
     }
+  };
+
+  const handleOpenPreview = async (att: DeliveryAttachment) => {
+    if (!att.dataUrl && !resolvedUrls[att.id] && att.objectId && onLoadAttachmentPreview) {
+      try {
+        const url = await onLoadAttachmentPreview(att);
+        if (url) {
+          setResolvedUrls((prev) => ({ ...prev, [att.id]: url }));
+          setPreviewAttachment({ ...att, dataUrl: url });
+          return;
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Unable to load file preview');
+        return;
+      }
+    }
+    setPreviewAttachment(att.dataUrl ? att : { ...att, dataUrl: resolvedUrls[att.id] ?? '' });
   };
 
   const handleAccept = async () => {
@@ -457,12 +501,16 @@ export function StockReceivingView({
                             <div className="w-9 h-9 rounded border border-border bg-surface-low flex items-center justify-center shrink-0 text-primary">
                               <FileText className="w-4 h-4" aria-hidden="true" />
                             </div>
-                          ) : (
+                          ) : att.dataUrl || resolvedUrls[att.id] ? (
                             <img
-                              src={att.dataUrl}
+                              src={att.dataUrl || resolvedUrls[att.id]}
                               alt={att.fileName}
                               className="w-9 h-9 rounded border border-border object-cover shrink-0 bg-surface-low"
                             />
+                          ) : (
+                            <div className="w-9 h-9 rounded border border-border bg-surface-low flex items-center justify-center shrink-0 text-muted-foreground">
+                              <ImageIcon className="w-4 h-4" aria-hidden="true" />
+                            </div>
                           )}
                           <div className="min-w-0">
                             <p className="text-xs font-medium text-foreground truncate">
@@ -479,7 +527,7 @@ export function StockReceivingView({
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => setPreviewAttachment(att)}
+                            onClick={() => void handleOpenPreview(att)}
                             className="h-7 px-2 text-[11px]"
                           >
                             <Eye className="w-3.5 h-3.5" aria-hidden="true" />
@@ -622,6 +670,7 @@ export function StockReceivingView({
         onOpenChange={setQrDialogOpen}
         deliveryId={draft.id}
         poNumber={draft.poNumber}
+        supplierName={draft.supplierName}
         onAttachmentReceived={onMobileAttachmentReceived}
       />
 
@@ -650,12 +699,12 @@ export function StockReceivingView({
               {previewAttachment.mimeType === 'application/pdf' ? (
                 <iframe
                   title={previewAttachment.fileName}
-                  src={previewAttachment.dataUrl}
+                  src={previewAttachment.dataUrl || resolvedUrls[previewAttachment.id] || ''}
                   className="w-full h-[65vh] border-0 bg-white"
                 />
               ) : (
                 <img
-                  src={previewAttachment.dataUrl}
+                  src={previewAttachment.dataUrl || resolvedUrls[previewAttachment.id] || ''}
                   alt={previewAttachment.fileName}
                   className="max-w-full max-h-[65vh] object-contain"
                 />

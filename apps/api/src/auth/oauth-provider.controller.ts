@@ -46,6 +46,8 @@ const authorizeSchema = z.object({
   deviceName: z.string().trim().max(120).optional(),
   deviceOsVersion: z.string().trim().max(64).optional(),
   deviceAppVersion: z.string().trim().max(64).optional(),
+  organizationId: z.string().trim().min(1).optional(),
+  organization_id: z.string().trim().min(1).optional(),
   responseMode: z.enum(["json", "redirect"]).optional(),
 });
 
@@ -139,6 +141,7 @@ export class OAuthProviderController {
       {
         clientId,
         redirectUri,
+        organizationId: d.organizationId ?? d.organization_id,
         scope: d.scope,
         state: d.state,
         resource: d.resource,

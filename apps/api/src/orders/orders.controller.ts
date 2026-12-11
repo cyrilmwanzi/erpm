@@ -10,7 +10,7 @@ import {
   Query,
   Req,
 } from "@nestjs/common";
-import { OrderChannel, OrderStatus } from "@scace/db";
+import { OrderChannel, OrderStatus, OrderType } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { addonSelectionInputSchema } from "../addons/addons.controller.js";
@@ -69,6 +69,19 @@ const posCheckoutSchema = z.object({
   mpesaAccountReference: z.string().trim().max(32).nullable().optional(),
   mpesaTransactionDesc: z.string().trim().max(64).nullable().optional(),
   reference: z.string().trim().max(120).nullable().optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  heldOrderId: z.string().trim().min(1).nullable().optional(),
+  lines: z.array(orderLineSchema).min(1).max(200),
+});
+
+const holdPosOrderSchema = z.object({
+  orderNumber: docNumberSchema.optional(),
+  locationId: z.string().trim().min(1),
+  customerId: z.string().trim().min(1).nullable().optional(),
+  priceBookId: z.string().trim().min(1).nullable().optional(),
+  promoCodes: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  currency: currencySchema.optional(),
+  taxCents: z.number().int().min(0).max(1_000_000_000).optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
   lines: z.array(orderLineSchema).min(1).max(200),
 });
@@ -139,6 +152,9 @@ const createInvoiceFromOrderSchema = z.object({
 
 const listOrdersQuerySchema = z.object({
   channel: z.enum([OrderChannel.POS, OrderChannel.B2B, OrderChannel.PORTAL]).optional(),
+  orderType: z
+    .enum([OrderType.STANDARD, OrderType.PREORDER, OrderType.CUSTOM])
+    .optional(),
   status: z
     .enum([
       OrderStatus.DRAFT,
@@ -183,6 +199,48 @@ export class OrdersController {
     }
 
     return this.ordersService.posCheckout(tenant, parsed.data, req.ip);
+  }
+
+  @Post("pos/hold")
+  @RequiredOrgPermissions({ order: ["posCheckout"] })
+  async holdPosOrder(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = holdPosOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid held POS order payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.ordersService.holdPosOrder(tenant, parsed.data, req.ip);
+  }
+
+  @Patch("pos/hold/:orderId")
+  @RequiredOrgPermissions({ order: ["posCheckout"] })
+  async updateHeldPosOrder(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = holdPosOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid held POS order payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.ordersService.updateHeldPosOrder(
+      tenant,
+      orderId,
+      parsed.data,
+      req.ip,
+    );
   }
 
   @Post("b2b")

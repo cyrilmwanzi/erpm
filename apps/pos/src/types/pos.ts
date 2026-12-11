@@ -75,6 +75,13 @@ export interface AddToCartSelection {
   quantity?: number;
 }
 
+export interface ProductLocationStock {
+  locationId: string;
+  locationName: string;
+  availableQty: number;
+  onHandQty: number;
+}
+
 export interface Product {
   id: string;
   sku: string;
@@ -91,6 +98,7 @@ export interface Product {
   addonGroups?: ScaceAddonGroup[];
   variantKind?: 'STANDARD' | 'TEMPLATE' | 'VARIANT' | string;
   scaceTemplateId?: string;
+  locationStocks?: ProductLocationStock[];
 }
 
 export interface Customer {
@@ -121,8 +129,11 @@ export interface NewCustomerRequest {
 export interface StockRequest {
   id: string;
   requestId: string;
-  priority: 'Standard' | 'Urgent' | string;
+  priority: 'Standard' | 'Urgent' | 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT' | string;
   sourceWarehouse: string;
+  fromLocationId?: string;
+  toLocationId?: string;
+  fromLocationName?: string;
   sku: string;
   productName: string;
   quantity: number;
@@ -130,6 +141,7 @@ export interface StockRequest {
   requestedBy: string;
   notes: string;
   status: string;
+  rawStatus?: string;
   createdAt: string;
 }
 
@@ -137,6 +149,8 @@ export interface NewStockRequest {
   requestId: string;
   priority: string;
   sourceWarehouse: string;
+  fromLocationId?: string;
+  itemId?: string;
   sku: string;
   quantity: number;
   neededBy: string;
@@ -144,7 +158,33 @@ export interface NewStockRequest {
   notes: string;
 }
 
+export interface ScaceStockTransferLine {
+  itemId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  dispatchedQty?: number;
+  receivedGoodQty?: number;
+  damagedQty?: number;
+}
+
+export interface ScaceStockTransfer {
+  id: string;
+  transferNumber: string;
+  status: string;
+  fromLocationId: string;
+  fromLocationName: string;
+  toLocationId: string;
+  toLocationName: string;
+  priority: string;
+  notes?: string;
+  createdAt: string;
+  lines: ScaceStockTransferLine[];
+}
+
 export interface DeliveryQcLine {
+  deliveryLineId?: string;
+  itemId?: string;
   productId: string;
   sku: string;
   name: string;
@@ -153,6 +193,8 @@ export interface DeliveryQcLine {
   deliveredQty: number;
   passedQty: number;
   damagedQty: number;
+  lotNumber?: string;
+  expiresAt?: string;
 }
 
 export interface DeliveryOrder {
@@ -175,11 +217,14 @@ export interface DeliveryOrder {
 
 export interface DeliveryAttachment {
   id: string;
+  attachmentId?: string;
+  objectId?: string;
   deliveryId: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
   dataUrl: string;
+  notes?: string;
   source: 'desktop' | 'web' | 'android-qr' | string;
   uploadedAt: string;
 }
@@ -190,6 +235,8 @@ export interface NewDeliveryAttachmentRequest {
   mimeType: string;
   sizeBytes: number;
   dataUrl: string;
+  file?: File;
+  notes?: string;
   source: 'desktop' | 'web' | 'android-qr' | string;
 }
 
@@ -219,6 +266,7 @@ export interface CartItem {
 
 export interface CartState {
   orderNumber: string;
+  heldOrderId?: string | null;
   customerName: string;
   customerId?: string | null;
   customerSegment?: string | null;
@@ -251,6 +299,9 @@ export interface HeldOrder {
   id: string;
   orderNumber: string;
   customerName: string;
+  customerId?: string | null;
+  locationId?: string | null;
+  promoCodes?: string[];
   parkedAt: string;
   items: HeldOrderItem[];
   totalAmount: number;
@@ -464,6 +515,10 @@ export interface Preorder {
   customerName: string;
   customerPhone: string;
   status: PreorderStatus | string;
+  workflowStatus?: string | null;
+  fulfillmentId?: string | null;
+  invoiceId?: string | null;
+  slotAt?: string | null;
   dueDate: string;
   dimensions: string;
   specifications: string;
@@ -657,4 +712,52 @@ export interface ScaceCloudStatusSummary {
   shiftWorkspace?: ScaceShiftWorkspace | null;
 }
 
+export interface ScaceAuthUser {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  image?: string | null;
+}
 
+export interface ScaceOrganizationSummary {
+  id: string;
+  name: string;
+  slug?: string | null;
+  logo?: string | null;
+  role?: string;
+  memberId?: string;
+}
+
+export interface ScaceWebOAuthSession {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAtMs?: number;
+  organizationId?: string | null;
+  locationId?: string | null;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+}
+
+export interface ScaceDeviceCodeStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface ScaceDeviceCodePoll {
+  status: 'PENDING' | 'SLOW_DOWN' | 'DENIED' | 'EXPIRED' | 'APPROVED' | string;
+  message?: string;
+  context?: ScaceDeviceContext | null;
+}
+
+export interface ScaceMachineAuthStatus {
+  isPaired: boolean;
+  authKind: 'NONE' | 'DEVICE_CREDENTIAL' | 'OAUTH_BEARER' | string;
+  hasCheckinToken: boolean;
+  apiBaseUrl: string;
+  boundLocationId?: string | null;
+  boundOrganizationId?: string | null;
+}

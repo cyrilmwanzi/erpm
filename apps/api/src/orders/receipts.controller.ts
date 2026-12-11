@@ -1,14 +1,17 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   Inject,
   Param,
+  Post,
   Query,
+  Req,
   Res,
 } from "@nestjs/common";
 import { CustomerPaymentStatus } from "@scace/db";
-import type { FastifyReply } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   CurrentOrganization,
@@ -40,6 +43,11 @@ const listReceiptsQuerySchema = z.object({
   search: z.string().trim().min(1).max(120).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   cursor: z.string().trim().min(1).optional(),
+});
+
+const refundReceiptSchema = z.object({
+  reason: z.string().trim().min(1).max(500).optional(),
+  managerPin: z.string().trim().min(4).max(12).optional(),
 });
 
 function sanitizeFilenameSegment(value: string): string {
@@ -149,5 +157,29 @@ export class ReceiptsController {
       )
       .header("X-Content-Type-Options", "nosniff")
       .send(pdfBuffer);
+  }
+
+  @Post("receipts/:receiptId/refund")
+  @RequiredOrgPermissions({ payment: ["void"] })
+  async refundReceipt(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("receiptId") receiptId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = refundReceiptSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid receipt refund payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.invoicesPaymentsService.refundReceipt(
+      tenant,
+      receiptId,
+      parsed.data,
+      req.ip,
+    );
   }
 }

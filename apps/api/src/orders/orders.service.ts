@@ -75,6 +75,19 @@ export interface PosCheckoutInput {
   mpesaTransactionDesc?: string | null;
   reference?: string | null;
   notes?: string | null;
+  heldOrderId?: string | null;
+  lines: OrderLineInput[];
+}
+
+export interface HoldPosOrderInput {
+  orderNumber?: string;
+  locationId: string;
+  customerId?: string | null;
+  priceBookId?: string | null;
+  promoCodes?: string[];
+  currency?: string;
+  taxCents?: number;
+  notes?: string | null;
   lines: OrderLineInput[];
 }
 
@@ -119,6 +132,7 @@ export interface FulfillB2bOrderInput {
 
 export interface ListOrdersQuery {
   channel?: OrderChannel;
+  orderType?: OrderType;
   status?: OrderStatus;
   customerId?: string;
   locationId?: string;
@@ -362,6 +376,17 @@ export class OrdersService {
             organizationId,
             orderId: order.id,
           });
+
+          if (input.heldOrderId) {
+            await this.consumeHeldOrderInTx(tx, {
+              organizationId,
+              heldOrderId: input.heldOrderId,
+              resumedIntoOrderId: order.id,
+              resumedIntoOrderNumber: order.orderNumber,
+              actorUserId: tenant.userId,
+              deviceLocationId: tenant.deviceLocationId ?? null,
+            });
+          }
 
           await tx.auditLog.create({
             data: {
@@ -682,10 +707,22 @@ export class OrdersService {
               changeGivenCents,
               paymentNumber: payment.paymentNumber,
               receiptNumber: receipt.receiptNumber,
+              ...(input.heldOrderId ? { heldOrderId: input.heldOrderId } : {}),
             } as Prisma.InputJsonValue,
             ipAddress: ipAddress ?? null,
           },
         });
+
+        if (input.heldOrderId) {
+          await this.consumeHeldOrderInTx(tx, {
+            organizationId,
+            heldOrderId: input.heldOrderId,
+            resumedIntoOrderId: order.id,
+            resumedIntoOrderNumber: order.orderNumber,
+            actorUserId: tenant.userId,
+            deviceLocationId: tenant.deviceLocationId ?? null,
+          });
+        }
 
         return {
           order,
@@ -1768,6 +1805,465 @@ export class OrdersService {
     return cancelled;
   }
 
+  private async consumeHeldOrderInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      organizationId: string;
+      heldOrderId: string;
+      resumedIntoOrderId: string;
+      resumedIntoOrderNumber: string;
+      actorUserId: string;
+      deviceLocationId: string | null;
+    },
+  ) {
+    const held = await tx.order.findFirst({
+      where: {
+        id: params.heldOrderId,
+        organizationId: params.organizationId,
+      },
+    });
+    if (!held) {
+      throw new NotFoundException("Held POS order was not found.");
+    }
+    if (held.channel !== OrderChannel.POS || held.status !== OrderStatus.DRAFT) {
+      throw new BadRequestException(
+        `Held order "${held.orderNumber}" cannot be resumed (status: ${held.status}).`,
+      );
+    }
+    if (params.deviceLocationId && held.locationId !== params.deviceLocationId) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch and cannot resume this held order.",
+      );
+    }
+
+    await tx.order.update({
+      where: { id: held.id },
+      data: {
+        status: OrderStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancelReason: `Resumed into POS checkout ${params.resumedIntoOrderNumber}`,
+        metadata: {
+          resumedIntoOrderId: params.resumedIntoOrderId,
+          resumedIntoOrderNumber: params.resumedIntoOrderNumber,
+        } as Prisma.InputJsonValue,
+        updatedByUserId: params.actorUserId,
+      },
+    });
+  }
+
+  async holdPosOrder(
+    tenant: AuthenticatedOrganization,
+    input: HoldPosOrderInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    if (tenant.deviceLocationId && input.locationId !== tenant.deviceLocationId) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch and cannot hold POS orders for this location.",
+      );
+    }
+
+    const [location, customer, settings] = await Promise.all([
+      this.prismaService.raw.location.findFirst({
+        where: { id: input.locationId, organizationId },
+      }),
+      input.customerId
+        ? this.prismaService.raw.customer.findFirst({
+            where: { id: input.customerId, organizationId },
+          })
+        : Promise.resolve(null),
+      this.prismaService.raw.organizationSettings.findUnique({
+        where: { organizationId },
+        select: { defaultCurrency: true },
+      }),
+    ]);
+
+    if (!location || location.status !== LocationStatus.ACTIVE) {
+      throw new BadRequestException("Location must exist and be ACTIVE.");
+    }
+    if (input.customerId && !customer) {
+      throw new NotFoundException("Customer was not found.");
+    }
+    if (customer && customer.status === CustomerStatus.ARCHIVED) {
+      throw new BadRequestException(
+        "Cannot link an archived customer to a held POS order.",
+      );
+    }
+
+    const quote = await this.pricingEngine.calculateQuote(tenant, {
+      direction: PriceBookDirection.SALES,
+      currency: input.currency ?? customer?.currency ?? settings?.defaultCurrency,
+      priceBookId: input.priceBookId ?? null,
+      customerSegment: customer?.customerSegment ?? null,
+      externalAccountId:
+        customer?.externalAccountId ??
+        customer?.externalCompanyId ??
+        customer?.externalContactId ??
+        null,
+      channel: "POS",
+      promoCodes: input.promoCodes,
+      lines: input.lines.map((l) => ({
+        itemId: l.itemId,
+        quantity: l.quantity,
+        packId: l.packId ?? null,
+        servicePlanId: l.servicePlanId ?? null,
+        overrideUnitPriceCents: l.overrideUnitPriceCents ?? null,
+        addonSelections: l.addonSelections,
+      })),
+    });
+
+    const templateLine = quote.lines.find(
+      (ql) => ql.variantKind === ItemVariantKind.TEMPLATE,
+    );
+    if (templateLine) {
+      throw new BadRequestException(
+        `Item "${templateLine.sku}" is a product template. Select a concrete variant SKU instead.`,
+      );
+    }
+
+    const subtotalCents = quote.subtotalAfterTiersCents;
+    const discountTotalCents = quote.totalDiscountCents;
+    const taxCents = input.taxCents ?? 0;
+    const totalCents = quote.totalCents + taxCents;
+    const orderNumber =
+      input.orderNumber?.trim().toUpperCase() || generateDocNumber("HOLD");
+
+    const lineDescMap = new Map<number, string>();
+    input.lines.forEach((l, idx) => {
+      if (l.description && l.description.trim().length > 0) {
+        lineDescMap.set(idx, l.description.trim());
+      }
+    });
+
+    try {
+      return await this.prismaService.raw.$transaction(async (tx) => {
+        const order = await tx.order.create({
+          data: {
+            organizationId,
+            orderNumber,
+            channel: OrderChannel.POS,
+            status: OrderStatus.DRAFT,
+            locationId: location.id,
+            customerId: customer?.id ?? null,
+            priceBookId: input.priceBookId ?? null,
+            customerSegment: customer?.customerSegment ?? null,
+            promoCodes: quote.promoCodes,
+            currency: quote.currency,
+            subtotalCents,
+            discountTotalCents,
+            taxCents,
+            totalCents,
+            paidAmountCents: 0,
+            notes: input.notes?.trim() || null,
+            createdByUserId: tenant.userId,
+            updatedByUserId: tenant.userId,
+            lines: {
+              create: quote.lines.map((ql, idx) => {
+                const orderedBaseQty =
+                  ql.totalBaseUnits + ql.bonusUnits * ql.unitsPerPack;
+                return {
+                  organizationId,
+                  itemId: ql.itemId,
+                  packId: ql.packId,
+                  servicePlanId: ql.servicePlanId,
+                  sku: ql.sku,
+                  name: ql.name,
+                  description: lineDescMap.get(idx) ?? ql.name,
+                  unitOfMeasure: ql.unitOfMeasure,
+                  unitsPerPack: ql.unitsPerPack,
+                  quantity: ql.quantity,
+                  fulfilledQty: 0,
+                  orderedBaseQty,
+                  reservedBaseQty: 0,
+                  fulfilledBaseQty: 0,
+                  bonusUnits: ql.bonusUnits,
+                  unitPriceCents: ql.effectiveUnitPriceCents,
+                  addonsTotalCents: ql.addonsTotalCents ?? 0,
+                  discountCents: ql.lineDiscountCents,
+                  lineTotalCents: ql.finalLineTotalCents,
+                  pricingSnapshot: {
+                    pricingModel: ql.pricingModel,
+                    listUnitPriceCents: ql.listUnitPriceCents,
+                    tierSubtotalCents: ql.tierSubtotalCents,
+                    addonsTotalCents: ql.addonsTotalCents ?? 0,
+                    selectedAddons: ql.selectedAddons ?? [],
+                    appliedTiers: ql.appliedTiers,
+                    appliedDiscounts: ql.appliedDiscounts,
+                    bundleBreakdown: ql.bundleBreakdown,
+                    parentItemId: ql.parentItemId,
+                    pricingInheritedFromParent: ql.pricingInheritedFromParent,
+                    variantAttributes: ql.variantAttributes,
+                  } as unknown as Prisma.InputJsonValue,
+                  ...(ql.selectedAddons?.length
+                    ? {
+                        addons: {
+                          create: this.buildOrderLineAddonCreates(
+                            organizationId,
+                            ql.selectedAddons,
+                          ),
+                        },
+                      }
+                    : {}),
+                };
+              }),
+            },
+          },
+          include: {
+            location: { select: { id: true, code: true, name: true, type: true } },
+            customer: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                companyName: true,
+                email: true,
+                phone: true,
+                type: true,
+              },
+            },
+            lines: { include: { addons: true } },
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: tenant.userId,
+            action: "order.pos.held",
+            resourceType: "Order",
+            resourceId: order.id,
+            metadata: {
+              orderNumber: order.orderNumber,
+              locationCode: location.code,
+              customerId: customer?.id ?? null,
+              totalCents,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+
+        return order;
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          `Order number "${orderNumber}" already exists in this organization.`,
+        );
+      }
+      throw error;
+    }
+  }
+
+  async updateHeldPosOrder(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+    input: HoldPosOrderInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    if (tenant.deviceLocationId && input.locationId !== tenant.deviceLocationId) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch and cannot update this held order.",
+      );
+    }
+
+    const existing = await this.prismaService.raw.order.findFirst({
+      where: { id: orderId, organizationId },
+    });
+    if (!existing) {
+      throw new NotFoundException("Held POS order was not found.");
+    }
+    if (
+      existing.channel !== OrderChannel.POS ||
+      existing.status !== OrderStatus.DRAFT
+    ) {
+      throw new BadRequestException(
+        `Only DRAFT POS orders can be updated via hold endpoint (current status: ${existing.status}).`,
+      );
+    }
+    if (
+      tenant.deviceLocationId &&
+      existing.locationId !== tenant.deviceLocationId
+    ) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch.",
+      );
+    }
+
+    const [location, customer, settings] = await Promise.all([
+      this.prismaService.raw.location.findFirst({
+        where: { id: input.locationId, organizationId },
+      }),
+      input.customerId
+        ? this.prismaService.raw.customer.findFirst({
+            where: { id: input.customerId, organizationId },
+          })
+        : Promise.resolve(null),
+      this.prismaService.raw.organizationSettings.findUnique({
+        where: { organizationId },
+        select: { defaultCurrency: true },
+      }),
+    ]);
+
+    if (!location || location.status !== LocationStatus.ACTIVE) {
+      throw new BadRequestException("Location must exist and be ACTIVE.");
+    }
+    if (input.customerId && !customer) {
+      throw new NotFoundException("Customer was not found.");
+    }
+
+    const quote = await this.pricingEngine.calculateQuote(tenant, {
+      direction: PriceBookDirection.SALES,
+      currency: input.currency ?? customer?.currency ?? settings?.defaultCurrency,
+      priceBookId: input.priceBookId ?? null,
+      customerSegment: customer?.customerSegment ?? null,
+      externalAccountId:
+        customer?.externalAccountId ??
+        customer?.externalCompanyId ??
+        customer?.externalContactId ??
+        null,
+      channel: "POS",
+      promoCodes: input.promoCodes,
+      lines: input.lines.map((l) => ({
+        itemId: l.itemId,
+        quantity: l.quantity,
+        packId: l.packId ?? null,
+        servicePlanId: l.servicePlanId ?? null,
+        overrideUnitPriceCents: l.overrideUnitPriceCents ?? null,
+        addonSelections: l.addonSelections,
+      })),
+    });
+
+    const templateLine = quote.lines.find(
+      (ql) => ql.variantKind === ItemVariantKind.TEMPLATE,
+    );
+    if (templateLine) {
+      throw new BadRequestException(
+        `Item "${templateLine.sku}" is a product template. Select a concrete variant SKU instead.`,
+      );
+    }
+
+    const subtotalCents = quote.subtotalAfterTiersCents;
+    const discountTotalCents = quote.totalDiscountCents;
+    const taxCents = input.taxCents ?? 0;
+    const totalCents = quote.totalCents + taxCents;
+
+    const lineDescMap = new Map<number, string>();
+    input.lines.forEach((l, idx) => {
+      if (l.description && l.description.trim().length > 0) {
+        lineDescMap.set(idx, l.description.trim());
+      }
+    });
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      await tx.orderLine.deleteMany({
+        where: { orderId: existing.id, organizationId },
+      });
+
+      const updated = await tx.order.update({
+        where: { id: existing.id },
+        data: {
+          locationId: location.id,
+          customerId: customer?.id ?? null,
+          priceBookId: input.priceBookId ?? null,
+          customerSegment: customer?.customerSegment ?? null,
+          promoCodes: quote.promoCodes,
+          currency: quote.currency,
+          subtotalCents,
+          discountTotalCents,
+          taxCents,
+          totalCents,
+          notes: input.notes?.trim() || null,
+          updatedByUserId: tenant.userId,
+          lines: {
+            create: quote.lines.map((ql, idx) => {
+              const orderedBaseQty =
+                ql.totalBaseUnits + ql.bonusUnits * ql.unitsPerPack;
+              return {
+                organizationId,
+                itemId: ql.itemId,
+                packId: ql.packId,
+                servicePlanId: ql.servicePlanId,
+                sku: ql.sku,
+                name: ql.name,
+                description: lineDescMap.get(idx) ?? ql.name,
+                unitOfMeasure: ql.unitOfMeasure,
+                unitsPerPack: ql.unitsPerPack,
+                quantity: ql.quantity,
+                fulfilledQty: 0,
+                orderedBaseQty,
+                reservedBaseQty: 0,
+                fulfilledBaseQty: 0,
+                bonusUnits: ql.bonusUnits,
+                unitPriceCents: ql.effectiveUnitPriceCents,
+                addonsTotalCents: ql.addonsTotalCents ?? 0,
+                discountCents: ql.lineDiscountCents,
+                lineTotalCents: ql.finalLineTotalCents,
+                pricingSnapshot: {
+                  pricingModel: ql.pricingModel,
+                  listUnitPriceCents: ql.listUnitPriceCents,
+                  tierSubtotalCents: ql.tierSubtotalCents,
+                  addonsTotalCents: ql.addonsTotalCents ?? 0,
+                  selectedAddons: ql.selectedAddons ?? [],
+                  appliedTiers: ql.appliedTiers,
+                  appliedDiscounts: ql.appliedDiscounts,
+                  bundleBreakdown: ql.bundleBreakdown,
+                  parentItemId: ql.parentItemId,
+                  pricingInheritedFromParent: ql.pricingInheritedFromParent,
+                  variantAttributes: ql.variantAttributes,
+                } as unknown as Prisma.InputJsonValue,
+                ...(ql.selectedAddons?.length
+                  ? {
+                      addons: {
+                        create: this.buildOrderLineAddonCreates(
+                          organizationId,
+                          ql.selectedAddons,
+                        ),
+                      },
+                    }
+                  : {}),
+              };
+            }),
+          },
+        },
+        include: {
+          location: { select: { id: true, code: true, name: true, type: true } },
+          customer: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              companyName: true,
+              email: true,
+              phone: true,
+              type: true,
+            },
+          },
+          lines: { include: { addons: true } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "order.pos.hold_updated",
+          resourceType: "Order",
+          resourceId: existing.id,
+          metadata: {
+            orderNumber: existing.orderNumber,
+            locationCode: location.code,
+            customerId: customer?.id ?? null,
+            totalCents,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
   async listOrders(tenant: AuthenticatedOrganization, query: ListOrdersQuery) {
     this.resolveVerifiedOrganizationId(tenant);
     const take = Math.min(Math.max(query.limit, 1), 100);
@@ -1776,6 +2272,7 @@ export class OrdersService {
     const records = await this.prismaService.scoped.order.findMany({
       where: {
         ...(query.channel ? { channel: query.channel } : {}),
+        ...(query.orderType ? { orderType: query.orderType } : {}),
         ...(query.status ? { status: query.status } : {}),
         ...(query.customerId ? { customerId: query.customerId } : {}),
         ...(query.locationId ? { locationId: query.locationId } : {}),
@@ -1806,6 +2303,19 @@ export class OrdersService {
             name: true,
             companyName: true,
             type: true,
+          },
+        },
+        lines: {
+          include: { addons: true },
+          orderBy: { createdAt: "asc" },
+        },
+        fulfillment: {
+          select: {
+            id: true,
+            fulfillmentNumber: true,
+            type: true,
+            status: true,
+            scheduledFulfillmentAt: true,
           },
         },
         _count: {

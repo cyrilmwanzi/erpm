@@ -153,6 +153,7 @@ const envSchema = z.object({
     .default("scace-"),
   APP_URL: z.string().url().optional(),
   AUTH_PORTAL_URL: z.string().url().optional(),
+  POS_APP_URL: z.string().url().optional(),
   TENANT_APP_DOMAIN: z.string().trim().min(1).default("app.scace.io"),
   CUSTOMER_AUTH_DOMAIN: z
     .string()
@@ -336,6 +337,7 @@ export type AppEnv = Omit<
   | "CUSTOMERMATES_SANDBOX_MODE"
   | "APP_URL"
   | "AUTH_PORTAL_URL"
+  | "POS_APP_URL"
   | "AUTH_TOKEN_ENCRYPTION_KEY"
   | "OAUTH_ISSUER_URL"
   | "GOOGLE_OAUTH_CLIENT_ID"
@@ -400,6 +402,7 @@ export type AppEnv = Omit<
   CUSTOMERMATES_WORKSPACE_SLUG_PREFIX: string;
   APP_URL: string;
   AUTH_PORTAL_URL: string;
+  POS_APP_URL: string;
   AUTH_TOKEN_ENCRYPTION_KEY: string | null;
   OAUTH_ISSUER_URL: string;
   GOOGLE_OAUTH_CLIENT_ID: string | null;
@@ -463,6 +466,7 @@ const UNQUOTE_ENV_KEYS = new Set<string>([
   "APP_URL",
   "BETTER_AUTH_URL",
   "AUTH_PORTAL_URL",
+  "POS_APP_URL",
   "OAUTH_ISSUER_URL",
   "TENANT_APP_DOMAIN",
   "CUSTOMER_AUTH_DOMAIN",
@@ -598,6 +602,9 @@ export function getEnv(): AppEnv {
     APP_URL: appUrl,
     AUTH_PORTAL_URL: (
       trimOptional(parsed.AUTH_PORTAL_URL) ?? "https://auth.scace.io"
+    ).replace(/\/+$/, ""),
+    POS_APP_URL: (
+      trimOptional(parsed.POS_APP_URL) ?? "http://localhost:5173"
     ).replace(/\/+$/, ""),
     AUTH_TOKEN_ENCRYPTION_KEY: trimOptional(parsed.AUTH_TOKEN_ENCRYPTION_KEY),
     OAUTH_ISSUER_URL: oauthIssuerUrl,

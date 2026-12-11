@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { BranchStockView } from '@/src/components/pos/BranchStockView';
 import { CameraScannerDialog } from '@/src/components/pos/CameraScannerDialog';
@@ -28,16 +28,16 @@ import {
 import { posBackend } from '@/src/services/posBackend';
 import {
   buildDeterministicOrderNumber,
-  getStoredConnectionMode,
   scaceBridge,
-  setStoredConnectionMode,
 } from '@/src/services/scaceBridge';
-import { DEFAULT_SCACE_API_URL, onScaceSessionExpired } from '@/src/services/scaceSdk';
-import { SEED_DELIVERIES, SEED_SETTINGS, SEED_SHIFT } from '@/src/services/seedData';
+import {
+  DEFAULT_SCACE_API_URL,
+  onScaceSessionExpired,
+} from '@/src/services/scaceSdk';
+import { SEED_SETTINGS } from '@/src/services/seedData';
 import { buildReceiptEscposBytes, writeEscposToWebSerial } from '@/src/services/webHardware';
 import type {
   AddToCartSelection,
-  AuthRequest,
   CartItem,
   CartState,
   Customer,
@@ -48,19 +48,23 @@ import type {
   NewDeliveryAttachmentRequest,
   NewPreorderRequest,
   NewStockRequest,
-  PosConnectionMode,
   PosScreen,
   Preorder,
   PrintJob,
   Product,
   Receipt,
   RecordPreorderPaymentRequest,
+  ScaceAuthUser,
+  ScaceBranchInfo,
   ScaceCheckInInput,
   ScaceDeviceContext,
+  ScaceMachineAuthStatus,
   ScaceMpesaTransaction,
+  ScaceOrganizationSummary,
   ScacePairingInput,
   ScacePendingMpesaCheckout,
   ScaceShiftWorkspace,
+  ScaceStockTransfer,
   SerialPortInfoDto,
   ShiftSession,
   StockRequest,
@@ -69,9 +73,21 @@ import type {
   ZReportSummary,
 } from '@/src/types/pos';
 
+const EMPTY_SHIFT: ShiftSession = {
+  shiftId: 'CLOUD-SHIFT',
+  branchName: 'Scace Branch',
+  registerName: isTauriRuntime() ? 'Desktop Terminal' : 'Web Register',
+  cashierName: 'Operator',
+  cashierEmail: '',
+  openedAt: '--:--',
+  openingFloat: 0,
+  status: 'Locked',
+};
+
 function createEmptyCart(orderNumber = '#POS-4082', customerName = 'Walk-In Customer'): CartState {
   return {
     orderNumber,
+    heldOrderId: null,
     customerName,
     customerId: null,
     customerSegment: null,
@@ -88,13 +104,33 @@ function createEmptyCart(orderNumber = '#POS-4082', customerName = 'Walk-In Cust
   };
 }
 
+function createEmptyDeliveryPlaceholder(branchName: string): DeliveryOrder {
+  return {
+    id: '',
+    poNumber: 'No Active Delivery',
+    grnNumber: 'GRN-NONE',
+    supplierName: branchName,
+    deliveredAt: new Date().toISOString().slice(0, 10),
+    status: 'Posted to Branch',
+    inspectorName: 'Operator',
+    batchRef: '',
+    qcNotes: '',
+    checklistPackaging: false,
+    checklistBatch: false,
+    checklistQuantities: false,
+    checklistNoDamage: false,
+    lines: [],
+    attachmentsCount: 0,
+  };
+}
+
 function buildShiftFromContext(ctx: ScaceDeviceContext): ShiftSession {
   const operatorName =
     ctx.operator?.displayName || ctx.operator?.name || ctx.operator?.email || 'Operator';
   return {
     shiftId: ctx.checkInSession?.id || 'CLOUD-SHIFT',
     branchName: ctx.branch?.name || 'Scace Branch',
-    registerName: ctx.device?.name || ctx.device?.deviceCode || 'POS Terminal',
+    registerName: ctx.device?.name || ctx.device?.deviceCode || 'Desktop Terminal',
     cashierName: operatorName,
     cashierEmail: ctx.operator?.email || '',
     openedAt: ctx.checkInSession?.checkedInAt
@@ -108,27 +144,61 @@ function buildShiftFromContext(ctx: ScaceDeviceContext): ShiftSession {
   };
 }
 
+function buildShiftFromWebState(
+  user: ScaceAuthUser,
+  branch: ScaceBranchInfo,
+  registerNumber: string,
+): ShiftSession {
+  return {
+    shiftId: `WEB-${branch.id.slice(0, 8).toUpperCase()}`,
+    branchName: branch.name,
+    registerName: registerNumber || 'Web Register',
+    cashierName: user.name || user.email || 'Web Operator',
+    cashierEmail: user.email || '',
+    openedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    openingFloat: 0,
+    status: 'Open',
+  };
+}
+
 export default function App() {
+  const inTauri = isTauriRuntime();
+
   const [loading, setLoading] = useState(true);
   const [screen, setScreen] = useState<PosScreen>('sign-in');
 
-  // Scace Cloud Integration State
-  const [connectionMode, setConnectionMode] = useState<PosConnectionMode>(getStoredConnectionMode());
+  // Shared Cloud Endpoint Config
   const [apiBaseUrl, setApiBaseUrl] = useState<string>(DEFAULT_SCACE_API_URL);
-  const [isPaired, setIsPaired] = useState(false);
+  const [authPortalUrl, setAuthPortalUrl] = useState<string>(() => scaceBridge.getAuthPortalUrl());
   const [cloudOnline, setCloudOnline] = useState(true);
-  const [deviceContext, setDeviceContext] = useState<ScaceDeviceContext | null>(null);
-  const [shiftWorkspace, setShiftWorkspace] = useState<ScaceShiftWorkspace | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
 
-  const [shift, setShift] = useState<ShiftSession>(SEED_SHIFT);
+  // Web OAuth PKCE + Organization & Branch Selection State
+  const [webUser, setWebUser] = useState<ScaceAuthUser | null>(null);
+  const [organizations, setOrganizations] = useState<ScaceOrganizationSummary[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+  const [locations, setLocations] = useState<ScaceBranchInfo[]>([]);
+  const [activeLocationId, setActiveLocationId] = useState<string | null>(null);
+  const [locationsLoading, setLocationsLoading] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+
+  // Desktop Machine Authorization State
+  const [isPaired, setIsPaired] = useState(false);
+  const [deviceContext, setDeviceContext] = useState<ScaceDeviceContext | null>(null);
+  const [machineAuthStatus, setMachineAuthStatus] = useState<ScaceMachineAuthStatus | null>(null);
+  const [shiftWorkspace, setShiftWorkspace] = useState<ScaceShiftWorkspace | null>(null);
+
+  // POS Workspace Domain State
+  const [shift, setShift] = useState<ShiftSession>(EMPTY_SHIFT);
   const [settings, setSettings] = useState<TerminalSettings>(SEED_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [stockRequests, setStockRequests] = useState<StockRequest[]>([]);
-  const [deliveries, setDeliveries] = useState<DeliveryOrder[]>(SEED_DELIVERIES);
-  const [selectedDeliveryId, setSelectedDeliveryId] = useState<string>('del-1');
+  const [incomingTransfers, setIncomingTransfers] = useState<ScaceStockTransfer[]>([]);
+  const [deliveries, setDeliveries] = useState<DeliveryOrder[]>([]);
+  const [selectedDeliveryId, setSelectedDeliveryId] = useState<string>('');
   const [deliveryAttachments, setDeliveryAttachments] = useState<DeliveryAttachment[]>([]);
   const [cart, setCart] = useState<CartState>(() => createEmptyCart());
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
@@ -151,119 +221,278 @@ export default function App() {
 
   const quoteSeqRef = useRef(0);
 
+  const activeOrganization = useMemo(
+    () => organizations.find((o) => o.id === selectedOrgId) ?? organizations[0] ?? null,
+    [organizations, selectedOrgId],
+  );
+
+  const activeBranch = useMemo(
+    () => locations.find((l) => l.id === activeLocationId) ?? deviceContext?.branch ?? null,
+    [locations, activeLocationId, deviceContext],
+  );
+
+  const effectiveDeviceContext = useMemo<ScaceDeviceContext | null>(() => {
+    if (deviceContext) return deviceContext;
+    if (webUser && activeBranch) {
+      return {
+        device: {
+          id: 'web-pos-register',
+          deviceCode: settings.registerNumber || 'WEB-POS',
+          name: settings.registerNumber || 'Web Register',
+          deviceType: 'WEB_POS',
+          status: 'ACTIVE',
+          locationId: activeBranch.id,
+        },
+        branch: activeBranch,
+        requireUserCheckIn: false,
+        isUserCheckedIn: true,
+        operator: {
+          userId: webUser.id,
+          name: webUser.name ?? undefined,
+          email: webUser.email ?? undefined,
+          displayName: webUser.name ?? webUser.email ?? 'Web Operator',
+        },
+      };
+    }
+    return null;
+  }, [deviceContext, webUser, activeBranch, settings.registerNumber]);
+
   const refreshPrintJobs = useCallback(async () => {
     const jobs = await posBackend.listPrintJobs();
     setPrintJobs(jobs);
   }, []);
 
-  const hydrateSharedHardwareAndLocalModules = useCallback(async () => {
-    const [settingsRes, stockReqRes, deliveriesRes, preordersRes, printJobsRes, portsRes] =
-      await Promise.all([
-        posBackend.getSettings(),
-        posBackend.listStockRequests(),
-        posBackend.listDeliveries(),
-        posBackend.listPreorders(),
-        posBackend.listPrintJobs(),
-        posBackend.listSerialPorts(),
-      ]);
+  const hydrateLocalHardwareState = useCallback(async () => {
+    const [settingsRes, printJobsRes, portsRes] = await Promise.all([
+      posBackend.getSettings(),
+      posBackend.listPrintJobs(),
+      posBackend.listSerialPorts(),
+    ]);
     setSettings(settingsRes);
-    setStockRequests(stockReqRes);
-    setDeliveries(deliveriesRes);
-    setPreorders(preordersRes);
     setPrintJobs(printJobsRes);
     setSerialPorts(portsRes);
     return settingsRes;
   }, []);
 
-  const hydrateCloudWorkspace = useCallback(async (ctx: ScaceDeviceContext) => {
-    const branchId = ctx.branch?.id || ctx.device?.locationId || '';
-    const branchName = ctx.branch?.name || 'Scace Branch';
-    const cashierName =
-      ctx.operator?.displayName || ctx.operator?.name || ctx.operator?.email || 'Cashier';
+  const hydrateCloudWorkspace = useCallback(
+    async (params: {
+      locationId: string;
+      branchName: string;
+      cashierName: string;
+      deviceId?: string;
+      knownLocations?: ScaceBranchInfo[];
+    }) => {
+      const { locationId, branchName, cashierName, deviceId, knownLocations } = params;
+      setCatalogLoading(true);
+      try {
+        const [
+          baseProducts,
+          fetchedLocations,
+          cloudCustomers,
+          cloudHeldOrders,
+          cloudReceipts,
+          cloudDeliveries,
+          cloudRequests,
+          cloudTransfers,
+          cloudPreorders,
+          workspace,
+        ] = await Promise.all([
+          locationId ? scaceBridge.fetchCatalogAndStock(locationId) : Promise.resolve([]),
+          knownLocations && knownLocations.length > 0
+            ? Promise.resolve(knownLocations)
+            : scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+          scaceBridge.fetchCustomers().catch(() => [] as Customer[]),
+          scaceBridge.listHeldOrders(locationId || undefined).catch(() => [] as HeldOrder[]),
+          scaceBridge.listReceipts(branchName, cashierName).catch(() => [] as Receipt[]),
+          scaceBridge.listDeliveries(locationId || undefined).catch(() => [] as DeliveryOrder[]),
+          scaceBridge.listStockRequests(locationId || undefined).catch(() => [] as StockRequest[]),
+          scaceBridge
+            .listIncomingTransfers(locationId || undefined)
+            .catch(() => [] as ScaceStockTransfer[]),
+          scaceBridge.listPreorders(locationId || undefined).catch(() => [] as Preorder[]),
+          scaceBridge.getShiftWorkspace(deviceId, locationId || undefined).catch(() => null),
+        ]);
 
-    setCatalogLoading(true);
-    try {
-      const [cloudProducts, cloudCustomers, cloudReceipts, workspace] = await Promise.all([
-        branchId ? scaceBridge.fetchCatalogAndStock(branchId) : Promise.resolve([]),
-        scaceBridge.fetchCustomers().catch(() => [] as Customer[]),
-        scaceBridge.listReceipts(branchName, cashierName).catch(() => [] as Receipt[]),
-        scaceBridge
-          .getShiftWorkspace(ctx.device?.id, branchId || undefined)
-          .catch(() => null),
-      ]);
+        if (fetchedLocations.length > 0) {
+          setLocations(fetchedLocations);
+        }
 
-      setProducts(cloudProducts);
-      setCustomers(cloudCustomers);
-      setReceipts(cloudReceipts);
-      setShiftWorkspace(workspace);
-      setCloudOnline(true);
-      setCart((prev) =>
-        prev.items.length > 0
-          ? prev
-          : createEmptyCart(buildDeterministicOrderNumber(), cloudCustomers[0]?.name ?? 'Walk-In Customer'),
-      );
-    } finally {
-      setCatalogLoading(false);
-    }
-  }, []);
+        const enrichedProducts =
+          fetchedLocations.length > 1
+            ? await scaceBridge
+                .enrichProductsWithMultiBranchStock(baseProducts, fetchedLocations, locationId)
+                .catch(() => baseProducts)
+            : baseProducts;
 
-  const hydrateDemoAll = useCallback(async () => {
-    const [
-      shiftRes,
-      settingsRes,
-      productsRes,
-      customersRes,
-      stockReqRes,
-      deliveriesRes,
-      cartRes,
-      heldRes,
-      receiptsRes,
-      preordersRes,
-      printJobsRes,
-      portsRes,
-    ] = await Promise.all([
-      posBackend.getShiftSession(),
-      posBackend.getSettings(),
-      posBackend.listProducts(),
-      posBackend.listCustomers(),
-      posBackend.listStockRequests(),
-      posBackend.listDeliveries(),
-      posBackend.getCart(),
-      posBackend.listHeldOrders(),
-      posBackend.listReceipts(),
-      posBackend.listPreorders(),
-      posBackend.listPrintJobs(),
-      posBackend.listSerialPorts(),
-    ]);
-    setShift(shiftRes);
-    setSettings(settingsRes);
-    setProducts(productsRes);
-    setCustomers(customersRes);
-    setStockRequests(stockReqRes);
-    setDeliveries(deliveriesRes);
-    setCart(cartRes);
-    setHeldOrders(heldRes);
-    setReceipts(receiptsRes);
-    setPreorders(preordersRes);
-    setPrintJobs(printJobsRes);
-    setSerialPorts(portsRes);
-    setScreen(shiftRes.status === 'Open' ? 'sales' : 'sign-in');
-  }, []);
+        setProducts(enrichedProducts);
+        setCustomers(cloudCustomers);
+        setHeldOrders(cloudHeldOrders);
+        setReceipts(cloudReceipts);
+        setDeliveries(cloudDeliveries);
+        setSelectedDeliveryId((prev) =>
+          prev && cloudDeliveries.some((d) => d.id === prev)
+            ? prev
+            : (cloudDeliveries[0]?.id ?? ''),
+        );
+        setStockRequests(cloudRequests);
+        setIncomingTransfers(cloudTransfers);
+        setPreorders(cloudPreorders);
+        setShiftWorkspace(workspace);
+        setCloudOnline(true);
+        setCart((prev) =>
+          prev.items.length > 0
+            ? prev
+            : createEmptyCart(
+                buildDeterministicOrderNumber(),
+                cloudCustomers[0]?.name ?? 'Walk-In Customer',
+              ),
+        );
+      } finally {
+        setCatalogLoading(false);
+      }
+    },
+    [],
+  );
 
-  const hydrateInitial = useCallback(async (mode: PosConnectionMode) => {
-    if (mode === 'demo') {
-      await hydrateDemoAll();
-      return;
-    }
+  const refreshActiveWorkspace = useCallback(async () => {
+    if (!activeLocationId) return;
+    await hydrateCloudWorkspace({
+      locationId: activeLocationId,
+      branchName: activeBranch?.name || shift.branchName,
+      cashierName: shift.cashierName,
+      deviceId: deviceContext?.device?.id,
+      knownLocations: locations,
+    });
+  }, [
+    activeLocationId,
+    activeBranch?.name,
+    shift.branchName,
+    shift.cashierName,
+    deviceContext?.device?.id,
+    locations,
+    hydrateCloudWorkspace,
+  ]);
 
+  const hydrateInitial = useCallback(async () => {
     scaceBridge.initOnMount();
-    await hydrateSharedHardwareAndLocalModules();
-    const [paired, baseUrl] = await Promise.all([
-      scaceBridge.isPaired(),
+    const [loadedSettings, baseUrl] = await Promise.all([
+      hydrateLocalHardwareState(),
       scaceBridge.getApiBaseUrl(),
     ]);
     setApiBaseUrl(baseUrl);
+    setAuthPortalUrl(scaceBridge.getAuthPortalUrl());
+
+    // 1. WEB RUNTIME: Auth App OAuth 2.1 PKCE + Organization & Branch Selection
+    if (!inTauri) {
+      if (scaceBridge.hasWebOAuthCallback()) {
+        setOauthBusy(true);
+        setOauthError(null);
+        try {
+          const session = await scaceBridge.completeWebOAuthCallback();
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+          const [profile, locs] = await Promise.all([
+            scaceBridge.fetchWebProfile(),
+            scaceBridge.listLocations(),
+          ]);
+          setCloudOnline(true);
+          setWebUser(profile.user);
+          setOrganizations(profile.organizations);
+          setSelectedOrgId(profile.activeOrganizationId);
+          setLocations(locs);
+
+          const matchedBranch = session.locationId
+            ? locs.find((l) => l.id === session.locationId)
+            : undefined;
+          if (matchedBranch) {
+            scaceBridge.selectWebBranch(matchedBranch.id);
+            setActiveLocationId(matchedBranch.id);
+            const webShift = buildShiftFromWebState(
+              profile.user,
+              matchedBranch,
+              loadedSettings.registerNumber,
+            );
+            setShift(webShift);
+            await hydrateCloudWorkspace({
+              locationId: matchedBranch.id,
+              branchName: matchedBranch.name,
+              cashierName: webShift.cashierName,
+              knownLocations: locs,
+            });
+            setScreen('sales');
+          } else {
+            setScreen('sign-in');
+          }
+        } catch (err) {
+          const apiErr = scaceBridge.formatError(err);
+          setOauthError(apiErr.message);
+          setScreen('sign-in');
+        } finally {
+          setOauthBusy(false);
+        }
+        return;
+      }
+
+      const storedWebSession = scaceBridge.getStoredWebSession();
+      if (!storedWebSession) {
+        setWebUser(null);
+        setScreen('sign-in');
+        return;
+      }
+
+      try {
+        const [profile, locs] = await Promise.all([
+          scaceBridge.fetchWebProfile(),
+          scaceBridge.listLocations(),
+        ]);
+        setCloudOnline(true);
+        setWebUser(profile.user);
+        setOrganizations(profile.organizations);
+        setSelectedOrgId(profile.activeOrganizationId);
+        setLocations(locs);
+
+        const matchedBranch = storedWebSession.locationId
+          ? locs.find((l) => l.id === storedWebSession.locationId)
+          : undefined;
+        if (matchedBranch) {
+          setActiveLocationId(matchedBranch.id);
+          const webShift = buildShiftFromWebState(
+            profile.user,
+            matchedBranch,
+            loadedSettings.registerNumber,
+          );
+          setShift(webShift);
+          await hydrateCloudWorkspace({
+            locationId: matchedBranch.id,
+            branchName: matchedBranch.name,
+            cashierName: webShift.cashierName,
+            knownLocations: locs,
+          });
+          setScreen('sales');
+        } else {
+          setScreen('sign-in');
+        }
+      } catch (err) {
+        const apiErr = scaceBridge.formatError(err);
+        if (apiErr.statusCode === 401) {
+          scaceBridge.signOutWebSession();
+          setWebUser(null);
+        } else if (apiErr.statusCode === 0) {
+          setCloudOnline(false);
+        }
+        setScreen('sign-in');
+      }
+      return;
+    }
+
+    // 2. DESKTOP RUNTIME: Exclusive Rust Machine Authorization
+    const [paired, status] = await Promise.all([
+      scaceBridge.isPaired(),
+      scaceBridge.getMachineAuthStatus(),
+    ]);
     setIsPaired(paired);
+    setMachineAuthStatus(status);
 
     if (!paired) {
       setDeviceContext(null);
@@ -272,13 +501,26 @@ export default function App() {
     }
 
     try {
-      const ctx = await scaceBridge.getDeviceContext();
+      const [ctx, locs] = await Promise.all([
+        scaceBridge.getDeviceContext(),
+        scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+      ]);
       setCloudOnline(true);
       setDeviceContext(ctx);
-      setShift(buildShiftFromContext(ctx));
+      setLocations(locs);
+      const branchId = ctx.branch?.id || ctx.device?.locationId || '';
+      setActiveLocationId(branchId || null);
+      const desktopShift = buildShiftFromContext(ctx);
+      setShift(desktopShift);
 
       if (ctx.isUserCheckedIn || !ctx.requireUserCheckIn) {
-        await hydrateCloudWorkspace(ctx);
+        await hydrateCloudWorkspace({
+          locationId: branchId,
+          branchName: desktopShift.branchName,
+          cashierName: desktopShift.cashierName,
+          deviceId: ctx.device?.id,
+          knownLocations: locs,
+        });
         setScreen('sales');
       } else {
         setScreen('sign-in');
@@ -289,6 +531,7 @@ export default function App() {
         await scaceBridge.unpairDevice();
         setIsPaired(false);
         setDeviceContext(null);
+        setMachineAuthStatus(null);
         setScreen('sign-in');
       } else if (apiErr.statusCode === 0) {
         setCloudOnline(false);
@@ -297,50 +540,71 @@ export default function App() {
         setScreen('sign-in');
       }
     }
-  }, [hydrateCloudWorkspace, hydrateDemoAll, hydrateSharedHardwareAndLocalModules]);
+  }, [hydrateCloudWorkspace, hydrateLocalHardwareState, inTauri]);
 
   useEffect(() => {
     onScaceSessionExpired((err) => {
-      if (connectionMode !== 'cloud') return;
       if (err.statusCode === 401 || err.code === 'DEVICE_CHECKIN_REQUIRED') {
-        setDeviceContext((prev) => (prev ? { ...prev, isUserCheckedIn: false, operator: null } : null));
-        setScreen('sign-in');
-        toast.info('Operator session expired. Enter your cashier PIN to resume.');
+        if (inTauri) {
+          setDeviceContext((prev) =>
+            prev ? { ...prev, isUserCheckedIn: false, operator: null } : null,
+          );
+          setScreen('sign-in');
+          toast.info('Operator session expired. Enter your cashier PIN or badge to resume.');
+        } else {
+          scaceBridge.signOutWebSession();
+          setWebUser(null);
+          setActiveLocationId(null);
+          setScreen('sign-in');
+          toast.info('Your Scace Auth session expired. Please sign in again.');
+        }
       }
     });
     return () => onScaceSessionExpired(null);
-  }, [connectionMode]);
+  }, [inTauri]);
 
   useEffect(() => {
-    hydrateInitial(connectionMode)
+    hydrateInitial()
       .catch((err) => {
         capturePosException(err, { area: 'terminal-init' });
-        toast.error(err instanceof Error ? err.message : 'Failed to initialize terminal');
+        toast.error(err instanceof Error ? err.message : 'Failed to initialize Scace POS');
       })
       .finally(() => setLoading(false));
-  }, [connectionMode, hydrateInitial]);
+  }, [hydrateInitial]);
 
   useEffect(() => {
-    posBackend
+    const canFetchCloud = inTauri ? isPaired : Boolean(webUser && activeLocationId);
+    if (!canFetchCloud || !selectedDeliveryId) {
+      setDeliveryAttachments([]);
+      return;
+    }
+    scaceBridge
       .listDeliveryAttachments(selectedDeliveryId)
       .then(setDeliveryAttachments)
       .catch(() => undefined);
-  }, [selectedDeliveryId]);
+  }, [inTauri, isPaired, webUser, activeLocationId, selectedDeliveryId]);
 
   const recalculateCloudCart = useCallback(
     async (
       nextItems: CartItem[],
       customer: { id?: string | null; name: string; segment?: string | null },
       promoCodes: string[],
+      overrides?: { orderNumber?: string; heldOrderId?: string | null },
     ) => {
       const itemCount = nextItems.reduce((sum, i) => sum + i.quantity, 0);
       const localSubtotal = roundCurrency(nextItems.reduce((sum, i) => sum + i.lineTotal, 0));
 
+      const nextOrderNumber =
+        overrides?.orderNumber ??
+        (cart.items.length > 0 && cart.orderNumber.startsWith('POS-')
+          ? cart.orderNumber
+          : buildDeterministicOrderNumber());
+      const nextHeldOrderId =
+        overrides?.heldOrderId !== undefined ? overrides.heldOrderId : (cart.heldOrderId ?? null);
+
       const baseCart: CartState = {
-        orderNumber:
-          cart.items.length > 0 && cart.orderNumber.startsWith('POS-')
-            ? cart.orderNumber
-            : buildDeterministicOrderNumber(),
+        orderNumber: nextOrderNumber,
+        heldOrderId: nextHeldOrderId,
         customerName: customer.name,
         customerId: customer.id ?? null,
         customerSegment: customer.segment ?? null,
@@ -390,10 +654,10 @@ export default function App() {
         }
       }
     },
-    [cart.items.length, cart.orderNumber],
+    [cart.heldOrderId, cart.items.length, cart.orderNumber],
   );
 
-  const handleAddToCartCloud = useCallback(
+  const handleAddToCart = useCallback(
     async (productId: string, selection?: AddToCartSelection) => {
       const product = products.find((p) => p.id === productId);
       if (!product) {
@@ -483,71 +747,196 @@ export default function App() {
   const handleScanBarcode = useCallback(
     async (code: string, source = 'scanner') => {
       try {
-        if (connectionMode === 'cloud') {
-          const lowered = code.trim().toLowerCase();
-          let matchedProduct: Product | undefined;
-          let matchedVariantId: string | undefined;
+        const lowered = code.trim().toLowerCase();
+        let matchedProduct: Product | undefined;
+        let matchedVariantId: string | undefined;
 
-          for (const p of products) {
-            if (p.barcode.toLowerCase() === lowered || p.sku.toLowerCase() === lowered) {
-              matchedProduct = p;
-              break;
-            }
-            const variantHit = p.variants?.find(
-              (v) => v.barcode.toLowerCase() === lowered || v.sku.toLowerCase() === lowered,
-            );
-            if (variantHit) {
-              matchedProduct = p;
-              matchedVariantId = variantHit.id;
-              break;
-            }
+        for (const p of products) {
+          if (p.barcode.toLowerCase() === lowered || p.sku.toLowerCase() === lowered) {
+            matchedProduct = p;
+            break;
           }
-
-          if (!matchedProduct) {
-            throw new Error(`No active branch item matched barcode ${code}.`);
+          const variantHit = p.variants?.find(
+            (v) => v.barcode.toLowerCase() === lowered || v.sku.toLowerCase() === lowered,
+          );
+          if (variantHit) {
+            matchedProduct = p;
+            matchedVariantId = variantHit.id;
+            break;
           }
-          await handleAddToCartCloud(matchedProduct.id, {
-            variantId: matchedVariantId,
-            quantity: 1,
-          });
-          toast.success(`Scanned ${code} (${source})`);
-          return;
         }
 
-        const updatedCart = await posBackend.scanBarcode(code);
-        setCart(updatedCart);
+        if (!matchedProduct) {
+          throw new Error(`No active branch item matched barcode ${code}.`);
+        }
+        await handleAddToCart(matchedProduct.id, {
+          variantId: matchedVariantId,
+          quantity: 1,
+        });
         toast.success(`Scanned ${code} (${source})`);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : `Unknown barcode ${code}`);
       }
     },
-    [connectionMode, handleAddToCartCloud, products],
+    [handleAddToCart, products],
   );
 
   useBarcodeScanner(screen === 'sales', handleScanBarcode);
 
-  // Auth & Pairing handlers
+  // --- Web OAuth PKCE Handlers ---
+  const handleStartWebOAuth = async (params: { apiBaseUrl: string; authPortalUrl: string }) => {
+    setApiBaseUrl(params.apiBaseUrl);
+    setAuthPortalUrl(params.authPortalUrl);
+    setOauthError(null);
+    const authorizeUrl = await scaceBridge.startWebOAuth({
+      apiBaseUrl: params.apiBaseUrl,
+      authPortalUrl: params.authPortalUrl,
+      organizationId: selectedOrgId ?? undefined,
+    });
+    window.location.assign(authorizeUrl);
+  };
+
+  const handleSelectWebOrganization = async (orgId: string) => {
+    scaceBridge.selectWebOrganization(orgId);
+    setSelectedOrgId(orgId);
+    setActiveLocationId(null);
+    setLocationsLoading(true);
+    try {
+      const locs = await scaceBridge.listLocations();
+      setLocations(locs);
+    } finally {
+      setLocationsLoading(false);
+    }
+  };
+
+  const handleConfirmWebBranch = async (locId: string) => {
+    const matched = locations.find((l) => l.id === locId);
+    if (!matched || !webUser) {
+      throw new Error('Select a valid branch to open the web register.');
+    }
+    scaceBridge.selectWebBranch(matched.id);
+    setActiveLocationId(matched.id);
+    const webShift = buildShiftFromWebState(webUser, matched, settings.registerNumber);
+    setShift(webShift);
+    await hydrateCloudWorkspace({
+      locationId: matched.id,
+      branchName: matched.name,
+      cashierName: webShift.cashierName,
+      knownLocations: locations,
+    });
+    setScreen('sales');
+    toast.success(`Opened register at ${matched.name}`);
+  };
+
+  const handleSignOutWeb = async () => {
+    scaceBridge.signOutWebSession();
+    setWebUser(null);
+    setOrganizations([]);
+    setSelectedOrgId(null);
+    setLocations([]);
+    setActiveLocationId(null);
+    setShift(EMPTY_SHIFT);
+    setScreen('sign-in');
+    toast.info('Signed out of Scace Auth');
+  };
+
+  // --- Desktop Machine Auth Handlers ---
   const handlePairTerminal = async (input: ScacePairingInput) => {
     const ctx = await scaceBridge.initializeDevice(input);
+    const [status, locs] = await Promise.all([
+      scaceBridge.getMachineAuthStatus(),
+      scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+    ]);
     setApiBaseUrl(input.apiBaseUrl?.trim() || DEFAULT_SCACE_API_URL);
     setIsPaired(true);
+    setMachineAuthStatus(status);
     setCloudOnline(true);
     setDeviceContext(ctx);
-    setShift(buildShiftFromContext(ctx));
+    setLocations(locs);
+    const branchId = ctx.branch?.id || ctx.device?.locationId || '';
+    setActiveLocationId(branchId || null);
+    const nextShift = buildShiftFromContext(ctx);
+    setShift(nextShift);
     toast.success(`Paired terminal to ${ctx.branch?.name ?? 'Scace Cloud'}`);
 
-    if (!ctx.requireUserCheckIn) {
-      await hydrateCloudWorkspace(ctx);
+    if (!ctx.requireUserCheckIn || ctx.isUserCheckedIn) {
+      await hydrateCloudWorkspace({
+        locationId: branchId,
+        branchName: nextShift.branchName,
+        cashierName: nextShift.cashierName,
+        deviceId: ctx.device?.id,
+        knownLocations: locs,
+      });
       setScreen('sales');
     }
   };
 
+  const handleStartDeviceCode = async (params: {
+    apiBaseUrl: string;
+    organizationSlug?: string;
+    terminalName?: string;
+  }) => {
+    setApiBaseUrl(params.apiBaseUrl);
+    return scaceBridge.startDeviceCodeFlow({
+      apiBaseUrl: params.apiBaseUrl,
+      organizationSlug: params.organizationSlug,
+      terminalName: params.terminalName,
+    });
+  };
+
+  const handlePollDeviceCode = async (deviceCode: string) => {
+    const res = await scaceBridge.pollDeviceCodeToken(deviceCode);
+    if (res.status.toUpperCase() === 'APPROVED') {
+      const [status, ctx, locs] = await Promise.all([
+        scaceBridge.getMachineAuthStatus(),
+        res.context ? Promise.resolve(res.context) : scaceBridge.getDeviceContext(),
+        scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+      ]);
+      setIsPaired(true);
+      setMachineAuthStatus(status);
+      setCloudOnline(true);
+      setDeviceContext(ctx);
+      setLocations(locs);
+      const branchId = ctx.branch?.id || ctx.device?.locationId || '';
+      setActiveLocationId(branchId || null);
+      const nextShift = buildShiftFromContext(ctx);
+      setShift(nextShift);
+      toast.success(`Terminal authorized for ${ctx.branch?.name ?? 'Scace Cloud'}`);
+
+      if (!ctx.requireUserCheckIn || ctx.isUserCheckedIn) {
+        await hydrateCloudWorkspace({
+          locationId: branchId,
+          branchName: nextShift.branchName,
+          cashierName: nextShift.cashierName,
+          deviceId: ctx.device?.id,
+          knownLocations: locs,
+        });
+        setScreen('sales');
+      }
+    }
+    return { status: res.status, message: res.message };
+  };
+
   const handleOperatorCheckIn = async (input: ScaceCheckInInput) => {
     const ctx = await scaceBridge.operatorCheckIn(input);
+    const locs =
+      locations.length > 0
+        ? locations
+        : await scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]);
     setCloudOnline(true);
     setDeviceContext(ctx);
-    setShift(buildShiftFromContext(ctx));
-    await hydrateCloudWorkspace(ctx);
+    setLocations(locs);
+    const branchId = ctx.branch?.id || ctx.device?.locationId || activeLocationId || '';
+    setActiveLocationId(branchId || null);
+    const nextShift = buildShiftFromContext(ctx);
+    setShift(nextShift);
+    await hydrateCloudWorkspace({
+      locationId: branchId,
+      branchName: nextShift.branchName,
+      cashierName: nextShift.cashierName,
+      deviceId: ctx.device?.id,
+      knownLocations: locs,
+    });
     setScreen('sales');
     toast.success(`Checked in as ${ctx.operator?.displayName || ctx.operator?.name || 'Cashier'}`);
   };
@@ -556,59 +945,32 @@ export default function App() {
     await scaceBridge.unpairDevice();
     setIsPaired(false);
     setDeviceContext(null);
+    setMachineAuthStatus(null);
     setShiftWorkspace(null);
+    setActiveLocationId(null);
+    setShift(EMPTY_SHIFT);
     setScreen('sign-in');
     toast.info('Terminal unpaired from Scace Cloud');
   };
 
-  const handleSwitchConnectionMode = async (nextMode: PosConnectionMode) => {
-    setStoredConnectionMode(nextMode);
-    setConnectionMode(nextMode);
-    setLoading(true);
-    try {
-      await hydrateInitial(nextMode);
-      toast.info(
-        nextMode === 'cloud'
-          ? 'Switched to Scace Cloud mode (api.scace.io)'
-          : 'Switched to Local Demo mode',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSignIn = async (req: AuthRequest) => {
-    const res = await posBackend.signInTerminal(req);
-    setShift(res.shift);
-    const updatedSettings = await posBackend.getSettings();
-    setSettings(updatedSettings);
-    setScreen('sales');
-    toast.success(`Shift opened for ${res.shift.cashierName}`);
-  };
-
   const handleLockTerminal = async () => {
-    if (connectionMode === 'cloud') {
+    if (inTauri) {
       await scaceBridge.operatorCheckOut('LOCK_TERMINAL').catch(() => undefined);
-      setDeviceContext((prev) => (prev ? { ...prev, isUserCheckedIn: false, operator: null } : null));
+      setDeviceContext((prev) =>
+        prev ? { ...prev, isUserCheckedIn: false, operator: null } : null,
+      );
       setScreen('sign-in');
       toast.info('Operator checked out · Terminal locked');
       return;
     }
 
-    const locked = await posBackend.lockTerminal();
-    setShift(locked);
     setScreen('sign-in');
-    toast.info('Terminal locked');
+    toast.info('Select branch workspace');
   };
 
-  const handleAddToCart = async (productId: string, selection?: AddToCartSelection) => {
+  const handleSafeAddToCart = async (productId: string, selection?: AddToCartSelection) => {
     try {
-      if (connectionMode === 'cloud') {
-        await handleAddToCartCloud(productId, selection);
-        return;
-      }
-      const updated = await posBackend.addToCart(productId, selection);
-      setCart(updated);
+      await handleAddToCart(productId, selection);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to add item');
     }
@@ -631,75 +993,62 @@ export default function App() {
 
   const handleUpdateQty = async (lineKeyOrProductId: string, quantity: number) => {
     try {
-      if (connectionMode === 'cloud') {
-        let nextItems: CartItem[];
-        if (quantity <= 0) {
-          nextItems = cart.items.filter((i) => (i.lineKey || i.productId) !== lineKeyOrProductId);
-        } else {
-          const targetLine = cart.items.find(
-            (i) => (i.lineKey || i.productId) === lineKeyOrProductId,
-          );
-          if (!targetLine) return;
-          const product = products.find((p) => p.id === targetLine.productId);
-          const resolvedId = targetLine.variantId || targetLine.productId;
-          const maxStock = product
-            ? product.isService
-              ? 999
-              : targetLine.variantId
-                ? (product.variants?.find((v) => v.id === targetLine.variantId)?.stockCount ??
-                    product.stockCount)
-                : product.stockCount
-            : 999;
+      let nextItems: CartItem[];
+      if (quantity <= 0) {
+        nextItems = cart.items.filter((i) => (i.lineKey || i.productId) !== lineKeyOrProductId);
+      } else {
+        const targetLine = cart.items.find((i) => (i.lineKey || i.productId) === lineKeyOrProductId);
+        if (!targetLine) return;
+        const product = products.find((p) => p.id === targetLine.productId);
+        const resolvedId = targetLine.variantId || targetLine.productId;
+        const maxStock = product
+          ? product.isService
+            ? 999
+            : targetLine.variantId
+              ? (product.variants?.find((v) => v.id === targetLine.variantId)?.stockCount ??
+                  product.stockCount)
+              : product.stockCount
+          : 999;
 
-          const otherLinesQty = cart.items
-            .filter(
-              (i) =>
-                (i.lineKey || i.productId) !== lineKeyOrProductId &&
-                (i.variantId || i.productId) === resolvedId,
-            )
-            .reduce((sum, i) => sum + i.quantity, 0);
+        const otherLinesQty = cart.items
+          .filter(
+            (i) =>
+              (i.lineKey || i.productId) !== lineKeyOrProductId &&
+              (i.variantId || i.productId) === resolvedId,
+          )
+          .reduce((sum, i) => sum + i.quantity, 0);
 
-          if (product && !product.isService && otherLinesQty + quantity > maxStock) {
-            throw new Error(`Only ${maxStock} units available at this branch.`);
-          }
-
-          nextItems = cart.items.map((i) =>
-            (i.lineKey || i.productId) === lineKeyOrProductId
-              ? { ...i, quantity, lineTotal: roundCurrency(quantity * i.unitPrice) }
-              : i,
-          );
+        if (product && !product.isService && otherLinesQty + quantity > maxStock) {
+          throw new Error(`Only ${maxStock} units available at this branch.`);
         }
-        await recalculateCloudCart(
-          nextItems,
-          { id: cart.customerId, name: cart.customerName, segment: cart.customerSegment },
-          cart.promoCodes ?? [],
-        );
-        return;
-      }
 
-      const updated = await posBackend.updateCartQty(lineKeyOrProductId, quantity);
-      setCart(updated);
+        nextItems = cart.items.map((i) =>
+          (i.lineKey || i.productId) === lineKeyOrProductId
+            ? { ...i, quantity, lineTotal: roundCurrency(quantity * i.unitPrice) }
+            : i,
+        );
+      }
+      await recalculateCloudCart(
+        nextItems,
+        { id: cart.customerId, name: cart.customerName, segment: cart.customerSegment },
+        cart.promoCodes ?? [],
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to update quantity');
     }
   };
 
   const handleSelectCustomer = async (customerName: string) => {
-    if (connectionMode === 'cloud') {
-      const cust = customers.find((c) => c.name === customerName);
-      await recalculateCloudCart(
-        cart.items,
-        {
-          id: cust?.id ?? null,
-          name: customerName,
-          segment: cust?.priceTier ?? null,
-        },
-        cart.promoCodes ?? [],
-      );
-      return;
-    }
-    const updated = await posBackend.setCartCustomer(customerName);
-    setCart(updated);
+    const cust = customers.find((c) => c.name === customerName);
+    await recalculateCloudCart(
+      cart.items,
+      {
+        id: cust?.id ?? null,
+        name: customerName,
+        segment: cust?.priceTier ?? null,
+      },
+      cart.promoCodes ?? [],
+    );
   };
 
   const handleAttachCustomerToCart = async (customerName: string) => {
@@ -709,26 +1058,18 @@ export default function App() {
   };
 
   const handleAddCustomer = async (req: NewCustomerRequest) => {
-    if (connectionMode === 'cloud') {
-      const created = await scaceBridge.createCustomer({
-        name: req.name,
-        phone: req.phone || undefined,
-        email: req.email || undefined,
-        type: req.accountType?.toUpperCase(),
-        customerSegment: req.priceTier,
-        taxId: req.taxId || undefined,
-        code: req.accountId || undefined,
-      });
-      const updatedList = await scaceBridge.fetchCustomers();
-      setCustomers(updatedList);
-      toast.success(`Customer ${created.name} saved to Scace Cloud`);
-      return;
-    }
-
-    const created = await posBackend.addCustomer(req);
-    const updatedList = await posBackend.listCustomers();
+    const created = await scaceBridge.createCustomer({
+      name: req.name,
+      phone: req.phone || undefined,
+      email: req.email || undefined,
+      type: req.accountType?.toUpperCase(),
+      customerSegment: req.priceTier,
+      taxId: req.taxId || undefined,
+      code: req.accountId || undefined,
+    });
+    const updatedList = await scaceBridge.fetchCustomers();
     setCustomers(updatedList);
-    toast.success(`Customer ${created.name} (${created.accountId}) saved`);
+    toast.success(`Customer ${created.name} saved to Scace Cloud`);
   };
 
   const handleQuickCreateCustomer = async (input: { name: string; phone?: string }) => {
@@ -768,22 +1109,95 @@ export default function App() {
   };
 
   const handleSubmitStockRequest = async (req: NewStockRequest) => {
-    const created = await posBackend.submitStockRequest(req);
-    const updatedList = await posBackend.listStockRequests();
-    setStockRequests(updatedList);
-    toast.success(`Stock request ${created.requestId} submitted to ${created.sourceWarehouse}`);
+    if (!activeLocationId) {
+      throw new Error('Select an active branch before requesting replenishment stock.');
+    }
+    const matchedItem =
+      (req.itemId && products.find((p) => p.id === req.itemId)) ||
+      products.find((p) => p.sku === req.sku) ||
+      products[0];
+    const fromLocationId =
+      req.fromLocationId ||
+      locations.find((l) => l.id !== activeLocationId)?.id;
+    if (!fromLocationId) {
+      throw new Error('Choose a source branch for the transfer request.');
+    }
+    if (!matchedItem) {
+      throw new Error('Select a valid catalog item.');
+    }
+
+    const createdRows = await scaceBridge.createStockTransferRequest({
+      request: req,
+      fromLocationId,
+      toLocationId: activeLocationId,
+      itemId: matchedItem.id,
+    });
+    const updatedRequests = await scaceBridge.listStockRequests(activeLocationId);
+    setStockRequests(updatedRequests);
+    toast.success(
+      `Stock request ${createdRows[0]?.requestId || req.requestId} submitted to ${req.sourceWarehouse}`,
+    );
   };
 
-  const handleInspectDelivery = (deliveryId: string) => {
+  const handleReceiveTransfer = async (transfer: ScaceStockTransfer) => {
+    const linesPayload = transfer.lines.map((line) => ({
+      itemId: line.itemId,
+      receivedGoodQty: Math.max(0, line.dispatchedQty ?? line.quantity),
+      damagedQty: 0,
+    }));
+    await scaceBridge.receiveStockTransfer(transfer.id, {
+      lines: linesPayload,
+      notes: `Received at ${shift.branchName} by ${shift.cashierName}`,
+    });
+    const [updatedTransfers, refreshedProducts] = await Promise.all([
+      scaceBridge.listIncomingTransfers(activeLocationId || undefined),
+      activeLocationId
+        ? scaceBridge
+            .fetchCatalogAndStock(activeLocationId)
+            .then((base) =>
+              locations.length > 1
+                ? scaceBridge.enrichProductsWithMultiBranchStock(base, locations, activeLocationId)
+                : base,
+            )
+        : Promise.resolve(products),
+    ]);
+    setIncomingTransfers(updatedTransfers);
+    setProducts(refreshedProducts);
+    toast.success(`Transfer ${transfer.transferNumber} received into ${shift.branchName}`);
+  };
+
+  const handleInspectDelivery = async (deliveryId: string) => {
     setSelectedDeliveryId(deliveryId);
     setScreen('stock-receiving');
+    try {
+      const [freshDelivery, freshAttachments] = await Promise.all([
+        scaceBridge.getDelivery(deliveryId),
+        scaceBridge.listDeliveryAttachments(deliveryId),
+      ]);
+      setDeliveries((prev) => prev.map((d) => (d.id === deliveryId ? freshDelivery : d)));
+      setDeliveryAttachments(freshAttachments);
+    } catch {
+      // Keep list data if detail fetch is transiently unavailable
+    }
   };
 
   const handleAcceptDeliveryQc = async (order: DeliveryOrder) => {
-    const updatedOrder = await posBackend.acceptDeliveryQc(order);
+    const updatedOrder = await scaceBridge.submitDeliveryQcAndAccept(order, {
+      acceptAfterQc: true,
+      locationId: activeLocationId || undefined,
+      isDiscrepancy: false,
+    });
     const [updatedDeliveries, updatedProducts] = await Promise.all([
-      posBackend.listDeliveries(),
-      connectionMode === 'demo' ? posBackend.listProducts() : Promise.resolve(products),
+      scaceBridge.listDeliveries(activeLocationId || undefined),
+      activeLocationId
+        ? scaceBridge
+            .fetchCatalogAndStock(activeLocationId)
+            .then((base) =>
+              locations.length > 1
+                ? scaceBridge.enrichProductsWithMultiBranchStock(base, locations, activeLocationId)
+                : base,
+            )
+        : Promise.resolve(products),
     ]);
     setDeliveries(updatedDeliveries);
     setProducts(updatedProducts);
@@ -791,17 +1205,21 @@ export default function App() {
   };
 
   const handleFlagDeliveryDiscrepancy = async (order: DeliveryOrder) => {
-    const updatedOrder = await posBackend.flagDeliveryDiscrepancy(order);
-    const updatedDeliveries = await posBackend.listDeliveries();
+    const updatedOrder = await scaceBridge.submitDeliveryQcAndAccept(order, {
+      acceptAfterQc: false,
+      locationId: activeLocationId || undefined,
+      isDiscrepancy: true,
+    });
+    const updatedDeliveries = await scaceBridge.listDeliveries(activeLocationId || undefined);
     setDeliveries(updatedDeliveries);
-    toast.warning(`Discrepancy flagged on ${updatedOrder.poNumber}`);
+    toast.warning(`Discrepancy recorded on ${updatedOrder.poNumber}`);
   };
 
   const handleAddDeliveryAttachment = async (req: NewDeliveryAttachmentRequest) => {
-    const created = await posBackend.addDeliveryAttachment(req);
+    const created = await scaceBridge.uploadDeliveryAttachment(req);
     const [updatedAttachments, updatedDeliveries] = await Promise.all([
-      posBackend.listDeliveryAttachments(req.deliveryId),
-      posBackend.listDeliveries(),
+      scaceBridge.listDeliveryAttachments(req.deliveryId),
+      scaceBridge.listDeliveries(activeLocationId || undefined),
     ]);
     setDeliveryAttachments(updatedAttachments);
     setDeliveries(updatedDeliveries);
@@ -809,10 +1227,11 @@ export default function App() {
   };
 
   const handleDeleteDeliveryAttachment = async (attachmentId: string) => {
-    await posBackend.deleteDeliveryAttachment(attachmentId);
+    if (!selectedDeliveryId) return;
+    await scaceBridge.deleteDeliveryAttachment(selectedDeliveryId, attachmentId);
     const [updatedAttachments, updatedDeliveries] = await Promise.all([
-      posBackend.listDeliveryAttachments(selectedDeliveryId),
-      posBackend.listDeliveries(),
+      scaceBridge.listDeliveryAttachments(selectedDeliveryId),
+      scaceBridge.listDeliveries(activeLocationId || undefined),
     ]);
     setDeliveryAttachments(updatedAttachments);
     setDeliveries(updatedDeliveries);
@@ -822,7 +1241,7 @@ export default function App() {
   const handleMobileAttachmentReceived = useCallback(
     async (attachment: DeliveryAttachment, alreadyPersisted: boolean) => {
       if (!alreadyPersisted) {
-        await posBackend.addDeliveryAttachment({
+        await scaceBridge.uploadDeliveryAttachment({
           deliveryId: attachment.deliveryId,
           fileName: attachment.fileName,
           mimeType: attachment.mimeType,
@@ -832,90 +1251,87 @@ export default function App() {
         });
       }
       const [updatedAttachments, updatedDeliveries] = await Promise.all([
-        posBackend.listDeliveryAttachments(attachment.deliveryId),
-        posBackend.listDeliveries(),
+        scaceBridge.listDeliveryAttachments(attachment.deliveryId),
+        scaceBridge.listDeliveries(activeLocationId || undefined),
       ]);
       setDeliveryAttachments(updatedAttachments);
       setDeliveries(updatedDeliveries);
       toast.success(`Received ${attachment.fileName} from Android phone`);
     },
-    [],
+    [activeLocationId],
   );
 
   const handleClearCart = async () => {
-    if (connectionMode === 'cloud') {
-      setCart(createEmptyCart(buildDeterministicOrderNumber(), customers[0]?.name ?? 'Walk-In Customer'));
-      toast.info('Cart cleared');
-      return;
-    }
-    const updated = await posBackend.clearCart();
-    setCart(updated);
+    setCart(
+      createEmptyCart(
+        buildDeterministicOrderNumber(),
+        customers[0]?.name ?? 'Walk-In Customer',
+      ),
+    );
     toast.info('Cart cleared');
   };
 
   const handleHoldSale = async () => {
     try {
-      if (connectionMode === 'cloud') {
-        if (cart.items.length === 0) return;
-        const parked: HeldOrder = {
-          id: `held-${Date.now()}`,
-          orderNumber: cart.orderNumber,
-          customerName: cart.customerName,
-          parkedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          items: cart.items.map((i) => ({ ...i })),
-          totalAmount: cart.totalDue,
-        };
-        setHeldOrders((prev) => [parked, ...prev]);
-        setCart(createEmptyCart(buildDeterministicOrderNumber(), customers[0]?.name ?? 'Walk-In Customer'));
-        toast.success('Sale parked in Held Orders');
-        return;
+      if (cart.items.length === 0) return;
+      if (!activeLocationId) {
+        throw new Error('Select an active branch before parking an order.');
       }
-
-      const updatedCart = await posBackend.holdCurrentSale();
-      const updatedHeld = await posBackend.listHeldOrders();
-      setCart(updatedCart);
+      const parked = await scaceBridge.holdOrder({
+        heldOrderId: cart.heldOrderId,
+        orderNumber: cart.orderNumber.startsWith('POS-')
+          ? cart.orderNumber
+          : buildDeterministicOrderNumber(),
+        locationId: activeLocationId,
+        customerId: cart.customerId ?? null,
+        promoCodes: cart.promoCodes ?? [],
+        items: cart.items,
+      });
+      const updatedHeld = await scaceBridge.listHeldOrders(activeLocationId);
       setHeldOrders(updatedHeld);
-      toast.success('Sale parked in Held Orders');
+      setCart(
+        createEmptyCart(
+          buildDeterministicOrderNumber(),
+          customers[0]?.name ?? 'Walk-In Customer',
+        ),
+      );
+      toast.success(`Sale ${parked.orderNumber} parked in Held Orders`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to hold sale');
     }
   };
 
   const handleResumeHeldOrder = async (heldId: string) => {
-    if (connectionMode === 'cloud') {
-      const target = heldOrders.find((h) => h.id === heldId);
-      if (!target) return;
-      const resumedItems: CartItem[] = target.items.map((i) => ({
-        ...i,
-        lineTotal: roundCurrency(i.unitPrice * i.quantity),
-      }));
-      const cust = customers.find((c) => c.name === target.customerName);
-      setHeldOrders((prev) => prev.filter((h) => h.id !== heldId));
-      await recalculateCloudCart(
-        resumedItems,
-        { id: cust?.id ?? null, name: target.customerName, segment: cust?.priceTier ?? null },
-        [],
-      );
-      setScreen('sales');
-      toast.success(`Resumed ${target.orderNumber}`);
-      return;
-    }
-
-    const updatedCart = await posBackend.resumeHeldOrder(heldId);
-    const updatedHeld = await posBackend.listHeldOrders();
-    setCart(updatedCart);
-    setHeldOrders(updatedHeld);
+    const target = heldOrders.find((h) => h.id === heldId);
+    if (!target) return;
+    const resumedItems: CartItem[] = target.items.map((i) => ({
+      ...i,
+      lineTotal: roundCurrency(i.unitPrice * i.quantity),
+    }));
+    const cust =
+      (target.customerId && customers.find((c) => c.id === target.customerId)) ||
+      customers.find((c) => c.name === target.customerName);
+    setHeldOrders((prev) => prev.filter((h) => h.id !== heldId));
+    await recalculateCloudCart(
+      resumedItems,
+      {
+        id: cust?.id ?? target.customerId ?? null,
+        name: target.customerName,
+        segment: cust?.priceTier ?? null,
+      },
+      target.promoCodes ?? [],
+      {
+        orderNumber: target.orderNumber.replace(/^#/, ''),
+        heldOrderId: target.id,
+      },
+    );
     setScreen('sales');
-    toast.success(`Resumed ${updatedCart.orderNumber}`);
+    toast.success(`Resumed ${target.orderNumber}`);
   };
 
   const handleDiscardHeldOrder = async (heldId: string) => {
-    if (connectionMode === 'cloud') {
-      setHeldOrders((prev) => prev.filter((h) => h.id !== heldId));
-      toast.info('Held order discarded');
-      return;
-    }
-    const updatedHeld = await posBackend.discardHeldOrder(heldId);
+    await scaceBridge.discardHeldOrder(heldId);
+    const updatedHeld = await scaceBridge.listHeldOrders(activeLocationId || undefined);
     setHeldOrders(updatedHeld);
     toast.info('Held order discarded');
   };
@@ -925,7 +1341,7 @@ export default function App() {
       if (!settings.autoPrintReceipt) {
         return;
       }
-      if (!isTauriRuntime() && settings.printerType === 'serial') {
+      if (!inTauri && settings.printerType === 'serial') {
         const bytes = buildReceiptEscposBytes(receipt, settings);
         const hwRes = await writeEscposToWebSerial(bytes);
         if (hwRes.ok) {
@@ -940,7 +1356,7 @@ export default function App() {
       setPreviewSettingsOverride(null);
       setPreviewReceipt(receipt);
     },
-    [settings],
+    [inTauri, settings],
   );
 
   const finalizeCloudReceipt = useCallback(
@@ -951,12 +1367,12 @@ export default function App() {
       );
       toast.success(`Sale ${receipt.receiptNumber} completed`);
 
-      if (deviceContext) {
-        void hydrateCloudWorkspace(deviceContext).catch(() => undefined);
+      if (activeLocationId) {
+        void refreshActiveWorkspace().catch(() => undefined);
       }
       await dispatchReceiptThermalOutput(receipt);
     },
-    [customers, deviceContext, dispatchReceiptThermalOutput, hydrateCloudWorkspace],
+    [activeLocationId, customers, dispatchReceiptThermalOutput, refreshActiveWorkspace],
   );
 
   const finalizeSale = async (
@@ -966,80 +1382,47 @@ export default function App() {
     paymentCode?: string,
   ) => {
     try {
-      if (connectionMode === 'cloud') {
-        if (!deviceContext?.branch?.id) {
-          throw new Error('Terminal is not bound to an active branch.');
-        }
+      if (!activeLocationId) {
+        throw new Error('Terminal is not bound to an active branch.');
+      }
 
-        if (tenderMethod === 'Cash') {
-          const { receipt } = await scaceBridge.checkoutCash({
-            orderNumber: cart.orderNumber.startsWith('POS-')
-              ? cart.orderNumber
-              : buildDeterministicOrderNumber(),
-            locationId: deviceContext.branch.id,
-            customerId: cart.customerId ?? null,
-            promoCodes: cart.promoCodes ?? [],
-            items: cart.items,
-            cashTendered: amountTendered ?? cart.totalDue,
-            branchName: shift.branchName,
-            cashierName: shift.cashierName,
-          });
-          await finalizeCloudReceipt(receipt);
-          return;
-        }
+      const orderNumber = cart.orderNumber.startsWith('POS-')
+        ? cart.orderNumber
+        : buildDeterministicOrderNumber();
 
-        // Manual payment code recording on cloud terminal (records cash/till reference cleanly)
+      if (tenderMethod === 'Cash') {
         const { receipt } = await scaceBridge.checkoutCash({
-          orderNumber: cart.orderNumber.startsWith('POS-')
-            ? cart.orderNumber
-            : buildDeterministicOrderNumber(),
-          locationId: deviceContext.branch.id,
+          orderNumber,
+          heldOrderId: cart.heldOrderId,
+          locationId: activeLocationId,
           customerId: cart.customerId ?? null,
           promoCodes: cart.promoCodes ?? [],
           items: cart.items,
-          cashTendered: cart.totalDue,
+          cashTendered: amountTendered ?? cart.totalDue,
           branchName: shift.branchName,
           cashierName: shift.cashierName,
         });
-        await finalizeCloudReceipt({
-          ...receipt,
-          tenderMethod,
-          mpesaPhone: mpesaPhone ?? null,
-          paymentCode: paymentCode ?? null,
-        });
+        await finalizeCloudReceipt(receipt);
         return;
       }
 
-      const result = await posBackend.processCheckout({
-        tenderMethod,
-        amountTendered,
-        mpesaPhone,
-        paymentCode,
+      const { receipt } = await scaceBridge.checkoutCash({
+        orderNumber,
+        heldOrderId: cart.heldOrderId,
+        locationId: activeLocationId,
+        customerId: cart.customerId ?? null,
+        promoCodes: cart.promoCodes ?? [],
+        items: cart.items,
+        cashTendered: cart.totalDue,
+        branchName: shift.branchName,
+        cashierName: shift.cashierName,
       });
-      setCart(result.cart);
-      const [updatedProducts, updatedReceipts, updatedCustomers, updatedJobs] = await Promise.all([
-        posBackend.listProducts(),
-        posBackend.listReceipts(),
-        posBackend.listCustomers(),
-        posBackend.listPrintJobs(),
-      ]);
-      setProducts(updatedProducts);
-      setReceipts(updatedReceipts);
-      setCustomers(updatedCustomers);
-      setPrintJobs(updatedJobs);
-      toast.success(`Sale ${result.receipt.receiptNumber} completed (${tenderMethod})`);
-
-      if (result.fallbackToBrowser || (settings.autoPrintReceipt && !result.printed)) {
-        setPreviewZReport(null);
-        setPreviewSettingsOverride(null);
-        setPreviewFallbackReason(result.failedPrintJobId ? result.hardwareMessage : null);
-        setPreviewReceipt(result.receipt);
-        if (result.failedPrintJobId) {
-          toast.warning(result.hardwareMessage);
-        }
-      } else if (result.hardwareMessage) {
-        toast.info(result.hardwareMessage);
-      }
+      await finalizeCloudReceipt({
+        ...receipt,
+        tenderMethod,
+        mpesaPhone: mpesaPhone ?? null,
+        paymentCode: paymentCode ?? null,
+      });
     } catch (err) {
       capturePosException(err, { area: 'checkout', screen: 'sales', extra: { tenderMethod } });
       toast.error(err instanceof Error ? err.message : 'Checkout failed');
@@ -1047,14 +1430,15 @@ export default function App() {
   };
 
   const handleStartCloudStk = async (phone: string): Promise<ScacePendingMpesaCheckout> => {
-    if (!deviceContext?.branch?.id) {
+    if (!activeLocationId) {
       throw new Error('Terminal is not bound to an active branch.');
     }
     return scaceBridge.startMpesaCheckout({
       orderNumber: cart.orderNumber.startsWith('POS-')
         ? cart.orderNumber
         : buildDeterministicOrderNumber(),
-      locationId: deviceContext.branch.id,
+      heldOrderId: cart.heldOrderId,
+      locationId: activeLocationId,
       customerId: cart.customerId ?? null,
       promoCodes: cart.promoCodes ?? [],
       items: cart.items,
@@ -1098,9 +1482,12 @@ export default function App() {
   };
 
   const handleCreatePreorder = async (req: NewPreorderRequest) => {
+    if (!activeLocationId) {
+      throw new Error('Select an active branch before creating a preorder.');
+    }
     try {
-      const created = await posBackend.createPreorder(req);
-      const updated = await posBackend.listPreorders();
+      const created = await scaceBridge.createPlannedPreorder(req, activeLocationId, products);
+      const updated = await scaceBridge.listPreorders(activeLocationId);
       setPreorders(updated);
       toast.success(`Created ${created.orderNumber} for ${created.customerName}`);
     } catch (err) {
@@ -1111,8 +1498,9 @@ export default function App() {
 
   const handleUpdatePreorder = async (req: UpdatePreorderRequest) => {
     try {
-      const updatedOrder = await posBackend.updatePreorder(req);
-      const updated = await posBackend.listPreorders();
+      const previous = preorders.find((p) => p.id === req.id);
+      const updatedOrder = await scaceBridge.updatePreorder(req, previous);
+      const updated = await scaceBridge.listPreorders(activeLocationId || undefined);
       setPreorders(updated);
       toast.success(`Updated ${updatedOrder.orderNumber} (${updatedOrder.status})`);
     } catch (err) {
@@ -1123,8 +1511,9 @@ export default function App() {
 
   const handleRecordPreorderPayment = async (req: RecordPreorderPaymentRequest) => {
     try {
-      const updatedOrder = await posBackend.recordPreorderPayment(req);
-      const updated = await posBackend.listPreorders();
+      const preorder = preorders.find((p) => p.id === req.preorderId);
+      const updatedOrder = await scaceBridge.recordPreorderPayment({ ...req, preorder });
+      const updated = await scaceBridge.listPreorders(activeLocationId || undefined);
       setPreorders(updated);
       toast.success(
         `Recorded ${req.tenderMethod} payment on ${updatedOrder.orderNumber} (Balance: Ksh ${updatedOrder.balanceDue.toFixed(2)})`,
@@ -1137,7 +1526,7 @@ export default function App() {
 
   const handleChargeClick = () => {
     if (cart.items.length === 0) return;
-    if (connectionMode === 'cloud' && !cart.orderNumber.startsWith('POS-')) {
+    if (!cart.orderNumber.startsWith('POS-')) {
       setCart((prev) => ({ ...prev, orderNumber: buildDeterministicOrderNumber() }));
     }
     if (selectedTender === 'Cash') {
@@ -1154,89 +1543,60 @@ export default function App() {
   };
 
   const handleReprintReceipt = async (receipt: Receipt) => {
-    if (connectionMode === 'cloud') {
-      setPreviewZReport(null);
-      setPreviewSettingsOverride(null);
-      setPreviewFallbackReason(null);
-      setPreviewReceipt(receipt);
-      return;
-    }
-
-    const res = await posBackend.reprintReceipt(receipt.id);
-    await refreshPrintJobs();
-    if (res.ok && !res.fallbackToBrowser) {
-      toast.success(res.message);
-      return;
-    }
     setPreviewZReport(null);
     setPreviewSettingsOverride(null);
-    setPreviewFallbackReason(res.ok ? null : res.message);
+    setPreviewFallbackReason(null);
     setPreviewReceipt(receipt);
-    if (!res.ok) {
-      toast.warning(res.message);
-    }
   };
 
   const handleRefundReceipt = async (receiptId: string, managerPin?: string) => {
-    if (connectionMode === 'cloud') {
-      throw new Error('Refund cloud orders from Scace Admin or via order cancellation.');
-    }
-    const refunded = await posBackend.refundReceipt(receiptId, managerPin);
-    const [updatedReceipts, updatedProducts] = await Promise.all([
-      posBackend.listReceipts(),
-      posBackend.listProducts(),
+    const refunded = await scaceBridge.refundReceipt(
+      receiptId,
+      { managerPin },
+      shift.branchName,
+      shift.cashierName,
+    );
+    const [updatedReceipts, refreshedProducts] = await Promise.all([
+      scaceBridge.listReceipts(shift.branchName, shift.cashierName),
+      activeLocationId
+        ? scaceBridge
+            .fetchCatalogAndStock(activeLocationId)
+            .then((base) =>
+              locations.length > 1
+                ? scaceBridge.enrichProductsWithMultiBranchStock(base, locations, activeLocationId)
+                : base,
+            )
+        : Promise.resolve(products),
     ]);
     setReceipts(updatedReceipts);
-    setProducts(updatedProducts);
+    setProducts(refreshedProducts);
     toast.success(`Receipt ${refunded.receiptNumber} refunded & stock restored`);
   };
 
   const handlePrintZReport = async () => {
-    if (connectionMode === 'cloud' && deviceContext) {
-      const report = await scaceBridge.getZReportSummary(deviceContext, receipts);
-      setPreviewReceipt(null);
-      setPreviewSettingsOverride(null);
-      setPreviewFallbackReason(null);
-      setPreviewZReport(report);
+    if (!effectiveDeviceContext) {
+      toast.error('Select a branch before generating a Z-Report.');
       return;
     }
-
-    const report = await posBackend.getZReport();
-    const res = await posBackend.printZReport();
-    await refreshPrintJobs();
-    if (res.ok && !res.fallbackToBrowser) {
-      toast.success(res.message);
-      return;
-    }
+    const report = await scaceBridge.getZReportSummary(effectiveDeviceContext, receipts);
     setPreviewReceipt(null);
     setPreviewSettingsOverride(null);
-    setPreviewFallbackReason(res.ok ? null : res.message);
+    setPreviewFallbackReason(null);
     setPreviewZReport(report);
-    if (!res.ok) {
-      toast.warning(res.message);
-    }
   };
 
   const handleSaveSettings = async (next: TerminalSettings) => {
     const saved = await posBackend.updateSettings(next);
     setSettings(saved);
-    if (connectionMode === 'demo') {
-      const [updatedShift, updatedCart] = await Promise.all([
-        posBackend.getShiftSession(),
-        posBackend.getCart(),
-      ]);
-      setShift(updatedShift);
-      setCart(updatedCart);
-    }
     toast.success('Terminal settings saved');
   };
 
   const handleClockInShift = async () => {
-    if (!deviceContext?.device?.id || !deviceContext?.branch?.id) return;
+    if (!activeLocationId) return;
     const nextWs = await scaceBridge.clockInShift({
-      deviceId: deviceContext.device.id,
-      deviceCheckInSessionId: deviceContext.checkInSession?.id,
-      locationId: deviceContext.branch.id,
+      deviceId: effectiveDeviceContext?.device?.id,
+      deviceCheckInSessionId: deviceContext?.checkInSession?.id,
+      locationId: activeLocationId,
     });
     setShiftWorkspace(nextWs);
     toast.success('Clocked in for shift');
@@ -1285,35 +1645,32 @@ export default function App() {
     receiptNumber: '#POS-TEST',
     createdAt: new Date().toISOString(),
     timeLabel: '10:42',
-    customerName: 'Meridian Logistics',
+    customerName: 'Diagnostic Test Customer',
     itemCount: 3,
     items: [
       {
-        productId: 'p-06',
-        sku: 'SKU-1042-LT',
-        name: 'Handheld Rugged POS Terminal',
-        variantId: 'v-p06-lte',
-        variantLabel: '4G LTE + Dual SIM · 64GB',
-        addons: [{ addonId: 'add-p06-cradle', name: 'Charging Dock', price: 58 }],
-        unitPrice: 553,
+        productId: 'sample-1',
+        sku: 'SKU-TEST-01',
+        name: 'Thermal Printer Verification Item',
+        unitPrice: 550,
         quantity: 1,
-        lineTotal: 553,
+        lineTotal: 550,
       },
       {
-        productId: 'p-03',
-        sku: 'SKU-2218',
+        productId: 'sample-2',
+        sku: 'SKU-TEST-02',
         name: 'Thermal Label Roll (1000ct)',
-        unitPrice: 28.4,
+        unitPrice: 25,
         quantity: 2,
-        lineTotal: 56.8,
+        lineTotal: 50,
       },
     ],
     tenderMethod: 'M-Pesa STK',
-    subtotal: 609.8,
-    discountAmount: 30.49,
-    taxAmount: 47.79,
-    totalAmount: 627.1,
-    amountTendered: 627.1,
+    subtotal: 600,
+    discountAmount: 0,
+    taxAmount: 0,
+    totalAmount: 600,
+    amountTendered: 600,
     changeDue: 0,
     mpesaPhone: null,
     status: 'Paid',
@@ -1322,22 +1679,7 @@ export default function App() {
 
   const handlePrintTestReceipt = async (draftSettings: TerminalSettings) => {
     const sampleReceipt = receipts[0] ?? buildDiagnosticSampleReceipt();
-
-    if (isTauriRuntime() && connectionMode === 'demo') {
-      const saved = await posBackend.updateSettings(draftSettings);
-      setSettings(saved);
-      const res = await posBackend.reprintReceipt(sampleReceipt.id);
-      await refreshPrintJobs();
-      if (res.ok && !res.fallbackToBrowser) {
-        toast.success(res.message);
-        return;
-      }
-      setPreviewFallbackReason(res.ok ? null : res.message);
-      if (!res.ok) toast.warning(res.message);
-    } else {
-      setPreviewFallbackReason(null);
-    }
-
+    setPreviewFallbackReason(null);
     setPreviewZReport(null);
     setPreviewSettingsOverride(draftSettings);
     setPreviewReceipt(sampleReceipt);
@@ -1390,10 +1732,8 @@ export default function App() {
     setPreviewSettingsOverride(null);
     setPreviewFallbackReason(job.lastError || null);
     if (job.jobType === 'z-report') {
-      const report =
-        connectionMode === 'cloud' && deviceContext
-          ? await scaceBridge.getZReportSummary(deviceContext, receipts)
-          : await posBackend.getZReport();
+      if (!effectiveDeviceContext) return;
+      const report = await scaceBridge.getZReportSummary(effectiveDeviceContext, receipts);
       setPreviewReceipt(null);
       setPreviewZReport(report);
       return;
@@ -1404,7 +1744,7 @@ export default function App() {
   };
 
   const handleTriggerTestScan = async (code: string) => {
-    if (isTauriRuntime()) {
+    if (inTauri) {
       const res = await posBackend.emitTestBarcode(code);
       toast.info(res.message);
       return;
@@ -1428,15 +1768,26 @@ export default function App() {
       <Toaster />
       {screen === 'sign-in' ? (
         <SignInView
-          defaultBranchRegister={`${settings.branchLocation} · ${settings.registerNumber}`}
-          defaultEmail={shift.cashierEmail}
-          onSignIn={handleSignIn}
-          connectionMode={connectionMode}
-          isPaired={isPaired}
           apiBaseUrl={apiBaseUrl}
+          authPortalUrl={authPortalUrl}
+          webUser={webUser}
+          organizations={organizations}
+          selectedOrganizationId={selectedOrgId}
+          locations={locations}
+          selectedLocationId={activeLocationId}
+          locationsLoading={locationsLoading}
+          oauthBusy={oauthBusy}
+          oauthError={oauthError}
+          onStartWebOAuth={handleStartWebOAuth}
+          onSelectWebOrganization={handleSelectWebOrganization}
+          onConfirmWebBranch={handleConfirmWebBranch}
+          onSignOutWeb={handleSignOutWeb}
+          isPaired={isPaired}
           deviceContext={deviceContext}
-          onSwitchConnectionMode={handleSwitchConnectionMode}
+          machineAuthStatus={machineAuthStatus}
           onPairTerminal={handlePairTerminal}
+          onStartDeviceCode={handleStartDeviceCode}
+          onPollDeviceCode={handlePollDeviceCode}
           onOperatorCheckIn={handleOperatorCheckIn}
           onUnpairTerminal={handleUnpairTerminal}
         />
@@ -1463,7 +1814,7 @@ export default function App() {
               heldCount={heldOrders.length}
               selectedTender={selectedTender}
               onSelectTender={setSelectedTender}
-              onAddToCart={handleAddToCart}
+              onAddToCart={handleSafeAddToCart}
               onScanBarcode={(code) => handleScanBarcode(code, 'barcode-input')}
               onUpdateQty={handleUpdateQty}
               onSelectCustomer={handleSelectCustomer}
@@ -1473,38 +1824,30 @@ export default function App() {
               onOpenDrawer={handleOpenDrawer}
               onOpenHeldOrders={() => setScreen('held-orders')}
               onOpenCameraScanner={() => setCameraDialogOpen(true)}
-              connectionMode={connectionMode}
               cloudOnline={cloudOnline}
               quoteLoading={quoteLoading}
               catalogLoading={catalogLoading}
               shiftWorkspace={shiftWorkspace}
               onRefreshCloudCatalog={
-                deviceContext ? () => hydrateCloudWorkspace(deviceContext) : undefined
+                activeLocationId ? refreshActiveWorkspace : undefined
               }
               onRetryCloudHealth={async () => {
                 const res = await scaceBridge.checkHealth();
                 setCloudOnline(res.ok);
-                if (res.ok && deviceContext) {
-                  await hydrateCloudWorkspace(deviceContext);
+                if (res.ok && activeLocationId) {
+                  await refreshActiveWorkspace();
                   toast.success('Reconnected to api.scace.io');
                 } else if (!res.ok) {
                   toast.error(res.message || 'Scace API still unreachable');
                 }
               }}
-              onSwitchToDemoMode={() => handleSwitchConnectionMode('demo')}
-              onLoadItemAddons={
-                connectionMode === 'cloud'
-                  ? (itemId) => scaceBridge.fetchItemAddonGroups(itemId)
-                  : undefined
-              }
-              onApplyPromoCode={connectionMode === 'cloud' ? handleApplyPromoCode : undefined}
-              onRemovePromoCode={connectionMode === 'cloud' ? handleRemovePromoCode : undefined}
-              onQuickCreateCustomer={
-                connectionMode === 'cloud' ? handleQuickCreateCustomer : undefined
-              }
-              onClockInShift={connectionMode === 'cloud' ? handleClockInShift : undefined}
-              onToggleShiftBreak={connectionMode === 'cloud' ? handleToggleShiftBreak : undefined}
-              onClockOutShift={connectionMode === 'cloud' ? handleClockOutShift : undefined}
+              onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
+              onApplyPromoCode={handleApplyPromoCode}
+              onRemovePromoCode={handleRemovePromoCode}
+              onQuickCreateCustomer={handleQuickCreateCustomer}
+              onClockInShift={handleClockInShift}
+              onToggleShiftBreak={handleToggleShiftBreak}
+              onClockOutShift={handleClockOutShift}
             />
           )}
 
@@ -1549,10 +1892,14 @@ export default function App() {
               pendingDeliveriesCount={
                 deliveries.filter((d) => d.status !== 'Posted to Branch').length
               }
+              locations={locations}
+              activeLocationId={activeLocationId}
+              incomingTransfers={incomingTransfers}
               onBackToRegister={() => setScreen('sales')}
               onOpenDeliveries={() => setScreen('deliveries')}
               onAddToSale={handleAddFromBranchStock}
               onSubmitStockRequest={handleSubmitStockRequest}
+              onReceiveTransfer={handleReceiveTransfer}
             />
           )}
 
@@ -1582,7 +1929,7 @@ export default function App() {
               deliveryOrder={
                 deliveries.find((d) => d.id === selectedDeliveryId) ??
                 deliveries[0] ??
-                SEED_DELIVERIES[0]
+                createEmptyDeliveryPlaceholder(shift.branchName)
               }
               attachments={deliveryAttachments}
               onBackToDeliveries={() => setScreen('deliveries')}
@@ -1591,6 +1938,9 @@ export default function App() {
               onAddAttachment={handleAddDeliveryAttachment}
               onDeleteAttachment={handleDeleteDeliveryAttachment}
               onMobileAttachmentReceived={handleMobileAttachmentReceived}
+              onLoadAttachmentPreview={(att) =>
+                scaceBridge.fetchStorageObjectDataUrl(att.objectId || att.id, att.mimeType)
+              }
             />
           )}
 
@@ -1610,12 +1960,17 @@ export default function App() {
               salesCountToday={receipts.length}
               serialPorts={serialPorts}
               printJobs={printJobs}
-              connectionMode={connectionMode}
               apiBaseUrl={apiBaseUrl}
               isPaired={isPaired}
               cloudOnline={cloudOnline}
               deviceContext={deviceContext}
-              onSwitchConnectionMode={handleSwitchConnectionMode}
+              machineAuthStatus={machineAuthStatus}
+              webUser={webUser}
+              activeOrganization={activeOrganization}
+              locations={!inTauri ? locations : []}
+              activeLocationId={activeLocationId}
+              onSelectBranchLocation={!inTauri ? handleConfirmWebBranch : undefined}
+              onSignOutWeb={!inTauri ? handleSignOutWeb : undefined}
               onSaveApiBaseUrl={async (url) => {
                 const normalized = await scaceBridge.setApiBaseUrl(url);
                 setApiBaseUrl(normalized);
@@ -1625,7 +1980,7 @@ export default function App() {
                 setCloudOnline(res.ok);
                 return res;
               }}
-              onUnpairTerminal={handleUnpairTerminal}
+              onUnpairTerminal={inTauri ? handleUnpairTerminal : undefined}
               onSaveSettings={handleSaveSettings}
               onLockTerminal={handleLockTerminal}
               onOpenDrawerTest={handleOpenDrawer}
@@ -1660,37 +2015,21 @@ export default function App() {
         onConfirm={(provider, phone, paymentCode) =>
           finalizeSale(provider, undefined, phone, paymentCode)
         }
-        onStartCloudStk={connectionMode === 'cloud' ? handleStartCloudStk : undefined}
-        onPollCloudTransaction={
-          connectionMode === 'cloud' ? scaceBridge.getMpesaTransaction : undefined
-        }
-        onVerifyCloudStatus={
-          connectionMode === 'cloud' ? scaceBridge.queryMpesaStatus : undefined
-        }
-        onResendCloudStk={
-          connectionMode === 'cloud'
-            ? async (orderId, phone) => {
-                await scaceBridge.resendOrderMpesaStk(orderId, phone);
-                toast.info('Re-sent M-Pesa STK prompt to customer phone');
-              }
-            : undefined
-        }
-        onCancelCloudOrder={
-          connectionMode === 'cloud'
-            ? async (orderId) => {
-                await scaceBridge.cancelOrder(orderId, 'POS_SWITCH_TO_CASH');
-                toast.info('Cancelled unpaid M-Pesa reservation');
-              }
-            : undefined
-        }
-        onSimulateCloudCallback={
-          connectionMode === 'cloud'
-            ? async (txId, outcome) => {
-                await scaceBridge.simulateMpesaCallback(txId, outcome);
-              }
-            : undefined
-        }
-        onCloudStkSettled={connectionMode === 'cloud' ? handleCloudStkSettled : undefined}
+        onStartCloudStk={handleStartCloudStk}
+        onPollCloudTransaction={scaceBridge.getMpesaTransaction}
+        onVerifyCloudStatus={scaceBridge.queryMpesaStatus}
+        onResendCloudStk={async (orderId, phone) => {
+          await scaceBridge.resendOrderMpesaStk(orderId, phone);
+          toast.info('Re-sent M-Pesa STK prompt to customer phone');
+        }}
+        onCancelCloudOrder={async (orderId) => {
+          await scaceBridge.cancelOrder(orderId, 'POS_SWITCH_TO_CASH');
+          toast.info('Cancelled unpaid M-Pesa reservation');
+        }}
+        onSimulateCloudCallback={async (txId, outcome) => {
+          await scaceBridge.simulateMpesaCallback(txId, outcome);
+        }}
+        onCloudStkSettled={handleCloudStkSettled}
         onSwitchToCash={() => {
           setSelectedTender('Cash');
           setCashDialogOpen(true);
@@ -1709,13 +2048,9 @@ export default function App() {
           if (!open) setBranchConfigureProduct(null);
         }}
         product={branchConfigureProduct}
-        onLoadItemAddons={
-          connectionMode === 'cloud'
-            ? (itemId) => scaceBridge.fetchItemAddonGroups(itemId)
-            : undefined
-        }
+        onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
         onConfirm={async (productId, selection) => {
-          await handleAddToCart(productId, selection);
+          await handleSafeAddToCart(productId, selection);
           setScreen('sales');
           toast.success('Configured item added to active sale');
         }}
@@ -1735,38 +2070,20 @@ export default function App() {
         zReport={previewZReport}
         settings={previewSettingsOverride ?? settings}
         fallbackReason={previewFallbackReason}
-        onLoadCloudReceiptHtml={
-          connectionMode === 'cloud' ? scaceBridge.getReceiptHtml : undefined
-        }
-        onDownloadCloudReceiptPdf={
-          connectionMode === 'cloud' ? handleDownloadCloudReceiptPdf : undefined
-        }
+        onLoadCloudReceiptHtml={scaceBridge.getReceiptHtml}
+        onDownloadCloudReceiptPdf={handleDownloadCloudReceiptPdf}
         onNativePrint={
-          previewReceipt && previewReceipt.id !== 'sample-test' && connectionMode === 'demo'
+          previewReceipt && !inTauri
             ? async () => {
-                const res = await posBackend.reprintReceipt(previewReceipt.id);
-                await refreshPrintJobs();
+                const bytes = buildReceiptEscposBytes(
+                  previewReceipt,
+                  previewSettingsOverride ?? settings,
+                );
+                const res = await writeEscposToWebSerial(bytes);
                 if (res.ok) toast.success(res.message);
                 else toast.error(res.message);
               }
-            : previewReceipt && connectionMode === 'cloud' && !isTauriRuntime()
-              ? async () => {
-                  const bytes = buildReceiptEscposBytes(
-                    previewReceipt,
-                    previewSettingsOverride ?? settings,
-                  );
-                  const res = await writeEscposToWebSerial(bytes);
-                  if (res.ok) toast.success(res.message);
-                  else toast.error(res.message);
-                }
-              : previewZReport && connectionMode === 'demo'
-                ? async () => {
-                    const res = await posBackend.printZReport();
-                    await refreshPrintJobs();
-                    if (res.ok) toast.success(res.message);
-                    else toast.error(res.message);
-                  }
-                : undefined
+            : undefined
         }
       />
     </>

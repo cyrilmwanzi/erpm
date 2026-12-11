@@ -765,6 +765,95 @@ assert.equal(
 assert.equal(requests.at(-1).method, "POST");
 assert.equal(requests.at(-1).body, JSON.stringify({ slug: "vektor-ke" }));
 
+// Test setLocationId (X-Location-Id), POS hold/refund endpoints, and PKCE helpers
+sdk.setLocationId("loc_westlands");
+await sdk.orders.holdPosOrder({
+  locationId: "loc_westlands",
+  lines: [{ itemId: "item_1", quantity: 1 }],
+});
+assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/orders/pos/hold");
+assert.equal(requests.at(-1).headers["x-location-id"], "loc_westlands");
+
+await sdk.orders.updateHeldPosOrder("ord_hold_1", {
+  lines: [{ itemId: "item_1", quantity: 2 }],
+});
+assert.equal(
+  requests.at(-1).url,
+  "https://api.scace.test/api/v1/orders/pos/hold/ord_hold_1",
+);
+assert.equal(requests.at(-1).method, "PATCH");
+
+await sdk.receipts.refundReceipt("rcp_1", { reason: "Customer return" });
+assert.equal(requests.at(-1).url, "https://api.scace.test/api/v1/receipts/rcp_1/refund");
+assert.equal(requests.at(-1).method, "POST");
+
+const pkce = await esm.createPkceChallenge();
+assert.ok(pkce.codeVerifier.length >= 43);
+assert.ok(pkce.codeChallenge.length >= 43);
+assert.equal(pkce.codeChallengeMethod, "S256");
+const authorizeUrl = new URL(
+  esm.buildOAuthAuthorizeUrl({
+    authPortalUrl: "https://auth.scace.test",
+    clientId: "scace_pos_web",
+    redirectUri: "https://pos.scace.test/auth/callback",
+    codeChallenge: pkce.codeChallenge,
+    state: pkce.state,
+  }),
+);
+assert.equal(authorizeUrl.pathname, "/oauth/consent");
+assert.equal(authorizeUrl.searchParams.get("client_id"), "scace_pos_web");
+assert.equal(authorizeUrl.searchParams.get("code_challenge"), pkce.codeChallenge);
+
+// Test oauth2Bearer automatic 401 refresh rotation
+let refreshedCallbackPayload = null;
+let oauthAttempt = 0;
+const oauthMockFetch = async (url, init) => {
+  const parsedUrl = new URL(String(url));
+  const headers = new Headers(init?.headers);
+  if (parsedUrl.pathname === "/api/v1/oauth/token") {
+    return new Response(
+      JSON.stringify({
+        token_type: "Bearer",
+        access_token: "oauth_at_rotated_2",
+        refresh_token: "oauth_rt_rotated_2",
+        expires_in: 900,
+        scope: "order:read",
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+  oauthAttempt += 1;
+  if (oauthAttempt === 1) {
+    assert.equal(headers.get("authorization"), "Bearer oauth_at_expired_1");
+    return new Response(JSON.stringify({ message: "Token expired" }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  assert.equal(headers.get("authorization"), "Bearer oauth_at_rotated_2");
+  return new Response(JSON.stringify({ items: [] }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+};
+const oauthSdk = esm.createScaceClient({
+  baseUrl: "https://api.scace.test",
+  fetch: oauthMockFetch,
+  organizationId: "org_abc",
+  locationId: "loc_main",
+});
+oauthSdk.setOAuthTokens("oauth_at_expired_1", {
+  refreshToken: "oauth_rt_initial_1",
+  clientId: "scace_pos_web",
+  onTokenRefreshed: (tokens) => {
+    refreshedCallbackPayload = tokens;
+  },
+});
+await oauthSdk.locations.listLocations();
+assert.equal(oauthAttempt, 2);
+assert.equal(refreshedCallbackPayload?.accessToken, "oauth_at_rotated_2");
+assert.equal(refreshedCallbackPayload?.refreshToken, "oauth_rt_rotated_2");
+
 // Test CJS bundle parity
 const cjsSdk = cjs.createScaceClient({
   baseUrl: "https://api.scace.test",

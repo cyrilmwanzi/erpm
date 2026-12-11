@@ -70,6 +70,7 @@ const SCACE_SERVICE_SUBDOMAIN_PREFIXES = [
 export interface BetterAuthTrustedOriginEnv {
   APP_URL: string;
   AUTH_PORTAL_URL: string;
+  POS_APP_URL?: string | null;
   BETTER_AUTH_URL: string;
   OAUTH_ISSUER_URL?: string | null;
   CORS_ALLOWED_ORIGINS: string[];
@@ -421,10 +422,17 @@ export function resolveBetterAuthTrustedOrigins(
   const trusted = new Set<string>([
     "http://localhost:3000",
     "http://localhost:3001",
+    "http://localhost:4173",
+    "http://localhost:5173",
+    "http://localhost:1420",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
+    "http://127.0.0.1:4173",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:1420",
     "https://auth.scace.io",
     "https://app.scace.io",
+    "https://pos.scace.io",
     "https://*.app.scace.io",
     "https://customers.auth.scace.io",
     "https://*.customers.auth.scace.io",
@@ -458,6 +466,7 @@ export function resolveBetterAuthTrustedOrigins(
     ...passkeyOrigins,
     env.APP_URL,
     env.AUTH_PORTAL_URL,
+    ...(env.POS_APP_URL ? [env.POS_APP_URL] : []),
     env.BETTER_AUTH_URL,
     ...(env.OAUTH_ISSUER_URL ? [env.OAUTH_ISSUER_URL] : []),
   ];
@@ -478,6 +487,7 @@ export function resolveBetterAuthTrustedOrigins(
   for (const deploymentHost of [
     env.APP_URL,
     env.AUTH_PORTAL_URL,
+    env.POS_APP_URL,
     env.BETTER_AUTH_URL,
     env.OAUTH_ISSUER_URL,
     env.TENANT_APP_DOMAIN,

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -16,8 +17,11 @@ import {
   PaymentMethod,
   Prisma,
   SalesInvoiceStatus,
+  StaffStatus,
+  StockMovementType,
   OrganizationContext,
 } from "@scace/db";
+import { verifyPinSecret } from "../auth/crypto.utils.js";
 import { CommunicationOutboxService } from "../communications/communication-outbox.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
@@ -29,6 +33,10 @@ import type {
   PrintableParty,
   PrintableReceiptDocument,
 } from "./document-renderer.utils.js";
+import {
+  releaseOrderStockInTransaction,
+  resolveLineStockTargets,
+} from "./order-stock.utils.js";
 
 export interface CreateStandaloneInvoiceLineInput {
   itemId: string;
@@ -1351,8 +1359,8 @@ export class InvoicesPaymentsService {
           : {}),
       },
       include: {
-        order: { select: { id: true, orderNumber: true, channel: true } },
-        salesInvoice: { select: { id: true, invoiceNumber: true } },
+        order: { select: { id: true, orderNumber: true, channel: true, status: true, locationId: true } },
+        salesInvoice: { select: { id: true, invoiceNumber: true, status: true } },
         customer: {
           select: { id: true, code: true, name: true, companyName: true },
         },
@@ -1361,7 +1369,10 @@ export class InvoicesPaymentsService {
             id: true,
             paymentNumber: true,
             method: true,
+            status: true,
             amountAppliedCents: true,
+            voidedAt: true,
+            voidReason: true,
           },
         },
       },
@@ -1433,6 +1444,318 @@ export class InvoicesPaymentsService {
         : null,
       lines: [],
     };
+  }
+
+  async refundReceipt(
+    tenant: AuthenticatedOrganization,
+    receiptId: string,
+    input: { reason?: string; managerPin?: string },
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const reason = input.reason?.trim() || "POS receipt refund/void";
+    let approverUserId = tenant.userId;
+
+    if (input.managerPin) {
+      const credentials = await this.prismaService.raw.staffDeviceCredential.findMany({
+        where: {
+          organizationId,
+          isActive: true,
+          pinHash: { not: null },
+        },
+        include: {
+          staff: {
+            include: {
+              member: {
+                select: {
+                  userId: true,
+                  role: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      const matched = credentials.find((cred) => {
+        if (
+          !cred.staff ||
+          cred.staff.status !== StaffStatus.ACTIVE ||
+          !cred.staff.member
+        ) {
+          return false;
+        }
+        const roles = cred.staff.member.role.split(",").map((r) => r.trim());
+        const isManager =
+          roles.includes("owner") ||
+          roles.includes("admin") ||
+          roles.includes("manager");
+        return isManager && verifyPinSecret(input.managerPin!, cred.pinHash);
+      });
+      if (!matched || !matched.staff?.member) {
+        throw new ForbiddenException(
+          "Invalid manager PIN for receipt refund/void authorization.",
+        );
+      }
+      approverUserId = matched.staff.member.userId;
+    }
+
+    const receipt = await this.prismaService.raw.paymentReceipt.findFirst({
+      where: { id: receiptId, organizationId },
+      include: {
+        payment: true,
+        order: {
+          include: {
+            location: { select: { id: true, code: true } },
+            lines: { include: { item: true, addons: true } },
+          },
+        },
+        salesInvoice: true,
+      },
+    });
+    if (!receipt) {
+      throw new NotFoundException("Receipt was not found.");
+    }
+    if (receipt.payment.status === CustomerPaymentStatus.VOIDED) {
+      throw new ConflictException(
+        `Receipt "${receipt.receiptNumber}" has already been refunded/voided.`,
+      );
+    }
+    if (
+      tenant.deviceLocationId &&
+      receipt.order &&
+      receipt.order.locationId !== tenant.deviceLocationId
+    ) {
+      throw new ForbiddenException(
+        "This device is initialized to a different branch location.",
+      );
+    }
+
+    const now = new Date();
+    const refunded = await this.prismaService.raw.$transaction(async (tx) => {
+      const claim = await tx.customerPayment.updateMany({
+        where: {
+          id: receipt.paymentId,
+          organizationId,
+          status: CustomerPaymentStatus.COMPLETED,
+        },
+        data: {
+          status: CustomerPaymentStatus.VOIDED,
+          voidedAt: now,
+          voidReason: reason,
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException(
+          "Receipt payment status changed concurrently. Refresh and retry.",
+        );
+      }
+
+      if (receipt.salesInvoice) {
+        const nextInvPaid = Math.max(
+          0,
+          receipt.salesInvoice.paidAmountCents - receipt.payment.amountAppliedCents,
+        );
+        await tx.salesInvoice.update({
+          where: { id: receipt.salesInvoice.id },
+          data: {
+            paidAmountCents: nextInvPaid,
+            status: SalesInvoiceStatus.VOID,
+            voidedAt: now,
+            voidReason: reason,
+            updatedByUserId: approverUserId,
+          },
+        });
+      }
+
+      if (receipt.order) {
+        const order = receipt.order;
+        const hasDeductedStock =
+          order.status === OrderStatus.COMPLETED ||
+          order.status === OrderStatus.FULFILLED ||
+          order.status === OrderStatus.PARTIALLY_FULFILLED;
+
+        if (hasDeductedStock) {
+          for (const line of order.lines) {
+            if (line.fulfilledBaseQty > 0) {
+              const targets = await resolveLineStockTargets(
+                tx,
+                organizationId,
+                line.item,
+                line.fulfilledBaseQty,
+                Math.max(1, line.fulfilledQty || line.quantity),
+              );
+              for (const target of targets) {
+                if (target.baseQty <= 0) continue;
+                const existingBal = await tx.stockBalance.findUnique({
+                  where: {
+                    organizationId_itemId_locationId: {
+                      organizationId,
+                      itemId: target.itemId,
+                      locationId: order.locationId,
+                    },
+                  },
+                });
+                const prevOnHand = existingBal?.onHandQty ?? 0;
+                const nextOnHand = prevOnHand + target.baseQty;
+                if (existingBal) {
+                  await tx.stockBalance.update({
+                    where: { id: existingBal.id },
+                    data: { onHandQty: nextOnHand },
+                  });
+                } else {
+                  await tx.stockBalance.create({
+                    data: {
+                      organizationId,
+                      itemId: target.itemId,
+                      locationId: order.locationId,
+                      onHandQty: nextOnHand,
+                      reservedQty: 0,
+                    },
+                  });
+                }
+                await tx.stockMovement.create({
+                  data: {
+                    organizationId,
+                    itemId: target.itemId,
+                    locationId: order.locationId,
+                    type: StockMovementType.SALE_RETURN,
+                    quantityDelta: target.baseQty,
+                    balanceAfter: nextOnHand,
+                    referenceType: "PaymentReceipt",
+                    referenceId: receipt.id,
+                    reason: `Refund ${receipt.receiptNumber}: ${reason}`,
+                    actorUserId: approverUserId,
+                  },
+                });
+              }
+            }
+
+            if (line.addons?.length && line.fulfilledBaseQty > 0) {
+              for (const addon of line.addons) {
+                if (!addon.componentItemId || addon.componentBaseQtyPerUnit <= 0) {
+                  continue;
+                }
+                const compItem = await tx.item.findFirst({
+                  where: { id: addon.componentItemId, organizationId },
+                  select: { id: true, trackInventory: true },
+                });
+                if (!compItem?.trackInventory) {
+                  continue;
+                }
+                const restoreQty =
+                  addon.componentBaseQtyPerUnit * line.fulfilledBaseQty;
+                if (restoreQty <= 0) continue;
+                const existingBal = await tx.stockBalance.findUnique({
+                  where: {
+                    organizationId_itemId_locationId: {
+                      organizationId,
+                      itemId: addon.componentItemId,
+                      locationId: order.locationId,
+                    },
+                  },
+                });
+                const prevOnHand = existingBal?.onHandQty ?? 0;
+                const nextOnHand = prevOnHand + restoreQty;
+                if (existingBal) {
+                  await tx.stockBalance.update({
+                    where: { id: existingBal.id },
+                    data: { onHandQty: nextOnHand },
+                  });
+                } else {
+                  await tx.stockBalance.create({
+                    data: {
+                      organizationId,
+                      itemId: addon.componentItemId,
+                      locationId: order.locationId,
+                      onHandQty: nextOnHand,
+                      reservedQty: 0,
+                    },
+                  });
+                }
+                await tx.stockMovement.create({
+                  data: {
+                    organizationId,
+                    itemId: addon.componentItemId,
+                    locationId: order.locationId,
+                    type: StockMovementType.RETURN,
+                    quantityDelta: restoreQty,
+                    balanceAfter: nextOnHand,
+                    referenceType: "PaymentReceipt",
+                    referenceId: receipt.id,
+                    reason: `Refund ${receipt.receiptNumber} addon: ${reason}`,
+                    actorUserId: approverUserId,
+                  },
+                });
+              }
+            }
+          }
+        } else {
+          await releaseOrderStockInTransaction(tx, {
+            organizationId,
+            orderId: order.id,
+          });
+        }
+
+        const nextOrderPaid = Math.max(
+          0,
+          order.paidAmountCents - receipt.payment.amountAppliedCents,
+        );
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            paidAmountCents: nextOrderPaid,
+            status: OrderStatus.CANCELLED,
+            cancelledAt: now,
+            cancelReason: reason,
+            updatedByUserId: approverUserId,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: approverUserId,
+          action: "receipt.refunded",
+          resourceType: "PaymentReceipt",
+          resourceId: receipt.id,
+          metadata: {
+            receiptNumber: receipt.receiptNumber,
+            paymentNumber: receipt.payment.paymentNumber,
+            orderId: receipt.orderId,
+            amountRefundedCents: receipt.payment.amountAppliedCents,
+            reason,
+            managerPinVerified: Boolean(input.managerPin),
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return {
+        refunded: true,
+        receiptId: receipt.id,
+        receiptNumber: receipt.receiptNumber,
+        paymentId: receipt.paymentId,
+        orderId: receipt.orderId,
+        amountRefundedCents: receipt.payment.amountAppliedCents,
+        voidedAt: now,
+        reason,
+      };
+    });
+
+    this.analyticsService.captureDomainEvent({
+      event: "receipt.refunded",
+      distinctId: approverUserId,
+      organizationId,
+      properties: {
+        receipt_id: refunded.receiptId,
+        payment_id: refunded.paymentId,
+        order_id: refunded.orderId,
+        amount_refunded_cents: refunded.amountRefundedCents,
+      },
+    });
+
+    return refunded;
   }
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {

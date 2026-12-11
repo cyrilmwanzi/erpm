@@ -51,7 +51,9 @@ async function bootstrap() {
         isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_CORS) ||
         isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_TRUSTED_ORIGINS) ||
         origin === env.AUTH_PORTAL_URL ||
+        origin === env.POS_APP_URL ||
         origin === "https://app.scace.io" ||
+        origin === "https://pos.scace.io" ||
         origin === `https://${env.TENANT_APP_DOMAIN}` ||
         isAllowedTenantAppOrigin(origin) ||
         isAllowedCustomerAuthOrigin(origin)
@@ -70,6 +72,9 @@ async function bootstrap() {
       "X-API-Key",
       "X-Organization-Id",
       "X-Organization-Slug",
+      "X-Device-Checkin-Token",
+      "X-Location-Id",
+      "X-Branch-Id",
       "X-Request-Id",
     ],
     exposedHeaders: [

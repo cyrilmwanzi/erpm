@@ -32,6 +32,19 @@ import {
   isValidOAuthScope,
   normalizeScopesInput,
 } from "./permissions.js";
+import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
+
+const FIRST_PARTY_POS_WEB_CLIENT_ID = "scace_pos_web";
+const FIRST_PARTY_POS_DESKTOP_CLIENT_ID = "scace_pos_desktop";
+
+function buildFirstPartyPosOrgClientId(
+  organizationId: string,
+  kind: "web" | "desktop",
+): string {
+  return kind === "web"
+    ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_${organizationId}`
+    : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_${organizationId}`;
+}
 
 export interface VerifiedOAuthAccessToken {
   jti: string;
@@ -47,6 +60,8 @@ export interface VerifiedOAuthAccessToken {
   scopes: string[];
   deviceId: string | null;
   locationId: string | null;
+  workCenterId?: string | null;
+  requireUserCheckIn?: boolean;
   exp: number;
 }
 
@@ -56,6 +71,7 @@ interface ClientAuthResult {
     organizationId: string;
     clientId: string;
     name: string;
+    description?: string | null;
     clientType: string;
     appCategory: string;
     status: string;
@@ -699,6 +715,105 @@ export class OAuthProviderService {
     };
   }
 
+  private isAllowedFirstPartyPosRedirectUri(rawUri: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUri);
+    } catch {
+      return false;
+    }
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash
+    ) {
+      return false;
+    }
+    const env = getEnv();
+    if (parsed.origin === env.POS_APP_URL) {
+      return true;
+    }
+    if (isOriginAllowedByTrustedEnv(parsed.origin, env)) {
+      return true;
+    }
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  }
+
+  private async ensureFirstPartyPosClient(
+    organizationId: string,
+    kind: "web" | "desktop",
+    redirectUri?: string,
+  ): Promise<ClientAuthResult["client"]> {
+    const clientId = buildFirstPartyPosOrgClientId(organizationId, kind);
+    const existing = await this.prismaService.raw.oAuthClient.findUnique({
+      where: { clientId },
+    });
+
+    if (existing) {
+      if (existing.status !== "ACTIVE") {
+        this.oauthError(
+          "unauthorized_client",
+          "First-party POS OAuth2 client is inactive for this organization.",
+        );
+      }
+      if (
+        kind === "web" &&
+        redirectUri &&
+        !existing.redirectUris.includes(redirectUri)
+      ) {
+        return this.prismaService.raw.oAuthClient.update({
+          where: { id: existing.id },
+          data: {
+            redirectUris: [...existing.redirectUris, redirectUri],
+          },
+        });
+      }
+      return existing;
+    }
+
+    try {
+      return await this.prismaService.raw.oAuthClient.create({
+        data: {
+          organizationId,
+          clientId,
+          name: kind === "web" ? "Scace POS Web" : "Scace POS Desktop",
+          description:
+            kind === "web"
+              ? "First-party Scace Web POS browser terminal"
+              : "First-party Scace Desktop POS terminal",
+          clientType: kind === "web" ? "PUBLIC_PKCE" : "DEVICE_TERMINAL",
+          appCategory: "POS_TERMINAL",
+          status: "ACTIVE",
+          authMethods: ["none"],
+          allowedGrantTypes:
+            kind === "web"
+              ? ["authorization_code", "refresh_token"]
+              : ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+          redirectUris: kind === "web" && redirectUri ? [redirectUri] : [],
+          allowedScopes: [...ALL_SUPPORTED_OAUTH_SCOPES],
+          serviceRole: "member",
+          isFirstParty: true,
+          requireConsent: false,
+        },
+      });
+    } catch {
+      const raced = await this.prismaService.raw.oAuthClient.findUnique({
+        where: { clientId },
+      });
+      if (raced && raced.status === "ACTIVE") {
+        return raced;
+      }
+      this.oauthError(
+        "unauthorized_client",
+        "Unable to provision first-party POS OAuth2 client.",
+      );
+    }
+  }
+
   async previewAuthorizationRequest(
     actor: {
       userId: string;
@@ -708,6 +823,7 @@ export class OAuthProviderService {
     input: {
       clientId: string;
       redirectUri: string;
+      organizationId?: string;
       scope?: string;
       state?: string;
       resource?: string;
@@ -723,6 +839,87 @@ export class OAuthProviderService {
 
     this.validateResourceIndicator(input.resource);
 
+    const activeOrgId = actor.organizationId ?? null;
+
+    if (input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID) {
+      if (!this.isAllowedFirstPartyPosRedirectUri(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri origin is not allowed for Scace Web POS.",
+        );
+      }
+      if (
+        input.codeChallenge &&
+        (input.codeChallengeMethod !== "S256" || input.codeChallenge.length < 43)
+      ) {
+        this.oauthError("invalid_request", "PKCE S256 code_challenge is required.");
+      }
+
+      const memberships = await this.prismaService.raw.member.findMany({
+        where: { userId: actor.userId },
+        include: {
+          organization: {
+            select: { id: true, name: true, slug: true },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
+      if (memberships.length === 0) {
+        this.oauthError(
+          "access_denied",
+          "Your account does not belong to any organization.",
+        );
+      }
+
+      const requestedMembership = input.organizationId
+        ? memberships.find((m) => m.organizationId === input.organizationId)
+        : undefined;
+      if (input.organizationId && !requestedMembership) {
+        this.oauthError(
+          "access_denied",
+          "You are not a member of the requested organization.",
+        );
+      }
+
+      const activeMembership =
+        requestedMembership ??
+        (activeOrgId
+          ? memberships.find((m) => m.organizationId === activeOrgId)
+          : undefined) ??
+        memberships[0]!;
+
+      const client = await this.ensureFirstPartyPosClient(
+        activeMembership.organizationId,
+        "web",
+        input.redirectUri,
+      );
+      const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
+
+      return {
+        client: {
+          clientId: FIRST_PARTY_POS_WEB_CLIENT_ID,
+          name: client.name,
+          description: client.description,
+          clientType: client.clientType,
+          appCategory: client.appCategory,
+          isFirstParty: client.isFirstParty,
+          requireConsent: client.requireConsent,
+        },
+        organization: activeMembership.organization,
+        organizations: memberships.map((m) => ({
+          id: m.organization.id,
+          name: m.organization.name,
+          slug: m.organization.slug,
+          role: m.role,
+        })),
+        activeOrganizationId: activeOrgId,
+        requiresOrganizationSwitch: activeOrgId !== activeMembership.organizationId,
+        redirectUri: input.redirectUri,
+        state: input.state ?? null,
+        scopes,
+      };
+    }
+
     const client = await this.prismaService.raw.oAuthClient.findUnique({
       where: { clientId: input.clientId },
     });
@@ -733,7 +930,6 @@ export class OAuthProviderService {
       );
     }
 
-    const activeOrgId = actor.organizationId ?? null;
     if (!activeOrgId || client.organizationId !== activeOrgId) {
       const membership = await this.prismaService.raw.member.findFirst({
         where: {
@@ -821,9 +1017,25 @@ export class OAuthProviderService {
 
     this.validateResourceIndicator(input.resource);
 
-    const client = await this.prismaService.raw.oAuthClient.findUnique({
-      where: { clientId: input.clientId },
-    });
+    let client: ClientAuthResult["client"] | null = null;
+    if (input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID) {
+      if (!this.isAllowedFirstPartyPosRedirectUri(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri origin is not allowed for Scace Web POS.",
+        );
+      }
+      client = await this.ensureFirstPartyPosClient(
+        tenant.organizationId,
+        "web",
+        input.redirectUri,
+      );
+    } else {
+      client = await this.prismaService.raw.oAuthClient.findUnique({
+        where: { clientId: input.clientId },
+      });
+    }
+
     if (!client || client.status !== "ACTIVE" || client.organizationId !== tenant.organizationId) {
       this.oauthError("unauthorized_client", "OAuth2 client not found in the active organization.");
     }
@@ -895,8 +1107,39 @@ export class OAuthProviderService {
     authorizationHeader?: string,
     clientIp?: string,
   ) {
-    const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
-    const { client } = authResult;
+    let client: ClientAuthResult["client"];
+    const requestedClientId =
+      typeof body.client_id === "string" ? body.client_id.trim() : "";
+
+    if (!authorizationHeader && requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID) {
+      const orgIdentifier =
+        (typeof body.organization_id === "string" && body.organization_id.trim()) ||
+        (typeof body.organization_slug === "string" && body.organization_slug.trim()) ||
+        "";
+      if (!orgIdentifier) {
+        this.oauthError(
+          "invalid_request",
+          "organization_slug or organization_id is required when requesting a device code for scace_pos_desktop.",
+        );
+      }
+      const org = await this.prismaService.raw.organization.findFirst({
+        where: {
+          OR: [{ id: orgIdentifier }, { slug: orgIdentifier.toLowerCase() }],
+        },
+        select: { id: true },
+      });
+      if (!org) {
+        this.oauthError(
+          "invalid_client",
+          "Workspace organization was not found for device authorization.",
+          "unauthorized",
+        );
+      }
+      client = await this.ensureFirstPartyPosClient(org.id, "desktop");
+    } else {
+      const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
+      client = authResult.client;
+    }
 
     if (!client.allowedGrantTypes.includes("urn:ietf:params:oauth:grant-type:device_code")) {
       this.oauthError(
@@ -952,7 +1195,12 @@ export class OAuthProviderService {
     });
 
     const env = getEnv();
-    const verificationUri = `${env.APP_URL}/api/v1/oauth/device/verify`;
+    const portalBase = (
+      env.AUTH_PORTAL_URL ||
+      env.APP_URL ||
+      env.BETTER_AUTH_URL
+    ).replace(/\/+$/, "");
+    const verificationUri = `${portalBase}/oauth/device`;
     return {
       device_code: rawDeviceCode,
       user_code: userCode,
@@ -1125,6 +1373,109 @@ export class OAuthProviderService {
     });
   }
 
+  private async resolveTokenExchangeClient(
+    grantType: string,
+    body: Record<string, unknown>,
+    authorizationHeader?: string,
+    clientIp?: string,
+  ): Promise<ClientAuthResult> {
+    const requestedClientId =
+      typeof body.client_id === "string" ? body.client_id.trim() : "";
+
+    if (
+      !authorizationHeader &&
+      (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
+        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID)
+    ) {
+      const expectedKind =
+        requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ? "web" : "desktop";
+
+      if (expectedKind === "web" && grantType === "authorization_code") {
+        const code = typeof body.code === "string" ? body.code : "";
+        if (!code) {
+          this.oauthError(
+            "invalid_request",
+            "code, redirect_uri, and code_verifier are required.",
+          );
+        }
+        const authCode = await this.prismaService.raw.oAuthAuthorizationCode.findUnique({
+          where: { codeHash: sha256Hex(code) },
+          include: { oauthClient: true },
+        });
+        if (
+          !authCode?.oauthClient ||
+          authCode.oauthClient.status !== "ACTIVE" ||
+          authCode.oauthClient.clientId !==
+            buildFirstPartyPosOrgClientId(authCode.oauthClient.organizationId, "web")
+        ) {
+          this.oauthError("invalid_grant", "Invalid, consumed, or expired authorization code.");
+        }
+        if (!matchesIpAllowlist(clientIp, authCode.oauthClient.ipAllowlist)) {
+          this.oauthError("invalid_client", "Client IP is not in allowlist.", "unauthorized");
+        }
+        return { client: authCode.oauthClient, authMethod: "none" };
+      }
+
+      if (
+        expectedKind === "desktop" &&
+        grantType === "urn:ietf:params:oauth:grant-type:device_code"
+      ) {
+        const deviceCode = typeof body.device_code === "string" ? body.device_code : "";
+        if (!deviceCode) {
+          this.oauthError("invalid_request", "device_code is required.");
+        }
+        const deviceRecord = await this.prismaService.raw.oAuthDeviceCode.findUnique({
+          where: { deviceCodeHash: sha256Hex(deviceCode) },
+          include: { oauthClient: true },
+        });
+        if (
+          !deviceRecord?.oauthClient ||
+          deviceRecord.oauthClient.status !== "ACTIVE" ||
+          deviceRecord.oauthClient.clientId !==
+            buildFirstPartyPosOrgClientId(
+              deviceRecord.oauthClient.organizationId,
+              "desktop",
+            )
+        ) {
+          this.oauthError("invalid_grant", "Unknown device_code.");
+        }
+        if (!matchesIpAllowlist(clientIp, deviceRecord.oauthClient.ipAllowlist)) {
+          this.oauthError("invalid_client", "Client IP is not in allowlist.", "unauthorized");
+        }
+        return { client: deviceRecord.oauthClient, authMethod: "none" };
+      }
+
+      if (grantType === "refresh_token") {
+        const rawRefresh =
+          typeof body.refresh_token === "string" ? body.refresh_token : "";
+        if (!rawRefresh) {
+          this.oauthError("invalid_request", "refresh_token is required.");
+        }
+        const existingRefresh = await this.prismaService.raw.oAuthRefreshToken.findUnique({
+          where: { tokenHash: sha256Hex(rawRefresh) },
+          include: { oauthClient: true },
+        });
+        if (
+          !existingRefresh?.oauthClient ||
+          existingRefresh.oauthClient.status !== "ACTIVE" ||
+          existingRefresh.oauthClient.clientId !==
+            buildFirstPartyPosOrgClientId(
+              existingRefresh.oauthClient.organizationId,
+              expectedKind,
+            )
+        ) {
+          this.oauthError("invalid_grant", "Invalid refresh_token.");
+        }
+        if (!matchesIpAllowlist(clientIp, existingRefresh.oauthClient.ipAllowlist)) {
+          this.oauthError("invalid_client", "Client IP is not in allowlist.", "unauthorized");
+        }
+        return { client: existingRefresh.oauthClient, authMethod: "none" };
+      }
+    }
+
+    return this.authenticateClient(body, authorizationHeader, clientIp);
+  }
+
   async exchangeToken(
     body: Record<string, unknown>,
     authorizationHeader?: string,
@@ -1135,7 +1486,12 @@ export class OAuthProviderService {
       this.oauthError("invalid_request", "grant_type is required.");
     }
 
-    const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
+    const authResult = await this.resolveTokenExchangeClient(
+      grantType,
+      body,
+      authorizationHeader,
+      clientIp,
+    );
     const { client, authMethod } = authResult;
 
     if (!client.allowedGrantTypes.includes(grantType)) {
@@ -1543,6 +1899,10 @@ export class OAuthProviderService {
 
     const deviceId =
       typeof decoded.payload.device_id === "string" ? decoded.payload.device_id : null;
+    let deviceLocationId: string | null = null;
+    let deviceWorkCenterId: string | null = null;
+    let deviceRequiresUserCheckIn: boolean | undefined;
+
     if (deviceId) {
       let cachedStatus: string | null = null;
       try {
@@ -1555,7 +1915,14 @@ export class OAuthProviderService {
       }
       const device = await this.prismaService.raw.registeredDevice.findUnique({
         where: { id: deviceId },
-        select: { status: true, ipAllowlist: true, organizationId: true },
+        select: {
+          status: true,
+          ipAllowlist: true,
+          organizationId: true,
+          locationId: true,
+          workCenterId: true,
+          requireUserCheckIn: true,
+        },
       });
       if (
         !device ||
@@ -1565,6 +1932,9 @@ export class OAuthProviderService {
       ) {
         return null;
       }
+      deviceLocationId = device.locationId ?? null;
+      deviceWorkCenterId = device.workCenterId ?? null;
+      deviceRequiresUserCheckIn = device.requireUserCheckIn;
     }
 
     const principalType =
@@ -1592,7 +1962,9 @@ export class OAuthProviderService {
       serviceRole: client.serviceRole,
       scopes,
       deviceId,
-      locationId: client.locationId,
+      locationId: deviceLocationId ?? client.locationId,
+      workCenterId: deviceWorkCenterId,
+      requireUserCheckIn: deviceRequiresUserCheckIn,
       exp,
     };
   }
@@ -1650,8 +2022,55 @@ export class OAuthProviderService {
     authorizationHeader?: string,
     clientIp?: string,
   ) {
-    const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
+    const requestedClientId =
+      typeof body.client_id === "string" ? body.client_id.trim() : "";
     const token = typeof body.token === "string" ? body.token : "";
+
+    if (
+      !authorizationHeader &&
+      (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
+        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID)
+    ) {
+      if (!token) {
+        return { revoked: true };
+      }
+      const expectedPrefix =
+        requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
+          ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_`
+          : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_`;
+      const decoded = decodeJwt(token);
+      if (
+        decoded &&
+        typeof decoded.payload.jti === "string" &&
+        typeof decoded.payload.exp === "number" &&
+        typeof decoded.payload.client_id === "string" &&
+        decoded.payload.client_id.startsWith(expectedPrefix)
+      ) {
+        const remaining = decoded.payload.exp - Math.floor(Date.now() / 1000);
+        if (remaining > 0) {
+          await this.markTokenJtiRevoked(decoded.payload.jti, remaining);
+        }
+        return { revoked: true };
+      }
+
+      const refresh = await this.prismaService.raw.oAuthRefreshToken.findUnique({
+        where: { tokenHash: sha256Hex(token) },
+        include: { oauthClient: { select: { clientId: true } } },
+      });
+      if (
+        refresh &&
+        refresh.oauthClient.clientId.startsWith(expectedPrefix) &&
+        !refresh.revokedAt
+      ) {
+        await this.prismaService.raw.oAuthRefreshToken.updateMany({
+          where: { familyId: refresh.familyId, revokedAt: null },
+          data: { revokedAt: new Date(), revocationReason: "revoked_by_client" },
+        });
+      }
+      return { revoked: true };
+    }
+
+    const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
     if (!token) {
       return { revoked: true };
     }
