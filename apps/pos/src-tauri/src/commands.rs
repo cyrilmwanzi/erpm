@@ -426,7 +426,10 @@ pub async fn pos_start_device_code_flow(
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string(),
-        expires_in: res.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(600),
+        expires_in: res
+            .get("expires_in")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(600),
         interval: res.get("interval").and_then(|v| v.as_i64()).unwrap_or(5),
     })
 }
@@ -646,9 +649,7 @@ pub async fn pos_operator_check_out(
 }
 
 #[tauri::command]
-pub async fn pos_list_locations(
-    state: State<'_, PosState>,
-) -> Result<Value, ScaceApiErrorPayload> {
+pub async fn pos_list_locations(state: State<'_, PosState>) -> Result<Value, ScaceApiErrorPayload> {
     state
         .request_json::<Value, Value>(
             Method::GET,
@@ -780,7 +781,10 @@ pub async fn pos_list_transfer_requests(
         path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
     }
     if let Some(loc) = to_location_id.filter(|v| !v.trim().is_empty()) {
-        path.push_str(&format!("&toLocationId={}", urlencoding::encode(loc.trim())));
+        path.push_str(&format!(
+            "&toLocationId={}",
+            urlencoding::encode(loc.trim())
+        ));
     }
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)
@@ -844,7 +848,10 @@ pub async fn pos_list_transfers(
         path.push_str(&format!("&status={}", urlencoding::encode(st.trim())));
     }
     if let Some(loc) = to_location_id.filter(|v| !v.trim().is_empty()) {
-        path.push_str(&format!("&toLocationId={}", urlencoding::encode(loc.trim())));
+        path.push_str(&format!(
+            "&toLocationId={}",
+            urlencoding::encode(loc.trim())
+        ));
     }
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)
@@ -1327,10 +1334,7 @@ pub async fn pos_create_order_invoice(
     order_id: String,
     body: Option<Value>,
 ) -> Result<Value, ScaceApiErrorPayload> {
-    let path = format!(
-        "/api/v1/orders/{}/invoices",
-        urlencoding::encode(&order_id)
-    );
+    let path = format!("/api/v1/orders/{}/invoices", urlencoding::encode(&order_id));
     let payload = body.unwrap_or_else(|| json!({}));
     state
         .request_json(Method::POST, &path, Some(&payload), true)

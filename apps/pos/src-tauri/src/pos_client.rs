@@ -101,8 +101,8 @@ impl PosState {
             read_keyring(KEYRING_OAUTH_ACCESS_KEY).filter(|s| !s.trim().is_empty());
         let saved_oauth_refresh =
             read_keyring(KEYRING_OAUTH_REFRESH_KEY).filter(|s| !s.trim().is_empty());
-        let saved_oauth_expires = read_keyring(KEYRING_OAUTH_EXPIRES_KEY)
-            .and_then(|s| s.trim().parse::<i64>().ok());
+        let saved_oauth_expires =
+            read_keyring(KEYRING_OAUTH_EXPIRES_KEY).and_then(|s| s.trim().parse::<i64>().ok());
         let saved_oauth_client =
             read_keyring(KEYRING_OAUTH_CLIENT_KEY).filter(|s| !s.trim().is_empty());
         let saved_user_token =
@@ -158,15 +158,19 @@ impl PosState {
 
     pub async fn is_paired(&self) -> bool {
         match *self.auth_mode.read().await {
-            Some(MachineAuthMode::DeviceCredential) => self.device_credential.read().await.is_some(),
+            Some(MachineAuthMode::DeviceCredential) => {
+                self.device_credential.read().await.is_some()
+            }
             Some(MachineAuthMode::OAuthDevice) => self.oauth_access_token.read().await.is_some(),
             Some(MachineAuthMode::UserSession) | None => false,
         }
     }
 
     pub async fn has_user_session(&self) -> bool {
-        matches!(*self.auth_mode.read().await, Some(MachineAuthMode::UserSession))
-            && self.user_session_token.read().await.is_some()
+        matches!(
+            *self.auth_mode.read().await,
+            Some(MachineAuthMode::UserSession)
+        ) && self.user_session_token.read().await.is_some()
     }
 
     pub async fn auth_status(&self) -> MachineAuthStatusDto {
@@ -349,7 +353,10 @@ impl PosState {
 
     pub async fn clear_pairing(&self) -> Result<(), ScaceApiErrorPayload> {
         // Best-effort revoke active OAuth refresh token if paired via RFC 8628
-        if matches!(*self.auth_mode.read().await, Some(MachineAuthMode::OAuthDevice)) {
+        if matches!(
+            *self.auth_mode.read().await,
+            Some(MachineAuthMode::OAuthDevice)
+        ) {
             let base_url = self.api_base_url.read().await.clone();
             let rt = self.oauth_refresh_token.read().await.clone();
             let client_id = self
@@ -569,7 +576,10 @@ impl PosState {
             if status == StatusCode::UNAUTHORIZED
                 && require_device_auth
                 && !refreshed_once
-                && matches!(*self.auth_mode.read().await, Some(MachineAuthMode::OAuthDevice))
+                && matches!(
+                    *self.auth_mode.read().await,
+                    Some(MachineAuthMode::OAuthDevice)
+                )
                 && self.oauth_refresh_token.read().await.is_some()
             {
                 refreshed_once = true;
@@ -586,7 +596,11 @@ impl PosState {
                     request_id: None,
                     issues: None,
                 })?;
-                let json_input = if text.trim().is_empty() { "null" } else { text.as_str() };
+                let json_input = if text.trim().is_empty() {
+                    "null"
+                } else {
+                    text.as_str()
+                };
                 return serde_json::from_str::<T>(json_input).map_err(|e| ScaceApiErrorPayload {
                     status_code: status.as_u16(),
                     code: "PARSE_ERROR".into(),
@@ -610,7 +624,10 @@ impl PosState {
 
             if status == StatusCode::UNAUTHORIZED
                 && !refreshed_once
-                && matches!(*self.auth_mode.read().await, Some(MachineAuthMode::OAuthDevice))
+                && matches!(
+                    *self.auth_mode.read().await,
+                    Some(MachineAuthMode::OAuthDevice)
+                )
                 && self.oauth_refresh_token.read().await.is_some()
             {
                 refreshed_once = true;
@@ -643,7 +660,10 @@ impl PosState {
 
             if status == StatusCode::UNAUTHORIZED
                 && !refreshed_once
-                && matches!(*self.auth_mode.read().await, Some(MachineAuthMode::OAuthDevice))
+                && matches!(
+                    *self.auth_mode.read().await,
+                    Some(MachineAuthMode::OAuthDevice)
+                )
                 && self.oauth_refresh_token.read().await.is_some()
             {
                 refreshed_once = true;
@@ -716,7 +736,10 @@ impl PosState {
 
             if status == StatusCode::UNAUTHORIZED
                 && !refreshed_once
-                && matches!(*self.auth_mode.read().await, Some(MachineAuthMode::OAuthDevice))
+                && matches!(
+                    *self.auth_mode.read().await,
+                    Some(MachineAuthMode::OAuthDevice)
+                )
                 && self.oauth_refresh_token.read().await.is_some()
             {
                 refreshed_once = true;
@@ -726,13 +749,16 @@ impl PosState {
             }
 
             if status.is_success() {
-                return response.json::<Value>().await.map_err(|e| ScaceApiErrorPayload {
-                    status_code: status.as_u16(),
-                    code: "PARSE_ERROR".into(),
-                    message: format!("Failed to parse multipart API response: {e}"),
-                    request_id: None,
-                    issues: None,
-                });
+                return response
+                    .json::<Value>()
+                    .await
+                    .map_err(|e| ScaceApiErrorPayload {
+                        status_code: status.as_u16(),
+                        code: "PARSE_ERROR".into(),
+                        message: format!("Failed to parse multipart API response: {e}"),
+                        request_id: None,
+                        issues: None,
+                    });
             }
             return Err(self.handle_error_response(response).await);
         }

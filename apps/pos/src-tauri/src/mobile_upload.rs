@@ -212,11 +212,16 @@ impl MobileUploadManager {
                                     .map_err(|e| format!("Failed reading upload body: {e}"))
                                     .and_then(|_| {
                                         serde_json::from_slice::<MobileUploadPayload>(&body)
-                                            .map_err(|_| "Invalid upload payload format.".to_string())
+                                            .map_err(|_| {
+                                                "Invalid upload payload format.".to_string()
+                                            })
                                     })
                                     .and_then(|payload| {
                                         if !is_allowed_attachment_mime(&payload.mime_type) {
-                                            return Err("Only PDF, PNG, JPG, or WebP files are allowed.".to_string());
+                                            return Err(
+                                                "Only PDF, PNG, JPG, or WebP files are allowed."
+                                                    .to_string(),
+                                            );
                                         }
                                         let raw_b64 = payload
                                             .base64_data
@@ -225,12 +230,16 @@ impl MobileUploadManager {
                                             .unwrap_or(&payload.base64_data);
                                         let decoded = base64::engine::general_purpose::STANDARD
                                             .decode(raw_b64.trim())
-                                            .map_err(|_| "Unable to decode uploaded file bytes.".to_string())?;
+                                            .map_err(|_| {
+                                                "Unable to decode uploaded file bytes.".to_string()
+                                            })?;
                                         let size_bytes = decoded.len() as i64;
                                         if size_bytes <= 0 || size_bytes > MAX_ATTACHMENT_BYTES {
-                                            return Err("File must be between 1 byte and 10 MB.".to_string());
+                                            return Err("File must be between 1 byte and 10 MB."
+                                                .to_string());
                                         }
-                                        let mime_clean = payload.mime_type.trim().to_ascii_lowercase();
+                                        let mime_clean =
+                                            payload.mime_type.trim().to_ascii_lowercase();
                                         let api_path = format!(
                                             "/api/v1/deliveries/{}/files",
                                             urlencoding::encode(&del_id)
@@ -241,7 +250,10 @@ impl MobileUploadManager {
                                             decoded,
                                             payload.file_name,
                                             mime_clean,
-                                            vec![("notes".to_string(), "Uploaded via POS LAN Mobile QR".to_string())],
+                                            vec![(
+                                                "notes".to_string(),
+                                                "Uploaded via POS LAN Mobile QR".to_string(),
+                                            )],
                                         ))
                                         .map_err(|e| e.message)
                                     });
