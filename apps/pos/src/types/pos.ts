@@ -1,0 +1,660 @@
+export type PosScreen =
+  | 'sign-in'
+  | 'sales'
+  | 'held-orders'
+  | 'receipts'
+  | 'branch-stock'
+  | 'deliveries'
+  | 'customers'
+  | 'stock-receiving'
+  | 'receipt-customization'
+  | 'settings';
+
+export type ProductCategory =
+  | 'All Items'
+  | 'Hardware'
+  | 'RFID & Sensors'
+  | 'Consumables'
+  | 'Services';
+
+export type TenderMethod = 'Cash' | 'M-Pesa STK' | 'Airtel Money';
+
+export interface ProductVariant {
+  id: string;
+  label: string;
+  sku: string;
+  barcode: string;
+  unitPrice: number;
+  stockCount: number;
+  hqStock: number;
+  whStock: number;
+}
+
+export interface ProductAddon {
+  id: string;
+  name: string;
+  sku?: string;
+  price: number;
+  addonGroupId?: string;
+}
+
+export interface ScaceAddonOption {
+  addonOptionId: string;
+  name: string;
+  sku?: string;
+  extraPriceCents: number;
+  price: number;
+}
+
+export interface ScaceAddonGroup {
+  addonGroupId: string;
+  name: string;
+  required: boolean;
+  minSelections: number;
+  maxSelections: number;
+  options: ScaceAddonOption[];
+}
+
+export interface ScaceAddonSelection {
+  addonGroupId: string;
+  addonOptionId: string;
+  quantity: number;
+}
+
+export interface SelectedAddon {
+  addonId: string;
+  addonGroupId?: string;
+  name: string;
+  price: number;
+}
+
+export interface AddToCartSelection {
+  variantId?: string;
+  addonIds?: string[];
+  addonSelections?: ScaceAddonSelection[];
+  quantity?: number;
+}
+
+export interface Product {
+  id: string;
+  sku: string;
+  barcode: string;
+  name: string;
+  category: string;
+  unitPrice: number;
+  stockCount: number;
+  hqStock: number;
+  whStock: number;
+  isService: boolean;
+  variants?: ProductVariant[];
+  addons?: ProductAddon[];
+  addonGroups?: ScaceAddonGroup[];
+  variantKind?: 'STANDARD' | 'TEMPLATE' | 'VARIANT' | string;
+  scaceTemplateId?: string;
+}
+
+export interface Customer {
+  id: string;
+  accountId: string;
+  name: string;
+  phone: string;
+  email: string;
+  accountType: 'Corporate' | 'Retail' | string;
+  priceTier: 'Corporate' | 'Enterprise' | 'Standard' | 'Retail' | string;
+  creditLimit: number;
+  lifetimeSpend: number;
+  balanceDue: number;
+  taxId: string;
+}
+
+export interface NewCustomerRequest {
+  accountId: string;
+  name: string;
+  phone: string;
+  email: string;
+  accountType: string;
+  priceTier: string;
+  creditLimit: number;
+  taxId: string;
+}
+
+export interface StockRequest {
+  id: string;
+  requestId: string;
+  priority: 'Standard' | 'Urgent' | string;
+  sourceWarehouse: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  neededBy: string;
+  requestedBy: string;
+  notes: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface NewStockRequest {
+  requestId: string;
+  priority: string;
+  sourceWarehouse: string;
+  sku: string;
+  quantity: number;
+  neededBy: string;
+  requestedBy: string;
+  notes: string;
+}
+
+export interface DeliveryQcLine {
+  productId: string;
+  sku: string;
+  name: string;
+  unitPrice: number;
+  orderedQty: number;
+  deliveredQty: number;
+  passedQty: number;
+  damagedQty: number;
+}
+
+export interface DeliveryOrder {
+  id: string;
+  poNumber: string;
+  grnNumber: string;
+  supplierName: string;
+  deliveredAt: string;
+  status: 'Pending QC Sign-Off' | 'Posted to Branch' | 'Discrepancy Flagged' | string;
+  inspectorName: string;
+  batchRef: string;
+  qcNotes: string;
+  checklistPackaging: boolean;
+  checklistBatch: boolean;
+  checklistQuantities: boolean;
+  checklistNoDamage: boolean;
+  lines: DeliveryQcLine[];
+  attachmentsCount?: number;
+}
+
+export interface DeliveryAttachment {
+  id: string;
+  deliveryId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  source: 'desktop' | 'web' | 'android-qr' | string;
+  uploadedAt: string;
+}
+
+export interface NewDeliveryAttachmentRequest {
+  deliveryId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  source: 'desktop' | 'web' | 'android-qr' | string;
+}
+
+export interface MobileUploadSession {
+  token: string;
+  deliveryId: string;
+  poNumber: string;
+  supplierName: string;
+  uploadUrl: string;
+  expiresAt: string;
+}
+
+export interface CartItem {
+  lineKey?: string;
+  productId: string;
+  sku: string;
+  name: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
+  baseUnitPrice?: number;
+  addons?: SelectedAddon[];
+  addonSelections?: ScaceAddonSelection[];
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface CartState {
+  orderNumber: string;
+  customerName: string;
+  customerId?: string | null;
+  customerSegment?: string | null;
+  promoCodes?: string[];
+  quoteCurrency?: string;
+  items: CartItem[];
+  itemCount: number;
+  subtotal: number;
+  discountRate: number;
+  discountAmount: number;
+  taxRate: number;
+  taxAmount: number;
+  totalDue: number;
+}
+
+export interface HeldOrderItem {
+  lineKey?: string;
+  productId: string;
+  sku: string;
+  name: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
+  baseUnitPrice?: number;
+  addons?: SelectedAddon[];
+  unitPrice: number;
+  quantity: number;
+}
+
+export interface HeldOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  parkedAt: string;
+  items: HeldOrderItem[];
+  totalAmount: number;
+}
+
+export interface ReceiptItem {
+  lineKey?: string;
+  productId: string;
+  sku: string;
+  name: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
+  baseUnitPrice?: number;
+  addons?: SelectedAddon[];
+  addonSelections?: ScaceAddonSelection[];
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface Receipt {
+  id: string;
+  receiptNumber: string;
+  createdAt: string;
+  timeLabel: string;
+  customerName: string;
+  itemCount: number;
+  items: ReceiptItem[];
+  tenderMethod: string;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  amountTendered: number;
+  changeDue: number;
+  mpesaPhone?: string | null;
+  paymentCode?: string | null;
+  status: 'Paid' | 'Refunded' | string;
+  cashierName: string;
+  cloudReceiptId?: string | null;
+  cloudOrderId?: string | null;
+}
+
+export interface ShiftSession {
+  shiftId: string;
+  branchName: string;
+  registerName: string;
+  cashierName: string;
+  cashierEmail: string;
+  openedAt: string;
+  openingFloat: number;
+  status: 'Open' | 'Locked' | 'Closed' | string;
+}
+
+export interface TerminalSettings {
+  branchLocation: string;
+  registerNumber: string;
+  priceList: string;
+  taxRate: number;
+  mpesaEnabled: boolean;
+  mpesaTill: string;
+  emvCardEnabled: boolean;
+  autoOpenDrawer: boolean;
+  printerType: 'tcp' | 'serial' | 'browser' | string;
+  printerName: string;
+  printerTarget: string;
+  printerBaud: number;
+  scannerMode: 'hid' | 'serial' | 'camera' | string;
+  scannerName: string;
+  scannerPort: string;
+  scannerBaud: number;
+  autoPrintReceipt: boolean;
+  emailDigitalReceipt: boolean;
+  requireManagerPinForRefunds: boolean;
+  managerPin: string;
+  blindCashCount: boolean;
+  receiptBusinessName: string;
+  receiptHeaderSubtitle: string;
+  receiptAddressLine: string;
+  receiptPhone: string;
+  receiptTaxPin: string;
+  receiptFooterMessage: string;
+  receiptPromoLine: string;
+  receiptPaperWidth: '80mm' | '58mm' | string;
+  receiptShowLogo: boolean;
+  receiptShowCashier: boolean;
+  receiptShowCustomer: boolean;
+  receiptShowTaxBreakdown: boolean;
+  receiptShowBarcode: boolean;
+  receiptShowQrCode: boolean;
+}
+
+export interface AuthRequest {
+  branchRegister: string;
+  email: string;
+  passwordOrPin: string;
+  keepBound: boolean;
+}
+
+export interface AuthResponse {
+  authenticated: boolean;
+  shift: ShiftSession;
+  message: string;
+}
+
+export interface CheckoutRequest {
+  tenderMethod: TenderMethod;
+  amountTendered?: number;
+  mpesaPhone?: string;
+  paymentCode?: string;
+}
+
+export interface CheckoutResult {
+  receipt: Receipt;
+  cart: CartState;
+  printed: boolean;
+  drawerOpened: boolean;
+  hardwareMessage: string;
+  fallbackToBrowser?: boolean;
+  failedPrintJobId?: string;
+}
+
+export interface ZReportSummary {
+  shiftId: string;
+  branchName: string;
+  registerName: string;
+  cashierName: string;
+  openedAt: string;
+  generatedAt: string;
+  totalSalesCount: number;
+  refundedCount: number;
+  grossSales: number;
+  cardTotal: number;
+  mpesaTotal: number;
+  cashTotal: number;
+  openingFloat: number;
+  expectedDrawerBalance: number;
+}
+
+export interface SerialPortInfoDto {
+  portName: string;
+  description: string;
+}
+
+export interface HardwareActionResult {
+  ok: boolean;
+  message: string;
+  fallbackToBrowser?: boolean;
+  jobId?: string;
+}
+
+export type PrintJobType = 'receipt' | 'z-report' | 'diagnostics';
+export type PrintJobStatus = 'failed' | 'completed';
+
+export interface PrintJob {
+  id: string;
+  jobType: PrintJobType | string;
+  targetId: string;
+  referenceNumber: string;
+  paperWidth: '80mm' | '58mm' | string;
+  printerType: 'tcp' | 'serial' | 'browser' | string;
+  printerTarget: string;
+  status: PrintJobStatus | string;
+  attempts: number;
+  lastError: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BarcodeScanEvent {
+  code: string;
+  source: string;
+  timestamp: string;
+}
+
+export type PreorderType = 'Preorder' | 'Custom Order';
+
+export type PreorderStatus =
+  | 'Pending'
+  | 'In Production'
+  | 'Ready for Pickup'
+  | 'Completed'
+  | 'Cancelled';
+
+export interface PreorderItem {
+  id: string;
+  productId?: string | null;
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  customDetails: string;
+  lineTotal: number;
+}
+
+export interface PreorderPayment {
+  id: string;
+  amount: number;
+  tenderMethod: TenderMethod | string;
+  paymentCode?: string | null;
+  paidAt: string;
+  cashierName: string;
+  note: string;
+}
+
+export interface Preorder {
+  id: string;
+  orderNumber: string;
+  orderType: PreorderType | string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  status: PreorderStatus | string;
+  dueDate: string;
+  dimensions: string;
+  specifications: string;
+  notes: string;
+  items: PreorderItem[];
+  totalAmount: number;
+  depositPaid: number;
+  balanceDue: number;
+  payments: PreorderPayment[];
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
+export interface NewPreorderItemInput {
+  productId?: string | null;
+  sku: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  customDetails: string;
+}
+
+export interface NewPreorderRequest {
+  orderType: PreorderType | string;
+  customerId: string;
+  customerName: string;
+  dueDate: string;
+  dimensions: string;
+  specifications: string;
+  notes: string;
+  items: NewPreorderItemInput[];
+  initialDeposit: number;
+  depositTenderMethod: TenderMethod | string;
+  depositPaymentCode?: string;
+}
+
+export interface UpdatePreorderRequest {
+  id: string;
+  orderType: PreorderType | string;
+  status: PreorderStatus | string;
+  dueDate: string;
+  dimensions: string;
+  specifications: string;
+  notes: string;
+  items: NewPreorderItemInput[];
+}
+
+export interface RecordPreorderPaymentRequest {
+  preorderId: string;
+  amount: number;
+  tenderMethod: TenderMethod | string;
+  paymentCode?: string;
+  note: string;
+}
+
+export type PosConnectionMode = 'cloud' | 'demo';
+
+export interface ScaceApiErrorPayload {
+  statusCode: number;
+  code: string;
+  message: string;
+  requestId?: string | null;
+  issues?: unknown;
+}
+
+export interface ScaceBranchInfo {
+  id: string;
+  code?: string;
+  name: string;
+  type?: string;
+  address?: string | null;
+  phone?: string | null;
+  timezone?: string | null;
+}
+
+export interface ScaceDeviceInfo {
+  id: string;
+  deviceCode: string;
+  name?: string | null;
+  deviceType: string;
+  status: string;
+  locationId?: string | null;
+  allowedScopes?: string[];
+  requireUserCheckIn?: boolean;
+  restrictToBranchStaff?: boolean;
+  checkInTtlMinutes?: number;
+  idleTimeoutMinutes?: number;
+}
+
+export interface ScaceOperatorInfo {
+  userId?: string;
+  email?: string;
+  name?: string;
+  memberId?: string;
+  role?: string;
+  staffId?: string;
+  employeeCode?: string;
+  displayName?: string;
+  jobTitle?: string;
+  permissions?: Record<string, string[]>;
+}
+
+export interface ScaceCheckInSession {
+  id: string;
+  deviceId: string;
+  staffId?: string;
+  locationId?: string;
+  checkInMethod?: string;
+  status: string;
+  checkedInAt?: string;
+  expiresAt?: string;
+}
+
+export interface ScaceDeviceContext {
+  device: ScaceDeviceInfo;
+  branch: ScaceBranchInfo;
+  workCenter?: { id: string; name?: string } | null;
+  requireUserCheckIn: boolean;
+  isUserCheckedIn?: boolean;
+  operator?: ScaceOperatorInfo | null;
+  checkInSession?: ScaceCheckInSession | null;
+  expiresAt?: string | null;
+}
+
+export interface ScacePairingInput {
+  apiBaseUrl?: string;
+  setupCode?: string;
+  setupToken?: string;
+  terminalName?: string;
+  appVersion?: string;
+}
+
+export interface ScaceCheckInInput {
+  pin?: string;
+  badgeCode?: string;
+  employeeCode?: string;
+  staffId?: string;
+}
+
+export interface ScaceMpesaTransaction {
+  id: string;
+  transactionNumber?: string;
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'EXPIRED' | string;
+  checkoutRequestId?: string;
+  amountCents: number;
+  phoneNumber: string;
+  expiresAt?: string;
+  failureReason?: string | null;
+  mpesaReceiptNumber?: string | null;
+  customerPayment?: {
+    id?: string;
+    receipt?: {
+      id: string;
+      receiptNumber?: string;
+    } | null;
+  } | null;
+}
+
+export interface ScacePendingMpesaCheckout {
+  orderId: string;
+  orderNumber: string;
+  totalDue: number;
+  transaction: ScaceMpesaTransaction;
+  customerMessage?: string;
+  simulated?: boolean;
+}
+
+export type ScaceMpesaSimulatorOutcome = 'SUCCESS' | 'CANCELLED' | 'FAILED' | 'TIMEOUT';
+
+export interface ScaceShiftWorkspace {
+  attendanceId?: string | null;
+  shiftId?: string | null;
+  shiftName?: string | null;
+  status: 'OFF_SHIFT' | 'CLOCKED_IN' | 'ON_BREAK' | 'CLOCKED_OUT' | string;
+  clockedInAt?: string | null;
+  breakStartedAt?: string | null;
+  scheduledStart?: string | null;
+  scheduledEnd?: string | null;
+  locationId?: string | null;
+}
+
+export interface ScaceCloudStatusSummary {
+  mode: PosConnectionMode;
+  apiBaseUrl: string;
+  isPaired: boolean;
+  isCheckedIn: boolean;
+  online: boolean;
+  lastError?: string | null;
+  context?: ScaceDeviceContext | null;
+  shiftWorkspace?: ScaceShiftWorkspace | null;
+}
+
+

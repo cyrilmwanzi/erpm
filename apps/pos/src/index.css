@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Red Hat Text", sans-serif;
+  --font-sans: "Instrument Sans", sans-serif;
+  --font-mono: "Source Code Pro", monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-surface-low: var(--surface-low);
+  --color-surface-container: var(--surface-container);
+  --color-success: var(--success);
+  --color-success-container: var(--success-container);
+  --color-on-success-container: var(--on-success-container);
+  --color-warning: var(--warning);
+  --color-warning-container: var(--warning-container);
+  --color-on-warning-container: var(--on-warning-container);
+  --color-info: var(--info);
+  --color-info-container: var(--info-container);
+  --color-on-info-container: var(--on-info-container);
+}
+
+:root {
+  --background: #FBF8FA;
+  --foreground: #1B1B1D;
+  --card: #FFFFFF;
+  --card-foreground: #1B1B1D;
+  --popover: #FFFFFF;
+  --popover-foreground: #1B1B1D;
+  --primary: #091426;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F5F3F4;
+  --secondary-foreground: #1B1B1D;
+  --muted: #F0EDEF;
+  --muted-foreground: #45474C;
+  --accent: #F0EDEF;
+  --accent-foreground: #091426;
+  --destructive: #BA1A1A;
+  --destructive-foreground: #FFFFFF;
+  --border: #C5C6CD;
+  --input: #C5C6CD;
+  --ring: #091426;
+  --radius: 0.375rem;
+
+  --surface-low: #F5F3F4;
+  --surface-container: #F0EDEF;
+  --success: #15803D;
+  --success-container: #DCFCE7;
+  --on-success-container: #14532D;
+  --warning: #B45309;
+  --warning-container: #FEF3C7;
+  --on-warning-container: #78350F;
+  --info: #1D4ED8;
+  --info-container: #DBEAFE;
+  --on-info-container: #1E3A8A;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #thermal-receipt-print-area,
+  #thermal-receipt-print-area * {
+    visibility: visible !important;
+  }
+  #thermal-receipt-print-area {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    padding: 4mm !important;
+    margin: 0 !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+  #thermal-receipt-print-area[data-paper-width="58mm"] {
+    width: 58mm !important;
+    padding: 2.5mm !important;
+    font-size: 10px !important;
+    line-height: 1.3 !important;
+  }
+  #thermal-receipt-print-area .receipt-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

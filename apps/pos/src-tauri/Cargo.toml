@@ -1,0 +1,32 @@
+[package]
+name = "scace-pos"
+version = "4.12.0"
+description = "Scace POS — Cross-platform Point of Sale Terminal"
+authors = ["Scace Operations"]
+edition = "2021"
+
+[lib]
+name = "scace_pos_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+serialport = "4.5"
+uuid = { version = "1", features = ["v4"] }
+tiny_http = "0.12"
+local-ip-address = "0.6"
+base64 = "0.22"
+sentry = "0.42"
+tokio = { version = "1", features = ["sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+machine-uid = "0.5"
+urlencoding = "2"
+
