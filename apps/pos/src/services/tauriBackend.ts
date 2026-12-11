@@ -23,7 +23,6 @@ import {
   RecordPreorderPaymentRequest,
   ScaceDeviceCodePoll,
   ScaceDeviceCodeStart,
-  ScaceMachineAuthStatus,
   SerialPortInfoDto,
   ShiftSession,
   StockRequest,
@@ -100,7 +99,32 @@ export const tauriBackend = {
 
   // Scace Machine Auth & Cloud API Commands (Rust Keychain + reqwest)
   posIsPaired: (): Promise<boolean> => invoke('pos_is_paired'),
-  posGetAuthStatus: (): Promise<ScaceMachineAuthStatus> => invoke('pos_get_auth_status'),
+  posGetAuthStatus: (): Promise<{
+    paired: boolean;
+    authMethod?: string | null;
+    hasCheckinToken: boolean;
+    hasUserSession?: boolean;
+    apiBaseUrl: string;
+    boundLocationId?: string | null;
+    boundOrganizationId?: string | null;
+  }> => invoke('pos_get_auth_status'),
+  posUserSignInEmail: (input: {
+    apiBaseUrl?: string;
+    email: string;
+    password: string;
+  }): Promise<{
+    user: Record<string, unknown>;
+    activeOrganizationId?: string | null;
+    organizations: unknown[];
+  }> => invoke('pos_user_sign_in_email', { input }),
+  posUserGetMe: (): Promise<{
+    user: Record<string, unknown>;
+    activeOrganizationId?: string | null;
+    organizations: unknown[];
+  }> => invoke('pos_user_get_me'),
+  posUserSetOrganization: (organizationId: string): Promise<void> =>
+    invoke('pos_user_set_organization', { organizationId }),
+  posUserSignOut: (): Promise<void> => invoke('pos_user_sign_out'),
   posHasCheckinToken: (): Promise<boolean> => invoke('pos_has_checkin_token'),
   posGetApiBaseUrl: (): Promise<string> => invoke('pos_get_api_base_url'),
   posSetApiBaseUrl: (apiBaseUrl: string): Promise<string> =>

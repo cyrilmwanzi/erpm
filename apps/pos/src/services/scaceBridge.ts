@@ -18,6 +18,7 @@ import {
   persistBrowserPairing,
   persistSelectedWebBranch,
   persistSelectedWebOrganization,
+  persistWebOAuthSession,
   restoreBrowserDeviceAuth,
   restoreWebOAuthSession,
   scaceSdk,
@@ -50,7 +51,6 @@ import type {
   RecordPreorderPaymentRequest,
   ScaceAddonGroup,
   ScaceAddonOption,
-  ScaceAuthUser,
   ScaceBranchInfo,
   ScaceCheckInInput,
   ScaceDeviceCodePoll,
@@ -65,7 +65,9 @@ import type {
   ScacePendingMpesaCheckout,
   ScaceShiftWorkspace,
   ScaceStockTransfer,
+  ScaceUserSignInInput,
   ScaceWebOAuthSession,
+  ScaceWebProfile,
   StockRequest,
   UpdatePreorderRequest,
   ZReportSummary,
@@ -445,54 +447,113 @@ export function mapScaceReceipt(
 
 export function mapScaceShiftWorkspace(raw: unknown): ScaceShiftWorkspace {
   if (!raw || typeof raw !== 'object') {
-    return { status: 'OFF_SHIFT' };
+    return { status: 'OFF_SHIFT', hasAvailableShift: false, canClockIn: false, readinessReasons: [] };
   }
   const obj = raw as Record<string, unknown>;
   const activeLog =
-    (obj.activeAttendance as Record<string, unknown> | undefined) ??
-    (obj.openAttendance as Record<string, unknown> | undefined) ??
-    (obj.attendance as Record<string, unknown> | undefined) ??
-    obj;
+    (obj.activeAttendance as Record<string, unknown> | undefined | null) ??
+    (obj.openAttendance as Record<string, unknown> | undefined | null) ??
+    (obj.attendance as Record<string, unknown> | undefined | null) ??
+    (typeof obj.id === 'string' || typeof obj.attendanceId === 'string' || typeof obj.clockInAt === 'string'
+      ? obj
+      : null);
   const shiftObj =
-    (obj.activeShift as Record<string, unknown> | undefined) ??
-    (obj.shift as Record<string, unknown> | undefined);
+    (obj.activeShift as Record<string, unknown> | undefined | null) ??
+    (obj.activeOrUpcomingShift as Record<string, unknown> | undefined | null) ??
+    (obj.shift as Record<string, unknown> | undefined | null);
+  const staffObj = obj.staff as Record<string, unknown> | undefined | null;
+  const policyObj = obj.policy as Record<string, unknown> | undefined | null;
+  const readinessObj = obj.checkInReadiness as Record<string, unknown> | undefined | null;
 
   const attendanceId =
-    typeof activeLog.id === 'string'
+    typeof activeLog?.id === 'string'
       ? activeLog.id
       : typeof obj.attendanceId === 'string'
         ? obj.attendanceId
         : null;
 
   const rawStatus = String(
-    activeLog.status ?? obj.attendanceStatus ?? (attendanceId ? 'CLOCKED_IN' : 'OFF_SHIFT'),
+    activeLog?.status ?? obj.attendanceStatus ?? (attendanceId ? 'CLOCKED_IN' : 'OFF_SHIFT'),
   ).toUpperCase();
+
+  const shiftId =
+    typeof shiftObj?.id === 'string'
+      ? shiftObj.id
+      : typeof activeLog?.shiftId === 'string'
+        ? activeLog.shiftId
+        : typeof obj.shiftId === 'string'
+          ? obj.shiftId
+          : null;
+
+  const shiftLocation = shiftObj?.location as Record<string, unknown> | undefined | null;
+  const workCenter = shiftObj?.workCenter as Record<string, unknown> | undefined | null;
+
+  const readinessReasons = Array.isArray(readinessObj?.reasons)
+    ? readinessObj.reasons.filter((r): r is string => typeof r === 'string')
+    : [];
+
+  const canClockIn =
+    typeof readinessObj?.canClockIn === 'boolean'
+      ? readinessObj.canClockIn
+      : rawStatus === 'OFF_SHIFT' || rawStatus === 'CLOCKED_OUT';
 
   return {
     attendanceId,
-    shiftId:
-      typeof shiftObj?.id === 'string'
-        ? shiftObj.id
-        : typeof obj.shiftId === 'string'
-          ? obj.shiftId
-          : null,
+    shiftId,
+    shiftNumber: typeof shiftObj?.shiftNumber === 'string' ? shiftObj.shiftNumber : null,
     shiftName:
-      typeof shiftObj?.name === 'string'
-        ? shiftObj.name
-        : typeof obj.shiftName === 'string'
-          ? obj.shiftName
-          : null,
+      typeof shiftObj?.title === 'string'
+        ? shiftObj.title
+        : typeof shiftObj?.name === 'string'
+          ? shiftObj.name
+          : typeof shiftObj?.shiftNumber === 'string'
+            ? shiftObj.shiftNumber
+            : typeof obj.shiftName === 'string'
+              ? obj.shiftName
+              : null,
+    shiftStatus: typeof shiftObj?.status === 'string' ? shiftObj.status : null,
+    shiftLocationName: typeof shiftLocation?.name === 'string' ? shiftLocation.name : null,
+    workCenterName: typeof workCenter?.name === 'string' ? workCenter.name : null,
     status: rawStatus,
     clockedInAt:
-      typeof activeLog.clockInAt === 'string'
+      typeof activeLog?.clockInAt === 'string'
         ? activeLog.clockInAt
-        : typeof activeLog.clockedInAt === 'string'
+        : typeof activeLog?.clockedInAt === 'string'
           ? activeLog.clockedInAt
           : null,
-    breakStartedAt: typeof activeLog.breakStartedAt === 'string' ? activeLog.breakStartedAt : null,
-    scheduledStart: typeof shiftObj?.startTime === 'string' ? shiftObj.startTime : null,
-    scheduledEnd: typeof shiftObj?.endTime === 'string' ? shiftObj.endTime : null,
-    locationId: typeof activeLog.locationId === 'string' ? activeLog.locationId : null,
+    breakStartedAt: typeof activeLog?.breakStartedAt === 'string' ? activeLog.breakStartedAt : null,
+    scheduledStart:
+      typeof shiftObj?.startAt === 'string'
+        ? shiftObj.startAt
+        : typeof shiftObj?.startTime === 'string'
+          ? shiftObj.startTime
+          : null,
+    scheduledEnd:
+      typeof shiftObj?.endAt === 'string'
+        ? shiftObj.endAt
+        : typeof shiftObj?.endTime === 'string'
+          ? shiftObj.endTime
+          : null,
+    locationId:
+      typeof activeLog?.locationId === 'string'
+        ? activeLog.locationId
+        : typeof shiftLocation?.id === 'string'
+          ? shiftLocation.id
+          : null,
+    staffId: typeof staffObj?.id === 'string' ? staffObj.id : null,
+    staffName: typeof staffObj?.displayName === 'string' ? staffObj.displayName : null,
+    employeeCode: typeof staffObj?.employeeCode === 'string' ? staffObj.employeeCode : null,
+    hasStaffProfile: staffObj === null ? false : true,
+    hasAvailableShift: Boolean(shiftId),
+    canClockIn,
+    readinessReasons,
+    windowOpensAt:
+      typeof readinessObj?.windowOpensAt === 'string' ? readinessObj.windowOpensAt : null,
+    windowClosesAt:
+      typeof readinessObj?.windowClosesAt === 'string' ? readinessObj.windowClosesAt : null,
+    requireScheduledShiftForClockIn: Boolean(policyObj?.requireScheduledShiftForClockIn),
+    geofenceRequired: Boolean(readinessObj?.geofenceRequired),
+    deviceCheckInRequired: Boolean(readinessObj?.deviceCheckInRequired),
   };
 }
 
@@ -1014,13 +1075,9 @@ export const scaceBridge = {
     return completeWebOAuthCallback(search);
   },
 
-  fetchWebProfile: async (): Promise<{
-    user: ScaceAuthUser;
-    activeOrganizationId: string | null;
-    organizations: ScaceOrganizationSummary[];
-  }> => {
+  fetchWebProfile: async (): Promise<ScaceWebProfile> => {
     if (isTauriRuntime()) {
-      throw new Error('Desktop POS uses machine authorization exclusively.');
+      throw new Error('Use fetchDesktopUserProfile in Desktop runtime.');
     }
     restoreWebOAuthSession();
     const res = (await scaceSdk.auth.me()) as Record<string, unknown>;
@@ -1038,9 +1095,22 @@ export const scaceBridge = {
       typeof localStorage !== 'undefined'
         ? localStorage.getItem(BROWSER_STORAGE_KEYS.selectedOrgId)
         : null;
+    const validStoredOrg =
+      storedOrg && organizations.some((o) => o.id === storedOrg) ? storedOrg : null;
+    const session = getStoredWebOAuthSession();
+    const tokenOrg =
+      session?.authKind !== 'bearer' &&
+      session?.tokenOrganizationId &&
+      organizations.some((o) => o.id === session.tokenOrganizationId)
+        ? session.tokenOrganizationId
+        : null;
     const activeOrg =
-      (typeof res.activeOrganizationId === 'string' && res.activeOrganizationId) ||
-      storedOrg ||
+      tokenOrg ||
+      (typeof res.activeOrganizationId === 'string' &&
+      organizations.some((o) => o.id === res.activeOrganizationId)
+        ? res.activeOrganizationId
+        : null) ||
+      validStoredOrg ||
       organizations[0]?.id ||
       null;
     if (activeOrg) {
@@ -1058,6 +1128,86 @@ export const scaceBridge = {
     };
   },
 
+  signInWebWithEmail: async (input: ScaceUserSignInInput): Promise<ScaceWebProfile> => {
+    if (isTauriRuntime()) {
+      throw new Error('Use signInDesktopUser in Desktop runtime.');
+    }
+    const apiBaseUrl = input.apiBaseUrl?.trim()
+      ? setStoredBrowserApiUrl(input.apiBaseUrl)
+      : getStoredBrowserApiUrl();
+    const res = (await scaceSdk.auth.signInWithEmail({
+      email: input.email.trim(),
+      password: input.password,
+    })) as unknown as {
+      token?: string;
+      user?: { id?: string; name?: string | null; email?: string | null; image?: string | null };
+    };
+    if (!res?.token) {
+      throw new Error('Authentication succeeded without a session token.');
+    }
+    persistWebOAuthSession({
+      authKind: 'bearer',
+      accessToken: res.token,
+      apiBaseUrl,
+      authPortalUrl: getStoredAuthPortalUrl(),
+      user: res.user
+        ? {
+            id: String(res.user.id ?? ''),
+            name: res.user.name ?? null,
+            email: res.user.email ?? null,
+            image: res.user.image ?? null,
+          }
+        : null,
+    });
+    return scaceBridge.fetchWebProfile();
+  },
+
+  switchWebOrganization: async (
+    organizationId: string,
+  ): Promise<{
+    requiresOAuthReauth: boolean;
+    authorizeUrl?: string;
+    locations: ScaceBranchInfo[];
+  }> => {
+    const existingSession = getStoredWebOAuthSession();
+    persistSelectedWebOrganization(organizationId);
+    persistSelectedWebBranch(null);
+
+    if (existingSession?.authKind === 'bearer') {
+      await scaceSdk.auth.setActiveOrganization({ organizationId }).catch(() => undefined);
+      const locs = await scaceBridge.listLocations();
+      return { requiresOAuthReauth: false, locations: locs };
+    }
+
+    if (
+      existingSession?.tokenOrganizationId &&
+      existingSession.tokenOrganizationId !== organizationId
+    ) {
+      const authorizeUrl = await startWebOAuthSignIn({
+        apiBaseUrl: existingSession.apiBaseUrl || getStoredBrowserApiUrl(),
+        authPortalUrl: existingSession.authPortalUrl || getStoredAuthPortalUrl(),
+        organizationId,
+      });
+      return { requiresOAuthReauth: true, authorizeUrl, locations: [] };
+    }
+
+    try {
+      const locs = await scaceBridge.listLocations();
+      return { requiresOAuthReauth: false, locations: locs };
+    } catch (err) {
+      const apiErr = normalizeScaceError(err);
+      if (apiErr.statusCode === 403) {
+        const authorizeUrl = await startWebOAuthSignIn({
+          apiBaseUrl: existingSession?.apiBaseUrl || getStoredBrowserApiUrl(),
+          authPortalUrl: existingSession?.authPortalUrl || getStoredAuthPortalUrl(),
+          organizationId,
+        });
+        return { requiresOAuthReauth: true, authorizeUrl, locations: [] };
+      }
+      throw err;
+    }
+  },
+
   selectWebOrganization: (organizationId: string) => {
     persistSelectedWebOrganization(organizationId);
     persistSelectedWebBranch(null);
@@ -1071,10 +1221,108 @@ export const scaceBridge = {
     clearWebOAuthSession({ revokeRemote: true });
   },
 
+  // --- Desktop User Organization Sign-In (Rust Keychain Better Auth Bearer Session) ---
+  signInDesktopUser: async (input: ScaceUserSignInInput): Promise<ScaceWebProfile> => {
+    if (!isTauriRuntime()) {
+      throw new Error('Desktop user sign-in requires Tauri desktop runtime.');
+    }
+    const res = await tauriBackend.posUserSignInEmail({
+      apiBaseUrl: input.apiBaseUrl?.trim() || undefined,
+      email: input.email.trim(),
+      password: input.password,
+    });
+    const rawUser = (res.user as Record<string, unknown> | undefined) ?? {};
+    const rawOrgs = asArray<Record<string, unknown>>(res.organizations ?? [], ['organizations']);
+    const organizations: ScaceOrganizationSummary[] = rawOrgs.map((o) => ({
+      id: String(o.id ?? ''),
+      name: String(o.name ?? 'Organization'),
+      slug: typeof o.slug === 'string' ? o.slug : null,
+      logo: typeof o.logo === 'string' ? o.logo : null,
+      role: typeof o.role === 'string' ? o.role : undefined,
+      memberId: typeof o.memberId === 'string' ? o.memberId : undefined,
+    }));
+    const activeOrganizationId =
+      (typeof res.activeOrganizationId === 'string' && res.activeOrganizationId) ||
+      organizations[0]?.id ||
+      null;
+    return {
+      user: {
+        id: String(rawUser.id ?? ''),
+        name: typeof rawUser.name === 'string' ? rawUser.name : null,
+        email: typeof rawUser.email === 'string' ? rawUser.email : null,
+        image: typeof rawUser.image === 'string' ? rawUser.image : null,
+      },
+      activeOrganizationId,
+      organizations,
+    };
+  },
+
+  fetchDesktopUserProfile: async (): Promise<ScaceWebProfile> => {
+    if (!isTauriRuntime()) {
+      throw new Error('Desktop user profile requires Tauri desktop runtime.');
+    }
+    const res = await tauriBackend.posUserGetMe();
+    const rawUser = (res.user as Record<string, unknown> | undefined) ?? {};
+    const rawOrgs = asArray<Record<string, unknown>>(res.organizations ?? [], ['organizations']);
+    const organizations: ScaceOrganizationSummary[] = rawOrgs.map((o) => ({
+      id: String(o.id ?? ''),
+      name: String(o.name ?? 'Organization'),
+      slug: typeof o.slug === 'string' ? o.slug : null,
+      logo: typeof o.logo === 'string' ? o.logo : null,
+      role: typeof o.role === 'string' ? o.role : undefined,
+      memberId: typeof o.memberId === 'string' ? o.memberId : undefined,
+    }));
+    const activeOrganizationId =
+      (typeof res.activeOrganizationId === 'string' && res.activeOrganizationId) ||
+      organizations[0]?.id ||
+      null;
+    return {
+      user: {
+        id: String(rawUser.id ?? ''),
+        name: typeof rawUser.name === 'string' ? rawUser.name : null,
+        email: typeof rawUser.email === 'string' ? rawUser.email : null,
+        image: typeof rawUser.image === 'string' ? rawUser.image : null,
+      },
+      activeOrganizationId,
+      organizations,
+    };
+  },
+
+  selectDesktopOrganization: async (organizationId: string): Promise<ScaceBranchInfo[]> => {
+    await tauriBackend.posUserSetOrganization(organizationId);
+    return scaceBridge.listLocations();
+  },
+
+  selectDesktopBranch: async (locationId: string | null): Promise<void> => {
+    await tauriBackend.posSetBoundLocation(locationId);
+  },
+
+  signOutDesktopUser: async (): Promise<void> => {
+    await tauriBackend.posUserSignOut();
+  },
+
   // --- Desktop Machine Authorization Flow (Setup Code + RFC 8628 Device Code + Staff Check-In) ---
   getMachineAuthStatus: async (): Promise<ScaceMachineAuthStatus> => {
     if (isTauriRuntime()) {
-      return tauriBackend.posGetAuthStatus();
+      const raw = await tauriBackend.posGetAuthStatus();
+      const authMethod = raw.authMethod ?? '';
+      const authKind: ScaceMachineAuthStatus['authKind'] =
+        authMethod === 'device_credential'
+          ? 'DEVICE_CREDENTIAL'
+          : authMethod === 'oauth_device'
+            ? 'OAUTH_BEARER'
+            : authMethod === 'user_session'
+              ? 'USER_SESSION'
+              : 'NONE';
+      return {
+        isPaired: Boolean(raw.paired),
+        authKind,
+        hasCheckinToken: Boolean(raw.hasCheckinToken),
+        hasUserSession: Boolean(raw.hasUserSession),
+        apiBaseUrl: raw.apiBaseUrl,
+        boundLocationId: raw.boundLocationId ?? null,
+        boundOrganizationId: raw.boundOrganizationId ?? null,
+      };
     }
     return {
       isPaired: Boolean(localStorage.getItem(BROWSER_STORAGE_KEYS.deviceCredential)),
@@ -2259,19 +2507,28 @@ export const scaceBridge = {
     deviceId?: string;
     deviceCheckInSessionId?: string;
     locationId: string;
+    shiftId?: string | null;
+    verificationMethod?: 'SELF' | 'KIOSK_PIN' | 'KIOSK_BADGE';
+    allowUnscheduledOverride?: boolean;
   }): Promise<ScaceShiftWorkspace> => {
+    const resolvedMethod =
+      params.verificationMethod ?? (params.deviceCheckInSessionId ? 'KIOSK_PIN' : 'SELF');
     const body = {
       ...(params.deviceId ? { deviceId: params.deviceId } : {}),
       ...(params.deviceCheckInSessionId
         ? { deviceCheckInSessionId: params.deviceCheckInSessionId }
         : {}),
+      ...(params.shiftId ? { shiftId: params.shiftId } : {}),
       locationId: params.locationId,
-      verificationMethod: 'KIOSK_PIN',
+      verificationMethod: resolvedMethod,
+      ...(params.allowUnscheduledOverride ? { allowUnscheduledOverride: true } : {}),
     };
     const payload = isTauriRuntime()
       ? await tauriBackend.posShiftClockIn(body)
       : await scaceSdk.workShifts.clockIn(body as never);
-    return mapScaceShiftWorkspace(payload);
+    return scaceBridge
+      .getShiftWorkspace(params.deviceId, params.locationId)
+      .catch(() => mapScaceShiftWorkspace(payload));
   },
 
   toggleShiftBreak: async (
@@ -2283,19 +2540,29 @@ export const scaceBridge = {
     const payload = isTauriRuntime()
       ? await tauriBackend.posShiftToggleBreak(attendanceId, body)
       : await scaceSdk.workShifts.toggleBreak(attendanceId, body as never);
-    return mapScaceShiftWorkspace(payload);
+    return scaceBridge.getShiftWorkspace().catch(() => mapScaceShiftWorkspace(payload));
   },
 
   clockOutShift: async (
     attendanceId: string,
     handoverNotes?: string,
-    handoverChecklist?: Array<{ label: string; completed: boolean }>,
+    handoverChecklist?: Array<{ id?: string; label: string; done?: boolean; completed?: boolean }>,
   ): Promise<ScaceShiftWorkspace> => {
-    const body = { handoverNotes, handoverChecklist };
+    const formattedChecklist = handoverChecklist?.map((item, idx) => ({
+      id: item.id?.trim() || `chk-${idx + 1}`,
+      label: item.label,
+      done: Boolean(item.done ?? item.completed ?? false),
+    }));
+    const body = {
+      ...(handoverNotes ? { handoverNotes } : {}),
+      ...(formattedChecklist && formattedChecklist.length > 0
+        ? { handoverChecklist: formattedChecklist }
+        : {}),
+    };
     const payload = isTauriRuntime()
       ? await tauriBackend.posShiftClockOut(attendanceId, body)
       : await scaceSdk.workShifts.clockOut(attendanceId, body as never);
-    return mapScaceShiftWorkspace(payload);
+    return scaceBridge.getShiftWorkspace().catch(() => mapScaceShiftWorkspace(payload));
   },
 
   getZReportSummary: async (

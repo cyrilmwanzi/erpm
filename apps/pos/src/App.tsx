@@ -65,6 +65,7 @@ import type {
   ScacePendingMpesaCheckout,
   ScaceShiftWorkspace,
   ScaceStockTransfer,
+  ScaceUserSignInInput,
   SerialPortInfoDto,
   ShiftSession,
   StockRequest,
@@ -174,7 +175,7 @@ export default function App() {
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
 
-  // Web OAuth PKCE + Organization & Branch Selection State
+  // Web Auth (OAuth PKCE or Email Sign-In) + Organization & Branch Selection State
   const [webUser, setWebUser] = useState<ScaceAuthUser | null>(null);
   const [organizations, setOrganizations] = useState<ScaceOrganizationSummary[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
@@ -184,8 +185,9 @@ export default function App() {
   const [oauthBusy, setOauthBusy] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
-  // Desktop Machine Authorization State
+  // Desktop Machine Authorization & Desktop User Organization Login State
   const [isPaired, setIsPaired] = useState(false);
+  const [desktopUser, setDesktopUser] = useState<ScaceAuthUser | null>(null);
   const [deviceContext, setDeviceContext] = useState<ScaceDeviceContext | null>(null);
   const [machineAuthStatus, setMachineAuthStatus] = useState<ScaceMachineAuthStatus | null>(null);
   const [shiftWorkspace, setShiftWorkspace] = useState<ScaceShiftWorkspace | null>(null);
@@ -233,13 +235,14 @@ export default function App() {
 
   const effectiveDeviceContext = useMemo<ScaceDeviceContext | null>(() => {
     if (deviceContext) return deviceContext;
-    if (webUser && activeBranch) {
+    const accountUser = !inTauri ? webUser : desktopUser;
+    if (accountUser && activeBranch) {
       return {
         device: {
-          id: 'web-pos-register',
-          deviceCode: settings.registerNumber || 'WEB-POS',
-          name: settings.registerNumber || 'Web Register',
-          deviceType: 'WEB_POS',
+          id: inTauri ? 'desktop-user-register' : 'web-pos-register',
+          deviceCode: settings.registerNumber || (inTauri ? 'DESKTOP-POS' : 'WEB-POS'),
+          name: settings.registerNumber || (inTauri ? 'Desktop Register' : 'Web Register'),
+          deviceType: inTauri ? 'DESKTOP_POS' : 'WEB_POS',
           status: 'ACTIVE',
           locationId: activeBranch.id,
         },
@@ -247,15 +250,15 @@ export default function App() {
         requireUserCheckIn: false,
         isUserCheckedIn: true,
         operator: {
-          userId: webUser.id,
-          name: webUser.name ?? undefined,
-          email: webUser.email ?? undefined,
-          displayName: webUser.name ?? webUser.email ?? 'Web Operator',
+          userId: accountUser.id,
+          name: accountUser.name ?? undefined,
+          email: accountUser.email ?? undefined,
+          displayName: accountUser.name ?? accountUser.email ?? 'Operator',
         },
       };
     }
     return null;
-  }, [deviceContext, webUser, activeBranch, settings.registerNumber]);
+  }, [deviceContext, inTauri, webUser, desktopUser, activeBranch, settings.registerNumber]);
 
   const refreshPrintJobs = useCallback(async () => {
     const jobs = await posBackend.listPrintJobs();
@@ -347,6 +350,7 @@ export default function App() {
                 cloudCustomers[0]?.name ?? 'Walk-In Customer',
               ),
         );
+        return workspace;
       } finally {
         setCatalogLoading(false);
       }
@@ -382,7 +386,7 @@ export default function App() {
     setApiBaseUrl(baseUrl);
     setAuthPortalUrl(scaceBridge.getAuthPortalUrl());
 
-    // 1. WEB RUNTIME: Auth App OAuth 2.1 PKCE + Organization & Branch Selection
+    // 1. WEB RUNTIME: Auth App OAuth 2.1 PKCE or Email Session + Organization & Branch Selection
     if (!inTauri) {
       if (scaceBridge.hasWebOAuthCallback()) {
         setOauthBusy(true);
@@ -392,10 +396,9 @@ export default function App() {
           if (typeof window !== 'undefined' && window.history?.replaceState) {
             window.history.replaceState({}, '', window.location.pathname);
           }
-          const [profile, locs] = await Promise.all([
-            scaceBridge.fetchWebProfile(),
-            scaceBridge.listLocations(),
-          ]);
+          // Fetch profile FIRST so scaceSdk.setOrganizationId(...) is applied before listLocations()
+          const profile = await scaceBridge.fetchWebProfile();
+          const locs = await scaceBridge.listLocations();
           setCloudOnline(true);
           setWebUser(profile.user);
           setOrganizations(profile.organizations);
@@ -414,13 +417,18 @@ export default function App() {
               loadedSettings.registerNumber,
             );
             setShift(webShift);
-            await hydrateCloudWorkspace({
+            const ws = await hydrateCloudWorkspace({
               locationId: matchedBranch.id,
               branchName: matchedBranch.name,
               cashierName: webShift.cashierName,
               knownLocations: locs,
             });
             setScreen('sales');
+            if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+              toast.info(
+                `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+              );
+            }
           } else {
             setScreen('sign-in');
           }
@@ -442,10 +450,8 @@ export default function App() {
       }
 
       try {
-        const [profile, locs] = await Promise.all([
-          scaceBridge.fetchWebProfile(),
-          scaceBridge.listLocations(),
-        ]);
+        const profile = await scaceBridge.fetchWebProfile();
+        const locs = await scaceBridge.listLocations();
         setCloudOnline(true);
         setWebUser(profile.user);
         setOrganizations(profile.organizations);
@@ -463,13 +469,18 @@ export default function App() {
             loadedSettings.registerNumber,
           );
           setShift(webShift);
-          await hydrateCloudWorkspace({
+          const ws = await hydrateCloudWorkspace({
             locationId: matchedBranch.id,
             branchName: matchedBranch.name,
             cashierName: webShift.cashierName,
             knownLocations: locs,
           });
           setScreen('sales');
+          if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+            toast.info(
+              `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+            );
+          }
         } else {
           setScreen('sign-in');
         }
@@ -486,7 +497,7 @@ export default function App() {
       return;
     }
 
-    // 2. DESKTOP RUNTIME: Exclusive Rust Machine Authorization
+    // 2. DESKTOP RUNTIME: Rust Machine Auth (Setup Code / Device Code) OR User Organization Login
     const [paired, status] = await Promise.all([
       scaceBridge.isPaired(),
       scaceBridge.getMachineAuthStatus(),
@@ -494,63 +505,132 @@ export default function App() {
     setIsPaired(paired);
     setMachineAuthStatus(status);
 
-    if (!paired) {
-      setDeviceContext(null);
-      setScreen('sign-in');
+    if (paired) {
+      setDesktopUser(null);
+      try {
+        const [ctx, locs] = await Promise.all([
+          scaceBridge.getDeviceContext(),
+          scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+        ]);
+        setCloudOnline(true);
+        setDeviceContext(ctx);
+        setLocations(locs);
+        const branchId = ctx.branch?.id || ctx.device?.locationId || '';
+        setActiveLocationId(branchId || null);
+        const desktopShift = buildShiftFromContext(ctx);
+        setShift(desktopShift);
+
+        if (ctx.isUserCheckedIn || !ctx.requireUserCheckIn) {
+          const ws = await hydrateCloudWorkspace({
+            locationId: branchId,
+            branchName: desktopShift.branchName,
+            cashierName: desktopShift.cashierName,
+            deviceId: ctx.device?.id,
+            knownLocations: locs,
+          });
+          setScreen('sales');
+          if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+            toast.info(
+              `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+            );
+          }
+        } else {
+          setScreen('sign-in');
+        }
+      } catch (err) {
+        const apiErr = scaceBridge.formatError(err);
+        if (apiErr.statusCode === 401) {
+          await scaceBridge.unpairDevice();
+          setIsPaired(false);
+          setDeviceContext(null);
+          setMachineAuthStatus(null);
+          setScreen('sign-in');
+        } else if (apiErr.statusCode === 0) {
+          setCloudOnline(false);
+          setScreen('sign-in');
+        } else {
+          setScreen('sign-in');
+        }
+      }
       return;
     }
 
-    try {
-      const [ctx, locs] = await Promise.all([
-        scaceBridge.getDeviceContext(),
-        scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
-      ]);
-      setCloudOnline(true);
-      setDeviceContext(ctx);
-      setLocations(locs);
-      const branchId = ctx.branch?.id || ctx.device?.locationId || '';
-      setActiveLocationId(branchId || null);
-      const desktopShift = buildShiftFromContext(ctx);
-      setShift(desktopShift);
+    if (status.hasUserSession || status.authKind === 'USER_SESSION') {
+      setDeviceContext(null);
+      try {
+        const profile = await scaceBridge.fetchDesktopUserProfile();
+        const locs = await scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]);
+        setCloudOnline(true);
+        setDesktopUser(profile.user);
+        setOrganizations(profile.organizations);
+        setSelectedOrgId(profile.activeOrganizationId);
+        setLocations(locs);
 
-      if (ctx.isUserCheckedIn || !ctx.requireUserCheckIn) {
-        await hydrateCloudWorkspace({
-          locationId: branchId,
-          branchName: desktopShift.branchName,
-          cashierName: desktopShift.cashierName,
-          deviceId: ctx.device?.id,
-          knownLocations: locs,
-        });
-        setScreen('sales');
-      } else {
-        setScreen('sign-in');
+        const matchedBranch = status.boundLocationId
+          ? locs.find((l) => l.id === status.boundLocationId)
+          : undefined;
+        if (matchedBranch) {
+          setActiveLocationId(matchedBranch.id);
+          const desktopUserShift = buildShiftFromWebState(
+            profile.user,
+            matchedBranch,
+            loadedSettings.registerNumber,
+          );
+          setShift(desktopUserShift);
+          const ws = await hydrateCloudWorkspace({
+            locationId: matchedBranch.id,
+            branchName: matchedBranch.name,
+            cashierName: desktopUserShift.cashierName,
+            knownLocations: locs,
+          });
+          setScreen('sales');
+          if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+            toast.info(
+              `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+            );
+          }
+        } else {
+          setScreen('sign-in');
+        }
+      } catch (err) {
+        const apiErr = scaceBridge.formatError(err);
+        if (apiErr.statusCode === 401) {
+          await scaceBridge.signOutDesktopUser().catch(() => undefined);
+          setDesktopUser(null);
+          setMachineAuthStatus(null);
+          setScreen('sign-in');
+        } else if (apiErr.statusCode === 0) {
+          setCloudOnline(false);
+          setScreen('sign-in');
+        } else {
+          setScreen('sign-in');
+        }
       }
-    } catch (err) {
-      const apiErr = scaceBridge.formatError(err);
-      if (apiErr.statusCode === 401) {
-        await scaceBridge.unpairDevice();
-        setIsPaired(false);
-        setDeviceContext(null);
-        setMachineAuthStatus(null);
-        setScreen('sign-in');
-      } else if (apiErr.statusCode === 0) {
-        setCloudOnline(false);
-        setScreen('sign-in');
-      } else {
-        setScreen('sign-in');
-      }
+      return;
     }
+
+    setDeviceContext(null);
+    setDesktopUser(null);
+    setScreen('sign-in');
   }, [hydrateCloudWorkspace, hydrateLocalHardwareState, inTauri]);
 
   useEffect(() => {
     onScaceSessionExpired((err) => {
       if (err.statusCode === 401 || err.code === 'DEVICE_CHECKIN_REQUIRED') {
         if (inTauri) {
-          setDeviceContext((prev) =>
-            prev ? { ...prev, isUserCheckedIn: false, operator: null } : null,
-          );
-          setScreen('sign-in');
-          toast.info('Operator session expired. Enter your cashier PIN or badge to resume.');
+          if (isPaired) {
+            setDeviceContext((prev) =>
+              prev ? { ...prev, isUserCheckedIn: false, operator: null } : null,
+            );
+            setScreen('sign-in');
+            toast.info('Operator session expired. Enter your cashier PIN or badge to resume.');
+          } else {
+            void scaceBridge.signOutDesktopUser().catch(() => undefined);
+            setDesktopUser(null);
+            setActiveLocationId(null);
+            setScreen('sign-in');
+            toast.info('Your organization session expired. Please sign in again.');
+          }
         } else {
           scaceBridge.signOutWebSession();
           setWebUser(null);
@@ -561,7 +641,7 @@ export default function App() {
       }
     });
     return () => onScaceSessionExpired(null);
-  }, [inTauri]);
+  }, [inTauri, isPaired]);
 
   useEffect(() => {
     hydrateInitial()
@@ -573,7 +653,9 @@ export default function App() {
   }, [hydrateInitial]);
 
   useEffect(() => {
-    const canFetchCloud = inTauri ? isPaired : Boolean(webUser && activeLocationId);
+    const canFetchCloud = inTauri
+      ? isPaired || Boolean(desktopUser && activeLocationId)
+      : Boolean(webUser && activeLocationId);
     if (!canFetchCloud || !selectedDeliveryId) {
       setDeliveryAttachments([]);
       return;
@@ -582,7 +664,7 @@ export default function App() {
       .listDeliveryAttachments(selectedDeliveryId)
       .then(setDeliveryAttachments)
       .catch(() => undefined);
-  }, [inTauri, isPaired, webUser, activeLocationId, selectedDeliveryId]);
+  }, [inTauri, isPaired, desktopUser, webUser, activeLocationId, selectedDeliveryId]);
 
   const recalculateCloudCart = useCallback(
     async (
@@ -783,7 +865,7 @@ export default function App() {
 
   useBarcodeScanner(screen === 'sales', handleScanBarcode);
 
-  // --- Web OAuth PKCE Handlers ---
+  // --- Web Auth Handlers (OAuth PKCE & Email/Password) ---
   const handleStartWebOAuth = async (params: { apiBaseUrl: string; authPortalUrl: string }) => {
     setApiBaseUrl(params.apiBaseUrl);
     setAuthPortalUrl(params.authPortalUrl);
@@ -796,14 +878,34 @@ export default function App() {
     window.location.assign(authorizeUrl);
   };
 
+  const handleSignInWebWithEmail = async (input: ScaceUserSignInInput) => {
+    const apiUrl = input.apiBaseUrl?.trim() || apiBaseUrl || DEFAULT_SCACE_API_URL;
+    setApiBaseUrl(apiUrl);
+    setOauthError(null);
+    const profile = await scaceBridge.signInWebWithEmail({ ...input, apiBaseUrl: apiUrl });
+    const locs = await scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]);
+    setCloudOnline(true);
+    setWebUser(profile.user);
+    setOrganizations(profile.organizations);
+    setSelectedOrgId(profile.activeOrganizationId);
+    setLocations(locs);
+    setActiveLocationId(null);
+    toast.success(`Signed in as ${profile.user.name || profile.user.email || 'Operator'}`);
+  };
+
   const handleSelectWebOrganization = async (orgId: string) => {
-    scaceBridge.selectWebOrganization(orgId);
     setSelectedOrgId(orgId);
     setActiveLocationId(null);
     setLocationsLoading(true);
     try {
-      const locs = await scaceBridge.listLocations();
-      setLocations(locs);
+      const res = await scaceBridge.switchWebOrganization(orgId);
+      if (res.requiresOAuthReauth && res.authorizeUrl) {
+        window.location.assign(res.authorizeUrl);
+        return;
+      }
+      setLocations(res.locations);
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
     } finally {
       setLocationsLoading(false);
     }
@@ -818,7 +920,7 @@ export default function App() {
     setActiveLocationId(matched.id);
     const webShift = buildShiftFromWebState(webUser, matched, settings.registerNumber);
     setShift(webShift);
-    await hydrateCloudWorkspace({
+    const ws = await hydrateCloudWorkspace({
       locationId: matched.id,
       branchName: matched.name,
       cashierName: webShift.cashierName,
@@ -826,6 +928,11 @@ export default function App() {
     });
     setScreen('sales');
     toast.success(`Opened register at ${matched.name}`);
+    if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+      toast.info(
+        `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+      );
+    }
   };
 
   const handleSignOutWeb = async () => {
@@ -835,6 +942,7 @@ export default function App() {
     setSelectedOrgId(null);
     setLocations([]);
     setActiveLocationId(null);
+    setShiftWorkspace(null);
     setShift(EMPTY_SHIFT);
     setScreen('sign-in');
     toast.info('Signed out of Scace Auth');
@@ -947,6 +1055,7 @@ export default function App() {
   const handleUnpairTerminal = async () => {
     await scaceBridge.unpairDevice();
     setIsPaired(false);
+    setDesktopUser(null);
     setDeviceContext(null);
     setMachineAuthStatus(null);
     setShiftWorkspace(null);
@@ -956,8 +1065,101 @@ export default function App() {
     toast.info('Terminal unpaired from Scace Cloud');
   };
 
+  // --- Desktop User Organization Sign-In Handlers ---
+  const handleSignInDesktopUser = async (input: ScaceUserSignInInput) => {
+    const apiUrl = input.apiBaseUrl?.trim() || apiBaseUrl || DEFAULT_SCACE_API_URL;
+    setApiBaseUrl(apiUrl);
+    const profile = await scaceBridge.signInDesktopUser({ ...input, apiBaseUrl: apiUrl });
+    const [status, locs] = await Promise.all([
+      scaceBridge.getMachineAuthStatus(),
+      scaceBridge.listLocations().catch(() => [] as ScaceBranchInfo[]),
+    ]);
+    setIsPaired(false);
+    setDeviceContext(null);
+    setMachineAuthStatus(status);
+    setCloudOnline(true);
+    setDesktopUser(profile.user);
+    setOrganizations(profile.organizations);
+    setSelectedOrgId(profile.activeOrganizationId);
+    setLocations(locs);
+    setActiveLocationId(null);
+    toast.success(`Signed in as ${profile.user.name || profile.user.email || 'Operator'}`);
+  };
+
+  const handleSelectDesktopOrganization = async (orgId: string) => {
+    setSelectedOrgId(orgId);
+    setActiveLocationId(null);
+    setLocationsLoading(true);
+    try {
+      const [locs, status] = await Promise.all([
+        scaceBridge.selectDesktopOrganization(orgId),
+        scaceBridge.getMachineAuthStatus(),
+      ]);
+      setLocations(locs);
+      setMachineAuthStatus(status);
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
+    } finally {
+      setLocationsLoading(false);
+    }
+  };
+
+  const handleConfirmDesktopBranch = async (locId: string) => {
+    const matched = locations.find((l) => l.id === locId);
+    if (!matched || !desktopUser) {
+      throw new Error('Select a valid branch to open the desktop register.');
+    }
+    await scaceBridge.selectDesktopBranch(matched.id);
+    setActiveLocationId(matched.id);
+    const desktopUserShift = buildShiftFromWebState(
+      desktopUser,
+      matched,
+      settings.registerNumber,
+    );
+    setShift(desktopUserShift);
+    const ws = await hydrateCloudWorkspace({
+      locationId: matched.id,
+      branchName: matched.name,
+      cashierName: desktopUserShift.cashierName,
+      knownLocations: locations,
+    });
+    setScreen('sales');
+    toast.success(`Opened register at ${matched.name}`);
+    if (ws?.hasAvailableShift && ws.status === 'OFF_SHIFT' && ws.canClockIn) {
+      toast.info(
+        `Shift available (${ws.shiftName || ws.shiftNumber || 'Scheduled'}). Click Clock In in the register bar.`,
+      );
+    }
+  };
+
+  const handleSignOutDesktopUser = async () => {
+    await scaceBridge.signOutDesktopUser();
+    setDesktopUser(null);
+    setOrganizations([]);
+    setSelectedOrgId(null);
+    setLocations([]);
+    setActiveLocationId(null);
+    setShiftWorkspace(null);
+    setMachineAuthStatus(null);
+    setShift(EMPTY_SHIFT);
+    setScreen('sign-in');
+    toast.info('Signed out of Desktop session');
+  };
+
+  const handleRefreshLocations = async () => {
+    setLocationsLoading(true);
+    try {
+      const locs = await scaceBridge.listLocations();
+      setLocations(locs);
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
+    } finally {
+      setLocationsLoading(false);
+    }
+  };
+
   const handleLockTerminal = async () => {
-    if (inTauri) {
+    if (inTauri && isPaired) {
       await scaceBridge.operatorCheckOut('LOCK_TERMINAL').catch(() => undefined);
       setDeviceContext((prev) =>
         prev ? { ...prev, isUserCheckedIn: false, operator: null } : null,
@@ -1596,34 +1798,58 @@ export default function App() {
 
   const handleClockInShift = async () => {
     if (!activeLocationId) return;
-    const nextWs = await scaceBridge.clockInShift({
-      deviceId: effectiveDeviceContext?.device?.id,
-      deviceCheckInSessionId: deviceContext?.checkInSession?.id,
-      locationId: activeLocationId,
-    });
-    setShiftWorkspace(nextWs);
-    toast.success('Clocked in for shift');
+    try {
+      const checkInMethodRaw = String(deviceContext?.checkInSession?.checkInMethod ?? '').toUpperCase();
+      const verificationMethod = deviceContext?.checkInSession
+        ? checkInMethodRaw.includes('BADGE')
+          ? 'KIOSK_BADGE'
+          : 'KIOSK_PIN'
+        : 'SELF';
+      const nextWs = await scaceBridge.clockInShift({
+        shiftId: shiftWorkspace?.shiftId ?? undefined,
+        deviceId: deviceContext?.device?.id,
+        deviceCheckInSessionId: deviceContext?.checkInSession?.id,
+        locationId: activeLocationId,
+        verificationMethod,
+      });
+      setShiftWorkspace(nextWs);
+      toast.success(
+        nextWs.shiftName
+          ? `Clocked in to ${nextWs.shiftName}`
+          : 'Clocked in for shift',
+      );
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
+    }
   };
 
   const handleToggleShiftBreak = async (action: 'START' | 'END') => {
     if (!shiftWorkspace?.attendanceId) return;
-    const nextWs = await scaceBridge.toggleShiftBreak(shiftWorkspace.attendanceId, action);
-    setShiftWorkspace(nextWs);
-    toast.info(action === 'START' ? 'Break started' : 'Break ended');
+    try {
+      const nextWs = await scaceBridge.toggleShiftBreak(shiftWorkspace.attendanceId, action);
+      setShiftWorkspace(nextWs);
+      toast.info(action === 'START' ? 'Break started' : 'Break ended');
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
+    }
   };
 
   const handleClockOutShift = async (
     handoverNotes: string,
-    checklist: Array<{ label: string; completed: boolean }>,
+    checklist: Array<{ id?: string; label: string; done?: boolean; completed?: boolean }>,
   ) => {
     if (!shiftWorkspace?.attendanceId) return;
-    const nextWs = await scaceBridge.clockOutShift(
-      shiftWorkspace.attendanceId,
-      handoverNotes || undefined,
-      checklist,
-    );
-    setShiftWorkspace(nextWs);
-    toast.success('Clocked out & shift handover recorded');
+    try {
+      const nextWs = await scaceBridge.clockOutShift(
+        shiftWorkspace.attendanceId,
+        handoverNotes || undefined,
+        checklist,
+      );
+      setShiftWorkspace(nextWs);
+      toast.success('Clocked out & shift handover recorded');
+    } catch (err) {
+      toast.error(scaceBridge.formatError(err).message);
+    }
   };
 
   const handleDownloadCloudReceiptPdf = async (cloudReceiptId: string, receiptNumber: string) => {
@@ -1782,12 +2008,19 @@ export default function App() {
           oauthBusy={oauthBusy}
           oauthError={oauthError}
           onStartWebOAuth={handleStartWebOAuth}
+          onSignInWebWithEmail={handleSignInWebWithEmail}
           onSelectWebOrganization={handleSelectWebOrganization}
           onConfirmWebBranch={handleConfirmWebBranch}
           onSignOutWeb={handleSignOutWeb}
           isPaired={isPaired}
           deviceContext={deviceContext}
           machineAuthStatus={machineAuthStatus}
+          desktopUser={desktopUser}
+          onSignInDesktopUser={handleSignInDesktopUser}
+          onSelectDesktopOrganization={handleSelectDesktopOrganization}
+          onConfirmDesktopBranch={handleConfirmDesktopBranch}
+          onSignOutDesktopUser={handleSignOutDesktopUser}
+          onRefreshLocations={handleRefreshLocations}
           onPairTerminal={handlePairTerminal}
           onStartDeviceCode={handleStartDeviceCode}
           onPollDeviceCode={handlePollDeviceCode}
@@ -1969,11 +2202,27 @@ export default function App() {
               deviceContext={deviceContext}
               machineAuthStatus={machineAuthStatus}
               webUser={webUser}
+              desktopUser={desktopUser}
+              organizations={!inTauri || (Boolean(desktopUser) && !isPaired) ? organizations : []}
               activeOrganization={activeOrganization}
-              locations={!inTauri ? locations : []}
+              locations={!inTauri || (Boolean(desktopUser) && !isPaired) ? locations : []}
               activeLocationId={activeLocationId}
-              onSelectBranchLocation={!inTauri ? handleConfirmWebBranch : undefined}
+              onSelectOrganization={
+                !inTauri
+                  ? handleSelectWebOrganization
+                  : desktopUser && !isPaired
+                    ? handleSelectDesktopOrganization
+                    : undefined
+              }
+              onSelectBranchLocation={
+                !inTauri
+                  ? handleConfirmWebBranch
+                  : desktopUser && !isPaired
+                    ? handleConfirmDesktopBranch
+                    : undefined
+              }
               onSignOutWeb={!inTauri ? handleSignOutWeb : undefined}
+              onSignOutDesktopUser={inTauri && desktopUser ? handleSignOutDesktopUser : undefined}
               onSaveApiBaseUrl={async (url) => {
                 const normalized = await scaceBridge.setApiBaseUrl(url);
                 setApiBaseUrl(normalized);
@@ -1983,7 +2232,7 @@ export default function App() {
                 setCloudOnline(res.ok);
                 return res;
               }}
-              onUnpairTerminal={inTauri ? handleUnpairTerminal : undefined}
+              onUnpairTerminal={inTauri && isPaired ? handleUnpairTerminal : undefined}
               onSaveSettings={handleSaveSettings}
               onLockTerminal={handleLockTerminal}
               onOpenDrawerTest={handleOpenDrawer}

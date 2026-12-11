@@ -97,7 +97,7 @@ interface SalesRegisterViewProps {
   onToggleShiftBreak?: (action: 'START' | 'END') => Promise<void>;
   onClockOutShift?: (
     handoverNotes: string,
-    checklist: Array<{ label: string; completed: boolean }>,
+    checklist: Array<{ id?: string; label: string; done?: boolean; completed?: boolean }>,
   ) => Promise<void>;
 }
 
@@ -272,7 +272,9 @@ export function SalesRegisterView({
       await onClockOutShift(
         handoverNotes.trim(),
         DEFAULT_HANDOVER_ITEMS.map((label, idx) => ({
+          id: `chk-${idx + 1}`,
           label,
+          done: checklistState[idx] ?? false,
           completed: checklistState[idx] ?? false,
         })),
       );
@@ -286,6 +288,38 @@ export function SalesRegisterView({
   const shiftStatus = shiftWorkspace?.status ?? 'OFF_SHIFT';
   const isClockedIn = shiftStatus === 'CLOCKED_IN';
   const isOnBreak = shiftStatus === 'ON_BREAK';
+  const hasAvailableShift = Boolean(shiftWorkspace?.hasAvailableShift);
+  const shiftWindowLabel = (() => {
+    if (!shiftWorkspace?.scheduledStart) return null;
+    try {
+      const start = new Date(shiftWorkspace.scheduledStart).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const end = shiftWorkspace.scheduledEnd
+        ? new Date(shiftWorkspace.scheduledEnd).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : null;
+      return end ? `${start}–${end}` : start;
+    } catch {
+      return null;
+    }
+  })();
+  const clockInBlockedReason =
+    !isClockedIn && !isOnBreak && shiftWorkspace?.canClockIn === false
+      ? shiftWorkspace.readinessReasons?.[0] ??
+        (shiftWorkspace.hasStaffProfile === false
+          ? 'No staff profile linked to account'
+          : null)
+      : null;
+  const isClockInDisabled =
+    shiftBusy ||
+    (hasAvailableShift
+      ? shiftWorkspace?.canClockIn === false
+      : shiftWorkspace?.hasStaffProfile === false ||
+        shiftWorkspace?.requireScheduledShiftForClockIn === true);
 
   return (
     <div className="flex-1 flex min-w-0 h-screen overflow-hidden">
@@ -408,10 +442,10 @@ export function SalesRegisterView({
 
         {isCloudMode && onClockInShift && (
           <div className="bg-surface-low border-b border-border px-6 py-2 flex items-center justify-between gap-3 text-xs shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
               <span className="font-medium text-foreground">
-                {shift.cashierName}
+                {shiftWorkspace?.staffName || shift.cashierName}
               </span>
               <span className="text-muted-foreground">·</span>
               <span
@@ -421,18 +455,33 @@ export function SalesRegisterView({
                     ? 'text-success'
                     : isOnBreak
                       ? 'text-warning'
-                      : 'text-muted-foreground',
+                      : hasAvailableShift
+                        ? 'text-info'
+                        : 'text-muted-foreground',
                 )}
               >
                 {isClockedIn
                   ? 'Shift Clocked In'
                   : isOnBreak
                     ? 'On Break'
-                    : 'Off Shift'}
+                    : hasAvailableShift
+                      ? 'Shift Available'
+                      : 'Off Shift'}
               </span>
-              {shiftWorkspace?.shiftName && (
-                <span className="text-muted-foreground hidden md:inline">
-                  · {shiftWorkspace.shiftName}
+              {(shiftWorkspace?.shiftName || shiftWorkspace?.shiftNumber) && (
+                <span className="text-muted-foreground truncate">
+                  · {shiftWorkspace.shiftName || shiftWorkspace.shiftNumber}
+                  {shiftWindowLabel ? ` (${shiftWindowLabel})` : ''}
+                </span>
+              )}
+              {shiftWorkspace?.workCenterName && (
+                <span className="text-muted-foreground hidden lg:inline">
+                  · {shiftWorkspace.workCenterName}
+                </span>
+              )}
+              {clockInBlockedReason && (
+                <span className="text-warning hidden md:inline">
+                  · {clockInBlockedReason}
                 </span>
               )}
             </div>
@@ -441,9 +490,10 @@ export function SalesRegisterView({
               {!isClockedIn && !isOnBreak && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant={hasAvailableShift ? 'default' : 'outline'}
                   size="sm"
-                  disabled={shiftBusy}
+                  disabled={isClockInDisabled}
+                  title={clockInBlockedReason || undefined}
                   onClick={async () => {
                     setShiftBusy(true);
                     try {
@@ -455,7 +505,13 @@ export function SalesRegisterView({
                   className="h-7 px-2.5 text-[11px]"
                 >
                   <Clock className="w-3 h-3" aria-hidden="true" />
-                  <span>Clock In</span>
+                  <span>
+                    {shiftBusy
+                      ? 'Clocking In...'
+                      : hasAvailableShift
+                        ? 'Clock In to Shift'
+                        : 'Clock In'}
+                  </span>
                 </Button>
               )}
               {(isClockedIn || isOnBreak) && onToggleShiftBreak && (

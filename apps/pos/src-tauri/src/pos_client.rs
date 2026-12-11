@@ -16,6 +16,7 @@ const KEYRING_OAUTH_ACCESS_KEY: &str = "oauth_access_token";
 const KEYRING_OAUTH_REFRESH_KEY: &str = "oauth_refresh_token";
 const KEYRING_OAUTH_EXPIRES_KEY: &str = "oauth_expires_at";
 const KEYRING_OAUTH_CLIENT_KEY: &str = "oauth_client_id";
+const KEYRING_USER_TOKEN_KEY: &str = "user_session_token";
 const KEYRING_BASE_URL_KEY: &str = "api_base_url";
 const KEYRING_LOCATION_KEY: &str = "bound_location_id";
 const KEYRING_ORG_KEY: &str = "bound_organization_id";
@@ -27,6 +28,7 @@ pub const DESKTOP_OAUTH_CLIENT_ID: &str = "scace_pos_desktop";
 pub enum MachineAuthMode {
     DeviceCredential,
     OAuthDevice,
+    UserSession,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,6 +37,7 @@ pub struct MachineAuthStatusDto {
     pub paired: bool,
     pub auth_method: Option<String>,
     pub has_checkin_token: bool,
+    pub has_user_session: bool,
     pub api_base_url: String,
     pub bound_location_id: Option<String>,
     pub bound_organization_id: Option<String>,
@@ -54,7 +57,7 @@ pub struct PosState {
     pub http: Client,
     /// Configured Scace API origin, e.g. "https://api.scace.io"
     pub api_base_url: RwLock<String>,
-    /// Active machine auth mechanism (Setup Token credential vs RFC 8628 OAuth Device Code)
+    /// Active machine auth mechanism (Setup Token credential, RFC 8628 OAuth Device Code, or User Session)
     pub auth_mode: RwLock<Option<MachineAuthMode>>,
     /// Long-lived terminal token ("scace_dev_..."), mirrored from OS keychain
     pub device_credential: RwLock<Option<String>>,
@@ -66,6 +69,8 @@ pub struct PosState {
     pub oauth_expires_at_epoch: RwLock<Option<i64>>,
     /// RFC 8628 OAuth2 client ID (defaults to "scace_pos_desktop")
     pub oauth_client_id: RwLock<Option<String>>,
+    /// Better Auth bearer session token for signed-in desktop user, mirrored from OS keychain
+    pub user_session_token: RwLock<Option<String>>,
     /// Single-flight mutex guarding OAuth2 refresh-token rotation
     pub oauth_refresh_lock: Mutex<()>,
     /// Bound branch ID ("loc_..."), sent via X-Location-Id when present
@@ -90,10 +95,15 @@ impl PosState {
             .and_then(|s| s.trim().parse::<i64>().ok());
         let saved_oauth_client =
             read_keyring(KEYRING_OAUTH_CLIENT_KEY).filter(|s| !s.trim().is_empty());
+        let saved_user_token =
+            read_keyring(KEYRING_USER_TOKEN_KEY).filter(|s| !s.trim().is_empty());
         let saved_loc = read_keyring(KEYRING_LOCATION_KEY).filter(|s| !s.trim().is_empty());
         let saved_org = read_keyring(KEYRING_ORG_KEY).filter(|s| !s.trim().is_empty());
 
         let saved_mode = match read_keyring(KEYRING_AUTH_MODE_KEY).as_deref() {
+            Some("user_session") if saved_user_token.is_some() => {
+                Some(MachineAuthMode::UserSession)
+            }
             Some("oauth_device") if saved_oauth_access.is_some() => {
                 Some(MachineAuthMode::OAuthDevice)
             }
@@ -105,6 +115,8 @@ impl PosState {
                     Some(MachineAuthMode::DeviceCredential)
                 } else if saved_oauth_access.is_some() {
                     Some(MachineAuthMode::OAuthDevice)
+                } else if saved_user_token.is_some() {
+                    Some(MachineAuthMode::UserSession)
                 } else {
                     None
                 }
@@ -126,6 +138,7 @@ impl PosState {
             oauth_refresh_token: RwLock::new(saved_oauth_refresh),
             oauth_expires_at_epoch: RwLock::new(saved_oauth_expires),
             oauth_client_id: RwLock::new(saved_oauth_client),
+            user_session_token: RwLock::new(saved_user_token),
             oauth_refresh_lock: Mutex::new(()),
             bound_location_id: RwLock::new(saved_loc),
             bound_organization_id: RwLock::new(saved_org),
@@ -137,26 +150,34 @@ impl PosState {
         match *self.auth_mode.read().await {
             Some(MachineAuthMode::DeviceCredential) => self.device_credential.read().await.is_some(),
             Some(MachineAuthMode::OAuthDevice) => self.oauth_access_token.read().await.is_some(),
-            None => false,
+            Some(MachineAuthMode::UserSession) | None => false,
         }
+    }
+
+    pub async fn has_user_session(&self) -> bool {
+        matches!(*self.auth_mode.read().await, Some(MachineAuthMode::UserSession))
+            && self.user_session_token.read().await.is_some()
     }
 
     pub async fn auth_status(&self) -> MachineAuthStatusDto {
         let mode = self.auth_mode.read().await.clone();
         let paired = self.is_paired().await;
-        let auth_method = if paired {
-            match mode {
-                Some(MachineAuthMode::DeviceCredential) => Some("device_credential".to_string()),
-                Some(MachineAuthMode::OAuthDevice) => Some("oauth_device".to_string()),
-                None => None,
+        let has_user_session = self.has_user_session().await;
+        let auth_method = match mode {
+            Some(MachineAuthMode::DeviceCredential) if paired => {
+                Some("device_credential".to_string())
             }
-        } else {
-            None
+            Some(MachineAuthMode::OAuthDevice) if paired => Some("oauth_device".to_string()),
+            Some(MachineAuthMode::UserSession) if has_user_session => {
+                Some("user_session".to_string())
+            }
+            _ => None,
         };
         MachineAuthStatusDto {
             paired,
             auth_method,
             has_checkin_token: self.checkin_token.read().await.is_some(),
+            has_user_session,
             api_base_url: self.api_base_url.read().await.clone(),
             bound_location_id: self.bound_location_id.read().await.clone(),
             bound_organization_id: self.bound_organization_id.read().await.clone(),
@@ -218,6 +239,7 @@ impl PosState {
         delete_keyring(KEYRING_OAUTH_REFRESH_KEY);
         delete_keyring(KEYRING_OAUTH_EXPIRES_KEY);
         delete_keyring(KEYRING_OAUTH_CLIENT_KEY);
+        delete_keyring(KEYRING_USER_TOKEN_KEY);
 
         self.set_bound_context(
             Some(location_id.unwrap_or("")),
@@ -232,6 +254,7 @@ impl PosState {
         *self.oauth_refresh_token.write().await = None;
         *self.oauth_expires_at_epoch.write().await = None;
         *self.oauth_client_id.write().await = None;
+        *self.user_session_token.write().await = None;
         *self.checkin_token.write().await = None;
         Ok(())
     }
@@ -261,6 +284,7 @@ impl PosState {
         }
 
         delete_keyring(KEYRING_CREDENTIAL_KEY);
+        delete_keyring(KEYRING_USER_TOKEN_KEY);
 
         if location_id.is_some() || organization_id.is_some() {
             self.set_bound_context(location_id, organization_id).await?;
@@ -273,6 +297,39 @@ impl PosState {
         *self.oauth_access_token.write().await = Some(access_token.to_string());
         *self.oauth_refresh_token.write().await = refresh_token.map(|s| s.to_string());
         *self.oauth_expires_at_epoch.write().await = Some(expires_epoch);
+        *self.user_session_token.write().await = None;
+        *self.checkin_token.write().await = None;
+        Ok(())
+    }
+
+    pub async fn persist_user_session(
+        &self,
+        base_url: &str,
+        session_token: &str,
+        organization_id: Option<&str>,
+    ) -> Result<(), ScaceApiErrorPayload> {
+        let normalized_url = base_url.trim().trim_end_matches('/').to_string();
+        write_keyring(KEYRING_BASE_URL_KEY, &normalized_url)?;
+        write_keyring(KEYRING_AUTH_MODE_KEY, "user_session")?;
+        write_keyring(KEYRING_USER_TOKEN_KEY, session_token)?;
+
+        delete_keyring(KEYRING_CREDENTIAL_KEY);
+        delete_keyring(KEYRING_OAUTH_ACCESS_KEY);
+        delete_keyring(KEYRING_OAUTH_REFRESH_KEY);
+        delete_keyring(KEYRING_OAUTH_EXPIRES_KEY);
+        delete_keyring(KEYRING_OAUTH_CLIENT_KEY);
+
+        self.set_bound_context(Some(""), Some(organization_id.unwrap_or("")))
+            .await?;
+
+        *self.api_base_url.write().await = normalized_url;
+        *self.auth_mode.write().await = Some(MachineAuthMode::UserSession);
+        *self.device_credential.write().await = None;
+        *self.oauth_access_token.write().await = None;
+        *self.oauth_refresh_token.write().await = None;
+        *self.oauth_expires_at_epoch.write().await = None;
+        *self.oauth_client_id.write().await = None;
+        *self.user_session_token.write().await = Some(session_token.to_string());
         *self.checkin_token.write().await = None;
         Ok(())
     }
@@ -309,6 +366,7 @@ impl PosState {
         delete_keyring(KEYRING_OAUTH_REFRESH_KEY);
         delete_keyring(KEYRING_OAUTH_EXPIRES_KEY);
         delete_keyring(KEYRING_OAUTH_CLIENT_KEY);
+        delete_keyring(KEYRING_USER_TOKEN_KEY);
         delete_keyring(KEYRING_LOCATION_KEY);
         delete_keyring(KEYRING_ORG_KEY);
 
@@ -318,6 +376,7 @@ impl PosState {
         *self.oauth_refresh_token.write().await = None;
         *self.oauth_expires_at_epoch.write().await = None;
         *self.oauth_client_id.write().await = None;
+        *self.user_session_token.write().await = None;
         *self.bound_location_id.write().await = None;
         *self.bound_organization_id.write().await = None;
         *self.checkin_token.write().await = None;
@@ -358,10 +417,21 @@ impl PosState {
                     }
                 })
             }
+            Some(MachineAuthMode::UserSession) => {
+                self.user_session_token.read().await.clone().ok_or_else(|| {
+                    ScaceApiErrorPayload {
+                        status_code: 401,
+                        code: "USER_SESSION_EXPIRED".into(),
+                        message: "User session expired. Please sign in again.".into(),
+                        request_id: None,
+                        issues: None,
+                    }
+                })
+            }
             None => Err(ScaceApiErrorPayload {
                 status_code: 401,
                 code: "DEVICE_NOT_INITIALIZED".into(),
-                message: "Terminal is not paired. Authorize using a Setup Code/Token or Device Code.".into(),
+                message: "Terminal is not paired. Authorize using a Setup Code/Token, Device Code, or Organization Sign-In.".into(),
                 request_id: None,
                 issues: None,
             }),
@@ -694,7 +764,7 @@ impl PosState {
         })
     }
 
-    async fn handle_error_response(&self, response: Response) -> ScaceApiErrorPayload {
+    pub async fn handle_error_response(&self, response: Response) -> ScaceApiErrorPayload {
         let status = response.status();
         let request_id = response
             .headers()

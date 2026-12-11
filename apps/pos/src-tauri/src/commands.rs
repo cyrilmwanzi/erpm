@@ -76,6 +76,61 @@ pub struct SanitizedCheckInResult {
     pub operator: Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSignInEmailInput {
+    pub api_base_url: Option<String>,
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SanitizedUserProfileResult {
+    pub user: Value,
+    pub active_organization_id: Option<String>,
+    pub organizations: Value,
+}
+
+async fn resolve_and_sync_user_profile(
+    state: &PosState,
+    me: Value,
+) -> Result<SanitizedUserProfileResult, ScaceApiErrorPayload> {
+    let orgs = me
+        .get("organizations")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let org_ids: Vec<String> = orgs
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|o| o.get("id").and_then(|v| v.as_str()).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let current_bound_org = state.bound_organization_id.read().await.clone();
+    let valid_bound_org = current_bound_org.filter(|id| org_ids.contains(id));
+    let me_active_org = me
+        .get("activeOrganizationId")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+        .filter(|id| org_ids.contains(id));
+    let resolved_org = valid_bound_org
+        .or(me_active_org)
+        .or_else(|| org_ids.into_iter().next());
+
+    if let Some(ref org_id) = resolved_org {
+        let _ = state.set_bound_context(None, Some(org_id)).await;
+    }
+
+    Ok(SanitizedUserProfileResult {
+        user: me.get("user").cloned().unwrap_or(Value::Null),
+        active_organization_id: resolved_org,
+        organizations: orgs,
+    })
+}
+
 #[tauri::command]
 pub async fn pos_is_paired(state: State<'_, PosState>) -> Result<bool, ScaceApiErrorPayload> {
     Ok(state.is_paired().await)
@@ -122,6 +177,124 @@ pub async fn pos_set_bound_location(
 
 #[tauri::command]
 pub async fn pos_unpair_device(state: State<'_, PosState>) -> Result<(), ScaceApiErrorPayload> {
+    state.clear_pairing().await
+}
+
+#[tauri::command]
+pub async fn pos_user_sign_in_email(
+    state: State<'_, PosState>,
+    input: UserSignInEmailInput,
+) -> Result<SanitizedUserProfileResult, ScaceApiErrorPayload> {
+    let base_url = match input.api_base_url {
+        Some(ref u) if !u.trim().is_empty() => state.set_api_base_url(u).await?,
+        _ => state.api_base_url.read().await.clone(),
+    };
+
+    let url = format!("{base_url}/api/auth/sign-in/email");
+    let res = state
+        .http
+        .post(&url)
+        .json(&json!({
+            "email": input.email.trim(),
+            "password": input.password,
+        }))
+        .send()
+        .await
+        .map_err(|e| ScaceApiErrorPayload {
+            status_code: 0,
+            code: "NETWORK_ERROR".into(),
+            message: format!("Sign-in request failed: {e}"),
+            request_id: None,
+            issues: None,
+        })?;
+
+    if !res.status().is_success() {
+        return Err(state.handle_error_response(res).await);
+    }
+
+    let header_token = res
+        .headers()
+        .get("set-auth-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let auth_json: Value = res.json().await.map_err(|e| ScaceApiErrorPayload {
+        status_code: 500,
+        code: "PARSE_ERROR".into(),
+        message: format!("Invalid authentication response: {e}"),
+        request_id: None,
+        issues: None,
+    })?;
+
+    let token = auth_json
+        .get("token")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or(header_token)
+        .ok_or_else(|| ScaceApiErrorPayload {
+            status_code: 500,
+            code: "MISSING_SESSION_TOKEN".into(),
+            message: "Authentication succeeded without a session bearer token.".into(),
+            request_id: None,
+            issues: None,
+        })?;
+
+    state.persist_user_session(&base_url, &token, None).await?;
+
+    let me: Value = state
+        .request_json::<Value, Value>(Method::GET, "/api/v1/me", None, true)
+        .await?;
+
+    resolve_and_sync_user_profile(&state, me).await
+}
+
+#[tauri::command]
+pub async fn pos_user_get_me(
+    state: State<'_, PosState>,
+) -> Result<SanitizedUserProfileResult, ScaceApiErrorPayload> {
+    let me: Value = state
+        .request_json::<Value, Value>(Method::GET, "/api/v1/me", None, true)
+        .await?;
+    resolve_and_sync_user_profile(&state, me).await
+}
+
+#[tauri::command]
+pub async fn pos_user_set_organization(
+    state: State<'_, PosState>,
+    organization_id: String,
+) -> Result<(), ScaceApiErrorPayload> {
+    let org_id = organization_id.trim();
+    if org_id.is_empty() {
+        return Err(ScaceApiErrorPayload {
+            status_code: 400,
+            code: "INVALID_ORGANIZATION_ID".into(),
+            message: "Organization ID cannot be empty.".into(),
+            request_id: None,
+            issues: None,
+        });
+    }
+    let payload = json!({ "organizationId": org_id });
+    let _: Value = state
+        .request_json(
+            Method::POST,
+            "/api/auth/organization/set-active",
+            Some(&payload),
+            true,
+        )
+        .await?;
+    state.set_bound_context(Some(""), Some(org_id)).await
+}
+
+#[tauri::command]
+pub async fn pos_user_sign_out(state: State<'_, PosState>) -> Result<(), ScaceApiErrorPayload> {
+    if state.has_user_session().await {
+        let payload = json!({});
+        let _ = state
+            .request_json::<Value, Value>(Method::POST, "/api/auth/sign-out", Some(&payload), true)
+            .await;
+    }
     state.clear_pairing().await
 }
 

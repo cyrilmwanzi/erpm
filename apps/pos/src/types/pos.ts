@@ -692,13 +692,29 @@ export type ScaceMpesaSimulatorOutcome = 'SUCCESS' | 'CANCELLED' | 'FAILED' | 'T
 export interface ScaceShiftWorkspace {
   attendanceId?: string | null;
   shiftId?: string | null;
+  shiftNumber?: string | null;
   shiftName?: string | null;
+  shiftStatus?: string | null;
+  shiftLocationName?: string | null;
+  workCenterName?: string | null;
   status: 'OFF_SHIFT' | 'CLOCKED_IN' | 'ON_BREAK' | 'CLOCKED_OUT' | string;
   clockedInAt?: string | null;
   breakStartedAt?: string | null;
   scheduledStart?: string | null;
   scheduledEnd?: string | null;
   locationId?: string | null;
+  staffId?: string | null;
+  staffName?: string | null;
+  employeeCode?: string | null;
+  hasStaffProfile?: boolean;
+  hasAvailableShift?: boolean;
+  canClockIn?: boolean;
+  readinessReasons?: string[];
+  windowOpensAt?: string | null;
+  windowClosesAt?: string | null;
+  requireScheduledShiftForClockIn?: boolean;
+  geofenceRequired?: boolean;
+  deviceCheckInRequired?: boolean;
 }
 
 export interface ScaceCloudStatusSummary {
@@ -728,14 +744,29 @@ export interface ScaceOrganizationSummary {
   memberId?: string;
 }
 
+export interface ScaceWebProfile {
+  user: ScaceAuthUser;
+  activeOrganizationId: string | null;
+  organizations: ScaceOrganizationSummary[];
+}
+
+export interface ScaceUserSignInInput {
+  apiBaseUrl?: string;
+  email: string;
+  password: string;
+}
+
 export interface ScaceWebOAuthSession {
+  authKind?: 'oauth2' | 'bearer';
   accessToken: string;
   refreshToken?: string;
   expiresAtMs?: number;
+  tokenOrganizationId?: string | null;
   organizationId?: string | null;
   locationId?: string | null;
   apiBaseUrl?: string;
   authPortalUrl?: string;
+  user?: ScaceAuthUser | null;
 }
 
 export interface ScaceDeviceCodeStart {
@@ -755,8 +786,9 @@ export interface ScaceDeviceCodePoll {
 
 export interface ScaceMachineAuthStatus {
   isPaired: boolean;
-  authKind: 'NONE' | 'DEVICE_CREDENTIAL' | 'OAUTH_BEARER' | string;
+  authKind: 'NONE' | 'DEVICE_CREDENTIAL' | 'OAUTH_BEARER' | 'USER_SESSION' | string;
   hasCheckinToken: boolean;
+  hasUserSession?: boolean;
   apiBaseUrl: string;
   boundLocationId?: string | null;
   boundOrganizationId?: string | null;

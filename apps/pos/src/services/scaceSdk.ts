@@ -355,7 +355,7 @@ export const scaceSdk = createScaceClient({
       return;
     }
 
-    if (authType === 'oauth2Bearer' && err.statusCode === 401) {
+    if ((authType === 'oauth2Bearer' || authType === 'bearer') && err.statusCode === 401) {
       clearWebOAuthSession();
       sessionExpiredListener?.(err);
     }
@@ -400,33 +400,37 @@ function applyWebOAuthSessionToSdk(session: ScaceWebOAuthSession): void {
   if (session.apiBaseUrl) {
     scaceSdk.setBaseUrl(session.apiBaseUrl);
   }
-  scaceSdk.setOAuthTokens(session.accessToken, {
-    refreshToken: session.refreshToken,
-    clientId: WEB_OAUTH_CLIENT_ID,
-    onTokenRefreshed: (tokens) => {
-      const current = getStoredWebOAuthSession() ?? session;
-      const updated: ScaceWebOAuthSession = {
-        ...current,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken ?? current.refreshToken,
-        expiresAtMs: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : current.expiresAtMs,
-      };
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(BROWSER_STORAGE_KEYS.webOAuthSession, JSON.stringify(updated));
-      }
-    },
-    onAuthInvalid: () => {
-      clearWebOAuthSession();
-      sessionExpiredListener?.(
-        buildSdkApiError({
-          statusCode: 401,
-          error: 'Unauthorized',
-          code: 'OAUTH_SESSION_EXPIRED',
-          message: 'Your Scace sign-in session expired. Please sign in again.',
-        }),
-      );
-    },
-  });
+  if (session.authKind === 'bearer') {
+    scaceSdk.setBearerToken(session.accessToken);
+  } else {
+    scaceSdk.setOAuthTokens(session.accessToken, {
+      refreshToken: session.refreshToken,
+      clientId: WEB_OAUTH_CLIENT_ID,
+      onTokenRefreshed: (tokens) => {
+        const current = getStoredWebOAuthSession() ?? session;
+        const updated: ScaceWebOAuthSession = {
+          ...current,
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken ?? current.refreshToken,
+          expiresAtMs: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : current.expiresAtMs,
+        };
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(BROWSER_STORAGE_KEYS.webOAuthSession, JSON.stringify(updated));
+        }
+      },
+      onAuthInvalid: () => {
+        clearWebOAuthSession();
+        sessionExpiredListener?.(
+          buildSdkApiError({
+            statusCode: 401,
+            error: 'Unauthorized',
+            code: 'OAUTH_SESSION_EXPIRED',
+            message: 'Your Scace sign-in session expired. Please sign in again.',
+          }),
+        );
+      },
+    });
+  }
   const orgId =
     session.organizationId ??
     (typeof localStorage !== 'undefined'
@@ -490,15 +494,19 @@ export function persistSelectedWebBranch(locationId: string | null | undefined):
 export function clearWebOAuthSession(options?: { revokeRemote?: boolean }): void {
   const existing = getStoredWebOAuthSession();
   if (options?.revokeRemote && existing) {
-    const apiBaseUrl = existing.apiBaseUrl || getStoredBrowserApiUrl();
-    const token = existing.refreshToken || existing.accessToken;
-    const hint = existing.refreshToken ? 'refresh_token' : 'access_token';
-    void revokeOAuthToken({
-      apiBaseUrl,
-      token,
-      tokenTypeHint: hint,
-      clientId: WEB_OAUTH_CLIENT_ID,
-    }).catch(() => {});
+    if (existing.authKind === 'bearer') {
+      void scaceSdk.auth.signOut().catch(() => {});
+    } else {
+      const apiBaseUrl = existing.apiBaseUrl || getStoredBrowserApiUrl();
+      const token = existing.refreshToken || existing.accessToken;
+      const hint = existing.refreshToken ? 'refresh_token' : 'access_token';
+      void revokeOAuthToken({
+        apiBaseUrl,
+        token,
+        tokenTypeHint: hint,
+        clientId: WEB_OAUTH_CLIENT_ID,
+      }).catch(() => {});
+    }
   }
   if (typeof localStorage !== 'undefined') {
     localStorage.removeItem(BROWSER_STORAGE_KEYS.webOAuthSession);
@@ -519,6 +527,7 @@ interface PendingPkceState {
   redirectUri: string;
   apiBaseUrl: string;
   authPortalUrl: string;
+  organizationId?: string | null;
 }
 
 export function getWebOAuthRedirectUri(): string {
@@ -542,6 +551,7 @@ export async function startWebOAuthSignIn(params?: {
     redirectUri,
     apiBaseUrl,
     authPortalUrl,
+    organizationId: params?.organizationId?.trim() || null,
   };
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.setItem(BROWSER_STORAGE_KEYS.webPkcePending, JSON.stringify(pending));
@@ -628,13 +638,15 @@ export async function completeWebOAuthCallback(
     sessionStorage.removeItem(BROWSER_STORAGE_KEYS.webPkcePending);
   }
 
-  const callbackOrgId = params.get('organization_id')?.trim() || null;
+  const callbackOrgId = params.get('organization_id')?.trim() || pending.organizationId || null;
   const callbackLocationId = params.get('location_id')?.trim() || null;
 
   const session: ScaceWebOAuthSession = {
+    authKind: 'oauth2',
     accessToken: tokenRes.access_token,
     refreshToken: tokenRes.refresh_token,
     expiresAtMs: tokenRes.expires_in ? Date.now() + tokenRes.expires_in * 1000 : undefined,
+    tokenOrganizationId: callbackOrgId,
     organizationId: callbackOrgId,
     locationId: callbackLocationId,
     apiBaseUrl: pending.apiBaseUrl,

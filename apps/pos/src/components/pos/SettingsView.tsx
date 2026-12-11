@@ -60,11 +60,15 @@ interface SettingsViewProps {
   deviceContext?: ScaceDeviceContext | null;
   machineAuthStatus?: ScaceMachineAuthStatus | null;
   webUser?: ScaceAuthUser | null;
+  desktopUser?: ScaceAuthUser | null;
+  organizations?: ScaceOrganizationSummary[];
   activeOrganization?: ScaceOrganizationSummary | null;
   locations?: ScaceBranchInfo[];
   activeLocationId?: string | null;
+  onSelectOrganization?: (organizationId: string) => Promise<void>;
   onSelectBranchLocation?: (locationId: string) => Promise<void>;
   onSignOutWeb?: () => Promise<void>;
+  onSignOutDesktopUser?: () => Promise<void>;
   onSaveApiBaseUrl?: (url: string) => Promise<void>;
   onTestCloudHealth?: () => Promise<{ ok: boolean; message?: string }>;
   onUnpairTerminal?: () => Promise<void>;
@@ -92,11 +96,15 @@ export function SettingsView({
   deviceContext = null,
   machineAuthStatus = null,
   webUser = null,
+  desktopUser = null,
+  organizations = [],
   activeOrganization = null,
   locations = [],
   activeLocationId = null,
+  onSelectOrganization,
   onSelectBranchLocation,
   onSignOutWeb,
+  onSignOutDesktopUser,
   onSaveApiBaseUrl,
   onTestCloudHealth,
   onUnpairTerminal,
@@ -217,6 +225,8 @@ export function SettingsView({
     deviceContext?.device?.deviceCode || (inTauri ? 'DESKTOP-POS' : 'WEB-POS');
   const branchBadge =
     deviceContext?.branch?.code || shift.branchName || draft.branchLocation;
+  const signedInAccount = !inTauri ? webUser : desktopUser;
+  const signOutHandler = !inTauri ? onSignOutWeb : onSignOutDesktopUser;
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
@@ -231,7 +241,7 @@ export function SettingsView({
         <div className="flex items-center gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onLockTerminal}>
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{inTauri ? 'Lock Terminal' : 'Switch Branch'}</span>
+            <span>{inTauri && isPaired ? 'Lock Terminal' : 'Switch Branch'}</span>
           </Button>
           <Button type="button" size="sm" disabled={saving} onClick={handleSave}>
             <span>{saving ? 'Saving...' : 'Save Settings'}</span>
@@ -260,7 +270,9 @@ export function SettingsView({
                   ? inTauri
                     ? isPaired
                       ? 'Machine Authorized'
-                      : 'Online (Unpaired)'
+                      : desktopUser
+                        ? 'Account Signed In'
+                        : 'Online (Unpaired)'
                     : 'SDK Connected'
                   : 'Cloud Offline'}
               </span>
@@ -295,19 +307,20 @@ export function SettingsView({
               </div>
             </div>
 
-            {!inTauri && webUser && (
+            {signedInAccount && (
               <div className="rounded border border-border bg-surface-low p-2.5 text-[11px] space-y-1">
                 <p className="font-medium text-foreground">
-                  {webUser.name || webUser.email}
+                  {signedInAccount.name || signedInAccount.email}
                   {activeOrganization ? ` · ${activeOrganization.name}` : ''}
                 </p>
                 <p className="font-mono-tabular text-muted-foreground truncate">
-                  {webUser.email} · OAuth 2.1 PKCE
+                  {signedInAccount.email} ·{' '}
+                  {inTauri ? 'Desktop Account Session' : 'Scace Web Auth'}
                 </p>
               </div>
             )}
 
-            {inTauri && deviceContext && (
+            {inTauri && isPaired && deviceContext && (
               <div className="rounded border border-border bg-surface-low p-2.5 text-[11px] space-y-1">
                 <p className="font-medium text-foreground">
                   {deviceContext.branch?.name} ·{' '}
@@ -321,12 +334,12 @@ export function SettingsView({
             )}
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              {!inTauri && onSignOutWeb && (
+              {signedInAccount && signOutHandler && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => void onSignOutWeb()}
+                  onClick={() => void signOutHandler()}
                   className="text-xs text-muted-foreground hover:text-destructive"
                 >
                   <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
@@ -357,6 +370,28 @@ export function SettingsView({
                 {inTauri ? 'Rust Machine Backend' : 'Scace Web SDK'}
               </span>
             </div>
+
+            {organizations.length > 0 && onSelectOrganization && (
+              <div className="space-y-1">
+                <Label className="text-[11px]">Organization Workspace</Label>
+                <Select
+                  value={activeOrganization?.id || organizations[0]?.id || ''}
+                  onValueChange={(orgId) => void onSelectOrganization(orgId)}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Select organization..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {organizations.map((org) => (
+                      <SelectItem key={org.id} value={org.id}>
+                        {org.name}
+                        {org.role ? ` (${org.role})` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">

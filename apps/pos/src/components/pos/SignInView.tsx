@@ -41,12 +41,13 @@ import type {
   ScaceMachineAuthStatus,
   ScaceOrganizationSummary,
   ScacePairingInput,
+  ScaceUserSignInInput,
 } from '@/src/types/pos';
 
 interface SignInViewProps {
   apiBaseUrl?: string;
   authPortalUrl?: string;
-  // Web OAuth PKCE + Org/Branch selection props
+  // Web Auth (OAuth PKCE or Email Sign-In) + Org/Branch selection props
   webUser?: ScaceAuthUser | null;
   organizations?: ScaceOrganizationSummary[];
   selectedOrganizationId?: string | null;
@@ -56,13 +57,20 @@ interface SignInViewProps {
   oauthBusy?: boolean;
   oauthError?: string | null;
   onStartWebOAuth?: (params: { apiBaseUrl: string; authPortalUrl: string }) => Promise<void>;
+  onSignInWebWithEmail?: (input: ScaceUserSignInInput) => Promise<void>;
   onSelectWebOrganization?: (organizationId: string) => Promise<void>;
   onConfirmWebBranch?: (locationId: string) => Promise<void>;
   onSignOutWeb?: () => Promise<void>;
-  // Desktop Machine Auth props (Setup Code / Token + RFC 8628 Device Code + Staff Check-In)
+  // Desktop Machine Auth + Desktop User Organization Login props
   isPaired?: boolean;
   deviceContext?: ScaceDeviceContext | null;
   machineAuthStatus?: ScaceMachineAuthStatus | null;
+  desktopUser?: ScaceAuthUser | null;
+  onSignInDesktopUser?: (input: ScaceUserSignInInput) => Promise<void>;
+  onSelectDesktopOrganization?: (organizationId: string) => Promise<void>;
+  onConfirmDesktopBranch?: (locationId: string) => Promise<void>;
+  onSignOutDesktopUser?: () => Promise<void>;
+  onRefreshLocations?: () => Promise<void>;
   onPairTerminal?: (input: ScacePairingInput) => Promise<void>;
   onStartDeviceCode?: (params: {
     apiBaseUrl: string;
@@ -89,12 +97,19 @@ export function SignInView({
   oauthBusy = false,
   oauthError = null,
   onStartWebOAuth,
+  onSignInWebWithEmail,
   onSelectWebOrganization,
   onConfirmWebBranch,
   onSignOutWeb,
   isPaired = false,
   deviceContext = null,
   machineAuthStatus = null,
+  desktopUser = null,
+  onSignInDesktopUser,
+  onSelectDesktopOrganization,
+  onConfirmDesktopBranch,
+  onSignOutDesktopUser,
+  onRefreshLocations,
   onPairTerminal,
   onStartDeviceCode,
   onPollDeviceCode,
@@ -110,8 +125,14 @@ export function SignInView({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Desktop pairing tabs: setup code/token vs RFC 8628 device code
-  const [pairingTab, setPairingTab] = useState<'setup' | 'device-code'>('setup');
+  // Web & Desktop user email sign-in state
+  const [webAuthTab, setWebAuthTab] = useState<'oauth' | 'email'>('oauth');
+  const [accountEmail, setAccountEmail] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [showAccountPassword, setShowAccountPassword] = useState(false);
+
+  // Desktop pairing tabs: setup code/token, RFC 8628 device code, or organization account sign-in
+  const [pairingTab, setPairingTab] = useState<'setup' | 'device-code' | 'user-signin'>('setup');
   const [pairingCredentialInput, setPairingCredentialInput] = useState('');
   const [terminalName, setTerminalName] = useState('Front Counter Till #1');
   const [deviceOrgSlug, setDeviceOrgSlug] = useState('');
@@ -196,9 +217,13 @@ export function SignInView({
 
   useEffect(() => {
     setSubmitting(false);
-  }, [webUser, isPaired, oauthBusy]);
+  }, [webUser, desktopUser, isPaired, oauthBusy]);
 
   const activeError = errorMsg || oauthError || '';
+  const activeAccountUser = !inTauri ? webUser : !isPaired ? desktopUser : null;
+  const activeOrgHandler = !inTauri ? onSelectWebOrganization : onSelectDesktopOrganization;
+  const activeConfirmBranchHandler = !inTauri ? onConfirmWebBranch : onConfirmDesktopBranch;
+  const activeSignOutHandler = !inTauri ? onSignOutWeb : onSignOutDesktopUser;
 
   const handleStartWebSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -217,13 +242,38 @@ export function SignInView({
     }
   };
 
-  const handleConfirmBranchSubmit = async (e: React.FormEvent) => {
+  const handleAccountEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onConfirmWebBranch || !branchSelection) return;
+    const handler = inTauri ? onSignInDesktopUser : onSignInWebWithEmail;
+    if (!handler) return;
+    const trimmedEmail = accountEmail.trim();
+    if (!trimmedEmail || !accountPassword) {
+      setErrorMsg('Enter your organization email and password.');
+      return;
+    }
     setErrorMsg('');
     setSubmitting(true);
     try {
-      await onConfirmWebBranch(branchSelection);
+      await handler({
+        apiBaseUrl: cloudUrl.trim() || DEFAULT_SCACE_API_URL,
+        email: trimmedEmail,
+        password: accountPassword,
+      });
+      setAccountPassword('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Invalid email or password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmBranchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConfirmBranchHandler || !branchSelection) return;
+    setErrorMsg('');
+    setSubmitting(true);
+    try {
+      await activeConfirmBranchHandler(branchSelection);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to open branch workspace.');
     } finally {
@@ -384,7 +434,9 @@ export function SignInView({
                 {inTauri
                   ? isPaired
                     ? `${deviceContext?.branch?.name ?? 'Bound Branch'} · ${deviceContext?.device?.deviceCode ?? 'Desktop Terminal'}`
-                    : 'Desktop Machine Authorization'
+                    : desktopUser
+                      ? `${desktopUser.email || desktopUser.name || 'Signed In'} · Select Branch`
+                      : 'Desktop Terminal & Organization Auth'
                   : webUser
                     ? `${webUser.email || webUser.name || 'Signed In'} · Select Branch`
                     : 'Web Register Sign-In'}
@@ -396,7 +448,7 @@ export function SignInView({
             className={cn(
               'text-[11px] font-medium whitespace-nowrap',
               inTauri
-                ? isPaired
+                ? isPaired || desktopUser
                   ? 'text-success'
                   : 'text-info'
                 : webUser
@@ -409,14 +461,18 @@ export function SignInView({
                 ? machineAuthStatus?.authKind === 'OAUTH_BEARER'
                   ? 'Device Authorized'
                   : 'Terminal Paired'
-                : 'Unpaired'
+                : desktopUser
+                  ? 'Account Authorized'
+                  : 'Unpaired'
               : webUser
                 ? 'Authorized'
-                : 'OAuth 2.1 PKCE'}
+                : webAuthTab === 'email'
+                  ? 'Email Session'
+                  : 'OAuth 2.1 PKCE'}
           </span>
         </div>
 
-        {/* WEB POS AUTHORIZATION (Auth App OAuth 2.1 PKCE Redirect + Organization & Branch Selection) */}
+        {/* WEB POS AUTHORIZATION (Scace Auth OAuth 2.1 PKCE Redirect or Email Sign-In) */}
         {!inTauri && !webUser && (
           <section className="bg-card border border-border rounded-md p-6 flex flex-col gap-4">
             <div>
@@ -424,83 +480,225 @@ export function SignInView({
                 Sign in to Scace POS
               </h1>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Authenticate via your Scace Auth account, then choose your workspace organization and
-                branch.
+                Authenticate with your organization account, then choose your workspace organization
+                and branch.
               </p>
             </div>
 
-            <form onSubmit={handleStartWebSignIn} className="flex flex-col gap-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-muted-foreground">
-                  Auth Portal: <span className="font-mono-tabular text-foreground">{authUrl}</span>
-                </span>
+            {onSignInWebWithEmail && (
+              <div
+                role="tablist"
+                aria-label="Web sign-in method"
+                className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+              >
                 <button
                   type="button"
-                  onClick={() => setShowEndpoints((v) => !v)}
-                  className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  role="tab"
+                  aria-selected={webAuthTab === 'oauth'}
+                  onClick={() => {
+                    setWebAuthTab('oauth');
+                    setErrorMsg('');
+                  }}
+                  className={cn(
+                    'py-1.5 px-2.5 rounded-sm text-xs font-medium transition-all cursor-pointer whitespace-nowrap',
+                    webAuthTab === 'oauth'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
-                  <Settings2 className="w-3 h-3" aria-hidden="true" />
-                  <span>{showEndpoints ? 'Hide Hosts' : 'Configure Hosts'}</span>
+                  Scace Auth
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={webAuthTab === 'email'}
+                  onClick={() => {
+                    setWebAuthTab('email');
+                    setErrorMsg('');
+                  }}
+                  className={cn(
+                    'py-1.5 px-2.5 rounded-sm text-xs font-medium transition-all cursor-pointer whitespace-nowrap',
+                    webAuthTab === 'email'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Email Sign-In
                 </button>
               </div>
+            )}
 
-              {showEndpoints && (
-                <div className="rounded border border-border bg-surface-low p-3 flex flex-col gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="web-scace-api-url" className="text-[11px]">
-                      Scace API Host
-                    </Label>
-                    <Input
-                      id="web-scace-api-url"
-                      type="url"
-                      value={cloudUrl}
-                      onChange={(e) => setCloudUrl(e.target.value)}
-                      placeholder="https://api.scace.io"
-                      className="h-8 font-mono-tabular text-xs bg-card"
-                      required
-                    />
+            {webAuthTab === 'oauth' ? (
+              <form onSubmit={handleStartWebSignIn} className="flex flex-col gap-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-muted-foreground">
+                    Auth Portal:{' '}
+                    <span className="font-mono-tabular text-foreground">{authUrl}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowEndpoints((v) => !v)}
+                    className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" aria-hidden="true" />
+                    <span>{showEndpoints ? 'Hide Hosts' : 'Configure Hosts'}</span>
+                  </button>
+                </div>
+
+                {showEndpoints && (
+                  <div className="rounded border border-border bg-surface-low p-3 flex flex-col gap-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="web-scace-api-url" className="text-[11px]">
+                        Scace API Host
+                      </Label>
+                      <Input
+                        id="web-scace-api-url"
+                        type="url"
+                        value={cloudUrl}
+                        onChange={(e) => setCloudUrl(e.target.value)}
+                        placeholder="https://api.scace.io"
+                        className="h-8 font-mono-tabular text-xs bg-card"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="web-scace-auth-url" className="text-[11px]">
+                        Scace Auth Portal
+                      </Label>
+                      <Input
+                        id="web-scace-auth-url"
+                        type="url"
+                        value={authUrl}
+                        onChange={(e) => setAuthUrl(e.target.value)}
+                        placeholder="https://auth.scace.io"
+                        className="h-8 font-mono-tabular text-xs bg-card"
+                        required
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="web-scace-auth-url" className="text-[11px]">
-                      Scace Auth Portal
-                    </Label>
+                )}
+
+                {activeError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                    {activeError}
+                  </p>
+                )}
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={submitting || oauthBusy}
+                  className="w-full mt-1"
+                >
+                  {oauthBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>{oauthBusy ? 'Completing Sign-In...' : 'Sign in with Scace Auth'}</span>
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleAccountEmailSubmit} className="flex flex-col gap-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-muted-foreground truncate">
+                    API: <span className="font-mono-tabular text-foreground">{cloudUrl}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowEndpoints((v) => !v)}
+                    className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Settings2 className="w-3 h-3" aria-hidden="true" />
+                    <span>{showEndpoints ? 'Hide Host' : 'Configure Host'}</span>
+                  </button>
+                </div>
+
+                {showEndpoints && (
+                  <div className="rounded border border-border bg-surface-low p-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="web-email-api-url" className="text-[11px]">
+                        Scace API Host
+                      </Label>
+                      <Input
+                        id="web-email-api-url"
+                        type="url"
+                        value={cloudUrl}
+                        onChange={(e) => setCloudUrl(e.target.value)}
+                        placeholder="https://api.scace.io"
+                        className="h-8 font-mono-tabular text-xs bg-card"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="web-user-email">Organization Email</Label>
+                  <Input
+                    id="web-user-email"
+                    type="email"
+                    value={accountEmail}
+                    onChange={(e) => setAccountEmail(e.target.value)}
+                    placeholder="cashier@company.com"
+                    autoComplete="email"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="web-user-password">Password</Label>
+                  <div className="relative">
+                    <KeyRound
+                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
                     <Input
-                      id="web-scace-auth-url"
-                      type="url"
-                      value={authUrl}
-                      onChange={(e) => setAuthUrl(e.target.value)}
-                      placeholder="https://auth.scace.io"
-                      className="h-8 font-mono-tabular text-xs bg-card"
+                      id="web-user-password"
+                      type={showAccountPassword ? 'text' : 'password'}
+                      value={accountPassword}
+                      onChange={(e) => setAccountPassword(e.target.value)}
+                      placeholder="Enter account password"
+                      className="pl-9 pr-9"
+                      autoComplete="current-password"
                       required
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowAccountPassword((v) => !v)}
+                      aria-label={showAccountPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {showAccountPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
-              )}
 
-              {activeError && (
-                <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                  {activeError}
-                </p>
-              )}
-
-              <Button
-                type="submit"
-                size="lg"
-                disabled={submitting || oauthBusy}
-                className="w-full mt-1"
-              >
-                {oauthBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <LogIn className="w-4 h-4" aria-hidden="true" />
+                {activeError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                    {activeError}
+                  </p>
                 )}
-                <span>{oauthBusy ? 'Completing Sign-In...' : 'Sign in with Scace Auth'}</span>
-              </Button>
-            </form>
+
+                <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>{submitting ? 'Signing In...' : 'Sign In with Email'}</span>
+                </Button>
+              </form>
+            )}
           </section>
         )}
 
-        {!inTauri && webUser && (
+        {/* SHARED WORKSPACE & BRANCH SELECTION (Web Signed-In Users OR Desktop User Account Session) */}
+        {activeAccountUser && (
           <section className="bg-card border border-border rounded-md p-6 flex flex-col gap-4">
             <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div className="min-w-0">
@@ -510,14 +708,14 @@ export function SignInView({
                 <p className="text-xs text-muted-foreground mt-0.5 truncate">
                   Signed in as{' '}
                   <span className="font-medium text-foreground">
-                    {webUser.name || webUser.email || webUser.id}
+                    {activeAccountUser.name || activeAccountUser.email || activeAccountUser.id}
                   </span>
                 </p>
               </div>
-              {onSignOutWeb && (
+              {activeSignOutHandler && (
                 <button
                   type="button"
-                  onClick={() => void onSignOutWeb()}
+                  onClick={() => void activeSignOutHandler()}
                   className="text-[11px] font-medium text-muted-foreground hover:text-destructive inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <LogOut className="w-3 h-3" aria-hidden="true" />
@@ -527,21 +725,21 @@ export function SignInView({
             </div>
 
             <form onSubmit={handleConfirmBranchSubmit} className="flex flex-col gap-3.5">
-              {organizations.length > 0 && (
+              {organizations.length > 0 ? (
                 <div className="space-y-1.5">
-                  <Label htmlFor="web-pos-org" className="text-xs flex items-center gap-1.5">
+                  <Label htmlFor="pos-workspace-org" className="text-xs flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
                     <span>Organization</span>
                   </Label>
                   <Select
                     value={selectedOrganizationId || organizations[0]?.id || ''}
                     onValueChange={(orgId) => {
-                      if (onSelectWebOrganization) {
-                        void onSelectWebOrganization(orgId);
+                      if (activeOrgHandler) {
+                        void activeOrgHandler(orgId);
                       }
                     }}
                   >
-                    <SelectTrigger id="web-pos-org" className="text-xs">
+                    <SelectTrigger id="pos-workspace-org" className="text-xs">
                       <SelectValue placeholder="Select organization..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -554,19 +752,39 @@ export function SignInView({
                     </SelectContent>
                   </Select>
                 </div>
+              ) : (
+                <p className="text-xs text-warning bg-warning/10 border border-warning/25 rounded px-3 py-2">
+                  No organization membership found for this account yet.
+                </p>
               )}
 
               <div className="space-y-1.5">
-                <Label htmlFor="web-pos-branch" className="text-xs flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span>Branch Location</span>
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="pos-workspace-branch" className="text-xs flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
+                    <span>Branch Location</span>
+                  </Label>
+                  {onRefreshLocations && (
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshLocations()}
+                      disabled={locationsLoading}
+                      className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={cn('w-3 h-3', locationsLoading && 'animate-spin')}
+                        aria-hidden="true"
+                      />
+                      <span>Refresh</span>
+                    </button>
+                  )}
+                </div>
                 <Select
                   value={branchSelection}
                   onValueChange={setBranchSelection}
                   disabled={locationsLoading || locations.length === 0}
                 >
-                  <SelectTrigger id="web-pos-branch" className="text-xs">
+                  <SelectTrigger id="pos-workspace-branch" className="text-xs">
                     <SelectValue
                       placeholder={
                         locationsLoading
@@ -606,22 +824,23 @@ export function SignInView({
           </section>
         )}
 
-        {/* DESKTOP POS MACHINE AUTHORIZATION (Setup Code / Token + RFC 8628 Device Code) */}
-        {inTauri && !isPaired && (
+        {/* DESKTOP POS AUTHORIZATION (Setup Code / Token + RFC 8628 Device Code + Account Sign-In) */}
+        {inTauri && !isPaired && !desktopUser && (
           <section className="bg-card border border-border rounded-md p-6 flex flex-col gap-4">
             <div>
               <h1 className="font-display text-lg font-semibold text-foreground">
                 Authorize Desktop Terminal
               </h1>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Pair this machine exclusively with a one-time setup credential or RFC 8628 device code.
+                Pair this machine with a setup credential, device code, or sign in to your
+                organization account.
               </p>
             </div>
 
             <div
               role="tablist"
-              aria-label="Machine authorization method"
-              className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+              aria-label="Desktop authorization method"
+              className="grid grid-cols-3 gap-1 rounded-md bg-muted p-1"
             >
               <button
                 type="button"
@@ -632,7 +851,7 @@ export function SignInView({
                   setErrorMsg('');
                 }}
                 className={cn(
-                  'py-1.5 px-2.5 rounded-sm text-xs font-medium transition-all cursor-pointer whitespace-nowrap',
+                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
                   pairingTab === 'setup'
                     ? 'bg-background text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground',
@@ -649,13 +868,30 @@ export function SignInView({
                   setErrorMsg('');
                 }}
                 className={cn(
-                  'py-1.5 px-2.5 rounded-sm text-xs font-medium transition-all cursor-pointer whitespace-nowrap',
+                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
                   pairingTab === 'device-code'
                     ? 'bg-background text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 Device Code (RFC 8628)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={pairingTab === 'user-signin'}
+                onClick={() => {
+                  setPairingTab('user-signin');
+                  setErrorMsg('');
+                }}
+                className={cn(
+                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
+                  pairingTab === 'user-signin'
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Account Sign-In
               </button>
             </div>
 
@@ -715,6 +951,77 @@ export function SignInView({
                 <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
                   <Cloud className="w-4 h-4" aria-hidden="true" />
                   <span>{submitting ? 'Pairing Terminal...' : 'Initialize & Pair Terminal'}</span>
+                </Button>
+              </form>
+            ) : pairingTab === 'user-signin' ? (
+              <form onSubmit={handleAccountEmailSubmit} className="flex flex-col gap-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="desktop-user-api-url">Scace API Host</Label>
+                  <Input
+                    id="desktop-user-api-url"
+                    type="url"
+                    value={cloudUrl}
+                    onChange={(e) => setCloudUrl(e.target.value)}
+                    placeholder="https://api.scace.io"
+                    className="font-mono-tabular text-xs"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="desktop-user-email">Organization Email</Label>
+                  <Input
+                    id="desktop-user-email"
+                    type="email"
+                    value={accountEmail}
+                    onChange={(e) => setAccountEmail(e.target.value)}
+                    placeholder="cashier@company.com"
+                    autoComplete="email"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="desktop-user-password">Password</Label>
+                  <div className="relative">
+                    <KeyRound
+                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      id="desktop-user-password"
+                      type={showAccountPassword ? 'text' : 'password'}
+                      value={accountPassword}
+                      onChange={(e) => setAccountPassword(e.target.value)}
+                      placeholder="Enter account password"
+                      className="pl-9 pr-9"
+                      autoComplete="current-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAccountPassword((v) => !v)}
+                      aria-label={showAccountPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {showAccountPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {activeError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                    {activeError}
+                  </p>
+                )}
+
+                <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
+                  <LogIn className="w-4 h-4" aria-hidden="true" />
+                  <span>{submitting ? 'Signing In...' : 'Sign In to Organization'}</span>
                 </Button>
               </form>
             ) : !deviceChallenge ? (

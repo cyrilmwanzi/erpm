@@ -17,18 +17,22 @@ import {
 import {
   BROWSER_STORAGE_KEYS,
   clearBrowserPairing,
+  clearWebOAuthSession,
   createScaceClient,
   onScaceSessionExpired,
   persistBrowserCheckInToken,
   persistBrowserPairing,
+  persistWebOAuthSession,
   scaceSdk,
 } from '@/src/services/scaceSdk';
+import { tauriBackend } from '@/src/services/tauriBackend';
 import { SEED_CUSTOMERS, SEED_PRODUCTS, SEED_RECEIPTS, SEED_SETTINGS, SEED_SHIFT } from '@/src/services/seedData';
 import type { CartState, ScacePendingMpesaCheckout } from '@/src/types/pos';
 
 describe('Scace Cloud SDK & Bridge', () => {
   beforeEach(() => {
     clearBrowserPairing();
+    clearWebOAuthSession();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -434,6 +438,220 @@ describe('Scace Cloud SDK & Bridge', () => {
     expect(refunded.status).toBe('Refunded');
     expect(String(fetchSpy.mock.calls[5][0])).toContain('/api/v1/receipts/rec-55/refund');
   });
+
+  it('maps real backend /api/v1/work-shifts/my-workspace payloads and passes shiftId & checklist items on clock-in/out', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    persistWebOAuthSession({
+      authKind: 'bearer',
+      accessToken: 'sess_tok_1',
+      apiBaseUrl: 'https://api.scace.io',
+      organizationId: 'org-1',
+    });
+
+    const realWorkspace = {
+      staff: {
+        id: 'staff-1',
+        displayName: 'Amina Hassan',
+        employeeCode: 'EMP-01',
+      },
+      activeAttendance: null,
+      activeOrUpcomingShift: {
+        id: 'shift-101',
+        shiftNumber: 'SH-2026-09',
+        title: 'Morning Counter Shift',
+        startAt: '2026-12-11T08:00:00.000Z',
+        endAt: '2026-12-11T17:00:00.000Z',
+        status: 'PUBLISHED',
+        location: { id: 'loc-nbo', name: 'Nairobi Flagship' },
+        workCenter: { id: 'wc-1', name: 'Counter Till #1' },
+      },
+      policy: {
+        requireScheduledShiftForClockIn: true,
+        geofenceRequired: false,
+        deviceCheckInRequired: false,
+      },
+      checkInReadiness: {
+        canClockIn: true,
+        reasons: [],
+        windowOpensAt: '2026-12-11T07:45:00.000Z',
+        windowClosesAt: '2026-12-11T09:00:00.000Z',
+      },
+    };
+
+    const mapped = mapScaceShiftWorkspace(realWorkspace);
+    expect(mapped).toMatchObject({
+      shiftId: 'shift-101',
+      shiftNumber: 'SH-2026-09',
+      shiftName: 'Morning Counter Shift',
+      shiftStatus: 'PUBLISHED',
+      shiftLocationName: 'Nairobi Flagship',
+      workCenterName: 'Counter Till #1',
+      staffId: 'staff-1',
+      staffName: 'Amina Hassan',
+      employeeCode: 'EMP-01',
+      hasStaffProfile: true,
+      hasAvailableShift: true,
+      canClockIn: true,
+      status: 'OFF_SHIFT',
+      attendanceId: null,
+    });
+
+    const missingStaffMapped = mapScaceShiftWorkspace({
+      staff: null,
+      activeAttendance: null,
+      activeOrUpcomingShift: null,
+      checkInReadiness: { canClockIn: false, reasons: ['No staff profile linked to caller.'] },
+    });
+    expect(missingStaffMapped.hasStaffProfile).toBe(false);
+    expect(missingStaffMapped.hasAvailableShift).toBe(false);
+    expect(missingStaffMapped.canClockIn).toBe(false);
+    expect(missingStaffMapped.readinessReasons).toEqual(['No staff profile linked to caller.']);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ attendance: { id: 'att-77', status: 'CLOCKED_IN' } }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ...realWorkspace,
+            activeAttendance: {
+              id: 'att-77',
+              shiftId: 'shift-101',
+              status: 'CLOCKED_IN',
+              clockedInAt: '2026-12-11T08:02:00.000Z',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ attendance: { id: 'att-77', status: 'CLOCKED_OUT' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(realWorkspace), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const clockedIn = await scaceBridge.clockInShift({
+      shiftId: 'shift-101',
+      locationId: 'loc-nbo',
+      verificationMethod: 'SELF',
+    });
+    expect(clockedIn.status).toBe('CLOCKED_IN');
+    expect(clockedIn.attendanceId).toBe('att-77');
+    const clockInBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body ?? '{}'));
+    expect(clockInBody).toMatchObject({
+      shiftId: 'shift-101',
+      locationId: 'loc-nbo',
+      verificationMethod: 'SELF',
+    });
+
+    const clockedOut = await scaceBridge.clockOutShift('att-77', 'Till balanced', [
+      { label: 'Counted cash drawer', completed: true },
+    ]);
+    expect(clockedOut.status).toBe('OFF_SHIFT');
+    const clockOutBody = JSON.parse(String(fetchSpy.mock.calls[2][1]?.body ?? '{}'));
+    expect(clockOutBody.handoverChecklist).toEqual([
+      { id: 'chk-1', label: 'Counted cash drawer', done: true },
+    ]);
+  });
+
+  it('supports Web Email sign-in, bearer vs OAuth2 org switching, and Desktop account auth status normalization', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            token: 'ba_session_tok',
+            user: { id: 'usr-1', name: 'Amina', email: 'amina@scace.io' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: { id: 'usr-1', name: 'Amina', email: 'amina@scace.io' },
+            activeOrganizationId: 'org-1',
+            organizations: [
+              { id: 'org-1', name: 'Meridian Retail', role: 'OWNER' },
+              { id: 'org-2', name: 'East Coast Hub', role: 'MANAGER' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'org-2', name: 'East Coast Hub' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ locations: [{ id: 'loc-mba', name: 'Mombasa Branch' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    const profile = await scaceBridge.signInWebWithEmail({
+      apiBaseUrl: 'https://api.scace.io',
+      email: 'amina@scace.io',
+      password: 'secret-password',
+    });
+    expect(profile.user.email).toBe('amina@scace.io');
+    expect(profile.activeOrganizationId).toBe('org-1');
+    expect(scaceSdk.getAuthType()).toBe('bearer');
+
+    const switched = await scaceBridge.switchWebOrganization('org-2');
+    expect(switched.requiresOAuthReauth).toBe(false);
+    expect(switched.locations[0]?.id).toBe('loc-mba');
+
+    // Now simulate OAuth2 token bound to org-1 switching to org-2
+    persistWebOAuthSession({
+      authKind: 'oauth2',
+      accessToken: 'oauth_org1',
+      tokenOrganizationId: 'org-1',
+      organizationId: 'org-1',
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    });
+    const reauthSwitch = await scaceBridge.switchWebOrganization('org-2');
+    expect(reauthSwitch.requiresOAuthReauth).toBe(true);
+    expect(reauthSwitch.authorizeUrl).toContain('organization_id=org-2');
+
+    // Desktop Tauri normalization for USER_SESSION
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(true);
+    vi.spyOn(tauriBackend, 'posGetAuthStatus').mockResolvedValueOnce({
+      paired: false,
+      authMethod: 'user_session',
+      hasCheckinToken: false,
+      hasUserSession: true,
+      apiBaseUrl: 'https://api.scace.io',
+      boundLocationId: 'loc-mba',
+      boundOrganizationId: 'org-2',
+    });
+    const status = await scaceBridge.getMachineAuthStatus();
+    expect(status).toMatchObject({
+      isPaired: false,
+      authKind: 'USER_SESSION',
+      hasUserSession: true,
+      boundLocationId: 'loc-mba',
+      boundOrganizationId: 'org-2',
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe('Scace Cloud UI Flows', () => {
@@ -753,5 +971,137 @@ describe('Scace Cloud UI Flows', () => {
     await waitFor(() =>
       expect(onDownloadCloudReceiptPdf).toHaveBeenCalledWith('rec-cloud-1', SEED_RECEIPTS[0].receiptNumber),
     );
+  });
+
+  it('supports Email Sign-In on Web and Organization Account Sign-In + Branch Selection on Desktop', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    const onSignInWebWithEmail = vi.fn().mockResolvedValue(undefined);
+
+    const { unmount } = render(
+      <SignInView
+        apiBaseUrl="https://api.scace.io"
+        onStartWebOAuth={vi.fn().mockResolvedValue(undefined)}
+        onSignInWebWithEmail={onSignInWebWithEmail}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /email sign-in/i }));
+    fireEvent.change(screen.getByLabelText(/organization email/i), {
+      target: { value: 'cashier@meridian.co.ke' },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: 'Pass1234!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in with email/i }));
+    await waitFor(() =>
+      expect(onSignInWebWithEmail).toHaveBeenCalledWith({
+        apiBaseUrl: 'https://api.scace.io',
+        email: 'cashier@meridian.co.ke',
+        password: 'Pass1234!',
+      }),
+    );
+    unmount();
+
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(true);
+    const onSignInDesktopUser = vi.fn().mockResolvedValue(undefined);
+    const onConfirmDesktopBranch = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <SignInView
+        apiBaseUrl="https://api.scace.io"
+        isPaired={false}
+        onSignInDesktopUser={onSignInDesktopUser}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /account sign-in/i }));
+    fireEvent.change(screen.getByLabelText(/organization email/i), {
+      target: { value: 'desk@meridian.co.ke' },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: 'DeskPass!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in to organization/i }));
+    await waitFor(() =>
+      expect(onSignInDesktopUser).toHaveBeenCalledWith({
+        apiBaseUrl: 'https://api.scace.io',
+        email: 'desk@meridian.co.ke',
+        password: 'DeskPass!',
+      }),
+    );
+
+    rerender(
+      <SignInView
+        isPaired={false}
+        desktopUser={{ id: 'usr-desk', name: 'Grace Wanjiku', email: 'desk@meridian.co.ke' }}
+        organizations={[{ id: 'org-1', name: 'Meridian Retail', role: 'CASHIER' }]}
+        selectedOrganizationId="org-1"
+        locations={[{ id: 'loc-nbo', code: 'NBO-01', name: 'Nairobi Flagship' }]}
+        selectedLocationId="loc-nbo"
+        onConfirmDesktopBranch={onConfirmDesktopBranch}
+      />,
+    );
+
+    expect(screen.getByText(/select workspace & branch/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /open register/i }));
+    await waitFor(() => expect(onConfirmDesktopBranch).toHaveBeenCalledWith('loc-nbo'));
+  });
+
+  it('highlights available scheduled shift check-in in SalesRegisterView', async () => {
+    const onClockInShift = vi.fn().mockResolvedValue(undefined);
+    const cart: CartState = {
+      orderNumber: 'POS-20261211-SHIFT1',
+      customerName: 'Walk-In Customer',
+      items: [],
+      itemCount: 0,
+      subtotal: 0,
+      discountRate: 0,
+      discountAmount: 0,
+      taxRate: 0,
+      taxAmount: 0,
+      totalDue: 0,
+      quoteCurrency: 'KES',
+    };
+
+    render(
+      <SalesRegisterView
+        shift={SEED_SHIFT}
+        settings={SEED_SETTINGS}
+        products={SEED_PRODUCTS.slice(0, 2)}
+        customers={SEED_CUSTOMERS}
+        cart={cart}
+        heldCount={0}
+        selectedTender="Cash"
+        onSelectTender={vi.fn()}
+        onAddToCart={vi.fn().mockResolvedValue(undefined)}
+        onScanBarcode={vi.fn().mockResolvedValue(undefined)}
+        onUpdateQty={vi.fn().mockResolvedValue(undefined)}
+        onSelectCustomer={vi.fn().mockResolvedValue(undefined)}
+        onCharge={vi.fn()}
+        onHoldSale={vi.fn().mockResolvedValue(undefined)}
+        onClearCart={vi.fn().mockResolvedValue(undefined)}
+        onOpenDrawer={vi.fn().mockResolvedValue(undefined)}
+        onOpenHeldOrders={vi.fn()}
+        onOpenCameraScanner={vi.fn()}
+        cloudOnline
+        shiftWorkspace={{
+          status: 'OFF_SHIFT',
+          shiftId: 'shift-101',
+          shiftName: 'Morning Counter Shift',
+          workCenterName: 'Till #1',
+          hasStaffProfile: true,
+          hasAvailableShift: true,
+          canClockIn: true,
+          scheduledStart: '2026-12-11T08:00:00.000Z',
+          scheduledEnd: '2026-12-11T17:00:00.000Z',
+        }}
+        onClockInShift={onClockInShift}
+      />,
+    );
+
+    expect(screen.getByText(/shift available/i)).toBeInTheDocument();
+    expect(screen.getByText(/morning counter shift/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /clock in to shift/i }));
+    await waitFor(() => expect(onClockInShift).toHaveBeenCalledTimes(1));
   });
 });
