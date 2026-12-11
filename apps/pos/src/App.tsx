@@ -853,7 +853,10 @@ export default function App() {
     setCloudOnline(true);
     setDeviceContext(ctx);
     setLocations(locs);
-    const branchId = ctx.branch?.id || ctx.device?.locationId || '';
+    const branchId =
+      ctx.branch?.id ||
+      (ctx.device?.locationId ? String(ctx.device.locationId) : '') ||
+      '';
     setActiveLocationId(branchId || null);
     const nextShift = buildShiftFromContext(ctx);
     setShift(nextShift);
@@ -864,7 +867,7 @@ export default function App() {
         locationId: branchId,
         branchName: nextShift.branchName,
         cashierName: nextShift.cashierName,
-        deviceId: ctx.device?.id,
+        deviceId: ctx.device?.id ? String(ctx.device.id) : undefined,
         knownLocations: locs,
       });
       setScreen('sales');

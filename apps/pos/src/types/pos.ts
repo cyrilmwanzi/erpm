@@ -635,8 +635,8 @@ export interface ScaceCheckInSession {
 
 export interface ScaceDeviceContext {
   device: ScaceDeviceInfo;
-  branch: ScaceBranchInfo;
-  workCenter?: { id: string; name?: string } | null;
+  branch?: ScaceBranchInfo | null;
+  workCenter?: { id: string; name?: string; code?: string } | null;
   requireUserCheckIn: boolean;
   isUserCheckedIn?: boolean;
   operator?: ScaceOperatorInfo | null;

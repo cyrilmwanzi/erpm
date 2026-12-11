@@ -116,15 +116,11 @@ export class ScaceHttpClient {
     if (!config?.baseUrl || config.baseUrl.trim().length === 0) {
       throw new Error("createScaceClient requires a non-empty baseUrl.");
     }
-    const fetchFn = config.fetch ?? globalThis.fetch;
-    if (typeof fetchFn !== "function") {
-      throw new Error(
-        "No fetch implementation available. Provide config.fetch or use Node 22+ / modern browser.",
-      );
-    }
-
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
-    this.fetchImpl = fetchFn.bind(globalThis);
+    const customFetch = config.fetch;
+    this.fetchImpl = customFetch
+      ? customFetch.bind(globalThis)
+      : ((...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args));
     this.authConfig = config.auth ?? { type: "cookie", credentials: "include" };
     this.organizationId = config.organizationId;
     this.locationId = config.locationId;

@@ -194,6 +194,10 @@ export function SignInView({
     onPollDeviceCode,
   ]);
 
+  useEffect(() => {
+    setSubmitting(false);
+  }, [webUser, isPaired, oauthBusy]);
+
   const activeError = errorMsg || oauthError || '';
 
   const handleStartWebSignIn = async (e: React.FormEvent) => {
@@ -208,6 +212,7 @@ export function SignInView({
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to start Scace Auth sign-in.');
+    } finally {
       setSubmitting(false);
     }
   };

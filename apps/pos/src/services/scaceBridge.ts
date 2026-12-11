@@ -56,6 +56,7 @@ import type {
   ScaceDeviceCodePoll,
   ScaceDeviceCodeStart,
   ScaceDeviceContext,
+  ScaceDeviceInfo,
   ScaceMachineAuthStatus,
   ScaceMpesaSimulatorOutcome,
   ScaceMpesaTransaction,
@@ -1116,15 +1117,47 @@ export const scaceBridge = {
       appVersion: input.appVersion ?? import.meta.env.VITE_APP_VERSION ?? '4.12.0',
     });
 
+    const deviceRaw = (res.device ?? {}) as Record<string, unknown>;
+    const branchId =
+      res.branch?.id ??
+      (typeof deviceRaw.locationId === 'string' ? deviceRaw.locationId : null);
+
     persistBrowserPairing({
       apiBaseUrl,
       credential: res.credential,
-      locationId: res.branch?.id ?? res.device?.locationId ?? null,
+      locationId: branchId,
     });
 
+    const device: ScaceDeviceInfo = {
+      id: String(deviceRaw.id ?? 'device-current'),
+      deviceCode: String(deviceRaw.deviceCode ?? deviceRaw.code ?? 'POS-DEV'),
+      name:
+        typeof deviceRaw.name === 'string'
+          ? deviceRaw.name
+          : (input.terminalName ?? 'Scace POS Terminal'),
+      deviceType: String(deviceRaw.deviceType ?? 'POS_REGISTER'),
+      status: String(deviceRaw.status ?? 'ACTIVE'),
+      locationId: branchId,
+    };
+
+    const branch: ScaceBranchInfo | null = res.branch
+      ? {
+          id: res.branch.id,
+          code: res.branch.code,
+          name: res.branch.name,
+          type: res.branch.type,
+        }
+      : branchId
+        ? {
+            id: branchId,
+            name: 'Default Branch',
+            code: 'MAIN',
+          }
+        : null;
+
     return {
-      device: res.device,
-      branch: res.branch,
+      device,
+      branch,
       workCenter: res.workCenter ?? null,
       requireUserCheckIn: res.requireUserCheckIn,
       isUserCheckedIn: false,
@@ -1261,7 +1294,7 @@ export const scaceBridge = {
         ? tauriBackend.posListItems({ search, limit: 100, includeTemplates: false })
         : scaceSdk.items.listItems({
             status: 'ACTIVE',
-            includeTemplates: false,
+            includeTemplates: 'false' as const,
             search,
             limit: 100,
           }),
@@ -1387,17 +1420,19 @@ export const scaceBridge = {
       ? await tauriBackend.posCreateTransferRequest(body)
       : await scaceSdk.inventory.createTransferRequest(body as never);
 
+    const createdObj = created as Record<string, unknown>;
     const record =
-      (created.transferRequest as Record<string, unknown> | undefined) ??
-      (created as Record<string, unknown>);
+      (createdObj.transferRequest as Record<string, unknown> | undefined) ??
+      createdObj;
     const id = String(record.id ?? '');
     if (id && String(record.status ?? '').toUpperCase() === 'DRAFT') {
       const submitted = isTauriRuntime()
         ? await tauriBackend.posSubmitTransferRequest(id)
         : await scaceSdk.inventory.submitTransferRequest(id);
+      const subObj = submitted as Record<string, unknown>;
       const subRecord =
-        (submitted.transferRequest as Record<string, unknown> | undefined) ??
-        (submitted as Record<string, unknown>);
+        (subObj.transferRequest as Record<string, unknown> | undefined) ??
+        subObj;
       return mapScaceTransferRequest(subRecord);
     }
 
@@ -1445,10 +1480,11 @@ export const scaceBridge = {
     const payload = isTauriRuntime()
       ? await tauriBackend.posGetDelivery(deliveryId)
       : await scaceSdk.deliveries.getDelivery(deliveryId);
+    const payloadObj = payload as Record<string, unknown>;
     const raw =
-      (payload.delivery as Record<string, unknown> | undefined) ??
-      (payload.goodsReceipt as Record<string, unknown> | undefined) ??
-      (payload as Record<string, unknown>);
+      (payloadObj.delivery as Record<string, unknown> | undefined) ??
+      (payloadObj.goodsReceipt as Record<string, unknown> | undefined) ??
+      payloadObj;
     return mapScaceDeliveryOrder(raw);
   },
 
@@ -1490,10 +1526,11 @@ export const scaceBridge = {
       const accepted = isTauriRuntime()
         ? await tauriBackend.posAcceptDelivery(order.id, acceptBody)
         : await scaceSdk.deliveries.acceptDelivery(order.id, acceptBody as never);
+      const acceptedObj = accepted as Record<string, unknown>;
       const raw =
-        (accepted.delivery as Record<string, unknown> | undefined) ??
-        (accepted.goodsReceipt as Record<string, unknown> | undefined) ??
-        (accepted as Record<string, unknown>);
+        (acceptedObj.delivery as Record<string, unknown> | undefined) ??
+        (acceptedObj.goodsReceipt as Record<string, unknown> | undefined) ??
+        acceptedObj;
       return mapScaceDeliveryOrder(raw);
     }
 
@@ -1503,7 +1540,7 @@ export const scaceBridge = {
   listDeliveryAttachments: async (deliveryId: string): Promise<DeliveryAttachment[]> => {
     const payload = isTauriRuntime()
       ? await tauriBackend.posListDeliveryFiles(deliveryId)
-      : await scaceSdk.deliveries.listFiles(deliveryId);
+      : await scaceSdk.deliveries.listDeliveryFiles(deliveryId);
     const rows = asArray<Record<string, unknown>>(payload, ['files', 'attachments', 'items', 'data']);
     return rows.map((row) => mapScaceDeliveryAttachment(row, deliveryId));
   },
@@ -1530,9 +1567,10 @@ export const scaceBridge = {
       };
     }
 
+    const { bytes } = await dataUrlToBytes(req.dataUrl);
     const fileInput =
       req.file ??
-      new Blob([(await dataUrlToBytes(req.dataUrl)).bytes], {
+      new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], {
         type: req.mimeType || 'application/octet-stream',
       });
     const res = await scaceSdk.http.request<Record<string, unknown>>({
@@ -1889,7 +1927,7 @@ export const scaceBridge = {
   cancelOrder: async (orderId: string, reason = 'POS_SWITCH_TO_CASH') => {
     return isTauriRuntime()
       ? tauriBackend.posCancelOrder(orderId, reason)
-      : scaceSdk.orders.cancelOrder(orderId, { reason });
+      : scaceSdk.orders.cancelB2bOrder(orderId, { reason });
   },
 
   simulateMpesaCallback: async (
@@ -2013,9 +2051,10 @@ export const scaceBridge = {
       const updated = isTauriRuntime()
         ? await tauriBackend.posGetOrder(mapped.id)
         : await scaceSdk.orders.getOrder(mapped.id);
+      const updatedObj = updated as Record<string, unknown>;
       const rawUpdated =
-        (updated.order as Record<string, unknown> | undefined) ??
-        (updated as Record<string, unknown>);
+        (updatedObj.order as Record<string, unknown> | undefined) ??
+        updatedObj;
       return mapScaceOrderToPreorder(rawUpdated);
     }
 
@@ -2070,9 +2109,10 @@ export const scaceBridge = {
     const refreshed = isTauriRuntime()
       ? await tauriBackend.posGetOrder(req.id)
       : await scaceSdk.orders.getOrder(req.id);
+    const refreshedObj = refreshed as Record<string, unknown>;
     const raw =
-      (refreshed.order as Record<string, unknown> | undefined) ??
-      (refreshed as Record<string, unknown>);
+      (refreshedObj.order as Record<string, unknown> | undefined) ??
+      refreshedObj;
     return mapScaceOrderToPreorder(raw);
   },
 
@@ -2112,9 +2152,10 @@ export const scaceBridge = {
         const invRes = isTauriRuntime()
           ? await tauriBackend.posCreateOrderInvoice(req.preorderId, { status: 'ISSUED' })
           : await scaceSdk.orders.createInvoiceFromOrder(req.preorderId, { status: 'ISSUED' });
+        const invResObj = invRes as Record<string, unknown>;
         const inv =
-          (invRes.invoice as Record<string, unknown> | undefined) ??
-          (invRes as Record<string, unknown>);
+          (invResObj.invoice as Record<string, unknown> | undefined) ??
+          invResObj;
         invoiceId = String(inv.id ?? '');
       }
       if (invoiceId) {
@@ -2136,9 +2177,10 @@ export const scaceBridge = {
     const refreshed = isTauriRuntime()
       ? await tauriBackend.posGetOrder(req.preorderId)
       : await scaceSdk.orders.getOrder(req.preorderId);
+    const refreshedObj = refreshed as Record<string, unknown>;
     const raw =
-      (refreshed.order as Record<string, unknown> | undefined) ??
-      (refreshed as Record<string, unknown>);
+      (refreshedObj.order as Record<string, unknown> | undefined) ??
+      refreshedObj;
     return mapScaceOrderToPreorder(raw);
   },
 
@@ -2160,9 +2202,10 @@ export const scaceBridge = {
     const payload = isTauriRuntime()
       ? await tauriBackend.posGetReceipt(receiptId)
       : await scaceSdk.receipts.getReceipt(receiptId);
+    const payloadObj = payload as Record<string, unknown>;
     const raw =
-      (payload.receipt as Record<string, unknown> | undefined) ??
-      (payload as Record<string, unknown>);
+      (payloadObj.receipt as Record<string, unknown> | undefined) ??
+      payloadObj;
     return mapScaceReceipt(raw, branchName, cashierName);
   },
 
@@ -2194,9 +2237,10 @@ export const scaceBridge = {
     const res = isTauriRuntime()
       ? await tauriBackend.posRefundReceipt(receiptId, body)
       : await scaceSdk.receipts.refundReceipt(receiptId, body);
+    const resObj = res as Record<string, unknown>;
     const raw =
-      (res.receipt as Record<string, unknown> | undefined) ??
-      (res as Record<string, unknown>);
+      (resObj.receipt as Record<string, unknown> | undefined) ??
+      resObj;
     return mapScaceReceipt(raw, branchName, cashierName);
   },
 
@@ -2207,7 +2251,7 @@ export const scaceBridge = {
   ): Promise<ScaceShiftWorkspace> => {
     const payload = isTauriRuntime()
       ? await tauriBackend.posGetShiftWorkspace({ deviceId, locationId })
-      : await scaceSdk.workShifts.getMyShiftWorkspace({ deviceId, locationId });
+      : await scaceSdk.workShifts.getMyShiftWorkspace();
     return mapScaceShiftWorkspace(payload);
   },
 

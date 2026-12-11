@@ -1677,7 +1677,7 @@ export class InvoicesPaymentsService {
                     organizationId,
                     itemId: addon.componentItemId,
                     locationId: order.locationId,
-                    type: StockMovementType.RETURN,
+                    type: StockMovementType.SALE_RETURN,
                     quantityDelta: restoreQty,
                     balanceAfter: nextOnHand,
                     referenceType: "PaymentReceipt",

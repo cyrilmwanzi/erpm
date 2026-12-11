@@ -80,9 +80,13 @@ describe('Scace Cloud SDK & Bridge', () => {
     expect(headers1.get('X-Device-Checkin-Token')).toBe('scace_dchk_live_456');
     expect(headers1.get('X-Location-Id')).toBe('loc-nairobi-01');
 
-    await expect(scaceSdk.orders.posCheckout({ orderNumber: 'POS-1' })).rejects.toThrow(
-      /cashier session expired/i,
-    );
+    await expect(
+      scaceSdk.orders.posCheckout({
+        orderNumber: 'POS-1',
+        locationId: 'loc-nairobi-01',
+        lines: [],
+      }),
+    ).rejects.toThrow(/cashier session expired/i);
 
     expect(sessionStorage.getItem(BROWSER_STORAGE_KEYS.checkInToken)).toBeNull();
     expect(expiredSpy).toHaveBeenCalledTimes(1);
@@ -94,7 +98,9 @@ describe('Scace Cloud SDK & Bridge', () => {
 
     const res = await client.safe(client.devices.getCurrentContext());
     expect(res.ok).toBe(false);
-    expect(res.error?.code).toBe('DEVICE_NOT_INITIALIZED');
+    if (!res.ok) {
+      expect(res.error.code).toBe('DEVICE_NOT_INITIALIZED');
+    }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
