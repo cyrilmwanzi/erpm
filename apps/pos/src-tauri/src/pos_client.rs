@@ -53,6 +53,16 @@ pub struct ScaceApiErrorPayload {
     pub issues: Option<Value>,
 }
 
+pub struct OAuthDevicePairingParams<'a> {
+    pub base_url: &'a str,
+    pub client_id: &'a str,
+    pub access_token: &'a str,
+    pub refresh_token: Option<&'a str>,
+    pub expires_in_secs: Option<i64>,
+    pub location_id: Option<&'a str>,
+    pub organization_id: Option<&'a str>,
+}
+
 pub struct PosState {
     pub http: Client,
     /// Configured Scace API origin, e.g. "https://api.scace.io"
@@ -261,14 +271,17 @@ impl PosState {
 
     pub async fn persist_oauth_device_pairing(
         &self,
-        base_url: &str,
-        client_id: &str,
-        access_token: &str,
-        refresh_token: Option<&str>,
-        expires_in_secs: Option<i64>,
-        location_id: Option<&str>,
-        organization_id: Option<&str>,
+        params: OAuthDevicePairingParams<'_>,
     ) -> Result<(), ScaceApiErrorPayload> {
+        let OAuthDevicePairingParams {
+            base_url,
+            client_id,
+            access_token,
+            refresh_token,
+            expires_in_secs,
+            location_id,
+            organization_id,
+        } = params;
         let normalized_url = base_url.trim().trim_end_matches('/').to_string();
         let expires_epoch = Utc::now().timestamp() + expires_in_secs.unwrap_or(900).max(60);
 

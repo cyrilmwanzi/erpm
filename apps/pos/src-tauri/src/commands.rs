@@ -6,7 +6,8 @@ use tauri::{AppHandle, State};
 
 use crate::models::MobileUploadSession;
 use crate::pos_client::{
-    MachineAuthStatusDto, PosState, ScaceApiErrorPayload, DESKTOP_OAUTH_CLIENT_ID,
+    MachineAuthStatusDto, OAuthDevicePairingParams, PosState, ScaceApiErrorPayload,
+    DESKTOP_OAUTH_CLIENT_ID,
 };
 use crate::AppState;
 
@@ -522,15 +523,15 @@ pub async fn pos_poll_device_code_token(
     let expires_in = token_json.get("expires_in").and_then(|v| v.as_i64());
 
     state
-        .persist_oauth_device_pairing(
-            &base_url,
-            DESKTOP_OAUTH_CLIENT_ID,
+        .persist_oauth_device_pairing(OAuthDevicePairingParams {
+            base_url: &base_url,
+            client_id: DESKTOP_OAUTH_CLIENT_ID,
             access_token,
             refresh_token,
-            expires_in,
-            None,
-            None,
-        )
+            expires_in_secs: expires_in,
+            location_id: None,
+            organization_id: None,
+        })
         .await?;
 
     let ctx: Value = state
