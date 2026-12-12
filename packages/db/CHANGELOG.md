@@ -1,5 +1,11 @@
 # @scace/db
 
+## 1.1.4
+
+### Patch Changes
+
+- a1849c0: Update
+
 ## 1.1.3
 
 No changes in this release.
