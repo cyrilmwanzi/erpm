@@ -13,6 +13,7 @@ import {
   getUnifiedVersion,
   parseCliArgs,
 } from "./release-utils.mjs";
+import { executePublishCi, publishSdkPackage } from "./release.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -257,4 +258,74 @@ test("extractChangelogSection and buildReleaseNotes produce unified deduplicated
   assert.match(notes, /ghcr\.io\/acme\/scace-api:1\.1\.1/);
   assert.match(notes, /scace-v1\.1\.1\.apk/);
   assert.doesNotMatch(notes, /Updated dependencies/);
+});
+
+test("publishSdkPackage continues cleanly when allowFailure is true and throws when false", () => {
+  const failed = publishSdkPackage({
+    flags: new Set(["--oidc"]),
+    allowFailure: true,
+    resolveAuthMode: () => ({ mode: "oidc", oidcAvailable: false, token: null }),
+  });
+
+  assert.equal(failed.published, false);
+  assert.equal(failed.failed, true);
+  assert.equal(failed.reason, "publish-failed");
+  assert.match(failed.error, /ACTIONS_ID_TOKEN_REQUEST_URL/);
+
+  assert.throws(() => {
+    publishSdkPackage({
+      flags: new Set(["--oidc"]),
+      allowFailure: false,
+      resolveAuthMode: () => ({ mode: "oidc", oidcAvailable: false, token: null }),
+    });
+  }, /ACTIONS_ID_TOKEN_REQUEST_URL/);
+});
+
+test("executePublishCi creates and pushes release tags even when SDK publish fails", () => {
+  const outputs = [];
+  const pushedTags = [];
+  let unifiedTagged = null;
+
+  const res = executePublishCi({
+    flags: new Set(["--push-tags"]),
+    hasChangesets: false,
+    currentVersion: "1.2.3",
+    sdkPublishEnabled: true,
+    detectConsumed: () => ({ consumed: true, deletedChangesets: ["a.md"] }),
+    publishSdk: ({ allowFailure }) => {
+      assert.equal(allowFailure, true);
+      return {
+        published: false,
+        skipped: false,
+        failed: true,
+        reason: "publish-failed",
+        error: "npm ERR! 403 Forbidden",
+      };
+    },
+    createChangesetTags: () => ["@scace/api@1.2.3"],
+    ensureUnifiedTag: (version) => {
+      unifiedTagged = version;
+      return { tagName: `v${version}`, created: true };
+    },
+    collectTags: (version, created) => [`v${version}`, ...created],
+    pushTags: (tags) => {
+      pushedTags.push(...tags);
+    },
+    writeOutputs: (obj) => {
+      outputs.push(obj);
+    },
+  });
+
+  assert.equal(res.skipped, false);
+  assert.equal(res.sdkPublishStatus, "failed");
+  assert.equal(unifiedTagged, "1.2.3");
+  assert.deepEqual(pushedTags, ["v1.2.3", "@scace/api@1.2.3"]);
+  assert.deepEqual(outputs, [
+    {
+      sdk_published: "false",
+      sdk_publish_status: "failed",
+      sdk_publish_reason: "publish-failed",
+      sdk_publish_error: "npm ERR! 403 Forbidden",
+    },
+  ]);
 });

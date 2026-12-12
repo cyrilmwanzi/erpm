@@ -66,6 +66,24 @@ function runCommand(cmd, args, extraEnv = {}, cwd = repoRoot) {
   }
 }
 
+function runCommandOrThrow(cmd, args, extraEnv = {}, cwd = repoRoot) {
+  const res = spawnSync(cmd, args, {
+    cwd,
+    stdio: "inherit",
+    env: { ...process.env, ...extraEnv },
+  });
+  if (res.error) {
+    const err = new Error(`${cmd} ${args.join(" ")} failed to start: ${res.error.message}`);
+    err.exitCode = 1;
+    throw err;
+  }
+  if (res.status !== 0) {
+    const err = new Error(`${cmd} ${args.join(" ")} exited with code ${res.status ?? 1}`);
+    err.exitCode = res.status ?? 1;
+    throw err;
+  }
+}
+
 function runCapture(cmd, args, env = process.env, cwd = repoRoot) {
   return spawnSync(cmd, args, {
     cwd,
@@ -288,15 +306,13 @@ function resolveSdkPublishAuthMode(flags) {
 function assertNpmSupportsOidc() {
   const res = runCapture("npm", ["--version"]);
   if (res.status !== 0) {
-    console.error("[release] Unable to determine npm CLI version.");
-    process.exit(1);
+    throw new Error("Unable to determine npm CLI version.");
   }
   const npmVersion = res.stdout.trim();
   if (!isVersionAtLeast(npmVersion, "11.5.1")) {
-    console.error(
-      `[release] GitHub OIDC Trusted Publishing requires npm >= 11.5.1 (detected ${npmVersion}). Upgrade via "npm install -g npm@^11.5.1".`,
+    throw new Error(
+      `GitHub OIDC Trusted Publishing requires npm >= 11.5.1 (detected ${npmVersion}). Upgrade via "npm install -g npm@^11.5.1".`,
     );
-    process.exit(1);
   }
   return npmVersion;
 }
@@ -321,353 +337,456 @@ function isSdkVersionAlreadyPublished(pkgName, pkgVersion, npmConfigPath) {
   return false;
 }
 
-function publishSdkPackage({ flags }) {
+function sanitizeOutputValue(value) {
+  return String(value ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 500);
+}
+
+export function publishSdkPackage({
+  flags = new Set(),
+  allowFailure = false,
+  runCmd = runCommandOrThrow,
+  spawnNpm = (npmArgs, publishEnv) =>
+    spawnSync("npm", npmArgs, {
+      cwd: sdkDir,
+      stdio: "inherit",
+      env: publishEnv,
+    }),
+  checkAlreadyPublished = isSdkVersionAlreadyPublished,
+  checkNpmOidcVersion = assertNpmSupportsOidc,
+  resolveAuthMode = resolveSdkPublishAuthMode,
+} = {}) {
   const dryRun = flags.has("--dry-run");
-  const { mode, oidcAvailable, token } = resolveSdkPublishAuthMode(flags);
+  const { mode, oidcAvailable, token } = resolveAuthMode(flags);
 
-  if (!dryRun && mode === "oidc" && !oidcAvailable) {
-    console.error(
-      "[release] GitHub OIDC auth mode was selected, but ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN are not present. Ensure the GitHub Actions job sets `permissions: id-token: write`.",
-    );
-    process.exit(1);
-  }
-
-  if (!dryRun && mode === "none") {
-    console.log(
-      "[release] Neither GitHub OIDC credentials nor NPM_TOKEN were detected; skipping @scace/sdk npm publish.",
-    );
-    return { published: false, skipped: true, reason: "no-auth" };
-  }
-
-  const originalPkgRaw = readFileSync(sdkPkgPath, "utf8");
-  const pkg = JSON.parse(originalPkgRaw);
-  const pkgName = pkg.name;
-  const pkgVersion = pkg.version;
-
-  const tmpDir = mkdtempSync(join(tmpdir(), "scace-sdk-publish-"));
-  const emptyNpmrcPath = join(tmpDir, ".npmrc");
-  writeFileSync(emptyNpmrcPath, "", "utf8");
-
-  if (!dryRun && isSdkVersionAlreadyPublished(pkgName, pkgVersion, emptyNpmrcPath)) {
-    rmSync(tmpDir, { recursive: true, force: true });
-    console.log(
-      `[release] ${pkgName}@${pkgVersion} is already published on ${NPM_REGISTRY_URL}; skipping duplicate publish.`,
-    );
-    return { published: false, skipped: true, reason: "already-published" };
-  }
-
-  if (!dryRun && mode === "oidc") {
-    const npmVer = assertNpmSupportsOidc();
-    console.log(
-      `[release] Publishing ${pkgName}@${pkgVersion} via GitHub OIDC Trusted Publishing (npm v${npmVer}, provenance enabled)...`,
-    );
-  } else if (!dryRun && mode === "token") {
-    console.log(
-      `[release] Publishing ${pkgName}@${pkgVersion} via NPM_TOKEN${oidcAvailable ? " with provenance" : ""}...`,
-    );
-  } else {
-    console.log(
-      `[release] Running dry-run pack/publish verification for ${pkgName}@${pkgVersion} (authMode=${mode})...`,
-    );
-  }
+  let pkgName = "@scace/sdk";
+  let pkgVersion = "";
 
   try {
-    runPnpm(["--filter", "@scace/sdk", "build"]);
-    runCommand("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
-
-    const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
-    if (ghRepo) {
-      const ghServer = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
-      const updatedPkg = {
-        ...pkg,
-        repository: {
-          type: "git",
-          url: `git+${ghServer}/${ghRepo}.git`,
-          directory: "packages/sdk",
-        },
-      };
-      writeFileSync(sdkPkgPath, `${JSON.stringify(updatedPkg, null, 2)}\n`, "utf8");
-    }
-
-    const packDir = join(tmpDir, "tarballs");
-    mkdirSync(packDir, { recursive: true });
-    runNpm(["pack", "--pack-destination", packDir], {}, sdkDir);
-
-    const tarballs = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
-    if (tarballs.length !== 1) {
-      console.error(
-        `[release] Expected 1 SDK tarball in ${packDir}, found ${tarballs.length}.`,
+    if (!dryRun && mode === "oidc" && !oidcAvailable) {
+      throw new Error(
+        "GitHub OIDC auth mode was selected, but ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN are not present. Ensure the GitHub Actions job sets `permissions: id-token: write`.",
       );
-      process.exit(1);
     }
-    const tarballPath = join(packDir, tarballs[0]);
 
-    const buildPublishAttempt = (attemptMode) => {
-      const publishEnv = { ...process.env };
-      delete publishEnv.NODE_AUTH_TOKEN;
-      delete publishEnv.NPM_TOKEN;
-      delete publishEnv.SCACE_NPM_TOKEN;
-      delete publishEnv.npm_config__authToken;
-      delete publishEnv.NPM_CONFIG__AUTHTOKEN;
+    if (!dryRun && mode === "none") {
+      console.log(
+        "[release] Neither GitHub OIDC credentials nor NPM_TOKEN were detected; skipping @scace/sdk npm publish.",
+      );
+      return { published: false, skipped: true, failed: false, reason: "no-auth" };
+    }
 
-      const npmArgs = [
-        "publish",
-        tarballPath,
-        "--access",
-        "public",
-        "--registry",
-        NPM_REGISTRY_URL,
-      ];
+    const originalPkgRaw = readFileSync(sdkPkgPath, "utf8");
+    const pkg = JSON.parse(originalPkgRaw);
+    pkgName = pkg.name;
+    pkgVersion = pkg.version;
 
-      if (dryRun) {
-        npmArgs.push("--dry-run");
+    const tmpDir = mkdtempSync(join(tmpdir(), "scace-sdk-publish-"));
+    const emptyNpmrcPath = join(tmpDir, ".npmrc");
+    writeFileSync(emptyNpmrcPath, "", "utf8");
+
+    try {
+      if (!dryRun && checkAlreadyPublished(pkgName, pkgVersion, emptyNpmrcPath)) {
+        console.log(
+          `[release] ${pkgName}@${pkgVersion} is already published on ${NPM_REGISTRY_URL}; skipping duplicate publish.`,
+        );
+        return {
+          published: false,
+          skipped: true,
+          failed: false,
+          version: pkgVersion,
+          mode,
+          reason: "already-published",
+        };
       }
 
-      if (attemptMode === "oidc") {
-        publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
-        publishEnv.NPM_CONFIG_PROVENANCE = "true";
-        npmArgs.push("--provenance");
-      } else if (attemptMode === "token" && token) {
-        const tokenNpmrcPath = join(tmpDir, ".npmrc-token");
-        writeFileSync(
-          tokenNpmrcPath,
-          `//registry.npmjs.org/:_authToken=${token}\n`,
-          "utf8",
+      if (!dryRun && mode === "oidc") {
+        const npmVer = checkNpmOidcVersion();
+        console.log(
+          `[release] Publishing ${pkgName}@${pkgVersion} via GitHub OIDC Trusted Publishing (npm v${npmVer}, provenance enabled)...`,
         );
-        publishEnv.NPM_CONFIG_USERCONFIG = tokenNpmrcPath;
-        if (oidcAvailable) {
+      } else if (!dryRun && mode === "token") {
+        console.log(
+          `[release] Publishing ${pkgName}@${pkgVersion} via NPM_TOKEN${oidcAvailable ? " with provenance" : ""}...`,
+        );
+      } else {
+        console.log(
+          `[release] Running dry-run pack/publish verification for ${pkgName}@${pkgVersion} (authMode=${mode})...`,
+        );
+      }
+
+      runCmd("pnpm", ["--filter", "@scace/sdk", "build"], {}, repoRoot);
+      runCmd("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
+
+      const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
+      if (ghRepo) {
+        const ghServer = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
+        const updatedPkg = {
+          ...pkg,
+          repository: {
+            type: "git",
+            url: `git+${ghServer}/${ghRepo}.git`,
+            directory: "packages/sdk",
+          },
+        };
+        writeFileSync(sdkPkgPath, `${JSON.stringify(updatedPkg, null, 2)}\n`, "utf8");
+      }
+
+      const packDir = join(tmpDir, "tarballs");
+      mkdirSync(packDir, { recursive: true });
+      runCmd("npm", ["pack", "--pack-destination", packDir], {}, sdkDir);
+
+      const tarballs = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
+      if (tarballs.length !== 1) {
+        throw new Error(`Expected 1 SDK tarball in ${packDir}, found ${tarballs.length}.`);
+      }
+      const tarballPath = join(packDir, tarballs[0]);
+
+      const buildPublishAttempt = (attemptMode) => {
+        const publishEnv = { ...process.env };
+        delete publishEnv.NODE_AUTH_TOKEN;
+        delete publishEnv.NPM_TOKEN;
+        delete publishEnv.SCACE_NPM_TOKEN;
+        delete publishEnv.npm_config__authToken;
+        delete publishEnv.NPM_CONFIG__AUTHTOKEN;
+
+        const npmArgs = [
+          "publish",
+          tarballPath,
+          "--access",
+          "public",
+          "--registry",
+          NPM_REGISTRY_URL,
+        ];
+
+        if (dryRun) {
+          npmArgs.push("--dry-run");
+        }
+
+        if (attemptMode === "oidc") {
+          publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
           publishEnv.NPM_CONFIG_PROVENANCE = "true";
           npmArgs.push("--provenance");
+        } else if (attemptMode === "token" && token) {
+          const tokenNpmrcPath = join(tmpDir, ".npmrc-token");
+          writeFileSync(
+            tokenNpmrcPath,
+            `//registry.npmjs.org/:_authToken=${token}\n`,
+            "utf8",
+          );
+          publishEnv.NPM_CONFIG_USERCONFIG = tokenNpmrcPath;
+          if (oidcAvailable) {
+            publishEnv.NPM_CONFIG_PROVENANCE = "true";
+            npmArgs.push("--provenance");
+          }
+        } else {
+          publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
         }
-      } else {
-        publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
+
+        return spawnNpm(npmArgs, publishEnv);
+      };
+
+      const requestedMode = flags.has("--oidc")
+        ? "oidc"
+        : flags.has("--token")
+          ? "token"
+          : (process.env.SDK_PUBLISH_AUTH_MODE || "auto").trim().toLowerCase();
+
+      let res = buildPublishAttempt(mode);
+      if (res.status !== 0 && !dryRun && requestedMode === "auto" && mode === "oidc" && token) {
+        console.warn(
+          "[release] OIDC Trusted Publishing failed; retrying @scace/sdk publish with NPM_TOKEN...",
+        );
+        res = buildPublishAttempt("token");
       }
 
-      return spawnSync("npm", npmArgs, {
-        cwd: sdkDir,
-        stdio: "inherit",
-        env: publishEnv,
-      });
-    };
+      if (res.status !== 0) {
+        const err = new Error(`npm publish failed with exit code ${res.status ?? 1}.`);
+        err.exitCode = res.status ?? 1;
+        throw err;
+      }
 
-    const requestedMode = flags.has("--oidc")
-      ? "oidc"
-      : flags.has("--token")
-        ? "token"
-        : (process.env.SDK_PUBLISH_AUTH_MODE || "auto").trim().toLowerCase();
-
-    let res = buildPublishAttempt(mode);
-    if (res.status !== 0 && !dryRun && requestedMode === "auto" && mode === "oidc" && token) {
+      return { published: !dryRun, skipped: false, failed: false, version: pkgVersion, mode };
+    } finally {
+      writeFileSync(sdkPkgPath, originalPkgRaw, "utf8");
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (allowFailure) {
       console.warn(
-        "[release] OIDC Trusted Publishing failed; retrying @scace/sdk publish with NPM_TOKEN...",
+        `::warning::[release] ${pkgName}${pkgVersion ? `@${pkgVersion}` : ""} npm publish failed (${message}); continuing with git tags and remaining release artifacts.`,
       );
-      res = buildPublishAttempt("token");
+      return {
+        published: false,
+        skipped: false,
+        failed: true,
+        version: pkgVersion || undefined,
+        mode,
+        reason: "publish-failed",
+        error: message,
+      };
     }
-
-    if (res.status !== 0) {
-      process.exit(res.status ?? 1);
-    }
-
-    return { published: !dryRun, skipped: false, version: pkgVersion, mode };
-  } finally {
-    writeFileSync(sdkPkgPath, originalPkgRaw, "utf8");
-    rmSync(tmpDir, { recursive: true, force: true });
+    throw err;
   }
 }
 
-const { command, flags, options } = parseCliArgs(process.argv.slice(2));
-const beforeSha = options.get("--before") || process.env.GITHUB_EVENT_BEFORE || "";
-const headRef = options.get("--head") || "HEAD";
+export function executePublishCi({
+  flags = new Set(),
+  beforeSha = process.env.GITHUB_EVENT_BEFORE || "",
+  headRef = "HEAD",
+  hasChangesets = findChangesetFiles().length > 0,
+  currentVersion = getUnifiedVersion(),
+  sdkPublishEnabled = (process.env.SDK_PUBLISH_ENABLED ?? "true").trim().toLowerCase() !== "false",
+  detectConsumed = detectConsumedChangesets,
+  publishSdk = publishSdkPackage,
+  createChangesetTags = () => runChangesetWithTagOutput(["tag"]),
+  ensureUnifiedTag = ensureUnifiedGitTag,
+  pushTags = pushTagsIdempotently,
+  collectTags = collectVersionTags,
+  writeOutputs = writeGithubOutputs,
+} = {}) {
+  const forcePublish = flags.has("--force");
+  const dryRun = flags.has("--dry-run");
+  const consumedInfo = detectConsumed({
+    repoRoot,
+    beforeSha,
+    headRef,
+    hasPendingChangesets: hasChangesets,
+    targetVersion: currentVersion,
+  });
 
-const pendingFiles = findChangesetFiles();
-const hasChangesets = pendingFiles.length > 0;
+  if (!hasChangesets && !consumedInfo.consumed && !forcePublish) {
+    console.log(
+      "[release] Neither pending nor consumed changeset files were detected. Skipping publish/tag.",
+    );
+    return { skipped: true, sdkResult: { published: false, skipped: true, failed: false, reason: "no-release" } };
+  }
 
-switch (command) {
-  case "check": {
-    const githubCommitCheck = flags.has("--github-commit");
-    const requireChangesets = flags.has("--require");
-    const forceRelease = flags.has("--force");
-    const baseVersion = getUnifiedVersion();
-    const { version: currentVersion, isTagRef } = resolveVersionFromGitRef(baseVersion);
-    const consumedInfo = githubCommitCheck
-      ? detectConsumedChangesets({
-          repoRoot,
-          beforeSha,
-          headRef,
-          hasPendingChangesets: hasChangesets,
-          targetVersion: currentVersion,
-        })
-      : { consumed: false, deletedChangesets: [], detectionReason: "none" };
-    const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
-    const majorMinor = computeMajorMinor(currentVersion);
-    const androidVersionCode = computeAndroidVersionCode(currentVersion);
-    const shouldTagDockerVersion = consumedInfo.consumed || isTagRef || forceRelease;
-
-    if (hasChangesets) {
-      console.log(
-        `[release] Found ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
-      );
-    } else if (consumedInfo.consumed) {
-      console.log(
-        `[release] Detected merged release PR (${consumedInfo.detectionReason}) for v${currentVersion}` +
-          (consumedInfo.deletedChangesets.length > 0
-            ? ` (consumed: ${consumedInfo.deletedChangesets.join(", ")})`
-            : "") +
-          ".",
-      );
-    } else if (isTagRef) {
-      console.log(
-        `[release] Tag ref ${process.env.GITHUB_REF_NAME} resolved release version v${currentVersion}.`,
-      );
-    } else if (forceRelease) {
-      console.log(
-        `[release] Force release requested for v${currentVersion}.`,
-      );
-    } else {
-      console.log("[release] No pending or consumed changesets detected.");
-    }
-
-    writeGithubOutputs({
-      has_changesets: String(hasChangesets),
-      consumed_changesets: String(consumedInfo.consumed),
-      should_release: String(shouldRelease),
-      docker_tag_version: String(shouldTagDockerVersion),
-      is_tag_ref: String(isTagRef),
-      changeset_count: String(pendingFiles.length),
-      changeset_files: pendingFiles.join(","),
-      consumed_changeset_files: consumedInfo.deletedChangesets.join(","),
-      detection_reason: consumedInfo.detectionReason || "none",
-      current_version: currentVersion,
-      major_minor: majorMinor,
-      android_version_code: String(androidVersionCode),
+  let sdkResult;
+  if (sdkPublishEnabled) {
+    sdkResult = publishSdk({
+      flags,
+      allowFailure: !flags.has("--strict-sdk"),
     });
-
-    if (requireChangesets && !hasChangesets) {
-      console.error("[release] Aborting: at least one changeset file is required.");
-      process.exit(1);
-    }
-    break;
+  } else {
+    console.log("[release] SDK_PUBLISH_ENABLED=false; skipping npm publish.");
+    sdkResult = { published: false, skipped: true, failed: false, reason: "disabled" };
   }
 
-  case "version": {
-    if (!hasChangesets) {
-      console.log(
-        "[release] No changeset files found in .changeset/. Skipping version bump.",
-      );
-      process.exit(0);
-    }
-    console.log(
-      `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
-    );
-    runPnpm(["exec", "changeset", "version"]);
-    const nextVersion = getUnifiedVersion();
-    syncUnifiedVersions(nextVersion);
-    break;
-  }
+  const sdkPublishStatus = sdkResult.failed
+    ? "failed"
+    : sdkResult.published
+      ? "published"
+      : dryRun && !sdkResult.skipped
+        ? "dry-run"
+        : "skipped";
 
-  case "notes": {
-    const version = (options.get("--version") || getUnifiedVersion()).replace(/^v/, "");
-    const outPath = options.get("--out") || options.get("--notes-file");
-    const markdown = buildReleaseNotes({ repoRoot, version });
-    if (outPath) {
-      const absOut = resolve(repoRoot, outPath);
-      writeFileSync(absOut, markdown, "utf8");
-      console.log(`[release] Wrote release notes for v${version} to ${outPath}`);
+  writeOutputs({
+    sdk_published: String(Boolean(sdkResult.published)),
+    sdk_publish_status: sdkPublishStatus,
+    sdk_publish_reason: sanitizeOutputValue(sdkResult.reason),
+    sdk_publish_error: sanitizeOutputValue(sdkResult.error),
+  });
+
+  if (!flags.has("--no-tag")) {
+    if (dryRun) {
+      console.log(`[release] Dry-run enabled; skipping git tag creation for v${currentVersion}.`);
     } else {
-      process.stdout.write(markdown);
-    }
-    break;
-  }
-
-  case "run": {
-    if (!hasChangesets) {
-      console.log(
-        "[release] No changeset files found in .changeset/. Skipping release.",
-      );
-      process.exit(0);
-    }
-
-    console.log(
-      `[release] Starting release for ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
-    );
-
-    if (!flags.has("--skip-verify")) {
-      runPnpm(["db:generate"]);
-      runPnpm(["lint"]);
-      runPnpm(["typecheck"]);
-      runPnpm(["test"]);
-      runPnpm(["build"]);
-      runPnpm(["--filter", "@scace/sdk", "build"]);
-      runPnpm(["--filter", "@scace/sdk", "test"]);
-    }
-
-    runPnpm(["exec", "changeset", "version"]);
-    const nextVersion = getUnifiedVersion();
-    syncUnifiedVersions(nextVersion);
-
-    if (flags.has("--publish")) {
-      publishSdkPackage({ flags });
-    }
-    if (!flags.has("--no-tag")) {
-      const createdTags = runChangesetWithTagOutput(["tag"]);
-      ensureUnifiedGitTag(nextVersion);
+      const createdTags = createChangesetTags();
+      ensureUnifiedTag(currentVersion);
       if (flags.has("--push-tags")) {
-        pushTagsIdempotently(collectVersionTags(nextVersion, createdTags));
+        pushTags(collectTags(currentVersion, createdTags));
       }
     }
-    break;
   }
 
-  case "publish-sdk": {
-    publishSdkPackage({ flags });
-    break;
-  }
+  return { skipped: false, sdkResult, sdkPublishStatus };
+}
 
-  case "publish-ci": {
-    const forcePublish = flags.has("--force");
-    const dryRun = flags.has("--dry-run");
-    const currentVersion = getUnifiedVersion();
-    const consumedInfo = detectConsumedChangesets({
-      repoRoot,
-      beforeSha,
-      headRef,
-      hasPendingChangesets: hasChangesets,
-      targetVersion: currentVersion,
-    });
-    if (!hasChangesets && !consumedInfo.consumed && !forcePublish) {
-      console.log(
-        "[release] Neither pending nor consumed changeset files were detected. Skipping publish/tag.",
-      );
-      process.exit(0);
-    }
+function main() {
+  const { command, flags, options } = parseCliArgs(process.argv.slice(2));
+  const beforeSha = options.get("--before") || process.env.GITHUB_EVENT_BEFORE || "";
+  const headRef = options.get("--head") || "HEAD";
 
-    const sdkPublishEnabled =
-      (process.env.SDK_PUBLISH_ENABLED ?? "true").trim().toLowerCase() !== "false";
+  const pendingFiles = findChangesetFiles();
+  const hasChangesets = pendingFiles.length > 0;
 
-    if (sdkPublishEnabled) {
-      publishSdkPackage({ flags });
-    } else {
-      console.log("[release] SDK_PUBLISH_ENABLED=false; skipping npm publish.");
-    }
+  switch (command) {
+    case "check": {
+      const githubCommitCheck = flags.has("--github-commit");
+      const requireChangesets = flags.has("--require");
+      const forceRelease = flags.has("--force");
+      const baseVersion = getUnifiedVersion();
+      const { version: currentVersion, isTagRef } = resolveVersionFromGitRef(baseVersion);
+      const consumedInfo = githubCommitCheck
+        ? detectConsumedChangesets({
+            repoRoot,
+            beforeSha,
+            headRef,
+            hasPendingChangesets: hasChangesets,
+            targetVersion: currentVersion,
+          })
+        : { consumed: false, deletedChangesets: [], detectionReason: "none" };
+      const shouldRelease = hasChangesets || consumedInfo.consumed || forceRelease;
+      const majorMinor = computeMajorMinor(currentVersion);
+      const androidVersionCode = computeAndroidVersionCode(currentVersion);
+      const shouldTagDockerVersion = consumedInfo.consumed || isTagRef || forceRelease;
 
-    if (!flags.has("--no-tag")) {
-      if (dryRun) {
-        console.log(`[release] Dry-run enabled; skipping git tag creation for v${currentVersion}.`);
+      if (hasChangesets) {
+        console.log(
+          `[release] Found ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
+        );
+      } else if (consumedInfo.consumed) {
+        console.log(
+          `[release] Detected merged release PR (${consumedInfo.detectionReason}) for v${currentVersion}` +
+            (consumedInfo.deletedChangesets.length > 0
+              ? ` (consumed: ${consumedInfo.deletedChangesets.join(", ")})`
+              : "") +
+            ".",
+        );
+      } else if (isTagRef) {
+        console.log(
+          `[release] Tag ref ${process.env.GITHUB_REF_NAME} resolved release version v${currentVersion}.`,
+        );
+      } else if (forceRelease) {
+        console.log(
+          `[release] Force release requested for v${currentVersion}.`,
+        );
       } else {
-        const createdTags = runChangesetWithTagOutput(["tag"]);
-        ensureUnifiedGitTag(currentVersion);
-        if (flags.has("--push-tags")) {
-          pushTagsIdempotently(collectVersionTags(currentVersion, createdTags));
+        console.log("[release] No pending or consumed changesets detected.");
+      }
+
+      writeGithubOutputs({
+        has_changesets: String(hasChangesets),
+        consumed_changesets: String(consumedInfo.consumed),
+        should_release: String(shouldRelease),
+        docker_tag_version: String(shouldTagDockerVersion),
+        is_tag_ref: String(isTagRef),
+        changeset_count: String(pendingFiles.length),
+        changeset_files: pendingFiles.join(","),
+        consumed_changeset_files: consumedInfo.deletedChangesets.join(","),
+        detection_reason: consumedInfo.detectionReason || "none",
+        current_version: currentVersion,
+        major_minor: majorMinor,
+        android_version_code: String(androidVersionCode),
+      });
+
+      if (requireChangesets && !hasChangesets) {
+        console.error("[release] Aborting: at least one changeset file is required.");
+        process.exit(1);
+      }
+      break;
+    }
+
+    case "version": {
+      if (!hasChangesets) {
+        console.log(
+          "[release] No changeset files found in .changeset/. Skipping version bump.",
+        );
+        process.exit(0);
+      }
+      console.log(
+        `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
+      );
+      runPnpm(["exec", "changeset", "version"]);
+      const nextVersion = getUnifiedVersion();
+      syncUnifiedVersions(nextVersion);
+      break;
+    }
+
+    case "notes": {
+      const version = (options.get("--version") || getUnifiedVersion()).replace(/^v/, "");
+      const outPath = options.get("--out") || options.get("--notes-file");
+      const markdown = buildReleaseNotes({ repoRoot, version });
+      if (outPath) {
+        const absOut = resolve(repoRoot, outPath);
+        writeFileSync(absOut, markdown, "utf8");
+        console.log(`[release] Wrote release notes for v${version} to ${outPath}`);
+      } else {
+        process.stdout.write(markdown);
+      }
+      break;
+    }
+
+    case "run": {
+      if (!hasChangesets) {
+        console.log(
+          "[release] No changeset files found in .changeset/. Skipping release.",
+        );
+        process.exit(0);
+      }
+
+      console.log(
+        `[release] Starting release for ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
+      );
+
+      if (!flags.has("--skip-verify")) {
+        runPnpm(["db:generate"]);
+        runPnpm(["lint"]);
+        runPnpm(["typecheck"]);
+        runPnpm(["test"]);
+        runPnpm(["build"]);
+        runPnpm(["--filter", "@scace/sdk", "build"]);
+        runPnpm(["--filter", "@scace/sdk", "test"]);
+      }
+
+      runPnpm(["exec", "changeset", "version"]);
+      const nextVersion = getUnifiedVersion();
+      syncUnifiedVersions(nextVersion);
+
+      if (flags.has("--publish")) {
+        try {
+          publishSdkPackage({ flags, allowFailure: flags.has("--allow-sdk-failure") });
+        } catch (err) {
+          console.error(`[release] ${err instanceof Error ? err.message : String(err)}`);
+          process.exit(err?.exitCode ?? 1);
         }
       }
+      if (!flags.has("--no-tag")) {
+        const createdTags = runChangesetWithTagOutput(["tag"]);
+        ensureUnifiedGitTag(nextVersion);
+        if (flags.has("--push-tags")) {
+          pushTagsIdempotently(collectVersionTags(nextVersion, createdTags));
+        }
+      }
+      break;
     }
-    break;
-  }
 
-  default: {
-    console.error(
-      `Unknown release command "${command}". Expected one of: check, version, notes, run, publish-sdk, publish-ci`,
-    );
-    process.exit(1);
+    case "publish-sdk": {
+      try {
+        publishSdkPackage({ flags });
+      } catch (err) {
+        console.error(`[release] ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(err?.exitCode ?? 1);
+      }
+      break;
+    }
+
+    case "publish-ci": {
+      executePublishCi({
+        flags,
+        beforeSha,
+        headRef,
+        hasChangesets,
+      });
+      break;
+    }
+
+    default: {
+      console.error(
+        `Unknown release command "${command}". Expected one of: check, version, notes, run, publish-sdk, publish-ci`,
+      );
+      process.exit(1);
+    }
   }
+}
+
+const isMainModule =
+  Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMainModule) {
+  main();
 }

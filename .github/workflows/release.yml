@@ -202,6 +202,7 @@ jobs:
           cache: pnpm
 
       - name: Ensure npm >= 11.5.1 for GitHub OIDC Trusted Publishing
+        continue-on-error: true
         run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install dependencies
@@ -241,6 +242,7 @@ jobs:
           pnpm release:publish-ci -- "${ARGS[@]}"
 
       - name: Publish @scace/sdk and push git release tags
+        id: sdk_and_tags
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
@@ -286,11 +288,15 @@ jobs:
           RELEASE_VERSION: ${{ needs.check-changesets.outputs.current_version }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
           OWNER_LOWER: ${{ github.repository_owner }}
+          SDK_PUBLISH_STATUS: ${{ steps.sdk_and_tags.outputs.sdk_publish_status }}
+          SDK_PUBLISH_REASON: ${{ steps.sdk_and_tags.outputs.sdk_publish_reason }}
         with:
           script: |
             const version = process.env.RELEASE_VERSION;
             const releaseUrl = process.env.RELEASE_URL;
             const ownerLower = String(process.env.OWNER_LOWER || "").toLowerCase();
+            const sdkStatus = process.env.SDK_PUBLISH_STATUS || "published";
+            const sdkReason = process.env.SDK_PUBLISH_REASON || "";
             const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -300,11 +306,17 @@ jobs:
               core.info("No associated PR found for release commit.");
               return;
             }
+            let sdkLine = `- **TypeScript SDK**: \`npm install @scace/sdk@${version}\``;
+            if (sdkStatus === "failed") {
+              sdkLine = `- **TypeScript SDK**: npm publish failed (skipped without blocking release)`;
+            } else if (sdkStatus === "skipped") {
+              sdkLine = `- **TypeScript SDK**: skipped${sdkReason ? ` (\`${sdkReason}\`)` : ""}`;
+            }
             const body = [
               `### Release \`v${version}\` Published`,
               "",
               `- **GitHub Release**: ${releaseUrl}`,
-              `- **TypeScript SDK**: \`npm install @scace/sdk@${version}\``,
+              sdkLine,
               `- **POS**: web bundle and cross-platform desktop installers`,
               `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs}:${version}\``,
               `- **Android APK**: \`scace-v${version}.apk\` (building and attaching to release)`,
@@ -325,12 +337,21 @@ jobs:
           RELEASE_VERSION: ${{ needs.check-changesets.outputs.current_version }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
           OWNER_LOWER: ${{ github.repository_owner }}
+          SDK_PUBLISH_STATUS: ${{ steps.sdk_and_tags.outputs.sdk_publish_status }}
+          SDK_PUBLISH_REASON: ${{ steps.sdk_and_tags.outputs.sdk_publish_reason }}
+          SDK_PUBLISH_ERROR: ${{ steps.sdk_and_tags.outputs.sdk_publish_error }}
         run: |
           {
             echo "### Unified Release \`v${RELEASE_VERSION}\`"
             echo ""
             echo "- **GitHub Release**: ${RELEASE_URL}"
-            echo "- **npm SDK**: \`@scace/sdk@${RELEASE_VERSION}\`"
+            if [ "$SDK_PUBLISH_STATUS" = "failed" ]; then
+              echo "- **npm SDK**: failed to publish (workflow continued)${SDK_PUBLISH_ERROR:+ — \`${SDK_PUBLISH_ERROR}\`}"
+            elif [ "$SDK_PUBLISH_STATUS" = "skipped" ]; then
+              echo "- **npm SDK**: skipped${SDK_PUBLISH_REASON:+ (\`${SDK_PUBLISH_REASON}\`)}"
+            else
+              echo "- **npm SDK**: \`@scace/sdk@${RELEASE_VERSION}\`"
+            fi
             echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs}:${RELEASE_VERSION}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
