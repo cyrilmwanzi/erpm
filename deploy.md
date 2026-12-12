@@ -100,5 +100,5 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
 ## 6. CI/CD & Version Tagging
 
 - **Changeset Versioning**: All monorepo packages and apps (`@scace/api`, `@scace/auth`, `@scace/docs`, `@scace/db`, `@scace/sdk`, and `apps/android`) share a unified version configured in `.changeset/config.json` (`"fixed"`).
-- **Docker Image Tagging**: GitHub Actions workflow (`.github/workflows/cd.yml`) automatically builds and pushes images to `ghcr.io` tagged with `:latest` on `main` pushes and `:<version>` / `v<version>` when changeset releases are published.
+- **Docker Image Tagging**: GitHub Actions workflows (`.github/workflows/release.yml` for Changesets releases and `.github/workflows/cd.yml` for `v*` release tags) build and push multi-arch images to `ghcr.io` tagged with `:<version>`, `:v<version>`, `:<major>.<minor>`, and `:latest` only on releases. Regular PRs and `main` branch commits only run local smoke builds without pushing.
 - **Android APK Releases**: Release workflows automatically compile the Android application (`apps/android`) with matching version numbers and attach the APK to the GitHub Release.

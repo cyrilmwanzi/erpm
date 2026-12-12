@@ -2,7 +2,6 @@ name: CD - Docker GHCR
 
 on:
   push:
-    branches: [main]
     tags:
       - "v*"
   workflow_dispatch:
@@ -32,6 +31,7 @@ jobs:
       major_minor: ${{ steps.detect.outputs.major_minor }}
       should_tag_version: ${{ steps.detect.outputs.docker_tag_version }}
       consumed_changesets: ${{ steps.detect.outputs.consumed_changesets }}
+      push_latest: ${{ steps.routing.outputs.push_latest }}
       should_run_cd: ${{ steps.routing.outputs.should_run_cd }}
 
     steps:
@@ -55,18 +55,22 @@ jobs:
       - name: Determine CD execution routing
         id: routing
         env:
-          EVENT_NAME: ${{ github.event_name }}
           GIT_REF: ${{ github.ref }}
-          CONSUMED_CHANGESETS: ${{ steps.detect.outputs.consumed_changesets }}
+          CURRENT_VERSION: ${{ steps.detect.outputs.current_version }}
         run: |
-          SHOULD_RUN="true"
-          # Consumed release commits on main are built, tagged, and pushed by release.yml
-          # so both workflows never race or push duplicate GHCR manifests.
-          if [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ] && [ "$CONSUMED_CHANGESETS" = "true" ]; then
-            SHOULD_RUN="false"
-            echo "Detected consumed release commit on main; deferring container publish to Release workflow."
+          SHOULD_RUN="false"
+          PUSH_LATEST="false"
+          # Docker images are only published for release tags (v*) or via release.yml.
+          if [[ "$GIT_REF" == refs/tags/v* ]]; then
+            SHOULD_RUN="true"
+            if [[ "$CURRENT_VERSION" != *-* ]]; then
+              PUSH_LATEST="true"
+            fi
+          else
+            echo "Skipping container publish: ${GIT_REF} is not a release tag (refs/tags/v*)."
           fi
           echo "should_run_cd=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
+          echo "push_latest=$PUSH_LATEST" >> "$GITHUB_OUTPUT"
 
   ci:
     name: Gated CI Verification
@@ -93,5 +97,5 @@ jobs:
       version: ${{ needs.prepare-version.outputs.version }}
       major_minor: ${{ needs.prepare-version.outputs.major_minor }}
       should_tag_version: ${{ needs.prepare-version.outputs.should_tag_version == 'true' }}
-      push_latest: ${{ github.ref == 'refs/heads/main' }}
+      push_latest: ${{ needs.prepare-version.outputs.push_latest == 'true' }}
     secrets: inherit
