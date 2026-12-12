@@ -108,6 +108,18 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
     });
 
     if (normalized.statusCode >= 500) {
+      try {
+        this.analyticsService.captureException(exception, userId, {
+          status_code: normalized.statusCode,
+          error_code: normalized.code,
+          method: request.method,
+          route: routePattern,
+          request_id: requestId,
+          ...(organizationId ? { organization_id: organizationId } : {}),
+        });
+      } catch {
+        // Error tracking must never break error handling
+      }
       this.logger.error(
         `[${requestId}] ${request.method} ${cleanPath} -> ${normalized.statusCode} ${normalized.code}`,
         exception instanceof Error ? exception.stack : undefined,

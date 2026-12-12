@@ -711,12 +711,31 @@ export class OrganizationsService {
     }
 
     try {
-      return await auth.api.acceptInvitation({
+      const accepted = await auth.api.acceptInvitation({
         headers: fromNodeHeaders(rawHeaders),
         body: {
           invitationId,
         },
       });
+
+      const acceptedInvitation = (accepted as {
+        invitation?: { organizationId?: string; role?: string };
+      } | null)?.invitation;
+      this.analyticsService.captureDomainEvent({
+        event: "organization.invitation_accepted",
+        distinctId: userId,
+        organizationId: acceptedInvitation?.organizationId ?? null,
+        properties: {
+          invitation_id: invitationId,
+          invited_role: acceptedInvitation?.role ?? null,
+        },
+      });
+      this.analyticsService.captureLog("info", "organization invitation accepted", {
+        invitation_id: invitationId,
+        invited_role: acceptedInvitation?.role ?? "unknown",
+      });
+
+      return accepted;
     } catch (error) {
       throw this.mapBetterAuthError(error);
     }

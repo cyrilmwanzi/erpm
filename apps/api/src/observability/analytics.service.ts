@@ -55,9 +55,15 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AnalyticsService.name);
   private client: PostHog | null = null;
   private readonly orgIdentifyCache = new Map<string, number>();
+  private readonly userIdentifyCache = new Map<string, number>();
 
   onModuleInit(): void {
     const env = getEnv();
+    if (!env.POSTHOG_API_KEY && env.NODE_ENV !== "production") {
+      this.logger.warn(
+        "POSTHOG_API_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_API_KEY is configured",
+      );
+    }
     if (!env.POSTHOG_ENABLED || !env.POSTHOG_API_KEY) {
       return;
     }
@@ -65,6 +71,9 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
     try {
       this.client = new PostHog(env.POSTHOG_API_KEY, {
         host: env.POSTHOG_HOST,
+        enableExceptionAutocapture: true,
+        // Native PostHog Logs: only lines sent via captureLog() below are exported.
+        logs: { serviceName: "scace-api" },
         secretKey: env.POSTHOG_PERSONAL_API_KEY ?? undefined,
         enableLocalEvaluation: Boolean(env.POSTHOG_PERSONAL_API_KEY),
         disableGeoip: true,
@@ -85,6 +94,10 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(
           `PostHog background client error: ${err instanceof Error ? err.message : String(err)}`,
         );
+      });
+
+      this.captureLog("info", "scace-api analytics client started", {
+        environment: env.NODE_ENV,
       });
     } catch (err) {
       this.logger.warn(
@@ -160,6 +173,52 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Sends one purpose-written line to PostHog Logs. Only call this with
+   * non-sensitive attributes (no PII, request bodies or secrets).
+   */
+  captureLog(
+    level: "info" | "warn" | "error",
+    body: string,
+    attributes?: Record<string, string | number | boolean>,
+  ): void {
+    if (!this.client) {
+      return;
+    }
+
+    try {
+      this.client.captureLog({ body, level, attributes });
+    } catch (err) {
+      this.logger.debug(
+        `Skipped PostHog captureLog: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  captureException(
+    error: unknown,
+    distinctId?: string | null,
+    properties?: Record<string, unknown>,
+  ): void {
+    if (!this.client) {
+      return;
+    }
+
+    try {
+      this.client.captureException(error, {
+        distinctId:
+          distinctId && distinctId.trim().length > 0
+            ? distinctId.trim()
+            : "system:scace-api",
+        properties: sanitizeAnalyticsProperties(properties),
+      });
+    } catch (err) {
+      this.logger.debug(
+        `Skipped PostHog captureException: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   identifyOrganization(input: IdentifyOrganizationInput): void {
     if (!this.client || !input.organizationId) {
       return;
@@ -206,6 +265,20 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
     if (!this.client || !distinctId) {
       return;
     }
+
+    // Identify at most once per TTL per user; the distinct id is the stable user id.
+    const now = Date.now();
+    const lastSeen = this.userIdentifyCache.get(distinctId);
+    if (lastSeen && now - lastSeen < ORG_IDENTIFY_TTL_MS) {
+      return;
+    }
+    if (this.userIdentifyCache.size >= ORG_IDENTIFY_CACHE_MAX) {
+      const firstKey = this.userIdentifyCache.keys().next().value;
+      if (firstKey) {
+        this.userIdentifyCache.delete(firstKey);
+      }
+    }
+    this.userIdentifyCache.set(distinctId, now);
 
     try {
       this.client.identify({

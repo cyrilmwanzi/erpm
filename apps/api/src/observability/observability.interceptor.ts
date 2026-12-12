@@ -73,6 +73,16 @@ export class ObservabilityInterceptor implements NestInterceptor {
       isolationScope.setTag("principal_type", principalType);
     }
 
+    if (userId && this.analyticsService.isEnabled()) {
+      // Stable user id is the distinct id; PII (email, name) lives on the person only.
+      this.analyticsService.identifyUser(userId, {
+        email: request.session?.user?.email,
+        name: request.session?.user?.name,
+        role: role ?? undefined,
+        auth_method: authMethod ?? undefined,
+      });
+    }
+
     if (organizationId && this.analyticsService.isEnabled()) {
       this.analyticsService.identifyOrganization({
         organizationId,
