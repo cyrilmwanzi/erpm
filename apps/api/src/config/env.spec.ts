@@ -211,5 +211,27 @@ describe("Runtime Environment Configuration (env.ts)", () => {
     ]);
     assert.deepEqual(env.BETTER_AUTH_CORS, env.CORS_ALLOWED_ORIGINS);
   });
+
+  it("unquotes RESEND_API_KEY and RESEND_FROM_EMAIL and trims blank Resend values cleanly", () => {
+    process.env.RESEND_API_KEY = '  "re_test_key_12345"  ';
+    process.env.RESEND_FROM_EMAIL = '"Scace Auth <no-reply@mail.scace.example>"';
+
+    resetEnvCacheForTesting();
+    const env = getEnv();
+
+    assert.equal(env.RESEND_API_KEY, "re_test_key_12345");
+    assert.equal(
+      env.RESEND_FROM_EMAIL,
+      "Scace Auth <no-reply@mail.scace.example>",
+    );
+
+    process.env.RESEND_API_KEY = "   ";
+    process.env.RESEND_FROM_EMAIL = "";
+    resetEnvCacheForTesting();
+    const fallbackEnv = getEnv();
+
+    assert.equal(fallbackEnv.RESEND_API_KEY, null);
+    assert.equal(fallbackEnv.RESEND_FROM_EMAIL, "Scace <onboarding@resend.dev>");
+  });
 });
 

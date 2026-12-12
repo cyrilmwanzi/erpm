@@ -483,6 +483,8 @@ const UNQUOTE_ENV_KEYS = new Set<string>([
   "CUSTOMERMATES_BASE_URL",
   "MPESA_PUBLIC_CALLBACK_BASE_URL",
   "OIDC_SSO_ISSUER_URL",
+  "RESEND_API_KEY",
+  "RESEND_FROM_EMAIL",
 ]);
 
 function stripMatchingOuterQuotes(value: string): string {
@@ -546,10 +548,16 @@ export function getEnv(): AppEnv {
 
   const resendApiKey = trimOptional(parsed.RESEND_API_KEY);
 
-  if (parsed.NODE_ENV === "production" && !resendApiKey) {
-    console.warn(
-      "[AI Studio] RESEND_API_KEY not configured — email delivery will log to console fallback.",
-    );
+  if (parsed.NODE_ENV === "production") {
+    if (!resendApiKey) {
+      console.warn(
+        "[AI Studio] RESEND_API_KEY not configured in production — transactional email delivery (verification links, OTPs, invitations) will fail until configured.",
+      );
+    } else if (/@resend\.dev\b/i.test(parsed.RESEND_FROM_EMAIL)) {
+      console.warn(
+        "[AI Studio] RESEND_FROM_EMAIL uses resend.dev in production — Resend only delivers sandbox emails to your own Resend account email until you configure a verified custom domain.",
+      );
+    }
   }
 
   const rustfsAccessKey = trimOptional(parsed.RUSTFS_ACCESS_KEY);

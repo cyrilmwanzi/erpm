@@ -102,6 +102,10 @@ function SignInPage() {
   const [submitting, setSubmitting] = useState(false);
   const [passkeySigningIn, setPasskeySigningIn] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
+  const [sendingVerificationLink, setSendingVerificationLink] = useState(false);
+  const [verificationLinkNotice, setVerificationLinkNotice] = useState<string | null>(
+    null,
+  );
   const [error, setError] = useState<FormattedAuthError | null>(() =>
     search.error
       ? {
@@ -205,6 +209,7 @@ function SignInPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setVerificationLinkNotice(null);
     setSubmitting(true);
 
     try {
@@ -213,7 +218,7 @@ function SignInPage() {
       const emailCallbackUrl = safeRedirectTo
         ? `${portalOrigin}/callback?redirectTo=${encodeURIComponent(safeRedirectTo)}`
         : `${portalOrigin}/callback`;
-      const result = await sdk.auth.signInWithEmail(
+      await sdk.auth.signInWithEmail(
         {
           email: email.trim(),
           password,
@@ -225,19 +230,6 @@ function SignInPage() {
 
       const pendingFlow = loadPendingAuthFlow();
       const effectiveRedirect = safeRedirectTo ?? pendingFlow?.redirectTo;
-
-      if (result.redirect && result.url) {
-        if (pendingFlow) {
-          try {
-            await completePendingOnboarding(sdk, pendingFlow);
-            clearPendingAuthFlow();
-          } catch {
-            // Non-fatal
-          }
-        }
-        window.location.assign(result.url);
-        return;
-      }
 
       await navigateAfterAuth(sdk, pendingFlow, effectiveRedirect);
     } catch (err) {
@@ -293,6 +285,54 @@ function SignInPage() {
       setError(formatAuthError(err));
     } finally {
       setSendingOtp(false);
+    }
+  }
+
+  async function handleResendVerificationLink() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError({
+        message: "Enter your work email address first to receive a verification link.",
+        needsEmailVerification: false,
+      });
+      return;
+    }
+
+    setSendingVerificationLink(true);
+    setVerificationLinkNotice(null);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      const portalOrigin = resolveCurrentPortalOrigin();
+      const existingFlow = loadPendingAuthFlow();
+      const preservedNextStep =
+        search.next === "create-organization"
+          ? "create-organization"
+          : existingFlow?.nextStep;
+      const effectiveRedirect = safeRedirectTo ?? existingFlow?.redirectTo;
+
+      const callbackParams = new URLSearchParams();
+      if (preservedNextStep === "create-organization") {
+        callbackParams.set("next", "create-organization");
+      }
+      if (effectiveRedirect) {
+        callbackParams.set("redirectTo", effectiveRedirect);
+      }
+      const suffix = callbackParams.toString()
+        ? `?${callbackParams.toString()}`
+        : "";
+
+      await sdk.auth.sendVerificationEmail({
+        email: cleanEmail,
+        callbackURL: `${portalOrigin}/callback${suffix}`,
+      });
+      setVerificationLinkNotice(
+        `Verification link sent to ${cleanEmail}. Check your inbox and click the link to verify your email.`,
+      );
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setSendingVerificationLink(false);
     }
   }
 
@@ -542,23 +582,46 @@ function SignInPage() {
         />
       ) : null}
 
+      {verificationLinkNotice ? (
+        <AuthStatusBanner
+          tone="success"
+          icon="mark_email_read"
+          message={verificationLinkNotice}
+        />
+      ) : null}
+
       <AuthErrorAlert
         error={error}
         action={
           error?.needsEmailVerification ? (
-            <button
-              type="button"
-              disabled={sendingOtp}
-              onClick={() => void handleStartEmailOtp("email-verification")}
-              className="inline-flex items-center gap-1.5 font-label text-label-sm underline hover:opacity-80 disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                mark_email_read
-              </span>
-              {sendingOtp
-                ? "Sending verification code..."
-                : "Verify email with 6-digit OTP"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={sendingOtp || sendingVerificationLink}
+                onClick={() => void handleStartEmailOtp("email-verification")}
+                className="inline-flex items-center gap-1.5 font-label text-label-sm underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  pin
+                </span>
+                {sendingOtp
+                  ? "Sending verification code..."
+                  : "Verify with 6-digit OTP"}
+              </button>
+              <button
+                type="button"
+                disabled={sendingOtp || sendingVerificationLink}
+                onClick={() => void handleResendVerificationLink()}
+                className="inline-flex items-center gap-1.5 font-label text-label-sm underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  mark_email_read
+                </span>
+                {sendingVerificationLink
+                  ? "Sending verification link..."
+                  : "Resend verification link"}
+              </button>
+            </div>
           ) : null
         }
       />

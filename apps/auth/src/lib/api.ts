@@ -364,9 +364,11 @@ export function formatAuthError(error: unknown): FormattedAuthError {
   if (isScaceApiError(error) || error instanceof ScaceApiError) {
     const apiError = error as ScaceApiError;
     const lower = (apiError.message || "").toLowerCase();
+    const upperCode = (apiError.code || "").toUpperCase();
     const needsVerification =
       apiError.statusCode === 403 &&
-      (lower.includes("verify") ||
+      (upperCode === "EMAIL_NOT_VERIFIED" ||
+        lower.includes("verify") ||
         lower.includes("verified") ||
         apiError.code === "FORBIDDEN");
 

@@ -20,6 +20,7 @@ import {
   formatAuthError,
   getBrowserSdk,
   loadPendingAuthFlow,
+  resolveCurrentPortalOrigin,
   sanitizeEcommerceRedirectUrl,
   sanitizeRedirectUrl,
   type FormattedAuthError,
@@ -36,6 +37,7 @@ export const Route = createFileRoute("/verify-otp")({
     mode?: "sign-in" | "email-verification" | "forget-password";
     redirectTo?: string;
     next?: "create-organization";
+    deliveryError?: string;
   } => ({
     email: typeof search.email === "string" ? search.email : undefined,
     mode:
@@ -46,6 +48,11 @@ export const Route = createFileRoute("/verify-otp")({
         : undefined,
     redirectTo: extractRedirectSearchParam(search),
     next: search.next === "create-organization" ? "create-organization" : undefined,
+    deliveryError:
+      typeof search.deliveryError === "string" &&
+      search.deliveryError.trim().length > 0
+        ? search.deliveryError.trim().slice(0, 400)
+        : undefined,
   }),
   beforeLoad: async ({ search }) => {
     const hostSlug = await resolveHostCustomerPortalSlug();
@@ -78,11 +85,19 @@ function VerifyOtpPage() {
   );
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [trustBrowser, setTrustBrowser] = useState(true);
-  const [cooldown, setCooldown] = useState(30);
+  const [cooldown, setCooldown] = useState(search.deliveryError ? 0 : 30);
   const [resending, setResending] = useState(false);
+  const [resendingLink, setResendingLink] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [error, setError] = useState<FormattedAuthError | null>(null);
+  const [error, setError] = useState<FormattedAuthError | null>(() =>
+    search.deliveryError
+      ? {
+          message: `Account created, but sending the verification code failed: ${search.deliveryError}`,
+          needsEmailVerification: true,
+        }
+      : null,
+  );
   const [deviceLabel, setDeviceLabel] = useState("Web Browser");
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
@@ -200,6 +215,51 @@ function VerifyOtpPage() {
       setError(formatAuthError(err));
     } finally {
       setResending(false);
+    }
+  }
+
+  async function handleResendVerificationLink() {
+    if (!targetEmail) {
+      setError({
+        message: "Enter your work email address to resend a verification link.",
+        needsEmailVerification: false,
+      });
+      return;
+    }
+
+    setResendingLink(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk();
+      const portalOrigin = resolveCurrentPortalOrigin();
+      const activeFlow = pendingFlow ?? loadPendingAuthFlow();
+      const wantsCreateOrg =
+        search.next === "create-organization" ||
+        activeFlow?.nextStep === "create-organization";
+      const callbackParams = new URLSearchParams();
+      if (wantsCreateOrg) {
+        callbackParams.set("next", "create-organization");
+      }
+      if (redirectTarget) {
+        callbackParams.set("redirectTo", redirectTarget);
+      }
+      const suffix = callbackParams.toString()
+        ? `?${callbackParams.toString()}`
+        : "";
+
+      await sdk.auth.sendVerificationEmail({
+        email: targetEmail,
+        callbackURL: `${portalOrigin}/callback${suffix}`,
+      });
+      setCooldown(30);
+      setStatusMessage(
+        `A verification link was sent to ${targetEmail}. Click the link in your inbox or enter your 6-digit code below.`,
+      );
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setResendingLink(false);
     }
   }
 
@@ -377,14 +437,26 @@ function VerifyOtpPage() {
     >
       <div className="flex flex-col gap-1">
         <h2 className="font-headline text-headline-lg text-light-on-surface">
-          Enter 6-digit code
+          {mode === "email-verification" ? "Verify your email" : "Enter 6-digit code"}
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
-          Enter the 6-digit verification code sent to{" "}
-          <span className="font-mono text-light-on-surface whitespace-nowrap">
-            {targetEmail || "your work email"}
-          </span>
-          .
+          {mode === "email-verification" ? (
+            <>
+              Enter the 6-digit verification code or click the verification link sent to{" "}
+              <span className="font-mono text-light-on-surface whitespace-nowrap">
+                {targetEmail || "your work email"}
+              </span>
+              .
+            </>
+          ) : (
+            <>
+              Enter the 6-digit verification code sent to{" "}
+              <span className="font-mono text-light-on-surface whitespace-nowrap">
+                {targetEmail || "your work email"}
+              </span>
+              .
+            </>
+          )}
         </p>
       </div>
 
@@ -487,7 +559,17 @@ function VerifyOtpPage() {
         </button>
       </form>
 
-      <div className="flex items-center justify-center gap-gutter-md pt-2">
+      <div className="flex flex-wrap items-center justify-center gap-gutter-md pt-2">
+        {mode === "email-verification" ? (
+          <button
+            type="button"
+            disabled={cooldown > 0 || resendingLink}
+            onClick={() => void handleResendVerificationLink()}
+            className="font-label text-label-md text-light-primary hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+          >
+            {resendingLink ? "Sending link..." : "Resend verification link"}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => {

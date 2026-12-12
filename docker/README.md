@@ -91,4 +91,5 @@ All pre-built images (`scace-api`, `scace-auth`, `scace-docs`, `scace-pos`) load
   docker run --rm --network scace-network -v "$(pwd)/.env:/app/.env:ro" ghcr.io/cyrilmwanzi/scace-api:latest
   ```
 - **Browser & SSR runtime settings** in `scace-auth`, `scace-docs`, and `scace-pos` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `SCACE_AUTH_PORTAL_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
+- **Production Email (Resend)** in `scace-api` and `scace-worker`: pass `RESEND_API_KEY` and a verified-domain `RESEND_FROM_EMAIL` via root `.env` or Compose `environment:` variables. Both `docker-compose.api.yml` and `docker-compose.full.yml` forward these variables to API and worker containers.
 - Explicit `-e` / Compose `environment:` variables take precedence over `.env` files, and blank `KEY=` lines in `.env` fall back cleanly to defaults.

@@ -9,11 +9,24 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
+import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { redisStorage } from "@better-auth/redis-storage";
-import { auth, closeAuthConnections } from "./auth.config.js";
+import { betterAuth } from "better-auth";
+import { bearer, emailOTP } from "better-auth/plugins";
+import {
+  auth,
+  buildPortalEmailVerificationUrl,
+  buildPortalPasswordResetUrl,
+  closeAuthConnections,
+  wrapAuthWithEmailDeliveryErrors,
+} from "./auth.config.js";
 import { OAuthProviderController } from "./oauth-provider.controller.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
-import { emailDelivery } from "../email/email.service.js";
+import {
+  emailDelivery,
+  EmailDeliveryError,
+  type ResendLikeClient,
+} from "../email/email.service.js";
 import { resetEnvCacheForTesting } from "../config/env.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
 import { MockRedis } from "../redis/redis-mock.js";
@@ -24,6 +37,194 @@ import {
   resolveBetterAuthTrustedOrigins,
   sanitizeAuthRedirectTarget,
 } from "./trusted-origins.utils.js";
+
+function createInMemoryBetterAuthPrisma() {
+  const tables: {
+    user: Array<Record<string, unknown>>;
+    session: Array<Record<string, unknown>>;
+    account: Array<Record<string, unknown>>;
+    verification: Array<Record<string, unknown>>;
+  } = {
+    user: [],
+    session: [],
+    account: [],
+    verification: [],
+  };
+
+  let idSeq = 1;
+
+  function matchesCondition(value: unknown, cond: unknown): boolean {
+    if (cond === undefined) return true;
+    if (cond === null || typeof cond !== "object" || cond instanceof Date) {
+      return value === cond;
+    }
+    const op = cond as Record<string, unknown>;
+    if ("equals" in op) {
+      if (op.mode === "insensitive" && typeof value === "string" && typeof op.equals === "string") {
+        return value.toLowerCase() === op.equals.toLowerCase();
+      }
+      return value === op.equals;
+    }
+    if ("in" in op && Array.isArray(op.in)) {
+      return op.in.includes(value);
+    }
+    if ("notIn" in op && Array.isArray(op.notIn)) {
+      return !op.notIn.includes(value);
+    }
+    if ("not" in op) {
+      return !matchesCondition(value, op.not);
+    }
+    const toNum = (v: unknown) => (v instanceof Date ? v.getTime() : typeof v === "number" ? v : NaN);
+    if ("lt" in op) return toNum(value) < toNum(op.lt);
+    if ("lte" in op) return toNum(value) <= toNum(op.lte);
+    if ("gt" in op) return toNum(value) > toNum(op.gt);
+    if ("gte" in op) return toNum(value) >= toNum(op.gte);
+    if ("contains" in op && typeof value === "string" && typeof op.contains === "string") {
+      return op.mode === "insensitive"
+        ? value.toLowerCase().includes(op.contains.toLowerCase())
+        : value.includes(op.contains);
+    }
+    if ("startsWith" in op && typeof value === "string" && typeof op.startsWith === "string") {
+      return value.startsWith(op.startsWith);
+    }
+    if ("endsWith" in op && typeof value === "string" && typeof op.endsWith === "string") {
+      return value.endsWith(op.endsWith);
+    }
+    return value === cond;
+  }
+
+  function matchesWhere(row: Record<string, unknown>, where?: Record<string, unknown>): boolean {
+    if (!where) return true;
+    for (const [key, cond] of Object.entries(where)) {
+      if (cond === undefined) continue;
+      if (key === "AND" && Array.isArray(cond)) {
+        if (!cond.every((sub) => matchesWhere(row, sub as Record<string, unknown>))) return false;
+        continue;
+      }
+      if (key === "OR" && Array.isArray(cond)) {
+        if (!cond.some((sub) => matchesWhere(row, sub as Record<string, unknown>))) return false;
+        continue;
+      }
+      if (!matchesCondition(row[key], cond)) return false;
+    }
+    return true;
+  }
+
+  function projectRow(
+    row: Record<string, unknown>,
+    select?: Record<string, boolean>,
+    include?: Record<string, boolean>,
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (select) {
+      for (const [k, v] of Object.entries(select)) {
+        if (v) out[k] = row[k] ?? null;
+      }
+    } else {
+      Object.assign(out, row);
+    }
+    if (include) {
+      if (include.accounts && typeof row.id === "string") {
+        out.accounts = tables.account.filter((a) => a.userId === row.id);
+      }
+      if (include.user && typeof row.userId === "string") {
+        out.user = tables.user.find((u) => u.id === row.userId) ?? null;
+      }
+    }
+    return out;
+  }
+
+  function delegate(tableName: keyof typeof tables) {
+    const rows = tables[tableName];
+    return {
+      async findUnique({ where, select, include }: { where: Record<string, unknown>; select?: Record<string, boolean>; include?: Record<string, boolean> }) {
+        const found = rows.find((r) => matchesWhere(r, where));
+        return found ? projectRow(found, select, include) : null;
+      },
+      async findFirst({ where, select, include }: { where?: Record<string, unknown>; select?: Record<string, boolean>; include?: Record<string, boolean> } = {}) {
+        const found = rows.find((r) => matchesWhere(r, where));
+        return found ? projectRow(found, select, include) : null;
+      },
+      async findMany({ where, orderBy, take, skip, select, include }: { where?: Record<string, unknown>; orderBy?: Record<string, "asc" | "desc">; take?: number; skip?: number; select?: Record<string, boolean>; include?: Record<string, boolean> } = {}) {
+        let matched = rows.filter((r) => matchesWhere(r, where));
+        if (orderBy) {
+          const [field, dir] = Object.entries(orderBy)[0] ?? [];
+          if (field) {
+            matched = [...matched].sort((a, b) => {
+              const av = a[field];
+              const bv = b[field];
+              const cmp = av instanceof Date && bv instanceof Date ? av.getTime() - bv.getTime() : String(av ?? "").localeCompare(String(bv ?? ""));
+              return dir === "desc" ? -cmp : cmp;
+            });
+          }
+        }
+        if (typeof skip === "number") matched = matched.slice(skip);
+        if (typeof take === "number") matched = matched.slice(0, take);
+        return matched.map((r) => projectRow(r, select, include));
+      },
+      async create({ data, select, include }: { data: Record<string, unknown>; select?: Record<string, boolean>; include?: Record<string, boolean> }) {
+        const now = new Date();
+        const record: Record<string, unknown> = {
+          id: typeof data.id === "string" && data.id.length > 0 ? data.id : `${tableName}_${idSeq++}`,
+          createdAt: now,
+          updatedAt: now,
+          ...(tableName === "user" ? { emailVerified: false, platformRole: "USER" } : {}),
+          ...data,
+        };
+        rows.push(record);
+        return projectRow(record, select, include);
+      },
+      async update({ where, data, select, include }: { where: Record<string, unknown>; data: Record<string, unknown>; select?: Record<string, boolean>; include?: Record<string, boolean> }) {
+        const idx = rows.findIndex((r) => matchesWhere(r, where));
+        if (idx < 0) return null;
+        rows[idx] = { ...rows[idx], ...data, updatedAt: new Date() };
+        return projectRow(rows[idx]!, select, include);
+      },
+      async updateMany({ where, data }: { where?: Record<string, unknown>; data: Record<string, unknown> }) {
+        let count = 0;
+        for (let i = 0; i < rows.length; i += 1) {
+          if (matchesWhere(rows[i]!, where)) {
+            rows[i] = { ...rows[i]!, ...data, updatedAt: new Date() };
+            count += 1;
+          }
+        }
+        return { count };
+      },
+      async delete({ where }: { where: Record<string, unknown> }) {
+        const idx = rows.findIndex((r) => matchesWhere(r, where));
+        if (idx < 0) return null;
+        const [removed] = rows.splice(idx, 1);
+        return removed ?? null;
+      },
+      async deleteMany({ where }: { where?: Record<string, unknown> } = {}) {
+        let count = 0;
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          if (matchesWhere(rows[i]!, where)) {
+            rows.splice(i, 1);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+      async count({ where }: { where?: Record<string, unknown> } = {}) {
+        return rows.filter((r) => matchesWhere(r, where)).length;
+      },
+    };
+  }
+
+  const client: Record<string, unknown> = {
+    user: delegate("user"),
+    session: delegate("session"),
+    account: delegate("account"),
+    verification: delegate("verification"),
+    $transaction: async (fnOrOps: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]) => {
+      if (typeof fnOrOps === "function") return fnOrOps(client);
+      return Promise.all(fnOrOps);
+    },
+  };
+
+  return { prisma: client, tables };
+}
 
 function createOrganizationsServiceWithMocks(records: {
   invitations?: Array<Record<string, unknown>>;
@@ -610,6 +811,8 @@ describe("Auth Portal API & SSR End-to-End", () => {
       const ssrRoutes = [
         "/sign-in",
         "/sign-up",
+        "/verify-email",
+        "/verify-email?token=sample_tok&callbackURL=%2Fworkspaces",
         "/callback",
         "/callback?error=access_denied&error_description=User+cancelled",
         "/auth/callback",
@@ -1244,6 +1447,443 @@ describe("Auth Portal API & SSR End-to-End", () => {
       else process.env.APP_URL = prevAppUrl;
       if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
       else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
+      resetEnvCacheForTesting();
+    }
+  });
+
+  it("rewrites verification and password reset email links cleanly to the Auth Portal origin", () => {
+    const splitDomainEnv = {
+      APP_URL: "https://api.scace.scryme.tech",
+      AUTH_PORTAL_URL: "https://auth.scace.scryme.tech",
+      BETTER_AUTH_URL: "https://api.scace.scryme.tech",
+      CORS_ALLOWED_ORIGINS: ["https://auth.scace.scryme.tech"],
+      TENANT_APP_DOMAIN: "app.scace.scryme.tech",
+      CUSTOMER_AUTH_DOMAIN: "customers.auth.scace.scryme.tech",
+    };
+
+    const verifyUrl = buildPortalEmailVerificationUrl({
+      betterAuthUrl:
+        "https://api.scace.scryme.tech/api/auth/verify-email?token=jwt_verify_123&callbackURL=https%3A%2F%2Fauth.scace.scryme.tech%2Fcallback%3Fnext%3Dcreate-organization",
+      token: "jwt_verify_123",
+      env: splitDomainEnv,
+    });
+    const parsedVerify = new URL(verifyUrl);
+    assert.equal(parsedVerify.origin, "https://auth.scace.scryme.tech");
+    assert.equal(parsedVerify.pathname, "/verify-email");
+    assert.equal(parsedVerify.searchParams.get("token"), "jwt_verify_123");
+    assert.equal(
+      parsedVerify.searchParams.get("callbackURL"),
+      "https://auth.scace.scryme.tech/callback?next=create-organization",
+    );
+
+    const droppedEvilCallback = buildPortalEmailVerificationUrl({
+      betterAuthUrl:
+        "https://api.scace.scryme.tech/api/auth/verify-email?token=jwt_verify_456&callbackURL=https%3A%2F%2Fevil.attacker.example%2Fphish",
+      token: "jwt_verify_456",
+      env: splitDomainEnv,
+    });
+    const parsedDropped = new URL(droppedEvilCallback);
+    assert.equal(parsedDropped.origin, "https://auth.scace.scryme.tech");
+    assert.equal(parsedDropped.pathname, "/verify-email");
+    assert.equal(parsedDropped.searchParams.get("callbackURL"), null);
+
+    const resetUrl = buildPortalPasswordResetUrl({
+      betterAuthUrl:
+        "https://api.scace.scryme.tech/api/auth/reset-password/reset_tok_99?callbackURL=https%3A%2F%2Fauth.scace.scryme.tech%2Freset-password",
+      token: "reset_tok_99",
+      env: splitDomainEnv,
+    });
+    assert.equal(
+      resetUrl,
+      "https://auth.scace.scryme.tech/reset-password?token=reset_tok_99",
+    );
+  });
+
+  it("supports end-to-end Better Auth sign-up, login blocking until verified, verification via link and 6-digit OTP, password reset, and Resend production delivery", async () => {
+    const savedEnv = { ...process.env };
+    const sentEmails: Array<{
+      from: string;
+      to: string | string[];
+      subject: string;
+      html: string;
+      text?: string;
+    }> = [];
+
+    const mockResend: ResendLikeClient = {
+      emails: {
+        async send(payload) {
+          sentEmails.push(payload);
+          return { data: { id: `msg_${sentEmails.length}` }, error: null };
+        },
+      },
+    };
+
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.APP_URL = "https://api.scace.scryme.tech";
+      process.env.BETTER_AUTH_URL = "https://api.scace.scryme.tech";
+      process.env.AUTH_PORTAL_URL = "https://auth.scace.scryme.tech";
+      process.env.CORS_ALLOWED_ORIGINS = "https://auth.scace.scryme.tech";
+      process.env.RESEND_API_KEY = "re_test_prod_key";
+      process.env.RESEND_FROM_EMAIL = "Scace Auth <no-reply@mail.scace.scryme.tech>";
+      resetEnvCacheForTesting();
+      emailDelivery.setClientForTesting(mockResend);
+
+      const { prisma: memPrisma } = createInMemoryBetterAuthPrisma();
+      const memRedis = new MockRedis();
+
+      const testAuth = wrapAuthWithEmailDeliveryErrors(
+        betterAuth({
+          appName: "Scace",
+          secret: "test_better_auth_secret_minimum_32_characters_long",
+          baseURL: "https://api.scace.scryme.tech",
+          basePath: "/api/auth",
+        trustedOrigins: ["https://auth.scace.scryme.tech", "https://api.scace.scryme.tech"],
+        database: prismaAdapter(memPrisma as never, { provider: "postgresql" }),
+        secondaryStorage: redisStorage({
+          client: memRedis as unknown as Parameters<typeof redisStorage>[0]["client"],
+          keyPrefix: "e2e-ba:",
+        }),
+        session: { storeSessionInDatabase: true },
+        verification: { storeInDatabase: true },
+        emailAndPassword: {
+          enabled: true,
+          autoSignIn: true,
+          requireEmailVerification: true,
+          async sendResetPassword({ user, url, token }) {
+            const resetUrl = buildPortalPasswordResetUrl({ betterAuthUrl: url, token });
+            await emailDelivery.sendPasswordResetEmail({
+              to: user.email,
+              userName: user.name,
+              resetUrl,
+            });
+          },
+        },
+        emailVerification: {
+          sendOnSignUp: true,
+          autoSignInAfterVerification: true,
+          expiresIn: 60 * 60 * 24,
+          async sendVerificationEmail({ user, url, token }) {
+            const verificationUrl = buildPortalEmailVerificationUrl({
+              betterAuthUrl: url,
+              token,
+            });
+            await emailDelivery.sendVerificationEmail({
+              to: user.email,
+              userName: user.name,
+              verificationUrl,
+            });
+          },
+        },
+        plugins: [
+          bearer(),
+          emailOTP({
+            otpLength: 6,
+            expiresIn: 600,
+            allowedAttempts: 5,
+            sendVerificationOnSignUp: false,
+            async sendVerificationOTP({ email, otp, type }) {
+              await emailDelivery.sendEmailOtp({
+                to: email,
+                otp,
+                type,
+                expiresInMinutes: 10,
+              });
+            },
+          }),
+        ],
+        }),
+      );
+
+      const portalHeaders = {
+        "content-type": "application/json",
+        origin: "https://auth.scace.scryme.tech",
+        host: "api.scace.scryme.tech",
+      };
+
+      // 1) Sign up User A -> delivers clickable verification link pointing to AUTH_PORTAL_URL/verify-email
+      const signUpARes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            name: "Alice Vance",
+            email: "alice@scace.scryme.tech",
+            password: "StrongPassword!123",
+            callbackURL: "https://auth.scace.scryme.tech/callback?next=create-organization",
+          }),
+        }),
+      );
+      assert.equal(signUpARes.status, 200);
+      const signUpABody = (await signUpARes.json()) as {
+        token: string | null;
+        user: { id: string; emailVerified: boolean };
+      };
+      assert.equal(signUpABody.token, null);
+      assert.equal(signUpABody.user.emailVerified, false);
+
+      assert.equal(sentEmails.length, 1);
+      assert.equal(sentEmails[0]?.from, "Scace Auth <no-reply@mail.scace.scryme.tech>");
+      assert.equal(sentEmails[0]?.to, "alice@scace.scryme.tech");
+      const verifyLinkMatch = sentEmails[0]?.text?.match(
+        /https:\/\/auth\.scace\.scryme\.tech\/verify-email\?[^\s]+/,
+      );
+      assert.ok(verifyLinkMatch, "Expected verification email to contain Auth Portal /verify-email link");
+      const verifyLinkUrl = new URL(verifyLinkMatch[0]);
+      const verificationToken = verifyLinkUrl.searchParams.get("token");
+      assert.ok(verificationToken, "Expected JWT verification token in portal verification URL");
+
+      // 2) Unverified sign-in must be rejected with 403 EMAIL_NOT_VERIFIED
+      const blockedSignInRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-in/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "alice@scace.scryme.tech",
+            password: "StrongPassword!123",
+          }),
+        }),
+      );
+      assert.equal(blockedSignInRes.status, 403);
+      const blockedPayload = (await blockedSignInRes.json()) as { code?: string };
+      assert.equal(blockedPayload.code, "EMAIL_NOT_VERIFIED");
+
+      // 3) Clickable link path: Auth Portal /verify-email calls GET /api/auth/verify-email?token=...
+      const verifyLinkRes = await testAuth.handler(
+        new Request(
+          `https://api.scace.scryme.tech/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
+          {
+            method: "GET",
+            headers: {
+              origin: "https://auth.scace.scryme.tech",
+              host: "api.scace.scryme.tech",
+            },
+          },
+        ),
+      );
+      assert.equal(verifyLinkRes.status, 200);
+      const verifySetCookie = verifyLinkRes.headers.get("set-cookie") ?? "";
+      assert.ok(verifySetCookie.includes("session_token="), "Expected autoSignInAfterVerification session cookie");
+
+      const cookiePair = verifySetCookie.split(";")[0]!;
+      const sessionRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/get-session", {
+          method: "GET",
+          headers: { cookie: cookiePair },
+        }),
+      );
+      assert.equal(sessionRes.status, 200);
+      const sessionJson = (await sessionRes.json()) as {
+        user?: { email?: string; emailVerified?: boolean };
+      };
+      assert.equal(sessionJson.user?.email, "alice@scace.scryme.tech");
+      assert.equal(sessionJson.user?.emailVerified, true);
+
+      // 4) Verified User A can now log in cleanly
+      const signInARes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-in/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "alice@scace.scryme.tech",
+            password: "StrongPassword!123",
+          }),
+        }),
+      );
+      assert.equal(signInARes.status, 200);
+      const signInABody = (await signInARes.json()) as {
+        token?: string;
+        user?: { emailVerified?: boolean };
+      };
+      assert.ok(signInABody.token);
+      assert.equal(signInABody.user?.emailVerified, true);
+
+      // 5) Sign up User B -> test resend link + 6-digit OTP verification flow
+      const signUpBRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            name: "Bob Ochieng",
+            email: "bob@scace.scryme.tech",
+            password: "StrongPassword!456",
+            callbackURL: "https://auth.scace.scryme.tech/callback?next=create-organization",
+          }),
+        }),
+      );
+      assert.equal(signUpBRes.status, 200);
+
+      // Resend verification link works
+      const resendLinkRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/send-verification-email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "bob@scace.scryme.tech",
+            callbackURL: "https://auth.scace.scryme.tech/callback?next=create-organization",
+          }),
+        }),
+      );
+      assert.equal(resendLinkRes.status, 200);
+
+      // Request 6-digit OTP
+      const sendOtpRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/email-otp/send-verification-otp", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "bob@scace.scryme.tech",
+            type: "email-verification",
+          }),
+        }),
+      );
+      assert.equal(sendOtpRes.status, 200);
+      const otpEmail = sentEmails[sentEmails.length - 1]!;
+      const otpMatch = otpEmail.subject.match(/^(\d{6}) —/);
+      assert.ok(otpMatch, `Expected 6-digit OTP in email subject, got "${otpEmail.subject}"`);
+      const otpCode = otpMatch[1]!;
+
+      // Wrong OTP is rejected
+      const badOtpCode = otpCode === "000000" ? "111111" : "000000";
+      const wrongOtpRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/email-otp/verify-email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "bob@scace.scryme.tech",
+            otp: badOtpCode,
+          }),
+        }),
+      );
+      assert.equal(wrongOtpRes.status, 400);
+
+      // Valid 6-digit OTP verifies email and issues session token
+      const verifyOtpRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/email-otp/verify-email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "bob@scace.scryme.tech",
+            otp: otpCode,
+          }),
+        }),
+      );
+      assert.equal(verifyOtpRes.status, 200);
+      const verifyOtpJson = (await verifyOtpRes.json()) as {
+        status?: boolean;
+        token?: string | null;
+        user?: { emailVerified?: boolean };
+      };
+      assert.equal(verifyOtpJson.status, true);
+      assert.ok(verifyOtpJson.token);
+      assert.equal(verifyOtpJson.user?.emailVerified, true);
+
+      // User B can now sign in with password
+      const signInBRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-in/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "bob@scace.scryme.tech",
+            password: "StrongPassword!456",
+          }),
+        }),
+      );
+      assert.equal(signInBRes.status, 200);
+
+      // 6) Password reset link delivery via Resend + completion
+      const forgotRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/request-password-reset", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "alice@scace.scryme.tech",
+            redirectTo: "https://auth.scace.scryme.tech/reset-password",
+          }),
+        }),
+      );
+      assert.equal(forgotRes.status, 200);
+      const resetEmail = sentEmails[sentEmails.length - 1]!;
+      const resetLinkMatch = resetEmail.text?.match(
+        /https:\/\/auth\.scace\.scryme\.tech\/reset-password\?token=[^\s]+/,
+      );
+      assert.ok(resetLinkMatch, "Expected portal /reset-password link in password reset email");
+      const resetToken = new URL(resetLinkMatch[0]).searchParams.get("token")!;
+
+      const completeResetRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/reset-password", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            token: resetToken,
+            newPassword: "UpdatedStrongPassword!789",
+          }),
+        }),
+      );
+      assert.equal(completeResetRes.status, 200);
+
+      const newPassLoginRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-in/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "alice@scace.scryme.tech",
+            password: "UpdatedStrongPassword!789",
+          }),
+        }),
+      );
+      assert.equal(newPassLoginRes.status, 200);
+
+      // 7) Production Resend failure must NOT silently return 200 on OTP endpoint
+      emailDelivery.setClientForTesting({
+        emails: {
+          async send() {
+            return {
+              data: null,
+              error: {
+                name: "validation_error",
+                statusCode: 403,
+                message: "Domain not verified",
+              },
+            };
+          },
+        },
+      });
+      await assert.rejects(
+        () =>
+          emailDelivery.sendEmailOtp({
+            to: "alice@scace.scryme.tech",
+            otp: "123456",
+            type: "sign-in",
+          }),
+        (err: unknown) =>
+          err instanceof EmailDeliveryError &&
+          err.code === "RESEND_SENDER_UNVERIFIED",
+      );
+      const failedOtpRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/email-otp/send-verification-otp", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            email: "alice@scace.scryme.tech",
+            type: "sign-in",
+          }),
+        }),
+      );
+      assert.equal(failedOtpRes.status, 502, `Expected 502 when Resend fails in production, got ${failedOtpRes.status}`);
+      const failedOtpJson = (await failedOtpRes.json()) as {
+        code?: string;
+        message?: string;
+      };
+      assert.equal(failedOtpJson.code, "RESEND_SENDER_UNVERIFIED");
+    } finally {
+      emailDelivery.setClientForTesting(null);
+      for (const key of Object.keys(process.env)) {
+        if (!(key in savedEnv)) delete process.env[key];
+      }
+      for (const [key, val] of Object.entries(savedEnv)) {
+        process.env[key] = val;
+      }
       resetEnvCacheForTesting();
     }
   });

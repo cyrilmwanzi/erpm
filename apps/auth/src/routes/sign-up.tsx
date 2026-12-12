@@ -115,17 +115,24 @@ function SignUpPage() {
         nextStep: "create-organization",
       });
 
-      await sdk.auth.sendVerificationOtp({
-        email: cleanEmail,
-        type: "email-verification",
-      });
+      let deliveryError: string | undefined;
+      try {
+        await sdk.auth.sendVerificationOtp({
+          email: cleanEmail,
+          type: "email-verification",
+        });
+      } catch (otpErr) {
+        deliveryError = formatAuthError(otpErr).message;
+      }
 
       await navigate({
         to: "/verify-otp",
         search: {
           email: cleanEmail,
           mode: "email-verification",
+          next: "create-organization",
           ...(safeRedirectTo ? { redirectTo: safeRedirectTo } : {}),
+          ...(deliveryError ? { deliveryError } : {}),
         },
       });
     } catch (err) {

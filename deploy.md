@@ -27,6 +27,8 @@ cp .env.example .env
 
 Edit `.env` at the repository root to configure database credentials, secrets (`BETTER_AUTH_SECRET`), domain URLs (`APP_URL`, `AUTH_PORTAL_URL`), `SCACE_VERSION`, and optional third-party integrations.
 
+For production email verification, 6-digit OTPs, password resets, and invitations, set `RESEND_API_KEY` and set `RESEND_FROM_EMAIL` to an address on a domain verified in Resend (for example, `Scace <no-reply@mail.yourdomain.com>`). In `NODE_ENV=production`, missing `RESEND_API_KEY` values fail email delivery rather than silently logging to console, and `onboarding@resend.dev` is restricted by Resend to sandbox testing.
+
 All pre-built GHCR images (`scace-api`, `scace-auth`, `scace-docs`) resolve environment variables dynamically at container boot (via `-e`, `--env-file`, `/app/.env`, or `ENV_FILE=/path/to/.env`), and blank `KEY=` lines automatically fall back to defaults. Browser-facing settings for `scace-auth` and `scace-docs` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`) are injected at runtime during SSR and exposed via `/runtime-config.json` and `/runtime-config.js` with no image rebuild required.
 
 ---

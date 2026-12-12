@@ -15,7 +15,155 @@ import {
   resolvePasskeyRpId,
 } from "./android-assetlinks.utils.js";
 import { ac, organizationRoles } from "./permissions.js";
-import { resolveBetterAuthTrustedOrigins } from "./trusted-origins.utils.js";
+import {
+  deriveSiblingScacePortalOrigins,
+  isOriginAllowedByTrustedEnv,
+  resolveBetterAuthTrustedOrigins,
+  sanitizeAuthRedirectTarget,
+  type BetterAuthTrustedOriginEnv,
+} from "./trusted-origins.utils.js";
+
+const PORTAL_PATH_PREFIXES = [
+  "/callback",
+  "/auth/callback",
+  "/verify-email",
+  "/verify-otp",
+  "/create-organization",
+  "/workspaces",
+  "/sign-in",
+  "/reset-password",
+  "/accept-invite",
+];
+
+function isPortalCallbackPath(pathname: string): boolean {
+  return PORTAL_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+function resolvePortalBaseOrigin(
+  runtimeEnv: BetterAuthTrustedOriginEnv,
+  candidateCallbackUrl?: string | null,
+): string {
+  if (candidateCallbackUrl && /^https?:\/\//i.test(candidateCallbackUrl)) {
+    try {
+      const parsed = new URL(candidateCallbackUrl);
+      const origin = parsed.origin.toLowerCase();
+      if (
+        isPortalCallbackPath(parsed.pathname) &&
+        isOriginAllowedByTrustedEnv(origin, runtimeEnv)
+      ) {
+        return origin;
+      }
+    } catch {
+      // Ignore malformed candidate callback URL
+    }
+  }
+
+  const explicitPortal = process.env.AUTH_PORTAL_URL?.trim();
+  if (explicitPortal) {
+    return runtimeEnv.AUTH_PORTAL_URL.replace(/\/+$/, "");
+  }
+
+  const derivedAuthPortal = [
+    ...deriveSiblingScacePortalOrigins(runtimeEnv.BETTER_AUTH_URL),
+    ...deriveSiblingScacePortalOrigins(runtimeEnv.APP_URL),
+  ].find((origin) => {
+    try {
+      return new URL(origin).hostname.startsWith("auth.");
+    } catch {
+      return false;
+    }
+  });
+  if (derivedAuthPortal) {
+    return derivedAuthPortal.replace(/\/+$/, "");
+  }
+
+  return (
+    runtimeEnv.AUTH_PORTAL_URL ||
+    runtimeEnv.APP_URL ||
+    runtimeEnv.BETTER_AUTH_URL
+  ).replace(/\/+$/, "");
+}
+
+export function buildPortalEmailVerificationUrl(params: {
+  betterAuthUrl: string;
+  token?: string | null;
+  env?: BetterAuthTrustedOriginEnv;
+}): string {
+  const runtimeEnv = params.env ?? getEnv();
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(params.betterAuthUrl);
+  } catch {
+    parsed = null;
+  }
+
+  const token = (params.token ?? parsed?.searchParams.get("token") ?? "").trim();
+  if (!token) {
+    return params.betterAuthUrl;
+  }
+
+  const rawCallback = parsed?.searchParams.get("callbackURL") ?? null;
+  let safeCallback: string | null = null;
+  if (rawCallback && rawCallback !== "/") {
+    if (
+      rawCallback.startsWith("/") &&
+      !rawCallback.startsWith("//") &&
+      !rawCallback.startsWith("/\\")
+    ) {
+      safeCallback = rawCallback;
+    } else {
+      safeCallback = sanitizeAuthRedirectTarget(rawCallback, runtimeEnv);
+    }
+  }
+
+  const portalBase = resolvePortalBaseOrigin(runtimeEnv, safeCallback);
+  const target = new URL("/verify-email", portalBase);
+  target.searchParams.set("token", token);
+  if (safeCallback) {
+    target.searchParams.set("callbackURL", safeCallback);
+  }
+  return target.toString();
+}
+
+export function buildPortalPasswordResetUrl(params: {
+  betterAuthUrl: string;
+  token?: string | null;
+  env?: BetterAuthTrustedOriginEnv;
+}): string {
+  const runtimeEnv = params.env ?? getEnv();
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(params.betterAuthUrl);
+  } catch {
+    parsed = null;
+  }
+
+  const rawToken =
+    params.token ?? parsed?.pathname.split("/").filter(Boolean).pop() ?? "";
+  const token = rawToken.trim();
+  if (!token) {
+    return params.betterAuthUrl;
+  }
+
+  const rawCallback = parsed?.searchParams.get("callbackURL") ?? null;
+  const safeCallback =
+    rawCallback && rawCallback.trim().length > 0
+      ? sanitizeAuthRedirectTarget(rawCallback, runtimeEnv)
+      : null;
+
+  if (safeCallback && /^https?:\/\//i.test(safeCallback)) {
+    const target = new URL(safeCallback);
+    target.searchParams.set("token", token);
+    return target.toString();
+  }
+
+  const portalBase = resolvePortalBaseOrigin(runtimeEnv, safeCallback);
+  const target = new URL("/reset-password", portalBase);
+  target.searchParams.set("token", token);
+  return target.toString();
+}
 
 const env = getEnv();
 const passkeyRpId = resolvePasskeyRpId(env);
@@ -347,10 +495,62 @@ if (
   });
 }
 
-export const auth = betterAuth({
-  appName: "Scace",
-  secret: env.BETTER_AUTH_SECRET,
-  baseURL: env.BETTER_AUTH_URL || env.APP_URL,
+const EMAIL_DELIVERY_CRITICAL_PATHS = new Set([
+  "/api/auth/email-otp/send-verification-otp",
+  "/api/auth/send-verification-email",
+  "/api/auth/request-password-reset",
+  "/api/auth/forget-password",
+  "/api/auth/email-otp/request-password-reset",
+]);
+
+export function wrapAuthWithEmailDeliveryErrors<
+  T extends { handler: (req: Request) => Promise<Response> },
+>(authInstance: T): T {
+  const rawHandler = authInstance.handler.bind(authInstance);
+  authInstance.handler = async (request: Request): Promise<Response> => {
+    const { result, deliveryError } =
+      await emailDelivery.runWithDeliveryErrorCapture(() =>
+        rawHandler(request),
+      );
+
+    if (deliveryError && result.ok) {
+      let pathname = "";
+      try {
+        pathname = new URL(request.url).pathname.replace(/\/+$/, "");
+      } catch {
+        pathname = "";
+      }
+      if (EMAIL_DELIVERY_CRITICAL_PATHS.has(pathname)) {
+        const headers = new Headers(result.headers);
+        headers.delete("content-length");
+        headers.set("content-type", "application/json");
+        const status =
+          deliveryError.code === "RESEND_NOT_CONFIGURED" ? 503 : 502;
+        return new Response(
+          JSON.stringify({
+            code: deliveryError.code,
+            message: deliveryError.message,
+          }),
+          {
+            status,
+            statusText:
+              status === 503 ? "Service Unavailable" : "Bad Gateway",
+            headers,
+          },
+        );
+      }
+    }
+
+    return result;
+  };
+  return authInstance;
+}
+
+export const auth = wrapAuthWithEmailDeliveryErrors(
+  betterAuth({
+    appName: "Scace",
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.BETTER_AUTH_URL || env.APP_URL,
   basePath: "/api/auth",
   trustedOrigins: () => resolveBetterAuthTrustedOrigins(getEnv()),
   advanced: isHttpsDeployment
@@ -390,16 +590,35 @@ export const auth = betterAuth({
     enabled: true,
     autoSignIn: true,
     requireEmailVerification: true,
+    async sendResetPassword({ user, url, token }) {
+      const runtimeEnv = getEnv();
+      const resetUrl = buildPortalPasswordResetUrl({
+        betterAuthUrl: url,
+        token,
+        env: runtimeEnv,
+      });
+      await emailDelivery.sendPasswordResetEmail({
+        to: user.email,
+        userName: user.name,
+        resetUrl,
+      });
+    },
   },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
     expiresIn: 60 * 60 * 24,
-    async sendVerificationEmail({ user, url }) {
+    async sendVerificationEmail({ user, url, token }) {
+      const runtimeEnv = getEnv();
+      const verificationUrl = buildPortalEmailVerificationUrl({
+        betterAuthUrl: url,
+        token,
+        env: runtimeEnv,
+      });
       await emailDelivery.sendVerificationEmail({
         to: user.email,
         userName: user.name,
-        verificationUrl: url,
+        verificationUrl,
       });
     },
   },
@@ -478,7 +697,11 @@ export const auth = betterAuth({
       cancelPendingInvitationsOnReInvite: true,
       requireEmailVerificationOnInvitation: true,
       async sendInvitationEmail(data) {
-        const portalBase = env.AUTH_PORTAL_URL || env.APP_URL || env.BETTER_AUTH_URL;
+        const runtimeEnv = getEnv();
+        const portalBase =
+          runtimeEnv.AUTH_PORTAL_URL ||
+          runtimeEnv.APP_URL ||
+          runtimeEnv.BETTER_AUTH_URL;
         const acceptUrl = `${portalBase}/accept-invite/${encodeURIComponent(data.id)}`;
 
         await emailDelivery.sendOrganizationInvitationEmail({
@@ -700,4 +923,5 @@ export const auth = betterAuth({
       },
     }),
   ],
-});
+  }),
+);

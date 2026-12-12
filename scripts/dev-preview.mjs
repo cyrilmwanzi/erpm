@@ -200,7 +200,7 @@ const docsViteBin = resolveBin("apps/docs", "vite");
 
 const spawnOptionsBase = {
   stdio: "inherit",
-  detached: process.platform !== "win32",
+  detached: false,
 };
 
 const apiProc = spawn(
@@ -282,17 +282,9 @@ let shuttingDown = false;
 function killChildTree(child, signal) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
-    if (process.platform !== "win32") {
-      process.kill(-child.pid, signal);
-    } else {
-      child.kill(signal);
-    }
+    child.kill(signal);
   } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      // Ignore already-exited processes
-    }
+    // Ignore already-exited processes
   }
 }
 
