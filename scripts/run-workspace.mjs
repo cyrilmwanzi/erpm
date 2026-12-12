@@ -54,11 +54,26 @@ function removeStaleTsBuildInfo(wsMeta) {
   }
 }
 
-function runWorkspaceScript(pkgName, scriptName, extraArgs = [], usePnpm = false) {
+function hasBuiltMarkers(wsMeta) {
+  const pkgDir = path.join(rootDir, wsMeta.dir);
+  return wsMeta.distMarkers.every((marker) => fs.existsSync(path.join(pkgDir, marker)));
+}
+
+function runWorkspaceScript(
+  pkgName,
+  scriptName,
+  extraArgs = [],
+  usePnpm = false,
+  ifMissing = false,
+) {
   const wsMeta = WORKSPACES[pkgName];
   if (!wsMeta) {
     console.error(`[run-workspace] Unknown workspace package: ${pkgName}`);
     process.exit(1);
+  }
+
+  if (ifMissing && hasBuiltMarkers(wsMeta)) {
+    return;
   }
 
   if (scriptName === "build" || scriptName === "test") {
@@ -88,9 +103,14 @@ function runWorkspaceScript(pkgName, scriptName, extraArgs = [], usePnpm = false
   }
 }
 
-const args = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const ifMissing = rawArgs.includes("--if-missing");
+const args = rawArgs.filter((a) => a !== "--if-missing");
+
 if (args.length === 0) {
-  console.error("Usage: node scripts/run-workspace.mjs <pkg> <script> | --seq <pkg:script> ...");
+  console.error(
+    "Usage: node scripts/run-workspace.mjs [--if-missing] <pkg> <script> | --seq <pkg:script> ...",
+  );
   process.exit(1);
 }
 
@@ -105,15 +125,17 @@ if (args[0] === "--seq") {
     }
     const pkgName = token.slice(0, colonIdx);
     const scriptName = token.slice(colonIdx + 1);
-    runWorkspaceScript(pkgName, scriptName, [], usePnpm);
+    runWorkspaceScript(pkgName, scriptName, [], usePnpm, ifMissing);
   }
 } else {
   const [pkgName, scriptName, ...rest] = args;
   if (!pkgName || !scriptName) {
-    console.error("Usage: node scripts/run-workspace.mjs <pkg> <script> [-- ...args]");
+    console.error(
+      "Usage: node scripts/run-workspace.mjs [--if-missing] <pkg> <script> [-- ...args]",
+    );
     process.exit(1);
   }
   const ddIdx = rest.indexOf("--");
   const extraArgs = ddIdx >= 0 ? rest.slice(ddIdx + 1) : rest;
-  runWorkspaceScript(pkgName, scriptName, extraArgs, usePnpm);
+  runWorkspaceScript(pkgName, scriptName, extraArgs, usePnpm, ifMissing);
 }

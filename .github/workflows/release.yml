@@ -377,6 +377,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate Prisma client and build workspace SDK
+        run: pnpm db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/sdk build
+
       - name: Build POS web bundle
         run: pnpm --filter pos build
 
@@ -427,6 +430,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client and build workspace SDK
+        run: pnpm db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/sdk build
 
       - name: Install Linux Tauri system dependencies
         if: matrix.platform == 'ubuntu-22.04'
