@@ -86,6 +86,76 @@ export class MockRedis {
     return "OK";
   }
 
+  async setex(key: string, seconds: number, value: string): Promise<"OK"> {
+    return this.set(key, value, "EX", seconds);
+  }
+
+  async call(
+    command: string,
+    ...args: (string | number)[]
+  ): Promise<unknown> {
+    const cmd = command.toUpperCase();
+    switch (cmd) {
+      case "GETDEL":
+        return args[0] !== undefined ? this.getdel(String(args[0])) : null;
+      case "GET":
+        return args[0] !== undefined ? this.get(String(args[0])) : null;
+      case "DEL":
+        return this.del(...args.map(String));
+      case "INCR":
+        return args[0] !== undefined ? this.incr(String(args[0])) : 0;
+      case "EXPIRE":
+        return args[0] !== undefined
+          ? this.expire(String(args[0]), Number(args[1]))
+          : 0;
+      case "SETEX":
+        return args[0] !== undefined
+          ? this.setex(String(args[0]), Number(args[1]), String(args[2] ?? ""))
+          : "OK";
+      case "SET":
+        return args[0] !== undefined
+          ? this.set(
+              String(args[0]),
+              String(args[1] ?? ""),
+              args[2] !== undefined ? String(args[2]) : undefined,
+              args[3] !== undefined ? Number(args[3]) : undefined,
+            )
+          : "OK";
+      case "PING":
+        return this.ping();
+      default:
+        throw new Error(`ERR unknown command '${command}'`);
+    }
+  }
+
+  async eval(
+    script: string,
+    numKeys: number,
+    ...args: (string | number)[]
+  ): Promise<unknown> {
+    const key = numKeys >= 1 && args[0] !== undefined ? String(args[0]) : null;
+    if (
+      key !== null &&
+      script.includes('redis.call("GET"') &&
+      script.includes('redis.call("DEL"')
+    ) {
+      return this.getdel(key);
+    }
+    if (
+      key !== null &&
+      script.includes('redis.call("INCR"') &&
+      script.includes('redis.call("EXPIRE"')
+    ) {
+      const ttl = Number(args[numKeys]);
+      const next = await this.incr(key);
+      if (next === 1 && Number.isFinite(ttl) && ttl > 0) {
+        await this.expire(key, ttl);
+      }
+      return next;
+    }
+    throw new Error("ERR unknown command 'eval'");
+  }
+
   async del(...keys: string[]): Promise<number> {
     let count = 0;
     for (const key of keys) {

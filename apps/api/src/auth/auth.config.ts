@@ -383,6 +383,9 @@ export const auth = betterAuth({
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: 60 * 60 * 24,
   },
+  verification: {
+    storeInDatabase: true,
+  },
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,

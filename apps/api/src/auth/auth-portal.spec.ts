@@ -9,12 +9,14 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
+import { redisStorage } from "@better-auth/redis-storage";
 import { auth } from "./auth.config.js";
 import { OAuthProviderController } from "./oauth-provider.controller.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { emailDelivery } from "../email/email.service.js";
 import { resetEnvCacheForTesting } from "../config/env.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
+import { MockRedis } from "../redis/redis-mock.js";
 import {
   deriveSiblingScacePortalOrigins,
   isOriginAllowedByConfiguredCors,
@@ -1173,6 +1175,71 @@ describe("Auth Portal API & SSR End-to-End", () => {
       else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
       if (prevCustomerDomain === undefined) delete process.env.CUSTOMER_AUTH_DOMAIN;
       else process.env.CUSTOMER_AUTH_DOMAIN = prevCustomerDomain;
+      resetEnvCacheForTesting();
+    }
+  });
+
+  it("registers Better Auth verification model with secondaryStorage and handles /api/auth/email-otp/send-verification-otp without schema or Redis errors", async () => {
+    assert.equal(auth.options.verification?.storeInDatabase, true);
+
+    const mockRedis = new MockRedis();
+    const storage = redisStorage({
+      client: mockRedis as unknown as Parameters<typeof redisStorage>[0]["client"],
+      keyPrefix: "test-ba:",
+    });
+
+    await storage.set("verification:otp-test", JSON.stringify({ otp: "123456" }), 60);
+    assert.equal(
+      await storage.get("verification:otp-test"),
+      JSON.stringify({ otp: "123456" }),
+    );
+    assert.equal(
+      await storage.getAndDelete("verification:otp-test"),
+      JSON.stringify({ otp: "123456" }),
+    );
+    assert.equal(await storage.get("verification:otp-test"), null);
+    assert.equal(await storage.increment("ratelimit:otp", 60), 1);
+    assert.equal(await storage.increment("ratelimit:otp", 60), 2);
+    await storage.clear();
+
+    const prevAppUrl = process.env.APP_URL;
+    const prevBetterAuthUrl = process.env.BETTER_AUTH_URL;
+    try {
+      process.env.APP_URL = "https://api.scace.scryme.tech";
+      process.env.BETTER_AUTH_URL = "https://api.scace.scryme.tech";
+      resetEnvCacheForTesting();
+
+      for (const type of ["sign-in", "email-verification", "forget-password"] as const) {
+        const res = await auth.handler(
+          new Request(
+            "https://api.scace.scryme.tech/api/auth/email-otp/send-verification-otp",
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                host: "api.scace.scryme.tech",
+                origin: "https://auth.scace.scryme.tech",
+              },
+              body: JSON.stringify({
+                email: "operator@apexretail.com",
+                type,
+              }),
+            },
+          ),
+        );
+        assert.equal(
+          res.status,
+          200,
+          `Expected POST /api/auth/email-otp/send-verification-otp (${type}) to return 200, got ${res.status}`,
+        );
+        const payload = (await res.json()) as { success?: boolean };
+        assert.equal(payload.success, true);
+      }
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
       resetEnvCacheForTesting();
     }
   });
