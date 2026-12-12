@@ -1,7 +1,7 @@
 {
   "name": "pos",
   "private": true,
-  "version": "1.1.4",
+  "version": "1.1.5",
   "type": "module",
   "scripts": {
     "predev": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
