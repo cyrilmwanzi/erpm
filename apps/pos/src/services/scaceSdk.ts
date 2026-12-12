@@ -23,11 +23,41 @@ export {
   ScaceApiError,
 };
 
+export interface ScacePosRuntimeConfig {
+  apiUrl?: string;
+  publicApiUrl?: string;
+  authPortalUrl?: string;
+}
+
+declare global {
+  interface Window {
+    __SCACE_POS_RUNTIME_CONFIG__?: Partial<ScacePosRuntimeConfig>;
+  }
+}
+
+function normalizeConfigUrl(raw?: string): string {
+  return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+}
+
+function getInjectedRuntimeConfig(): Partial<ScacePosRuntimeConfig> | undefined {
+  if (typeof window !== 'undefined' && window.__SCACE_POS_RUNTIME_CONFIG__) {
+    return window.__SCACE_POS_RUNTIME_CONFIG__;
+  }
+  return undefined;
+}
+
+const injectedRuntimeConfig = getInjectedRuntimeConfig();
+
 export const DEFAULT_SCACE_API_URL =
-  import.meta.env.VITE_SCACE_API_URL?.trim().replace(/\/+$/, '') || 'https://api.scace.io';
+  normalizeConfigUrl(injectedRuntimeConfig?.publicApiUrl) ||
+  normalizeConfigUrl(injectedRuntimeConfig?.apiUrl) ||
+  normalizeConfigUrl(import.meta.env.VITE_SCACE_API_URL) ||
+  'https://api.scace.io';
 
 export const DEFAULT_SCACE_AUTH_URL =
-  import.meta.env.VITE_SCACE_AUTH_URL?.trim().replace(/\/+$/, '') || 'https://auth.scace.io';
+  normalizeConfigUrl(injectedRuntimeConfig?.authPortalUrl) ||
+  normalizeConfigUrl(import.meta.env.VITE_SCACE_AUTH_URL) ||
+  'https://auth.scace.io';
 
 export const WEB_OAUTH_CLIENT_ID = 'scace_pos_web';
 export const WEB_OAUTH_SCOPE = 'openid profile email offline_access pos:read pos:write';

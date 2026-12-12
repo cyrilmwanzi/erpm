@@ -256,6 +256,7 @@ test("extractChangelogSection and buildReleaseNotes produce unified deduplicated
   assert.match(notes, /^## Scace v1\.1\.1/m);
   assert.match(notes, /npm install @scace\/sdk@1\.1\.1/);
   assert.match(notes, /ghcr\.io\/acme\/scace-api:1\.1\.1/);
+  assert.match(notes, /ghcr\.io\/acme\/scace-pos:1\.1\.1/);
   assert.match(notes, /scace-v1\.1\.1\.apk/);
   assert.doesNotMatch(notes, /Updated dependencies/);
 });

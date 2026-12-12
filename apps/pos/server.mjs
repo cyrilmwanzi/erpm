@@ -1,0 +1,396 @@
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/** @param {string | undefined} filePath */
+function applyEnvFile(filePath) {
+  if (!filePath) return;
+  const resolved = path.resolve(filePath);
+  if (!existsSync(resolved)) return;
+  for (const rawLine of readFileSync(resolved, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let val = line.slice(eqIndex + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    const current = process.env[key];
+    if (
+      key &&
+      (current === undefined || current.trim() === "") &&
+      val.trim() !== ""
+    ) {
+      process.env[key] = val;
+    }
+  }
+}
+
+const explicitEnvFile =
+  process.env.ENV_FILE?.trim() || process.env.SCACE_ENV_FILE?.trim();
+for (const envCandidate of [
+  explicitEnvFile,
+  path.resolve(process.cwd(), ".env"),
+  path.resolve(__dirname, ".env"),
+  path.resolve(__dirname, "../.env"),
+  path.resolve(__dirname, "../../.env"),
+]) {
+  applyEnvFile(envCandidate);
+}
+
+const distDir = path.resolve(__dirname, "dist");
+
+/** @param {string | undefined} raw */
+function stripMatchingOuterQuotes(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * @param {string | undefined} raw
+ * @param {string} fallback
+ */
+function normalizeServiceUrl(raw, fallback) {
+  const trimmed = stripMatchingOuterQuotes(raw);
+  if (!trimmed) {
+    return fallback;
+  }
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  return withProtocol.replace(/\/+$/, "");
+}
+
+function getRuntimeConfig() {
+  const apiUrl = normalizeServiceUrl(
+    process.env.SCACE_API_URL ||
+      process.env.API_URL ||
+      process.env.VITE_SCACE_API_URL ||
+      process.env.VITE_API_URL,
+    "https://api.scace.io",
+  );
+  const publicApiRaw =
+    process.env.SCACE_PUBLIC_API_URL ||
+    process.env.PUBLIC_API_URL ||
+    process.env.VITE_SCACE_API_URL ||
+    process.env.VITE_API_URL ||
+    "";
+  const publicApiUrl = publicApiRaw.trim()
+    ? normalizeServiceUrl(publicApiRaw, apiUrl)
+    : apiUrl;
+  const authPortalUrl = normalizeServiceUrl(
+    process.env.SCACE_AUTH_PORTAL_URL ||
+      process.env.AUTH_PORTAL_URL ||
+      process.env.VITE_SCACE_AUTH_URL ||
+      process.env.SCACE_AUTH_BASE_URL,
+    "https://auth.scace.io",
+  );
+
+  return {
+    apiUrl,
+    publicApiUrl,
+    authPortalUrl,
+  };
+}
+
+const host = process.env.HOST?.trim() || "0.0.0.0";
+const rawPort =
+  process.env.PORT?.trim() ||
+  process.env.SCACE_POS_PORT?.trim() ||
+  process.env.POS_PORT?.trim() ||
+  "3000";
+const port = Number(
+  process.env.NGINX_PORT && rawPort === process.env.NGINX_PORT
+    ? process.env.SCACE_POS_PORT?.trim() ||
+        process.env.POS_PORT?.trim() ||
+        "3000"
+    : rawPort,
+);
+const apiTarget = getRuntimeConfig().apiUrl;
+
+/** @type {Record<string, string>} */
+const MIME_TYPES = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+/** @param {string} pathname */
+function isProxiedApiPath(pathname) {
+  return (
+    pathname === "/api/v1" ||
+    pathname.startsWith("/api/v1/") ||
+    pathname === "/api/auth" ||
+    pathname.startsWith("/api/auth/") ||
+    pathname === "/.well-known" ||
+    pathname.startsWith("/.well-known/")
+  );
+}
+
+/** @param {http.IncomingMessage} req */
+function readNodeRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    /** @type {Buffer[]} */
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/**
+ * @param {http.ServerResponse} res
+ * @param {Response} webResponse
+ */
+async function sendWebResponse(res, webResponse) {
+  res.statusCode = webResponse.status;
+  const setCookies =
+    typeof webResponse.headers.getSetCookie === "function"
+      ? webResponse.headers.getSetCookie()
+      : [];
+
+  webResponse.headers.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (lower === "transfer-encoding" || lower === "set-cookie") {
+      return;
+    }
+    res.setHeader(key, value);
+  });
+
+  if (setCookies.length > 0) {
+    res.setHeader("Set-Cookie", setCookies);
+  } else {
+    const fallbackSetCookie = webResponse.headers.get("set-cookie");
+    if (fallbackSetCookie) {
+      res.setHeader("Set-Cookie", fallbackSetCookie);
+    }
+  }
+
+  if (!webResponse.body) {
+    res.end();
+    return;
+  }
+
+  const nodeStream = Readable.fromWeb(/** @type {any} */ (webResponse.body));
+  await new Promise((resolve, reject) => {
+    nodeStream.on("error", reject);
+    res.on("finish", resolve);
+    nodeStream.pipe(res);
+  });
+}
+
+function renderIndexHtml() {
+  const indexPath = path.resolve(distDir, "index.html");
+  if (!existsSync(indexPath)) {
+    return null;
+  }
+  const html = readFileSync(indexPath, "utf8");
+  const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, "\\u003c");
+  const scriptTag = `<script>window.__SCACE_POS_RUNTIME_CONFIG__=${serialized};</script>`;
+  if (html.includes("</head>")) {
+    return html.replace("</head>", `  ${scriptTag}\n  </head>`);
+  }
+  return `${scriptTag}\n${html}`;
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const method = req.method || "GET";
+    const forwardedProto = req.headers["x-forwarded-proto"];
+    const proto =
+      typeof forwardedProto === "string" && forwardedProto.trim().length > 0
+        ? forwardedProto.split(",")[0].trim()
+        : "http";
+    const forwardedHost = req.headers["x-forwarded-host"];
+    const effectiveHost =
+      typeof forwardedHost === "string" && forwardedHost.trim().length > 0
+        ? forwardedHost.split(",")[0].trim()
+        : req.headers.host || `localhost:${port}`;
+    const reqUrl = new URL(req.url || "/", `${proto}://${effectiveHost}`);
+    const pathname = reqUrl.pathname;
+
+    if (pathname === "/healthz") {
+      const cfg = getRuntimeConfig();
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          service: "scace-pos",
+          apiTarget: cfg.apiUrl,
+          publicApiUrl: cfg.publicApiUrl,
+          authPortalUrl: cfg.authPortalUrl,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === "/runtime-config.json") {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(JSON.stringify(getRuntimeConfig()));
+      return;
+    }
+
+    if (pathname === "/runtime-config.js") {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, "\\u003c");
+      res.end(`window.__SCACE_POS_RUNTIME_CONFIG__=${serialized};\n`);
+      return;
+    }
+
+    if (isProxiedApiPath(pathname)) {
+      const targetUrl = `${apiTarget}${reqUrl.pathname}${reqUrl.search}`;
+      const forwardHeaders = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        const lower = key.toLowerCase();
+        if (
+          !value ||
+          lower === "host" ||
+          lower === "connection" ||
+          lower === "content-length"
+        ) {
+          continue;
+        }
+        forwardHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
+      }
+      forwardHeaders.set("x-forwarded-host", effectiveHost);
+      forwardHeaders.set("x-forwarded-proto", proto);
+
+      const body =
+        method !== "GET" && method !== "HEAD"
+          ? await readNodeRequestBody(req)
+          : undefined;
+
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: forwardHeaders,
+        body,
+        redirect: "manual",
+      });
+      await sendWebResponse(res, upstream);
+      return;
+    }
+
+    if (method !== "GET" && method !== "HEAD") {
+      res.statusCode = 405;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "Method not allowed." }));
+      return;
+    }
+
+    let decodedPathname;
+    try {
+      decodedPathname = decodeURIComponent(pathname);
+    } catch {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "Malformed request path." }));
+      return;
+    }
+
+    const cleanPath = decodedPathname.replace(/^\/+/, "");
+    if (cleanPath.length > 0 && cleanPath !== "index.html") {
+      const candidate = path.resolve(distDir, cleanPath);
+      if (
+        candidate.startsWith(distDir + path.sep) &&
+        existsSync(candidate) &&
+        statSync(candidate).isFile()
+      ) {
+        const ext = path.extname(candidate).toLowerCase();
+        res.statusCode = 200;
+        res.setHeader(
+          "Content-Type",
+          MIME_TYPES[ext] || "application/octet-stream",
+        );
+        if (pathname.startsWith("/assets/")) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else {
+          res.setHeader("Cache-Control", "public, max-age=3600");
+        }
+        if (method === "HEAD") {
+          res.end();
+          return;
+        }
+        createReadStream(candidate).pipe(res);
+        return;
+      }
+
+      if (pathname.startsWith("/assets/")) {
+        res.statusCode = 404;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.end(JSON.stringify({ error: "Asset not found." }));
+        return;
+      }
+    }
+
+    const renderedHtml = renderIndexHtml();
+    if (!renderedHtml) {
+      res.statusCode = 503;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(
+        JSON.stringify({
+          error: "POS web bundle is not built (dist/index.html missing).",
+        }),
+      );
+      return;
+    }
+
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    if (method === "HEAD") {
+      res.end();
+      return;
+    }
+    res.end(renderedHtml);
+  } catch (err) {
+    console.error("[scace-pos] Request error:", err);
+    if (!res.headersSent) {
+      res.statusCode = 502;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "POS web server failed to process request." }));
+    } else {
+      res.end();
+    }
+  }
+});
+
+server.listen(port, host, () => {
+  console.log(
+    `[scace-pos] Listening on http://${host}:${port} (API target: ${apiTarget})`,
+  );
+});

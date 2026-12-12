@@ -396,6 +396,7 @@ export function buildReleaseNotes({
     `- **API Image (GHCR)**: \`ghcr.io/${ownerLower}/scace-api:${cleanVersion}\` (also \`${majorMinor}\`, \`latest\`)`,
     `- **Auth Portal Image (GHCR)**: \`ghcr.io/${ownerLower}/scace-auth:${cleanVersion}\``,
     `- **Docs Image (GHCR)**: \`ghcr.io/${ownerLower}/scace-docs:${cleanVersion}\``,
+    `- **POS Web Image (GHCR)**: \`ghcr.io/${ownerLower}/scace-pos:${cleanVersion}\``,
     `- **Android APK**: \`scace-v${cleanVersion}.apk\` (attached to this release, \`versionCode ${computeAndroidVersionCode(cleanVersion)}\`)`,
     "",
     `Compare changes in [\`${githubRepository}\`](https://github.com/${githubRepository}/releases/tag/v${cleanVersion}).`,

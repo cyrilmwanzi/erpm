@@ -345,10 +345,56 @@ jobs:
           fi
 
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          run_gradle_with_retry() {
+            local log_file
+            log_file=$(mktemp)
+            for attempt in 1 2 3; do
+              set +e
+              ./gradlew "$@" 2>&1 | tee "$log_file"
+              local status=${PIPESTATUS[0]}
+              set -e
+              if [ "$status" -eq 0 ]; then
+                rm -f "$log_file"
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ] && grep -qE 'Received status code 429|Too Many Requests|Could not GET|Could not HEAD|Read timed out|Connection reset' "$log_file"; then
+                local delay=$((attempt * 15))
+                echo "Transient Gradle download error on attempt $attempt; retrying in ${delay}s..."
+                sleep "$delay"
+                continue
+              fi
+              rm -f "$log_file"
+              return "$status"
+            done
+          }
+          run_gradle_with_retry :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          run_gradle_with_retry() {
+            local log_file
+            log_file=$(mktemp)
+            for attempt in 1 2 3; do
+              set +e
+              ./gradlew "$@" 2>&1 | tee "$log_file"
+              local status=${PIPESTATUS[0]}
+              set -e
+              if [ "$status" -eq 0 ]; then
+                rm -f "$log_file"
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ] && grep -qE 'Received status code 429|Too Many Requests|Could not GET|Could not HEAD|Read timed out|Connection reset' "$log_file"; then
+                local delay=$((attempt * 15))
+                echo "Transient Gradle download error on attempt $attempt; retrying in ${delay}s..."
+                sleep "$delay"
+                continue
+              fi
+              rm -f "$log_file"
+              return "$status"
+            done
+          }
+          run_gradle_with_retry :app:assembleDebug --no-daemon
 
       - name: Upload Test Report
         if: ${{ (success() || failure()) && inputs.upload_artifacts }}

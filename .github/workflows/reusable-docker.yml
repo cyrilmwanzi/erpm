@@ -45,6 +45,9 @@ jobs:
           - target: docs
             dockerfile: apps/docs/Dockerfile
             image_suffix: scace-docs
+          - target: pos
+            dockerfile: apps/pos/Dockerfile
+            image_suffix: scace-pos
 
     steps:
       - name: Checkout repository
@@ -238,6 +241,43 @@ jobs:
           curl -sSf http://127.0.0.1:3002/healthz | grep -q '"status":"ok"'
           curl -sSf http://127.0.0.1:3002/runtime-config.json | grep -q 'api.scace.test'
           curl -sSf -o /dev/null http://127.0.0.1:3002/
+
+      - name: Smoke test POS web container
+        if: ${{ matrix.target == 'pos' }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f scace-smoke-pos >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name scace-smoke-pos \
+            -p 127.0.0.1:3003:3000 \
+            -e SCACE_API_URL=https://api.scace.test \
+            -e SCACE_PUBLIC_API_URL=https://api.scace.test \
+            -e SCACE_AUTH_PORTAL_URL=https://auth.scace.test \
+            scace-smoke-pos:ci
+
+          READY="false"
+          for i in $(seq 1 30); do
+            if curl -sSf http://127.0.0.1:3003/healthz >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "POS web container failed smoke check. Container logs:"
+            docker logs scace-smoke-pos || true
+            exit 1
+          fi
+
+          curl -sSf http://127.0.0.1:3003/healthz | grep -q '"status":"ok"'
+          curl -sSf http://127.0.0.1:3003/runtime-config.json | grep -q 'api.scace.test'
+          curl -sSf http://127.0.0.1:3003/runtime-config.json | grep -q 'auth.scace.test'
+          curl -sSf http://127.0.0.1:3003/ | grep -q '__SCACE_POS_RUNTIME_CONFIG__'
+          curl -sSf http://127.0.0.1:3003/ | grep -q 'api.scace.test'
 
       - name: Build and push multi-arch Docker image (linux/amd64, linux/arm64)
         if: ${{ inputs.push }}

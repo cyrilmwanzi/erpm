@@ -318,7 +318,7 @@ jobs:
               `- **GitHub Release**: ${releaseUrl}`,
               sdkLine,
               `- **POS**: web bundle and cross-platform desktop installers`,
-              `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs}:${version}\``,
+              `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs,pos}:${version}\``,
               `- **Android APK**: \`scace-v${version}.apk\` (building and attaching to release)`,
             ].join("\n");
 
@@ -352,7 +352,7 @@ jobs:
             else
               echo "- **npm SDK**: \`@scace/sdk@${RELEASE_VERSION}\`"
             fi
-            echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs}:${RELEASE_VERSION}\`"
+            echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs,pos}:${RELEASE_VERSION}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   pos-web-release:
@@ -384,7 +384,7 @@ jobs:
         run: pnpm --filter pos build
 
       - name: Package POS web bundle
-        run: tar -czf scace-pos-web.tar.gz -C apps/pos dist package.json
+        run: tar -czf scace-pos-web.tar.gz -C apps/pos dist server.mjs package.json
 
       - name: Upload POS web bundle
         uses: actions/upload-artifact@v4
@@ -596,7 +596,30 @@ jobs:
 
       - name: Run Android Unit Tests (when Release CI was skipped)
         if: ${{ needs.ci.result == 'skipped' }}
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          run_gradle_with_retry() {
+            local log_file
+            log_file=$(mktemp)
+            for attempt in 1 2 3; do
+              set +e
+              ./gradlew "$@" 2>&1 | tee "$log_file"
+              local status=${PIPESTATUS[0]}
+              set -e
+              if [ "$status" -eq 0 ]; then
+                rm -f "$log_file"
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ] && grep -qE 'Received status code 429|Too Many Requests|Could not GET|Could not HEAD|Read timed out|Connection reset' "$log_file"; then
+                local delay=$((attempt * 15))
+                echo "Transient Gradle download error on attempt $attempt; retrying in ${delay}s..."
+                sleep "$delay"
+                continue
+              fi
+              rm -f "$log_file"
+              return "$status"
+            done
+          }
+          run_gradle_with_retry :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Versioned Android APK & Checksum
         env:
@@ -606,15 +629,37 @@ jobs:
           CODE: ${{ needs.check-changesets.outputs.android_version_code }}
         run: |
           mkdir -p release-artifacts
+          run_gradle_with_retry() {
+            local log_file
+            log_file=$(mktemp)
+            for attempt in 1 2 3; do
+              set +e
+              ./gradlew "$@" 2>&1 | tee "$log_file"
+              local status=${PIPESTATUS[0]}
+              set -e
+              if [ "$status" -eq 0 ]; then
+                rm -f "$log_file"
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ] && grep -qE 'Received status code 429|Too Many Requests|Could not GET|Could not HEAD|Read timed out|Connection reset' "$log_file"; then
+                local delay=$((attempt * 15))
+                echo "Transient Gradle download error on attempt $attempt; retrying in ${delay}s..."
+                sleep "$delay"
+                continue
+              fi
+              rm -f "$log_file"
+              return "$status"
+            done
+          }
 
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            ./gradlew :app:assembleRelease \
+            run_gradle_with_retry :app:assembleRelease \
               -PversionName="$VERSION" \
               -PversionCode="$CODE" \
               --no-daemon
             APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            ./gradlew :app:assembleDebug \
+            run_gradle_with_retry :app:assembleDebug \
               -PversionName="$VERSION" \
               -PversionCode="$CODE" \
               --no-daemon
