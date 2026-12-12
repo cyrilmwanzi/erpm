@@ -3,14 +3,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
 import { redisStorage } from "@better-auth/redis-storage";
-import { auth } from "./auth.config.js";
+import { auth, closeAuthConnections } from "./auth.config.js";
 import { OAuthProviderController } from "./oauth-provider.controller.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { emailDelivery } from "../email/email.service.js";
@@ -220,6 +220,10 @@ async function stopChildProcess(proc: ChildProcess | undefined) {
 }
 
 describe("Auth Portal API & SSR End-to-End", () => {
+  after(async () => {
+    await closeAuthConnections();
+  });
+
   it("exposes Better Auth Email OTP methods and formats offline OTP delivery safely", async () => {
     const apiRecord = auth.api as unknown as Record<string, unknown>;
     assert.equal(typeof apiRecord.sendVerificationOTP, "function");
