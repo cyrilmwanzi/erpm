@@ -170,35 +170,34 @@ function ensureUnifiedGitTag(version) {
   return { tagName, created: false };
 }
 
-function runChangesetWithTagOutput(changesetArgs) {
-  const tmpDir = mkdtempSync(join(tmpdir(), "scace-changeset-"));
-  const outputFile = join(tmpDir, "events.jsonl");
+function listLocalGitTags(cwd = repoRoot) {
+  const res = runCapture("git", ["tag", "--list"], process.env, cwd);
+  if (res.status !== 0 || !res.stdout) return new Set();
+  return new Set(
+    res.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean),
+  );
+}
+
+export function runChangesetWithTagOutput(
+  changesetArgs = ["git-tag"],
+  { cwd = repoRoot, runCmd = runPnpm } = {},
+) {
+  const normalizedArgs = changesetArgs.map((arg) => (arg === "tag" ? "git-tag" : arg));
+  const beforeTags = listLocalGitTags(cwd);
+
+  runCmd(["exec", "changeset", ...normalizedArgs], {}, cwd);
+
+  const afterTags = listLocalGitTags(cwd);
   const createdTags = [];
-
-  try {
-    runPnpm(["exec", "changeset", ...changesetArgs, "--output", outputFile]);
-
-    if (existsSync(outputFile)) {
-      const lines = readFileSync(outputFile, "utf8")
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      for (const line of lines) {
-        try {
-          const event = JSON.parse(line);
-          if (event?.type === "git-tag" && typeof event.tag === "string") {
-            // Standard format expected by changesets/action for creating GitHub Releases
-            console.log(`New tag: ${event.tag}`);
-            createdTags.push(event.tag);
-          }
-        } catch {
-          // Ignore non-JSON lines if any
-        }
-      }
+  for (const tag of afterTags) {
+    if (!beforeTags.has(tag)) {
+      // Standard format expected by changesets tooling
+      console.log(`New tag: ${tag}`);
+      createdTags.push(tag);
     }
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
   }
 
   return createdTags;
@@ -542,7 +541,7 @@ export function executePublishCi({
   sdkPublishEnabled = (process.env.SDK_PUBLISH_ENABLED ?? "true").trim().toLowerCase() !== "false",
   detectConsumed = detectConsumedChangesets,
   publishSdk = publishSdkPackage,
-  createChangesetTags = () => runChangesetWithTagOutput(["tag"]),
+  createChangesetTags = () => runChangesetWithTagOutput(["git-tag"]),
   ensureUnifiedTag = ensureUnifiedGitTag,
   pushTags = pushTagsIdempotently,
   collectTags = collectVersionTags,
@@ -746,7 +745,7 @@ function main() {
         }
       }
       if (!flags.has("--no-tag")) {
-        const createdTags = runChangesetWithTagOutput(["tag"]);
+        const createdTags = runChangesetWithTagOutput(["git-tag"]);
         ensureUnifiedGitTag(nextVersion);
         if (flags.has("--push-tags")) {
           pushTagsIdempotently(collectVersionTags(nextVersion, createdTags));

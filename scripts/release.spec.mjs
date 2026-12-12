@@ -13,7 +13,7 @@ import {
   getUnifiedVersion,
   parseCliArgs,
 } from "./release-utils.mjs";
-import { executePublishCi, publishSdkPackage } from "./release.mjs";
+import { executePublishCi, publishSdkPackage, runChangesetWithTagOutput } from "./release.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -328,4 +328,51 @@ test("executePublishCi creates and pushes release tags even when SDK publish fai
       sdk_publish_error: "npm ERR! 403 Forbidden",
     },
   ]);
+});
+
+test("runChangesetWithTagOutput tags workspace packages cleanly with @changesets/cli v3", () => {
+  const dir = createTempRepo();
+  try {
+    git(dir, ["config", "user.name", "Test Bot"]);
+    git(dir, ["config", "user.email", "test@scace.io"]);
+    writeFileSync(
+      join(dir, "pnpm-workspace.yaml"),
+      "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, ".changeset/config.json"),
+      JSON.stringify(
+        {
+          changelog: false,
+          commit: false,
+          access: "public",
+          baseBranch: "main",
+          privatePackages: { version: true, tag: true },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    git(dir, ["add", "pnpm-workspace.yaml", ".changeset/config.json"]);
+    git(dir, ["commit", "-m", "chore: add workspace and changeset config"]);
+
+    const changesetBin = resolve(repoRoot, "node_modules/.bin/changeset");
+    const createdTags = runChangesetWithTagOutput(["tag"], {
+      cwd: dir,
+      runCmd: (args, _env, cwd) => {
+        // Replace ["exec", "changeset", ...rest] with direct local binary invocation in temp repo
+        execFileSync(changesetBin, args.slice(2), { cwd, stdio: "inherit" });
+      },
+    });
+
+    assert.deepEqual(createdTags.sort(), [
+      "@scace/api@1.1.0",
+      "@scace/sdk@1.1.0",
+      "pos@1.1.0",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
