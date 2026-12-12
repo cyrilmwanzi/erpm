@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.1.4
+
+### Patch Changes
+
+- a1849c0: Update
+- Updated dependencies [a1849c0]
+  - @scace/db@1.1.4
+
 ## 1.1.3
 
 ### Patch Changes
