@@ -1,5 +1,11 @@
 # @scace/auth
 
+## 1.1.3
+
+### Patch Changes
+
+- @scace/sdk@1.1.3
+
 ## 1.1.2
 
 ### Patch Changes
