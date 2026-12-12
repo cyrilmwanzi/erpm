@@ -57,6 +57,7 @@ import android.scace.io.ui.navigation.SettingsRoute
 import android.scace.io.ui.navigation.ShiftSwapRoute
 import android.scace.io.ui.navigation.ShiftsRoute
 import android.scace.io.ui.navigation.SignInRoute
+import android.scace.io.ui.navigation.SplashRoute
 import android.scace.io.ui.navigation.TaskDetailRoute
 import android.scace.io.ui.navigation.TasksRoute
 import android.scace.io.ui.screens.admin.AdminHubScreen
@@ -77,6 +78,7 @@ import android.scace.io.ui.screens.settings.LanguageRegionScreen
 import android.scace.io.ui.screens.settings.PasskeysScreen
 import android.scace.io.ui.screens.settings.SettingsScreen
 import android.scace.io.ui.screens.shifts.ShiftsScreen
+import android.scace.io.ui.screens.splash.SplashScreen
 import android.scace.io.ui.screens.tasks.CreateTaskScreen
 import android.scace.io.ui.screens.tasks.TaskDetailScreen
 import android.scace.io.ui.screens.tasks.TasksScreen
@@ -140,6 +142,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val deviceCheckIn by viewModel.deviceCheckIn.collectAsStateWithLifecycle()
     val availableDevices by viewModel.availableDevices.collectAsStateWithLifecycle()
     val clockOutDialogState by viewModel.clockOutDialogState.collectAsStateWithLifecycle()
+    val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
 
     ScaceTheme(
         themeMode = preferences.themeMode,
@@ -164,6 +167,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
         }
 
         val currentScreenName: String? = when {
+            destination?.hasRoute<SplashRoute>() == true -> "splash"
             destination?.hasRoute<SignInRoute>() == true -> "sign_in"
             destination?.hasRoute<ShiftsRoute>() == true -> "shifts"
             destination?.hasRoute<ScheduleRoute>() == true -> "schedule"
@@ -201,6 +205,9 @@ fun ScaceApp(viewModel: ScaceViewModel) {
         }
 
         LaunchedEffect(preferences.isLoggedIn) {
+            if (destination?.hasRoute<SplashRoute>() == true) {
+                return@LaunchedEffect
+            }
             if (preferences.isLoggedIn && destination?.hasRoute<SignInRoute>() == true) {
                 navController.navigate(ShiftsRoute) {
                     popUpTo<SignInRoute> { inclusive = true }
@@ -256,7 +263,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                 ) { innerPadding ->
                     NavHost(
                         navController = navController,
-                        startDestination = SignInRoute,
+                        startDestination = SplashRoute,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = innerPadding.calculateBottomPadding()),
@@ -289,6 +296,25 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                             ) + fadeOut(tween(animMillis))
                         }
                     ) {
+                        composable<SplashRoute> {
+                            SplashScreen(
+                                isSessionRestored = isSessionRestored,
+                                onSplashComplete = {
+                                    if (preferences.isLoggedIn) {
+                                        navController.navigate(ShiftsRoute) {
+                                            popUpTo<SplashRoute> { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    } else {
+                                        navController.navigate(SignInRoute) {
+                                            popUpTo<SplashRoute> { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
                         composable<SignInRoute> {
                             SignInScreen(
                                 preferences = preferences,

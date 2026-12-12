@@ -5,6 +5,9 @@ import kotlinx.serialization.Serializable
 sealed interface ScaceRoute
 
 @Serializable
+data object SplashRoute : ScaceRoute
+
+@Serializable
 data object SignInRoute : ScaceRoute
 
 @Serializable

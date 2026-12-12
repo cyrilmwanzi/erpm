@@ -163,6 +163,9 @@ class ScaceViewModel(
         isAdminAuthorized(preferences.value, authState.value)
     )
 
+    private val _isSessionRestored = MutableStateFlow(false)
+    val isSessionRestored: StateFlow<Boolean> = _isSessionRestored.asStateFlow()
+
     private val telemetryExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         ScaceTelemetry.captureException(throwable, "viewmodel_coroutine")
         _bannerMessage.value = throwable.message ?: "Unexpected error occurred."
@@ -175,18 +178,22 @@ class ScaceViewModel(
         }
 
         viewModelScope.launch(telemetryExceptionHandler) {
-            val prefs = prefsRepository.preferencesFlow.first()
-            val restored = authCoordinator.restoreSessionOnLaunch()
-            if (restored != null) {
-                syncAuthenticatedProfile(
-                    me = restored,
-                    method = "session_restore",
-                    keepSignedIn = true,
-                    trackSignInEvent = false
-                )
-            } else if (prefs.isLoggedIn) {
-                prefsRepository.clearAuthenticatedUser()
-                repository.clearWorkspaceCache()
+            try {
+                val prefs = prefsRepository.preferencesFlow.first()
+                val restored = authCoordinator.restoreSessionOnLaunch()
+                if (restored != null) {
+                    syncAuthenticatedProfile(
+                        me = restored,
+                        method = "session_restore",
+                        keepSignedIn = true,
+                        trackSignInEvent = false
+                    )
+                } else if (prefs.isLoggedIn) {
+                    prefsRepository.clearAuthenticatedUser()
+                    repository.clearWorkspaceCache()
+                }
+            } finally {
+                _isSessionRestored.value = true
             }
         }
 
