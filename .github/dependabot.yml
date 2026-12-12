@@ -41,11 +41,21 @@ updates:
         update-types:
           - "minor"
           - "patch"
-      sanity:
+      sentry:
         patterns:
-          - "sanity"
-          - "@sanity/*"
-          - "next-sanity"
+          - "@sentry/*"
+        update-types:
+          - "minor"
+          - "patch"
+      temporal:
+        patterns:
+          - "@temporalio/*"
+        update-types:
+          - "minor"
+          - "patch"
+      aws-sdk:
+        patterns:
+          - "@aws-sdk/*"
         update-types:
           - "minor"
           - "patch"
@@ -72,8 +82,9 @@ updates:
   - package-ecosystem: "docker"
     directories:
       - "/"
+      - "/apps/auth"
       - "/apps/docs"
-      - "/apps/site"
+      - "/apps/pos"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -87,7 +98,7 @@ updates:
       - "docker"
 
   - package-ecosystem: "docker-compose"
-    directory: "/"
+    directory: "/docker"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -99,3 +110,46 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+
+  - package-ecosystem: "cargo"
+    directory: "/apps/pos/src-tauri"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "rust"
+    groups:
+      tauri:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "gradle"
+    directory: "/apps/android"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "android"
+    groups:
+      androidx:
+        patterns:
+          - "androidx.*"
+        update-types:
+          - "minor"
+          - "patch"

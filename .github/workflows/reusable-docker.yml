@@ -91,7 +91,7 @@ jobs:
           push: false
           tags: scace-smoke-${{ matrix.target }}:ci
           cache-from: type=gha,scope=docker-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.target }}
+          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && format('type=gha,mode=max,scope=docker-{0}', matrix.target) || '' }}
 
       - name: Smoke test API container with PostgreSQL, Redis, and RustFS
         if: ${{ matrix.target == 'api' }}

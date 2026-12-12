@@ -113,6 +113,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/pos/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' }}
 
       - name: Run POS Rust tests
         run: cargo test --verbose

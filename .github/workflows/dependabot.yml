@@ -1,0 +1,83 @@
+name: Dependabot CI
+
+on:
+  pull_request_target:
+    branches: [main]
+
+concurrency:
+  group: dependabot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  dependabot:
+    name: Dependabot Metadata & Safe Auto-Merge
+    if: ${{ github.actor == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Fetch Dependabot PR metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Write Dependabot triage summary
+        env:
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          PACKAGE_ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DIRECTORY: ${{ steps.metadata.outputs.directory }}
+        run: |
+          {
+            echo "### Dependabot Update"
+            echo ""
+            echo "- **Ecosystem**: \`${PACKAGE_ECOSYSTEM}\`"
+            echo "- **Directory**: \`${DIRECTORY}\`"
+            echo "- **Dependencies**: \`${DEPENDENCY_NAMES}\`"
+            echo "- **Dependency type**: \`${DEPENDENCY_TYPE}\`"
+            echo "- **Update type**: \`${UPDATE_TYPE:-non-semver}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Approve and enable auto-merge for non-major updates
+        if: ${{ steps.metadata.outputs.update-type != 'version-update:semver-major' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+          TARGET_BRANCH: ${{ github.base_ref }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+        run: |
+          if gh pr review "$PR_URL" --approve --body "Dependabot metadata verified (${UPDATE_TYPE:-non-semver})."; then
+            echo "Approved Dependabot PR."
+          else
+            echo "::notice::Could not approve PR automatically (enable 'Allow GitHub Actions to create and approve pull requests' in repository Actions settings if desired)."
+          fi
+
+          ALLOW_AUTO_MERGE=$(gh api "repos/${REPO}" --jq '.allow_auto_merge // false' 2>/dev/null || echo "false")
+          HAS_REQUIRED_CHECKS="false"
+
+          if gh api "repos/${REPO}/branches/${TARGET_BRANCH}/protection/required_status_checks" --jq '(.contexts | length) + (.checks | length)' 2>/dev/null | grep -qE '^[1-9]'; then
+            HAS_REQUIRED_CHECKS="true"
+          elif gh api "repos/${REPO}/rules/branches/${TARGET_BRANCH}" --jq '[.[] | select(.type == "required_status_checks")] | length' 2>/dev/null | grep -qE '^[1-9]'; then
+            HAS_REQUIRED_CHECKS="true"
+          fi
+
+          if [ "$ALLOW_AUTO_MERGE" = "true" ] && [ "$HAS_REQUIRED_CHECKS" = "true" ]; then
+            gh pr merge --auto --squash "$PR_URL"
+            echo "- **Auto-merge**: enabled (\`squash\` after CI checks pass)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::Auto-merge skipped (allow_auto_merge=${ALLOW_AUTO_MERGE}, required_checks=${HAS_REQUIRED_CHECKS}). CI checks will still validate this PR before merge."
+            echo "- **Auto-merge**: skipped (\`allow_auto_merge=${ALLOW_AUTO_MERGE}\`, \`required_checks=${HAS_REQUIRED_CHECKS}\`); waiting for manual merge after CI passes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Flag major updates for manual review
+        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-major' }}
+        run: |
+          echo "::notice::Major version update detected; skipping auto-approve and auto-merge."
+          echo "- **Auto-merge**: skipped (major version update requires manual review after CI passes)." >> "$GITHUB_STEP_SUMMARY"
