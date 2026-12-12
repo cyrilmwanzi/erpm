@@ -1,5 +1,11 @@
 # @scace/sdk
 
+## 1.2.0
+
+### Minor Changes
+
+- de09f21: Update
+
 ## 1.1.5
 
 ### Patch Changes

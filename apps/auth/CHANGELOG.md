@@ -1,5 +1,16 @@
 # @scace/auth
 
+## 1.2.0
+
+### Minor Changes
+
+- de09f21: Update
+
+### Patch Changes
+
+- Updated dependencies [de09f21]
+  - @scace/sdk@1.2.0
+
 ## 1.1.5
 
 ### Patch Changes

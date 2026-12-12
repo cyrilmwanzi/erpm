@@ -1,5 +1,16 @@
 # @scace/api
 
+## 1.2.0
+
+### Minor Changes
+
+- de09f21: Update
+
+### Patch Changes
+
+- Updated dependencies [de09f21]
+  - @scace/db@1.2.0
+
 ## 1.1.5
 
 ### Patch Changes
