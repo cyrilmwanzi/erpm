@@ -128,44 +128,57 @@ if (
   );
 }
 
-if (
+const needsDbBuild =
   !fs.existsSync(path.join(rootDir, "packages/db/dist/index.js")) ||
-  !fs.existsSync(path.join(rootDir, "packages/db/src/generated/prisma/client.ts"))
-) {
-  removeStaleTsBuildInfo("packages/db");
-  await runSyncCommand(
-    pnpmCmd.bin,
-    [...pnpmCmd.prefixArgs, "--filter", "@scace/db", "build"],
-    rootDir,
-    "@scace/db build",
-  );
-}
+  !fs.existsSync(path.join(rootDir, "packages/db/src/generated/prisma/client.ts"));
 
-if (
+const needsSdkBuild =
   !fs.existsSync(path.join(rootDir, "packages/sdk/dist/esm/index.js")) ||
-  !fs.existsSync(path.join(rootDir, "packages/sdk/dist/cjs/index.js"))
-) {
-  removeStaleTsBuildInfo("packages/sdk");
-  await runSyncCommand(
-    pnpmCmd.bin,
-    [...pnpmCmd.prefixArgs, "--filter", "@scace/sdk", "build"],
-    rootDir,
-    "@scace/sdk build",
-  );
+  !fs.existsSync(path.join(rootDir, "packages/sdk/dist/cjs/index.js"));
+
+const needsDocsGenerate = !fs.existsSync(
+  path.join(rootDir, "apps/docs/src/generated/api-catalog.json"),
+);
+
+async function ensureBackendPackagesBuilt() {
+  if (needsDbBuild) {
+    removeStaleTsBuildInfo("packages/db");
+    await runSyncCommand(
+      pnpmCmd.bin,
+      [...pnpmCmd.prefixArgs, "--filter", "@scace/db", "build"],
+      rootDir,
+      "@scace/db build",
+    );
+  }
+  if (needsSdkBuild) {
+    removeStaleTsBuildInfo("packages/sdk");
+    await runSyncCommand(
+      pnpmCmd.bin,
+      [...pnpmCmd.prefixArgs, "--filter", "@scace/sdk", "build"],
+      rootDir,
+      "@scace/sdk build",
+    );
+  }
 }
 
-if (!fs.existsSync(path.join(rootDir, "apps/docs/src/generated/api-catalog.json"))) {
-  await runSyncCommand(
-    process.execPath,
-    ["scripts/generate-docs.mjs"],
-    path.join(rootDir, "apps/docs"),
-    "docs:generate",
-  );
+async function ensureDocsCatalogGenerated() {
+  if (needsDocsGenerate) {
+    await runSyncCommand(
+      process.execPath,
+      ["scripts/generate-docs.mjs"],
+      path.join(rootDir, "apps/docs"),
+      "docs:generate",
+    );
+  }
 }
 
 const apiHost = process.env.SCACE_API_HOST || "127.0.0.1";
 const docsPortNum = resolveDocsPort();
-await waitForPortAvailable(docsPortNum, "0.0.0.0", 2000);
+const docsPortFree = await waitForPortAvailable(docsPortNum, "0.0.0.0", 10000);
+if (!docsPortFree) {
+  console.error(`[dev-preview] Port ${docsPortNum} is still in use after waiting 10s.`);
+  process.exit(1);
+}
 
 const preferredAuthPort = Number(process.env.SCACE_AUTH_PORT || process.env.AUTH_PORT || "3001");
 const preferredApiPort = Number(process.env.SCACE_API_PORT || process.env.API_PORT || "3002");
@@ -200,91 +213,26 @@ const docsViteBin = resolveBin("apps/docs", "vite");
 
 const spawnOptionsBase = {
   stdio: "inherit",
-  detached: false,
+  detached: process.platform !== "win32",
 };
 
-const apiProc = spawn(
-  tsxBin ?? pnpmCmd.bin,
-  tsxBin ? ["watch", "src/main.ts"] : [...pnpmCmd.prefixArgs, "run", "dev"],
-  {
-    ...spawnOptionsBase,
-    cwd: path.join(rootDir, "apps/api"),
-    env: {
-      ...process.env,
-      PORT: apiPort,
-      HOST: apiHost,
-      AUTH_PORTAL_URL: process.env.AUTH_PORTAL_URL || authPortalUrl,
-      CORS_ALLOWED_ORIGINS: corsAllowedOrigins,
-    },
-  },
-);
-
-const authProc = spawn(
-  authViteBin ?? pnpmCmd.bin,
-  authViteBin
-    ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
-    : [
-        ...pnpmCmd.prefixArgs,
-        "run",
-        "dev",
-        "--",
-        "--port",
-        authPort,
-        "--strictPort",
-        "--host",
-        "0.0.0.0",
-        "--bypass-lock",
-      ],
-  {
-    ...spawnOptionsBase,
-    cwd: path.join(rootDir, "apps/auth"),
-    env: {
-      ...process.env,
-      PORT: authPort,
-      SCACE_AUTH_PORT: authPort,
-      SCACE_API_URL: process.env.SCACE_API_URL || apiUrl,
-      VITE_API_URL: process.env.VITE_API_URL || apiUrl,
-    },
-  },
-);
-
-const docsProc = spawn(
-  docsViteBin ?? pnpmCmd.bin,
-  docsViteBin
-    ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
-    : [
-        ...pnpmCmd.prefixArgs,
-        "run",
-        "dev",
-        "--",
-        "--port",
-        docsPort,
-        "--strictPort",
-        "--host",
-        "0.0.0.0",
-        "--bypass-lock",
-      ],
-  {
-    ...spawnOptionsBase,
-    cwd: path.join(rootDir, "apps/docs"),
-    env: {
-      ...process.env,
-      PORT: docsPort,
-      DOCS_PORT: docsPort,
-      SCACE_API_URL: apiUrl,
-    },
-  },
-);
-
-const children = [apiProc, authProc, docsProc];
+const children = [];
 let shuttingDown = false;
 
 function killChildTree(child, signal) {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
-    child.kill(signal);
+    if (process.platform !== "win32") {
+      process.kill(-child.pid, signal);
+    } else {
+      child.kill(signal);
+    }
   } catch {
-    // Ignore already-exited processes
+    try {
+      child.kill(signal);
+    } catch {
+      // Ignore already-exited processes
+    }
   }
 }
 
@@ -325,23 +273,111 @@ process.on("SIGINT", () => shutdown("SIGINT", 0));
 process.on("SIGTERM", () => shutdown("SIGTERM", 0));
 process.on("SIGHUP", () => shutdown("SIGTERM", 0));
 
-apiProc.on("exit", (code) => {
-  if (!shuttingDown) {
-    console.error(`[dev-preview] @scace/api exited with code ${code}`);
-    shutdown("SIGTERM", code ?? 1);
-  }
+function registerChild(proc, label) {
+  children.push(proc);
+  proc.on("error", (err) => {
+    if (!shuttingDown) {
+      console.error(`[dev-preview] ${label} failed to start:`, err);
+      shutdown("SIGTERM", 1);
+    }
+  });
+  proc.on("exit", (code) => {
+    if (!shuttingDown) {
+      console.error(`[dev-preview] ${label} exited with code ${code}`);
+      shutdown("SIGTERM", code ?? 1);
+    }
+  });
+  return proc;
+}
+
+const docsReadyPromise = ensureDocsCatalogGenerated().then(() => {
+  if (shuttingDown) return;
+  const docsProc = spawn(
+    docsViteBin ?? pnpmCmd.bin,
+    docsViteBin
+      ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+      : [
+          ...pnpmCmd.prefixArgs,
+          "run",
+          "dev",
+          "--",
+          "--port",
+          docsPort,
+          "--strictPort",
+          "--host",
+          "0.0.0.0",
+          "--bypass-lock",
+        ],
+    {
+      ...spawnOptionsBase,
+      cwd: path.join(rootDir, "apps/docs"),
+      env: {
+        ...process.env,
+        PORT: docsPort,
+        DOCS_PORT: docsPort,
+        SCACE_API_URL: apiUrl,
+      },
+    },
+  );
+  registerChild(docsProc, "@scace/docs");
 });
 
-authProc.on("exit", (code) => {
-  if (!shuttingDown) {
-    console.error(`[dev-preview] @scace/auth exited with code ${code}`);
-    shutdown("SIGTERM", code ?? 1);
-  }
+const backendReadyPromise = ensureBackendPackagesBuilt().then(() => {
+  if (shuttingDown) return;
+  const apiProc = spawn(
+    tsxBin ?? pnpmCmd.bin,
+    tsxBin ? ["watch", "src/main.ts"] : [...pnpmCmd.prefixArgs, "run", "dev"],
+    {
+      ...spawnOptionsBase,
+      cwd: path.join(rootDir, "apps/api"),
+      env: {
+        ...process.env,
+        PORT: apiPort,
+        HOST: apiHost,
+        AUTH_PORTAL_URL: process.env.AUTH_PORTAL_URL || authPortalUrl,
+        CORS_ALLOWED_ORIGINS: corsAllowedOrigins,
+      },
+    },
+  );
+  registerChild(apiProc, "@scace/api");
+
+  const authProc = spawn(
+    authViteBin ?? pnpmCmd.bin,
+    authViteBin
+      ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+      : [
+          ...pnpmCmd.prefixArgs,
+          "run",
+          "dev",
+          "--",
+          "--port",
+          authPort,
+          "--strictPort",
+          "--host",
+          "0.0.0.0",
+          "--bypass-lock",
+        ],
+    {
+      ...spawnOptionsBase,
+      cwd: path.join(rootDir, "apps/auth"),
+      env: {
+        ...process.env,
+        PORT: authPort,
+        SCACE_AUTH_PORT: authPort,
+        SCACE_API_URL: process.env.SCACE_API_URL || apiUrl,
+        VITE_API_URL: process.env.VITE_API_URL || apiUrl,
+      },
+    },
+  );
+  registerChild(authProc, "@scace/auth");
 });
 
-docsProc.on("exit", (code) => {
+try {
+  await Promise.all([docsReadyPromise, backendReadyPromise]);
+} catch (err) {
   if (!shuttingDown) {
-    console.error(`[dev-preview] @scace/docs exited with code ${code}`);
-    shutdown("SIGTERM", code ?? 1);
+    console.error("[dev-preview] Startup failed:", err);
+    shutdown("SIGTERM", 1);
   }
-});
+}
+
