@@ -224,10 +224,155 @@ function collectVersionTags(version, extraTags = []) {
   return [...tags];
 }
 
-function pushTagsIdempotently(tags) {
-  if (!tags || tags.length === 0) return;
+function isWorkflowPermissionRejection(text) {
+  const value = String(text || "");
+  return (
+    /without ['"]?workflows['"]? permission/i.test(value) ||
+    /refusing to allow .* create or update workflow/i.test(value)
+  );
+}
 
-  const remoteTagsRes = runCapture("git", ["ls-remote", "--tags", "origin"]);
+function pushTagsWithToken(tagsToPush, { token, serverUrl, repo }) {
+  const askpassDir = mkdtempSync(join(tmpdir(), "scace-git-askpass-"));
+  const askpassPath = join(askpassDir, "askpass.sh");
+  writeFileSync(
+    askpassPath,
+    '#!/bin/sh\ncase "$1" in\n  *Username*|*username*) printf "%s\\n" "$SCACE_GIT_USERNAME" ;;\n  *) printf "%s\\n" "$SCACE_GIT_PASSWORD" ;;\nesac\n',
+    { mode: 0o700, encoding: "utf8" },
+  );
+
+  try {
+    const cleanServer = serverUrl.replace(/\/+$/, "");
+    const remoteUrl = `${cleanServer}/${repo}.git`;
+    const refspecs = tagsToPush.map((tag) => `refs/tags/${tag}`);
+    return spawnSync(
+      "git",
+      ["-c", `http.${cleanServer}/.extraheader=`, "push", remoteUrl, ...refspecs],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_ASKPASS: askpassPath,
+          GIT_TERMINAL_PROMPT: "0",
+          SCACE_GIT_USERNAME: "x-access-token",
+          SCACE_GIT_PASSWORD: token,
+        },
+      },
+    );
+  } finally {
+    rmSync(askpassDir, { recursive: true, force: true });
+  }
+}
+
+export function createTagRefViaGithubApiSync({
+  tag,
+  commitSha,
+  token,
+  repo,
+  apiUrl = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, ""),
+}) {
+  if (!token || !repo || !commitSha) {
+    return {
+      ok: false,
+      workflowBlocked: false,
+      message: "Missing GitHub token, repository, or commit SHA for git/refs API fallback.",
+    };
+  }
+
+  const script = `
+    const apiUrl = process.env.SCACE_GH_API_URL;
+    const repo = process.env.SCACE_GH_REPO;
+    const token = process.env.SCACE_GH_TOKEN;
+    const tag = process.env.SCACE_TAG_NAME;
+    const sha = process.env.SCACE_TAG_SHA;
+    const res = await fetch(\`\${apiUrl}/repos/\${repo}/git/refs\`, {
+      method: "POST",
+      headers: {
+        Authorization: \`Bearer \${token}\`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "scace-release-script",
+      },
+      body: JSON.stringify({ ref: \`refs/tags/\${tag}\`, sha }),
+    });
+    const text = await res.text();
+    process.stdout.write(JSON.stringify({ status: res.status, ok: res.ok, body: text }));
+  `;
+
+  const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      SCACE_GH_API_URL: apiUrl.replace(/\/+$/, ""),
+      SCACE_GH_REPO: repo,
+      SCACE_GH_TOKEN: token,
+      SCACE_TAG_NAME: tag,
+      SCACE_TAG_SHA: commitSha,
+    },
+  });
+
+  if (res.status !== 0 || !res.stdout) {
+    return {
+      ok: false,
+      workflowBlocked: false,
+      message: (res.stderr || `Failed to invoke GitHub API for ${tag}`).trim(),
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(res.stdout);
+    const body = String(parsed.body || "");
+    if (parsed.ok || (parsed.status === 422 && /Reference already exists/i.test(body))) {
+      return { ok: true, workflowBlocked: false };
+    }
+    return {
+      ok: false,
+      workflowBlocked: isWorkflowPermissionRejection(body),
+      message: `GitHub API HTTP ${parsed.status}: ${body.slice(0, 300)}`,
+    };
+  } catch {
+    return {
+      ok: false,
+      workflowBlocked: false,
+      message: `Invalid GitHub API response: ${res.stdout.slice(0, 300)}`,
+    };
+  }
+}
+
+export function pushTagsIdempotently(
+  tags,
+  {
+    unifiedVersion = "",
+    allowWorkflowTagFallback = false,
+    releaseToken = process.env.RELEASE_PR_TOKEN?.trim() || "",
+    githubToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || "",
+    githubRepository = process.env.GITHUB_REPOSITORY?.trim() || "",
+    githubServerUrl = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, ""),
+    githubApiUrl = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, ""),
+    runGit = (args) => runCapture("git", args),
+    pushWithToken = (tagsToPush, token) =>
+      pushTagsWithToken(tagsToPush, {
+        token,
+        serverUrl: githubServerUrl,
+        repo: githubRepository,
+      }),
+    createTagViaApi = createTagRefViaGithubApiSync,
+    fail = (code) => process.exit(code),
+  } = {},
+) {
+  if (!tags || tags.length === 0) {
+    return {
+      status: "up-to-date",
+      pushedTags: [],
+      apiCreatedTags: [],
+      workflowBlockedTags: [],
+    };
+  }
+
+  const remoteTagsRes = runGit(["ls-remote", "--tags", "origin"]);
   const existingRemoteTags = new Set();
   if (remoteTagsRes.status === 0 && remoteTagsRes.stdout) {
     for (const line of remoteTagsRes.stdout.split(/\r?\n/)) {
@@ -240,22 +385,132 @@ function pushTagsIdempotently(tags) {
 
   const tagsToPush = [];
   for (const tag of tags) {
-    const localExists = runCapture("git", ["rev-parse", "--verify", `refs/tags/${tag}`]);
+    const localExists = runGit(["rev-parse", "--verify", `refs/tags/${tag}`]);
     if (localExists.status !== 0) continue;
     if (existingRemoteTags.has(tag)) {
       console.log(`[release] Tag ${tag} already exists on origin; skipping push.`);
       continue;
     }
-    tagsToPush.push(`refs/tags/${tag}`);
+    tagsToPush.push(tag);
   }
 
   if (tagsToPush.length === 0) {
     console.log("[release] All release tags are already present on origin.");
-    return;
+    return {
+      status: "up-to-date",
+      pushedTags: [],
+      apiCreatedTags: [],
+      workflowBlockedTags: [],
+    };
   }
 
   console.log(`[release] Pushing ${tagsToPush.length} release tag(s) to origin...`);
-  runCommand("git", ["push", "origin", ...tagsToPush]);
+  const pushRes =
+    releaseToken && githubRepository
+      ? pushWithToken(tagsToPush, releaseToken)
+      : runGit(["push", "origin", ...tagsToPush.map((tag) => `refs/tags/${tag}`)]);
+
+  if (pushRes.stdout) process.stdout.write(pushRes.stdout);
+  if (pushRes.stderr) process.stderr.write(pushRes.stderr);
+
+  if (pushRes.status === 0) {
+    return {
+      status: "pushed",
+      pushedTags: tagsToPush,
+      apiCreatedTags: [],
+      workflowBlockedTags: [],
+    };
+  }
+
+  const combinedOutput = `${pushRes.stdout || ""}\n${pushRes.stderr || ""}`;
+  if (!isWorkflowPermissionRejection(combinedOutput)) {
+    fail(pushRes.status ?? 1);
+    return {
+      status: "failed",
+      pushedTags: [],
+      apiCreatedTags: [],
+      workflowBlockedTags: [],
+    };
+  }
+
+  const apiToken = releaseToken || githubToken;
+  const apiCreatedTags = [];
+  const workflowBlockedTags = [];
+  const hardErrors = [];
+
+  if (apiToken && githubRepository) {
+    console.warn(
+      "[release] git push was rejected due to GitHub App 'workflows' permission restrictions; trying GitHub Git Refs API fallback...",
+    );
+    for (const tag of tagsToPush) {
+      const shaRes = runGit(["rev-parse", `refs/tags/${tag}^{commit}`]);
+      const commitSha = shaRes.status === 0 ? shaRes.stdout.trim() : "";
+      if (!commitSha) {
+        hardErrors.push(`Unable to resolve commit SHA for local tag ${tag}.`);
+        continue;
+      }
+      const apiRes = createTagViaApi({
+        tag,
+        commitSha,
+        token: apiToken,
+        repo: githubRepository,
+        apiUrl: githubApiUrl,
+      });
+      if (apiRes.ok) {
+        console.log(`[release] Created remote tag ${tag} via GitHub API.`);
+        apiCreatedTags.push(tag);
+      } else if (apiRes.workflowBlocked) {
+        workflowBlockedTags.push(tag);
+      } else {
+        hardErrors.push(`${tag}: ${apiRes.message || "unknown error"}`);
+      }
+    }
+  } else {
+    workflowBlockedTags.push(...tagsToPush);
+  }
+
+  if (hardErrors.length > 0) {
+    console.error(`[release] Failed to create tag(s) via GitHub API: ${hardErrors.join("; ")}`);
+    fail(1);
+    return {
+      status: "failed",
+      pushedTags: [],
+      apiCreatedTags,
+      workflowBlockedTags,
+    };
+  }
+
+  if (workflowBlockedTags.length === 0) {
+    return {
+      status: "api-created",
+      pushedTags: [],
+      apiCreatedTags,
+      workflowBlockedTags: [],
+    };
+  }
+
+  if (allowWorkflowTagFallback) {
+    const unifiedNote = unifiedVersion
+      ? ` Unified tag v${unifiedVersion} will be created by the GitHub Release step.`
+      : "";
+    console.warn(
+      `::warning::[release] GitHub rejected pushing git tag(s) (${workflowBlockedTags.join(", ")}) because commits modified .github/workflows/* and the active token lacks 'workflows' permission.${unifiedNote} Configure RELEASE_PR_TOKEN (PAT with 'workflow' scope) to push all package tags automatically.`,
+    );
+    return {
+      status: "partial-workflows-permission",
+      pushedTags: [],
+      apiCreatedTags,
+      workflowBlockedTags,
+    };
+  }
+
+  fail(pushRes.status ?? 1);
+  return {
+    status: "failed",
+    pushedTags: [],
+    apiCreatedTags,
+    workflowBlockedTags,
+  };
 }
 
 function hasGithubOidcEnvironment() {
@@ -336,6 +591,23 @@ function isSdkVersionAlreadyPublished(pkgName, pkgVersion, npmConfigPath) {
   return false;
 }
 
+function isPackageRegisteredOnNpm(pkgName, npmConfigPath) {
+  const env = {
+    ...process.env,
+    NPM_CONFIG_USERCONFIG: npmConfigPath,
+  };
+  delete env.NODE_AUTH_TOKEN;
+  delete env.NPM_TOKEN;
+
+  const res = runCapture(
+    "npm",
+    ["view", pkgName, "name", "--registry", NPM_REGISTRY_URL],
+    env,
+    sdkDir,
+  );
+  return res.status === 0 && res.stdout.trim() === pkgName;
+}
+
 function sanitizeOutputValue(value) {
   return String(value ?? "")
     .replace(/[\r\n]+/g, " ")
@@ -347,13 +619,14 @@ export function publishSdkPackage({
   flags = new Set(),
   allowFailure = false,
   runCmd = runCommandOrThrow,
-  spawnNpm = (npmArgs, publishEnv) =>
+  spawnNpm = (npmArgs, publishEnv, cwd = sdkDir) =>
     spawnSync("npm", npmArgs, {
-      cwd: sdkDir,
-      stdio: "inherit",
+      cwd,
+      encoding: "utf8",
       env: publishEnv,
     }),
   checkAlreadyPublished = isSdkVersionAlreadyPublished,
+  checkPackageExists = isPackageRegisteredOnNpm,
   checkNpmOidcVersion = assertNpmSupportsOidc,
   resolveAuthMode = resolveSdkPublishAuthMode,
 } = {}) {
@@ -484,7 +757,10 @@ export function publishSdkPackage({
           publishEnv.NPM_CONFIG_USERCONFIG = emptyNpmrcPath;
         }
 
-        return spawnNpm(npmArgs, publishEnv);
+        const attemptRes = spawnNpm(npmArgs, publishEnv, tmpDir);
+        if (attemptRes?.stdout) process.stdout.write(attemptRes.stdout);
+        if (attemptRes?.stderr) process.stderr.write(attemptRes.stderr);
+        return attemptRes;
       };
 
       const requestedMode = flags.has("--oidc")
@@ -502,7 +778,15 @@ export function publishSdkPackage({
       }
 
       if (res.status !== 0) {
-        const err = new Error(`npm publish failed with exit code ${res.status ?? 1}.`);
+        const output = `${res.stdout || ""}\n${res.stderr || ""}`;
+        let diagnostic = `npm publish failed with exit code ${res.status ?? 1}.`;
+        if (!dryRun && mode === "oidc" && !token && /ENEEDAUTH|need auth/i.test(output)) {
+          const existsOnNpm = checkPackageExists(pkgName, emptyNpmrcPath);
+          diagnostic = existsOnNpm
+            ? `GitHub OIDC Trusted Publishing was rejected by npm (need auth); verify Trusted Publisher on npmjs.com matches "${ghRepo || "<owner>/<repo>"}" and workflow "release.yml", or configure NPM_TOKEN.`
+            : `${pkgName} is not yet published on ${NPM_REGISTRY_URL}, so OIDC Trusted Publishing cannot be linked yet; add NPM_TOKEN for the initial publish.`;
+        }
+        const err = new Error(diagnostic);
         err.exitCode = res.status ?? 1;
         throw err;
       }
@@ -590,6 +874,7 @@ export function executePublishCi({
     sdk_publish_error: sanitizeOutputValue(sdkResult.error),
   });
 
+  let tagResult;
   if (!flags.has("--no-tag")) {
     if (dryRun) {
       console.log(`[release] Dry-run enabled; skipping git tag creation for v${currentVersion}.`);
@@ -597,12 +882,23 @@ export function executePublishCi({
       const createdTags = createChangesetTags();
       ensureUnifiedTag(currentVersion);
       if (flags.has("--push-tags")) {
-        pushTags(collectTags(currentVersion, createdTags));
+        tagResult = pushTags(collectTags(currentVersion, createdTags), {
+          unifiedVersion: currentVersion,
+          allowWorkflowTagFallback: true,
+        });
+        if (tagResult?.status) {
+          writeOutputs({
+            tags_push_status: sanitizeOutputValue(tagResult.status),
+            workflow_blocked_tags: sanitizeOutputValue(
+              (tagResult.workflowBlockedTags || []).join(","),
+            ),
+          });
+        }
       }
     }
   }
 
-  return { skipped: false, sdkResult, sdkPublishStatus };
+  return { skipped: false, sdkResult, sdkPublishStatus, tagResult };
 }
 
 function main() {

@@ -245,6 +245,8 @@ jobs:
         id: sdk_and_tags
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
           FORCE_SDK_PUBLISH: ${{ inputs.force_sdk_publish }}
           SDK_PUBLISH_ENABLED: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_sdk }}
@@ -271,6 +273,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.check-changesets.outputs.current_version }}
+          target_commitish: ${{ github.sha }}
           name: Scace v${{ needs.check-changesets.outputs.current_version }}
           body_path: .release-notes.md
           generate_release_notes: true
@@ -340,6 +343,8 @@ jobs:
           SDK_PUBLISH_STATUS: ${{ steps.sdk_and_tags.outputs.sdk_publish_status }}
           SDK_PUBLISH_REASON: ${{ steps.sdk_and_tags.outputs.sdk_publish_reason }}
           SDK_PUBLISH_ERROR: ${{ steps.sdk_and_tags.outputs.sdk_publish_error }}
+          TAGS_PUSH_STATUS: ${{ steps.sdk_and_tags.outputs.tags_push_status }}
+          WORKFLOW_BLOCKED_TAGS: ${{ steps.sdk_and_tags.outputs.workflow_blocked_tags }}
         run: |
           {
             echo "### Unified Release \`v${RELEASE_VERSION}\`"
@@ -351,6 +356,9 @@ jobs:
               echo "- **npm SDK**: skipped${SDK_PUBLISH_REASON:+ (\`${SDK_PUBLISH_REASON}\`)}"
             else
               echo "- **npm SDK**: \`@scace/sdk@${RELEASE_VERSION}\`"
+            fi
+            if [ "$TAGS_PUSH_STATUS" = "partial-workflows-permission" ]; then
+              echo "- **Git Tags**: created \`v${RELEASE_VERSION}\` via GitHub Release (skipped package tags blocked by \`.github/workflows/*\` \`GITHUB_TOKEN\` restriction${WORKFLOW_BLOCKED_TAGS:+: \`${WORKFLOW_BLOCKED_TAGS}\`})"
             fi
             echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs,pos}:${RELEASE_VERSION}\`"
           } >> "$GITHUB_STEP_SUMMARY"

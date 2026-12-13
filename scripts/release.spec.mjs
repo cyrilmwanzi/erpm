@@ -13,7 +13,12 @@ import {
   getUnifiedVersion,
   parseCliArgs,
 } from "./release-utils.mjs";
-import { executePublishCi, publishSdkPackage, runChangesetWithTagOutput } from "./release.mjs";
+import {
+  executePublishCi,
+  publishSdkPackage,
+  pushTagsIdempotently,
+  runChangesetWithTagOutput,
+} from "./release.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -377,3 +382,137 @@ test("runChangesetWithTagOutput tags workspace packages cleanly with @changesets
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("pushTagsIdempotently falls back to GitHub API when git push hits workflows permission error", () => {
+  const apiCalls = [];
+  const res = pushTagsIdempotently(["v1.2.0", "@scace/sdk@1.2.0", "existing@1.2.0"], {
+    unifiedVersion: "1.2.0",
+    allowWorkflowTagFallback: true,
+    releaseToken: "",
+    githubToken: "ghs_test",
+    githubRepository: "acme/scace",
+    runGit: (args) => {
+      if (args[0] === "ls-remote") {
+        return { status: 0, stdout: "deadbeef\trefs/tags/existing@1.2.0\n", stderr: "" };
+      }
+      if (args[0] === "rev-parse" && args[1] === "--verify") {
+        return { status: 0, stdout: "deadbeef\n", stderr: "" };
+      }
+      if (args[0] === "rev-parse") {
+        return { status: 0, stdout: "cafebabe\n", stderr: "" };
+      }
+      if (args[0] === "push") {
+        return {
+          status: 1,
+          stdout: "",
+          stderr:
+            "! [remote rejected] v1.2.0 -> v1.2.0 (refusing to allow a GitHub App to create or update workflow '.github/workflows/reusable-ci.yml' without 'workflows' permission)",
+        };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    },
+    createTagViaApi: (call) => {
+      apiCalls.push(call);
+      return { ok: true, workflowBlocked: false };
+    },
+    fail: (code) => {
+      throw new Error(`Unexpected fail(${code})`);
+    },
+  });
+
+  assert.equal(res.status, "api-created");
+  assert.deepEqual(res.apiCreatedTags, ["v1.2.0", "@scace/sdk@1.2.0"]);
+  assert.deepEqual(
+    apiCalls.map((c) => [c.tag, c.commitSha, c.repo]),
+    [
+      ["v1.2.0", "cafebabe", "acme/scace"],
+      ["@scace/sdk@1.2.0", "cafebabe", "acme/scace"],
+    ],
+  );
+});
+
+test("pushTagsIdempotently degrades gracefully in CI when API also blocks workflows permission, and fails on unrelated errors", () => {
+  const partial = pushTagsIdempotently(["v1.2.0", "@scace/sdk@1.2.0"], {
+    unifiedVersion: "1.2.0",
+    allowWorkflowTagFallback: true,
+    releaseToken: "",
+    githubToken: "ghs_test",
+    githubRepository: "acme/scace",
+    runGit: (args) => {
+      if (args[0] === "ls-remote") return { status: 0, stdout: "", stderr: "" };
+      if (args[0] === "rev-parse" && args[1] === "--verify") {
+        return { status: 0, stdout: "deadbeef\n", stderr: "" };
+      }
+      if (args[0] === "rev-parse") return { status: 0, stdout: "cafebabe\n", stderr: "" };
+      return {
+        status: 1,
+        stdout: "",
+        stderr:
+          "! [remote rejected] v1.2.0 -> v1.2.0 (refusing to allow a GitHub App to create or update workflow '.github/workflows/reusable-ci.yml' without 'workflows' permission)",
+      };
+    },
+    createTagViaApi: () => ({
+      ok: false,
+      workflowBlocked: true,
+      message: "GitHub API HTTP 422: refusing to allow a GitHub App without workflows permission",
+    }),
+    fail: (code) => {
+      throw new Error(`Unexpected fail(${code})`);
+    },
+  });
+
+  assert.equal(partial.status, "partial-workflows-permission");
+  assert.deepEqual(partial.workflowBlockedTags, ["v1.2.0", "@scace/sdk@1.2.0"]);
+
+  let exitCode = null;
+  pushTagsIdempotently(["v1.2.0"], {
+    unifiedVersion: "1.2.0",
+    allowWorkflowTagFallback: true,
+    releaseToken: "",
+    githubToken: "ghs_test",
+    githubRepository: "acme/scace",
+    runGit: (args) => {
+      if (args[0] === "ls-remote") return { status: 0, stdout: "", stderr: "" };
+      if (args[0] === "rev-parse" && args[1] === "--verify") {
+        return { status: 0, stdout: "deadbeef\n", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "fatal: could not read from remote repository" };
+    },
+    fail: (code) => {
+      exitCode = code;
+    },
+  });
+  assert.equal(exitCode, 1);
+});
+
+test("publishSdkPackage explains initial-publish OIDC requirement when package is absent from npm", () => {
+  let usedCwd = null;
+  const result = publishSdkPackage({
+    flags: new Set(["--oidc"]),
+    allowFailure: true,
+    resolveAuthMode: () => ({ mode: "oidc", oidcAvailable: true, token: null }),
+    checkAlreadyPublished: () => false,
+    checkNpmOidcVersion: () => "11.21.3",
+    checkPackageExists: () => false,
+    runCmd: (cmd, args) => {
+      if (cmd === "npm" && args[0] === "pack") {
+        const destIdx = args.indexOf("--pack-destination");
+        const destDir = args[destIdx + 1];
+        writeFileSync(join(destDir, "scace-sdk-1.2.0.tgz"), "tarball", "utf8");
+      }
+    },
+    spawnNpm: (_args, _env, cwd) => {
+      usedCwd = cwd;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "npm error code ENEEDAUTH\nnpm error need auth This command requires you to be logged in to https://registry.npmjs.org/\n",
+      };
+    },
+  });
+
+  assert.equal(result.failed, true);
+  assert.notEqual(usedCwd, resolve(repoRoot, "packages/sdk"));
+  assert.match(result.error, /not yet published.*NPM_TOKEN/);
+});
+
