@@ -153,7 +153,9 @@ fun BranchesScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.adaptiveContentWidth(),
+                modifier = Modifier
+                    .adaptiveContentWidth()
+                    .testTag("branches_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

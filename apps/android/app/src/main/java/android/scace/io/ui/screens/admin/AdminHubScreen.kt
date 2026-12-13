@@ -164,7 +164,9 @@ fun AdminHubScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.adaptiveContentWidth(),
+                modifier = Modifier
+                    .adaptiveContentWidth()
+                    .testTag("admin_hub_list"),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {

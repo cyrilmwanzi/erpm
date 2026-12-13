@@ -477,7 +477,7 @@ fun ApprovalsScreen(
                                 }
                                 if (item.exceptionReasons.isNotBlank()) {
                                     Text(
-                                        text = "Exception flags: ${item.exceptionReasons.replace(',', ' ·').replace('_', ' ')}",
+                                        text = "Exception flags: ${item.exceptionReasons.replace(",", " · ").replace('_', ' ')}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

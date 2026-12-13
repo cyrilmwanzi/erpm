@@ -300,6 +300,8 @@ class AdminApprovalsTest {
         composeTestRule.waitForIdle()
         assertEquals("STRICT", selectedPolicy)
 
+        composeTestRule.onNodeWithTag("branches_list")
+            .performScrollToNode(hasTestTag("branch_card_BR-WST"))
         composeTestRule.onNodeWithTag("branch_geofence_pill_BR-WST").assertIsDisplayed()
         composeTestRule.onNodeWithTag("edit_geofence_BR-WST").performClick()
         composeTestRule.waitForIdle()
@@ -361,9 +363,13 @@ class AdminApprovalsTest {
         }
 
         composeTestRule.onNodeWithTag("admin_org_sales_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_hub_list")
+            .performScrollToNode(hasTestTag("admin_sales_by_branch_section"))
         composeTestRule.onNodeWithTag("admin_sales_by_branch_section").assertIsDisplayed()
         composeTestRule.onNodeWithTag("admin_branch_sales_row_BR-01").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("admin_hub_list")
+            .performScrollToNode(hasTestTag("admin_sales_period_30d"))
         composeTestRule.onNodeWithTag("admin_sales_period_30d").performClick()
         composeTestRule.waitForIdle()
         assertEquals("30d", pickedPeriod)
