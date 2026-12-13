@@ -408,7 +408,15 @@ class ScaceRepository(
                         entityType = dto.entityType,
                         staffId = dto.staffId,
                         isOverdue = dto.isOverdue,
-                        ageMinutes = dto.ageMinutes
+                        ageMinutes = dto.ageMinutes,
+                        locationId = dto.locationId,
+                        locationName = dto.locationName ?: dto.locationCode,
+                        geofenceStatus = dto.geofenceStatus,
+                        checkInDistanceMeters = dto.checkInDistanceMeters,
+                        geofenceRadiusMeters = dto.geofenceRadiusMeters,
+                        lateMinutes = dto.lateMinutes,
+                        verificationMethod = dto.verificationMethod,
+                        exceptionReasons = dto.exceptionReasons.joinToString(",")
                     )
                 )
                 if (normalizedStatus == "Approved" || normalizedStatus == "Declined") {
@@ -498,10 +506,27 @@ class ScaceRepository(
                 longitude = loc.longitude ?: 0.0,
                 id = loc.id,
                 organizationType = loc.type,
-                geofenceRadiusMeters = loc.geofenceRadiusMeters ?: 150
+                geofenceRadiusMeters = loc.geofenceRadiusMeters ?: 150,
+                hasCoordinates = loc.latitude != null && loc.longitude != null
             )
         }
         dao.replaceBranches(entities)
+    }
+
+    suspend fun updateBranchGeofence(
+        branch: BranchEntity,
+        latitude: Double?,
+        longitude: Double?,
+        geofenceRadiusMeters: Int
+    ) {
+        dao.updateBranch(
+            branch.copy(
+                latitude = latitude ?: 0.0,
+                longitude = longitude ?: 0.0,
+                geofenceRadiusMeters = geofenceRadiusMeters,
+                hasCoordinates = latitude != null && longitude != null
+            )
+        )
     }
 
     suspend fun reconcileWorkspaceAndShifts(

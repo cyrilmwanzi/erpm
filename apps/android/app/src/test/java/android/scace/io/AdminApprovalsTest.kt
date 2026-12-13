@@ -1,7 +1,14 @@
 package android.scace.io
 
+import android.scace.io.auth.BranchSalesBreakdownDto
+import android.scace.io.auth.OrganizationSalesTotalsDto
+import android.scace.io.auth.SalesChannelSplitDto
+import android.scace.io.auth.SalesSummaryResponseDto
 import android.scace.io.data.local.ApprovalRequestEntity
+import android.scace.io.data.local.BranchEntity
+import android.scace.io.ui.screens.admin.AdminHubScreen
 import android.scace.io.ui.screens.admin.ApprovalsScreen
+import android.scace.io.ui.screens.admin.BranchesScreen
 import android.scace.io.ui.theme.ScaceTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -206,5 +213,159 @@ class AdminApprovalsTest {
         composeTestRule.onNodeWithTag("approvals_bulk_bar").assertDoesNotExist()
         composeTestRule.onNodeWithTag("approve_APR-01").assertDoesNotExist()
         composeTestRule.onNodeWithTag("decline_APR-01").assertDoesNotExist()
+    }
+
+    @Test
+    fun testAttendanceCheckInGeofenceEvidenceAndFilter() {
+        val attendanceApproval = ApprovalRequestEntity(
+            id = "ATT-01",
+            title = "Attendance Check-In Review — Amina Hassan",
+            subtitle = "Amina Hassan · BR-01 · 320m / 150m",
+            category = "Attendance",
+            description = "Clock-in GPS distance 320m exceeded 150m radius at Westlands.",
+            status = "Pending",
+            linkedEntityId = "ATT-01",
+            requestedBy = "Amina Hassan",
+            entityType = "ATTENDANCE_APPROVAL",
+            locationName = "Westlands Branch",
+            geofenceStatus = "OUTSIDE_GEOFENCE",
+            checkInDistanceMeters = 320,
+            geofenceRadiusMeters = 150,
+            lateMinutes = 12,
+            verificationMethod = "GEO",
+            exceptionReasons = "OUTSIDE_GEOFENCE,LATE_CLOCK_IN"
+        )
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                ApprovalsScreen(
+                    approvals = sampleApprovals() + attendanceApproval,
+                    canManageApprovals = true,
+                    onBack = {},
+                    onDecideApproval = { _, _, _ -> },
+                    onBulkDecideApprovals = { _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("approval_filter_attendance").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("approvals_list")
+            .performScrollToNode(hasTestTag("approval_card_ATT-01"))
+        composeTestRule.onNodeWithText("Westlands Branch").assertIsDisplayed()
+        composeTestRule.onNodeWithText("320m / 150m").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Outside Geofence").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Late 12m").assertIsDisplayed()
+    }
+
+    @Test
+    fun testBranchesScreenShowsGeofencePolicyAndGpsEditor() {
+        val unconfiguredBranch = BranchEntity(
+            code = "BR-WST",
+            shortCode = "WST",
+            name = "Westlands Retail",
+            address = "Sarit Wing",
+            terminalsSummary = "RETAIL STORE",
+            status = "Open",
+            isPaused = false,
+            todaySalesAmount = 42500,
+            activeStaffCount = 3,
+            totalStaffCount = 4,
+            latitude = 0.0,
+            longitude = 0.0,
+            id = "loc_west",
+            geofenceRadiusMeters = 150,
+            hasCoordinates = false
+        )
+        var selectedPolicy: String? = null
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                BranchesScreen(
+                    branches = listOf(unconfiguredBranch),
+                    onBack = {},
+                    onOpenAllSales = {},
+                    onOpenBranchSales = {},
+                    onToggleBranchRegister = {},
+                    geofenceEnforcementMode = "WARN",
+                    canManageShiftPolicy = true,
+                    onUpdateGeofencePolicy = { selectedPolicy = it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("geofence_policy_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("policy_mode_strict").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("STRICT", selectedPolicy)
+
+        composeTestRule.onNodeWithTag("branch_geofence_pill_BR-WST").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("edit_geofence_BR-WST").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("branch_geofence_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun testAdminHubShowsOrgAndPerBranchSalesSummary() {
+        val summary = SalesSummaryResponseDto(
+            period = "7d",
+            periodLabel = "7 Days",
+            currency = "KES",
+            organizationTotals = OrganizationSalesTotalsDto(
+                orderCount = 12,
+                totalSalesCents = 1_500_000,
+                averageOrderCents = 125_000,
+                channelSplit = SalesChannelSplitDto(
+                    mpesaCents = 900_000,
+                    cashCents = 400_000,
+                    cardCents = 200_000,
+                    mpesaOrderCount = 7,
+                    cashOrderCount = 3,
+                    cardOrderCount = 2
+                )
+            ),
+            branches = listOf(
+                BranchSalesBreakdownDto(
+                    locationId = "loc_1",
+                    code = "BR-01",
+                    name = "Nairobi Hub",
+                    orderCount = 8,
+                    totalSalesCents = 1_000_000,
+                    averageOrderCents = 125_000,
+                    channelSplit = SalesChannelSplitDto(mpesaCents = 700_000, cashCents = 200_000, cardCents = 100_000)
+                )
+            )
+        )
+        var pickedPeriod: String? = null
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                AdminHubScreen(
+                    approvals = sampleApprovals(),
+                    branches = emptyList(),
+                    sales = emptyList(),
+                    teamMembers = emptyList(),
+                    activeOrganizationName = "Scace Retail",
+                    salesSummary = summary,
+                    selectedSalesPeriod = "7d",
+                    onSelectSalesPeriod = { pickedPeriod = it },
+                    onBack = {},
+                    onOpenCreateTask = {},
+                    onOpenApprovals = {},
+                    onOpenSchedule = {},
+                    onOpenBranches = {},
+                    onOpenBranchSales = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("admin_org_sales_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_sales_by_branch_section").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_branch_sales_row_BR-01").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("admin_sales_period_30d").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("30d", pickedPeriod)
     }
 }

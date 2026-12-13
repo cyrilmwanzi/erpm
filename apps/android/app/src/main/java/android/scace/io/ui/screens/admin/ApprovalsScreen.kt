@@ -58,7 +58,7 @@ private enum class ApprovalFilter(val label: String) {
     PENDING("Pending"),
     SWAPS("Swaps & Claims"),
     LEAVE("Leave"),
-    ATTENDANCE("Attendance"),
+    ATTENDANCE("Check-Ins"),
     WORK_REVIEW("Work Review"),
     ALL("All")
 }
@@ -97,6 +97,7 @@ fun ApprovalsScreen(
             }
             ApprovalFilter.ATTENDANCE -> approvals.filter {
                 it.category.equals("Attendance", ignoreCase = true) ||
+                    it.entityType.equals("ATTENDANCE_APPROVAL", ignoreCase = true) ||
                     it.category.equals("Overtime", ignoreCase = true) ||
                     it.category.equals("Timesheet", ignoreCase = true)
             }
@@ -432,6 +433,56 @@ fun ApprovalsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            val hasAttendanceEvidence = item.entityType == "ATTENDANCE_APPROVAL" ||
+                                !item.locationName.isNullOrBlank() ||
+                                !item.geofenceStatus.isNullOrBlank() ||
+                                item.checkInDistanceMeters != null ||
+                                item.lateMinutes > 0 ||
+                                item.exceptionReasons.isNotBlank()
+                            if (hasAttendanceEvidence) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!item.locationName.isNullOrBlank()) {
+                                        StatusPill(text = item.locationName, tone = StatusTone.INFO)
+                                    }
+                                    if (item.checkInDistanceMeters != null) {
+                                        val limit = item.geofenceRadiusMeters ?: 150
+                                        val isOutside = item.geofenceStatus == "OUTSIDE_GEOFENCE" || item.checkInDistanceMeters > limit
+                                        StatusPill(
+                                            text = "${item.checkInDistanceMeters}m / ${limit}m",
+                                            tone = if (isOutside) StatusTone.ERROR else StatusTone.SUCCESS
+                                        )
+                                    }
+                                    if (!item.geofenceStatus.isNullOrBlank()) {
+                                        val (geoLabel, geoTone) = when (item.geofenceStatus) {
+                                            "OUTSIDE_GEOFENCE" -> "Outside Geofence" to StatusTone.ERROR
+                                            "NO_COORDINATES" -> "Missing GPS" to StatusTone.WARNING
+                                            "INSIDE_GEOFENCE" -> "Inside Geofence" to StatusTone.SUCCESS
+                                            else -> item.geofenceStatus.replace('_', ' ') to StatusTone.NEUTRAL
+                                        }
+                                        StatusPill(text = geoLabel, tone = geoTone)
+                                    }
+                                    if (item.lateMinutes > 0) {
+                                        StatusPill(text = "Late ${item.lateMinutes}m", tone = StatusTone.WARNING)
+                                    }
+                                    if (!item.verificationMethod.isNullOrBlank()) {
+                                        StatusPill(text = "Via ${item.verificationMethod}", tone = StatusTone.NEUTRAL)
+                                    }
+                                }
+                                if (item.exceptionReasons.isNotBlank()) {
+                                    Text(
+                                        text = "Exception flags: ${item.exceptionReasons.replace(',', ' ·').replace('_', ' ')}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
 
                             if (!item.reviewedBy.isNullOrBlank()) {
                                 val timestampPart = item.reviewedAt?.let { " · $it" }.orEmpty()

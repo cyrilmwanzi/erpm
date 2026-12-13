@@ -2008,4 +2008,106 @@ describe("Enterprise Shift Check-In, Work Items Execution & Manager Approvals E2
       TimesheetPeriodStatus.APPROVED,
     );
   });
+
+  it("8. Supports manager branch GPS/radius edits, WARN geofence clock-in review routing, and enriched approvals evidence", async () => {
+    // Manager can update branch GPS coordinates & geofence radius directly
+    const mgrLocPatch = await reqJson("PATCH", "/api/v1/locations/loc_main", {
+      headers: managerHeaders,
+      body: {
+        latitude: -1.2921,
+        longitude: 36.8219,
+        geofenceRadiusMeters: 180,
+      },
+    });
+    assert.equal(mgrLocPatch.status, 200);
+    assert.equal(mgrLocPatch.json.geofenceRadiusMeters, 180);
+
+    // Switch geofence enforcement to WARN mode and disable scheduled shift & device gate for mobile GPS test
+    const warnPolicy = await reqJson("PUT", "/api/v1/work-shifts/policy", {
+      headers: adminHeaders,
+      body: {
+        geofenceEnforcementMode: GeofenceEnforcementMode.WARN,
+        requireScheduledShiftForClockIn: false,
+        requireRegisteredDeviceCheckIn: false,
+        requireManagerApprovalForExceptions: true,
+      },
+    });
+    assert.equal(warnPolicy.status, 200);
+    assert.equal(warnPolicy.json.geofenceEnforcementMode, GeofenceEnforcementMode.WARN);
+
+    // Workspace readiness exposes targetLocation + effectiveGeofenceRadiusMeters
+    const ws = await reqJson("GET", "/api/v1/work-shifts/my-workspace", {
+      headers: memberHeaders,
+    });
+    assert.equal(ws.status, 200);
+    assert.equal(ws.json.checkInReadiness.geofenceEnforcementMode, "WARN");
+    assert.equal(ws.json.checkInReadiness.geofenceConfigured, true);
+    assert.equal(ws.json.checkInReadiness.effectiveGeofenceRadiusMeters, 180);
+    assert.equal(ws.json.checkInReadiness.targetLocation?.id, "loc_main");
+
+    // Out-of-geofence mobile GPS clock-in succeeds under WARN mode and enters manager review queue
+    const warnPunch = await reqJson("POST", "/api/v1/work-shifts/attendance/clock-in", {
+      headers: memberHeaders,
+      body: {
+        locationId: "loc_main",
+        latitude: -1.3005, // ~935m south of loc_main
+        longitude: 36.8219,
+        verificationMethod: "GEO",
+        notes: "Covering urgent delivery outside shop perimeter",
+      },
+    });
+    assert.equal(warnPunch.status, 201);
+    const geoAttId = warnPunch.json.id;
+    assert.equal(warnPunch.json.geofenceStatus, "OUTSIDE_GEOFENCE");
+    assert.equal(warnPunch.json.approvalStatus, AttendanceApprovalStatus.PENDING_APPROVAL);
+    assert.ok(warnPunch.json.checkInDistanceMeters > 500);
+    assert.equal(warnPunch.json.effectiveGeofenceRadiusMeters, 180);
+    assert.ok(Array.isArray(warnPunch.json.exceptionReasons));
+    assert.ok(warnPunch.json.exceptionReasons.includes("OUTSIDE_GEOFENCE"));
+
+    // Manager approvals inbox exposes structured geofence evidence for verification
+    const attInbox = await reqJson(
+      "GET",
+      "/api/v1/manager-approvals?entityType=ATTENDANCE_APPROVAL",
+      { headers: managerHeaders },
+    );
+    assert.equal(attInbox.status, 200);
+    const geoItem = attInbox.json.items.find((i: any) => i.entityId === geoAttId);
+    assert.ok(geoItem, "Out-of-geofence clock-in should appear in manager approvals inbox");
+    assert.equal(geoItem.details.locationCode, "LOC-MAIN");
+    assert.equal(geoItem.details.locationName, "Downtown Flagship");
+    assert.equal(geoItem.details.geofenceRadiusMeters, 180);
+    assert.equal(geoItem.details.geofenceStatus, "OUTSIDE_GEOFENCE");
+    assert.ok(geoItem.details.checkInDistanceMeters > 500);
+    assert.ok(geoItem.details.exceptionReasons.includes("OUTSIDE_GEOFENCE"));
+
+    // Attendance exceptions endpoint also lists geofenceExceptions & pendingApprovals
+    const excRes = await reqJson("GET", "/api/v1/work-shifts/attendance/exceptions", {
+      headers: managerHeaders,
+    });
+    assert.equal(excRes.status, 200);
+    assert.ok(excRes.json.summaryCounts.geofenceExceptions >= 1);
+    assert.ok(excRes.json.summaryCounts.pendingApprovals >= 1);
+    assert.ok(
+      excRes.json.geofenceExceptions.some((e: any) => e.attendanceId === geoAttId),
+    );
+
+    // Manager approves the out-of-geofence check-in with note
+    const approveGeo = await reqJson(
+      "POST",
+      `/api/v1/work-shifts/attendance/${geoAttId}/review`,
+      {
+        headers: managerHeaders,
+        body: {
+          approve: true,
+          note: "Verified remote unloading check-in",
+        },
+      },
+    );
+    assert.equal(approveGeo.status, 201);
+    assert.equal(approveGeo.json.approvalStatus, AttendanceApprovalStatus.APPROVED);
+    assert.equal(approveGeo.json.reviewNote, "Verified remote unloading check-in");
+    assert.equal(approveGeo.json.location?.code, "LOC-MAIN");
+  });
 });
+

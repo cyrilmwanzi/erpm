@@ -90,7 +90,8 @@ data class BranchEntity(
     val longitude: Double,
     val id: String = "",
     val organizationType: String = "RETAIL_STORE",
-    val geofenceRadiusMeters: Int = 150
+    val geofenceRadiusMeters: Int = 150,
+    val hasCoordinates: Boolean = (latitude != 0.0 || longitude != 0.0)
 )
 
 @Entity(tableName = "sales")
@@ -142,7 +143,15 @@ data class ApprovalRequestEntity(
     val entityType: String = "",
     val staffId: String? = null,
     val isOverdue: Boolean = false,
-    val ageMinutes: Int = 0
+    val ageMinutes: Int = 0,
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val geofenceStatus: String? = null,
+    val checkInDistanceMeters: Int? = null,
+    val geofenceRadiusMeters: Int? = null,
+    val lateMinutes: Int = 0,
+    val verificationMethod: String? = null,
+    val exceptionReasons: String = ""
 )
 
 @Entity(tableName = "leave_requests")

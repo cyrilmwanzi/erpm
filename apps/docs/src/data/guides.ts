@@ -758,6 +758,28 @@ console.log(scanSummary.expiredLotsCount, scanSummary.autoQuarantinedQty);`,
           "CSV exports neutralize spreadsheet formula injection (=, +, -, @ prefixes). Scheduled and on-demand dispatches store artifacts in organization-isolated buckets and emit structured CommunicationOutboxEvents for email and HMAC webhook consumers.",
         ],
       },
+      {
+        id: "branch-org-sales-summary",
+        heading: "Organization-Wide & Per-Branch Sales Analytics",
+        paragraphs: [
+          "Fetch live aggregated sales totals and M-Pesa, Cash, and Card channel splits across the entire organization or filtered to a specific branch via GET /api/v1/orders/sales-summary?period=today|7d|30d. Period windows use the organization's configured timezone and automatically exclude DRAFT and CANCELLED orders from active revenue.",
+        ],
+        codeBlocks: [
+          {
+            language: "typescript",
+            label: "TYPESCRIPT SDK",
+            code: `const summary = await sdk.orders.getSalesSummary({
+  period: "7d",
+});
+
+console.log(
+  summary.organizationTotals.totalSalesCents,
+  summary.organizationTotals.channelSplit.mpesaCents,
+  summary.branches.map((b) => \`\${b.code}: \${b.totalSalesCents}\`),
+);`,
+          },
+        ],
+      },
     ],
   },
   {
@@ -1312,9 +1334,9 @@ if (!result.ok) {
     sections: [
       {
         id: "policy-configuration",
-        heading: "1. Shift & Attendance Compliance Policy",
+        heading: "1. Shift & Attendance Compliance Policy & Branch GPS",
         paragraphs: [
-          "Administrators configure organization-level compliance controls via PUT /api/v1/work-shifts/policy. Permissive defaults preserve backward compatibility until stricter geofence, device, check-in window, or clock-in gates are enabled.",
+          "Administrators and branch managers configure branch GPS coordinates and allowed geofence radii via PATCH /api/v1/locations/:locationId. Organization admins set compliance gates via PUT /api/v1/work-shifts/policy, choosing OFF, WARN (flags out-of-geofence or missing-GPS check-ins as PENDING_APPROVAL for manager sign-off), or STRICT (blocks out-of-geofence clock-ins/outs with 403).",
         ],
         codeBlocks: [
           {
@@ -1330,7 +1352,8 @@ await sdk.workShifts.upsertShiftAttendancePolicy({
   earlyCheckInWindowMinutes: 30,
   lateCheckInCutoffMinutes: 120,
   requireScheduledShiftForClockIn: true,
-  geofenceEnforcementMode: "STRICT",
+  geofenceEnforcementMode: "WARN",
+  defaultGeofenceRadiusMeters: 150,
   requireRegisteredDeviceCheckIn: true,
   requireActiveClockInForWorkItems: true,
   requireChecklistCompletionForReview: true,
@@ -1345,9 +1368,9 @@ await sdk.workShifts.upsertShiftAttendancePolicy({
       },
       {
         id: "workspace-and-execution",
-        heading: "2. Shift Workspace, Clock-In & Work Item Review",
+        heading: "2. Shift Workspace, Geofenced Clock-In & Work Item Review",
         paragraphs: [
-          "Operators inspect GET /api/v1/work-shifts/my-workspace to view check-in window readiness, device session status, and prioritized shift work items. Once clocked in, staff execute items, submit completed work for review via POST /api/v1/work-items/:id/submit-review, and capture structured handovers at clock-out.",
+          "Operators inspect GET /api/v1/work-shifts/my-workspace to view check-in window readiness, target branch coordinates (checkInReadiness.targetLocation), effective geofence radius, device session status, and prioritized shift work items. Once clocked in, staff execute items, submit completed work for review via POST /api/v1/work-items/:id/submit-review, and capture structured handovers at clock-out.",
         ],
         codeBlocks: [
           {
@@ -1357,6 +1380,7 @@ await sdk.workShifts.upsertShiftAttendancePolicy({
 
 const attendance = await sdk.workShifts.clockIn({
   shiftId: workspace.activeOrUpcomingShift?.id,
+  locationId: workspace.checkInReadiness.targetLocation?.id,
   latitude: -1.2864,
   longitude: 36.8172,
   deviceCheckInSessionId: workspace.checkInReadiness.activeDeviceSession?.id,
@@ -1378,19 +1402,20 @@ await sdk.workShifts.clockOut(attendance.id, {
       },
       {
         id: "manager-inbox-and-locking",
-        heading: "3. Unified Manager Inbox & Timesheet Period Locks",
+        heading: "3. Unified Manager Verification Inbox & Timesheet Period Locks",
         paragraphs: [
-          "Managers inspect pending attendance exceptions, IN_REVIEW work items, shift swaps, and handovers from GET /api/v1/manager-approvals and execute bulk decisions via POST /api/v1/manager-approvals/batch-decide. Overdue items automatically emit Temporal escalation notifications. Once all exceptions are resolved, payroll admins lock TimesheetPeriod windows to freeze attendance adjustments.",
+          "Managers inspect flagged out-of-geofence/late check-ins, IN_REVIEW work items, shift swaps, and handovers with GPS distance evidence via GET /api/v1/work-shifts/attendance/exceptions or GET /api/v1/manager-approvals?entityType=ATTENDANCE_APPROVAL, and decide them via POST /api/v1/work-shifts/attendance/:id/review or POST /api/v1/manager-approvals/batch-decide. Overdue items automatically emit Temporal escalation notifications, and payroll admins lock TimesheetPeriod windows to freeze attendance adjustments.",
         ],
         codeBlocks: [
           {
             language: "typescript",
             label: "TYPESCRIPT SDK",
-            code: `const inbox = await sdk.managerApprovals.listApprovals({ overdueOnly: false });
+            code: `const exceptions = await sdk.workShifts.listAttendanceExceptions();
+const inbox = await sdk.managerApprovals.listApprovals({ overdueOnly: false });
 
 await sdk.managerApprovals.batchDecide({
   decisions: [
-    { entityType: "ATTENDANCE_APPROVAL", entityId: "att_1", decision: "APPROVE" },
+    { entityType: "ATTENDANCE_APPROVAL", entityId: "att_1", decision: "APPROVE", note: "Field delivery confirmed" },
     { entityType: "WORK_ITEM_REVIEW", entityId: "wi_123", decision: "APPROVE" },
     { entityType: "SHIFT_HANDOVER", entityId: "hnd_1", decision: "APPROVE" },
   ],

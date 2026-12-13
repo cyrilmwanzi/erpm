@@ -137,11 +137,16 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val isPasskeyBusy by viewModel.isPasskeyBusy.collectAsStateWithLifecycle()
     val canManageApprovals by viewModel.canManageApprovals.collectAsStateWithLifecycle()
+    val canManageShiftPolicy by viewModel.canManageShiftPolicy.collectAsStateWithLifecycle()
     val isApprovalsSyncing by viewModel.isApprovalsSyncing.collectAsStateWithLifecycle()
     val shiftWorkspace by viewModel.shiftWorkspace.collectAsStateWithLifecycle()
     val deviceCheckIn by viewModel.deviceCheckIn.collectAsStateWithLifecycle()
     val availableDevices by viewModel.availableDevices.collectAsStateWithLifecycle()
     val clockOutDialogState by viewModel.clockOutDialogState.collectAsStateWithLifecycle()
+    val salesSummary by viewModel.salesSummary.collectAsStateWithLifecycle()
+    val selectedSalesPeriod by viewModel.selectedSalesPeriod.collectAsStateWithLifecycle()
+    val isSalesSummaryLoading by viewModel.isSalesSummaryLoading.collectAsStateWithLifecycle()
+    val attendancePolicy by viewModel.attendancePolicy.collectAsStateWithLifecycle()
     val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
 
     ScaceTheme(
@@ -526,6 +531,9 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                         }
 
                         composable<AdminHubRoute> {
+                            LaunchedEffect(Unit) {
+                                viewModel.loadSalesSummary()
+                            }
                             AdminHubScreen(
                                 approvals = approvals,
                                 branches = branches,
@@ -534,12 +542,17 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 canManageApprovals = canManageApprovals,
                                 activeOrganizationName = preferences.activeOrganizationName,
                                 defaultCurrency = preferences.defaultCurrency,
+                                salesSummary = salesSummary,
+                                selectedSalesPeriod = selectedSalesPeriod,
+                                isSalesSummaryLoading = isSalesSummaryLoading,
+                                onSelectSalesPeriod = { period -> viewModel.loadSalesSummary(period = period) },
                                 onBack = { navController.popBackStack() },
                                 onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
                                 onOpenApprovals = { navController.navigate(ApprovalsRoute) },
                                 onOpenSchedule = { navigateTab(ScheduleRoute) },
                                 onOpenBranches = { navController.navigate(BranchesRoute) },
-                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) }
+                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) },
+                                onOpenBranchSalesForBranch = { code -> navController.navigate(BranchSalesRoute(code)) }
                             )
                         }
 
@@ -562,17 +575,33 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenAllSales = { navController.navigate(BranchSalesRoute("ALL")) },
                                 onOpenBranchSales = { code -> navController.navigate(BranchSalesRoute(code)) },
                                 onToggleBranchRegister = viewModel::toggleBranchRegister,
-                                currency = sales.firstOrNull()?.currency ?: preferences.defaultCurrency
+                                currency = sales.firstOrNull()?.currency ?: preferences.defaultCurrency,
+                                geofenceEnforcementMode = attendancePolicy?.geofenceEnforcementMode
+                                    ?: shiftWorkspace?.policy?.geofenceEnforcementMode
+                                    ?: "OFF",
+                                defaultGeofenceRadiusMeters = attendancePolicy?.defaultGeofenceRadiusMeters
+                                    ?: shiftWorkspace?.policy?.defaultGeofenceRadiusMeters
+                                    ?: 150,
+                                canManageShiftPolicy = canManageShiftPolicy,
+                                onUpdateGeofencePolicy = { mode -> viewModel.updateGeofenceEnforcementPolicy(mode) },
+                                onSaveBranchGeofence = viewModel::updateBranchGeofence
                             )
                         }
 
                         composable<BranchSalesRoute> { entry ->
                             val route = entry.toRoute<BranchSalesRoute>()
+                            LaunchedEffect(Unit) {
+                                viewModel.loadSalesSummary()
+                            }
                             BranchSalesScreen(
                                 initialBranchFilter = route.branchFilter,
                                 branches = branches,
                                 sales = sales,
                                 defaultCurrency = preferences.defaultCurrency,
+                                salesSummary = salesSummary,
+                                selectedSalesPeriod = selectedSalesPeriod,
+                                isSalesSummaryLoading = isSalesSummaryLoading,
+                                onSelectSalesPeriod = { period -> viewModel.loadSalesSummary(period = period) },
                                 onBack = { navController.popBackStack() },
                                 onOpenSaleDetail = { saleId -> navController.navigate(SaleDetailRoute(saleId)) }
                             )

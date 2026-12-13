@@ -783,6 +783,34 @@ class ScaceAuthCoordinator(
         api.acknowledgeHandover(token, orgId, handoverId, status, note, checkIn)
     }
 
+    suspend fun getShiftAttendancePolicy(): ApiCallResult<ShiftAttendancePolicyDto> =
+        withValidToken { token, orgId, checkIn ->
+            api.getShiftAttendancePolicy(token, orgId, checkIn)
+        }
+
+    suspend fun updateShiftAttendancePolicy(
+        geofenceEnforcementMode: String? = null,
+        defaultGeofenceRadiusMeters: Int? = null,
+        requireManagerApprovalForExceptions: Boolean? = null
+    ): ApiCallResult<ShiftAttendancePolicyDto> = withValidToken { token, orgId, checkIn ->
+        api.updateShiftAttendancePolicy(
+            bearerToken = token,
+            organizationId = orgId,
+            geofenceEnforcementMode = geofenceEnforcementMode,
+            defaultGeofenceRadiusMeters = defaultGeofenceRadiusMeters,
+            requireManagerApprovalForExceptions = requireManagerApprovalForExceptions,
+            deviceCheckInToken = checkIn
+        )
+    }
+
+    suspend fun reviewAttendance(
+        attendanceId: String,
+        approve: Boolean,
+        note: String? = null
+    ): ApiCallResult<AttendanceLogDto> = withValidToken { token, orgId, checkIn ->
+        api.reviewAttendance(token, orgId, attendanceId, approve, note, checkIn)
+    }
+
     // ==========================================
     // Work Items, Timers & Storage Proof Upload
     // ==========================================
@@ -1026,6 +1054,22 @@ class ScaceAuthCoordinator(
         withValidToken { token, orgId, checkIn ->
             api.updateLocationStatus(token, orgId, locationId, status, checkIn)
         }
+
+    suspend fun updateLocationGeofence(
+        locationId: String,
+        latitude: Double?,
+        longitude: Double?,
+        geofenceRadiusMeters: Int
+    ): ApiCallResult<LocationDto> = withValidToken { token, orgId, checkIn ->
+        api.updateLocationGeofence(token, orgId, locationId, latitude, longitude, geofenceRadiusMeters, checkIn)
+    }
+
+    suspend fun fetchSalesSummary(
+        period: String = "today",
+        locationId: String? = null
+    ): ApiCallResult<SalesSummaryResponseDto> = withValidToken { token, orgId, checkIn ->
+        api.fetchSalesSummary(token, orgId, period, locationId, checkIn)
+    }
 
     suspend fun listOrders(): ApiCallResult<List<OrderDto>> = withValidToken { token, orgId, checkIn ->
         api.listOrders(token, orgId, 50, checkIn)

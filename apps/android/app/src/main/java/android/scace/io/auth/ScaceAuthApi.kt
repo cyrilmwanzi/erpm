@@ -1103,6 +1103,80 @@ class ScaceAuthApi(
         }
     }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading shift workspace.") }
 
+    suspend fun getShiftAttendancePolicy(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<ShiftAttendancePolicyDto> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/policy"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(parseShiftPolicy(root.optJSONObject("policy") ?: root))
+        } else {
+            extractErrorResult(code, body, "Failed to load shift attendance policy (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading attendance policy.") }
+
+    suspend fun updateShiftAttendancePolicy(
+        bearerToken: String,
+        organizationId: String?,
+        geofenceEnforcementMode: String? = null,
+        defaultGeofenceRadiusMeters: Int? = null,
+        requireManagerApprovalForExceptions: Boolean? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<ShiftAttendancePolicyDto> = runCatching {
+        val payload = JSONObject().apply {
+            if (!geofenceEnforcementMode.isNullOrBlank()) put("geofenceEnforcementMode", geofenceEnforcementMode)
+            if (defaultGeofenceRadiusMeters != null) put("defaultGeofenceRadiusMeters", defaultGeofenceRadiusMeters)
+            if (requireManagerApprovalForExceptions != null) put("requireManagerApprovalForExceptions", requireManagerApprovalForExceptions)
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/policy"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .put(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(parseShiftPolicy(root.optJSONObject("policy") ?: root))
+        } else {
+            extractErrorResult(code, body, "Failed to update attendance policy (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating attendance policy.") }
+
+    suspend fun reviewAttendance(
+        bearerToken: String,
+        organizationId: String?,
+        attendanceId: String,
+        approve: Boolean,
+        note: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<AttendanceLogDto> = runCatching {
+        val payload = JSONObject().apply {
+            put("decision", if (approve) "APPROVE" else "REJECT")
+            if (!note.isNullOrBlank()) put("note", note.trim())
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/attendance/${enc(attendanceId)}/review"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(parseAttendanceLog(root.optJSONObject("attendance") ?: root))
+        } else {
+            extractErrorResult(code, body, "Failed to review attendance log (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error reviewing attendance.") }
+
     suspend fun listWorkShifts(
         bearerToken: String,
         organizationId: String?,
@@ -1940,6 +2014,59 @@ class ScaceAuthApi(
         }
     }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating branch status.") }
 
+    suspend fun updateLocationGeofence(
+        bearerToken: String,
+        organizationId: String?,
+        locationId: String,
+        latitude: Double?,
+        longitude: Double?,
+        geofenceRadiusMeters: Int,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<LocationDto> = runCatching {
+        val payload = JSONObject().apply {
+            if (latitude != null) put("latitude", latitude) else put("latitude", JSONObject.NULL)
+            if (longitude != null) put("longitude", longitude) else put("longitude", JSONObject.NULL)
+            put("geofenceRadiusMeters", geofenceRadiusMeters.coerceIn(10, 50000))
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/locations/${enc(locationId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .patch(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(parseLocation(root.optJSONObject("location") ?: root))
+        } else {
+            extractErrorResult(code, body, "Failed to update branch GPS & geofence (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating branch geofence.") }
+
+    suspend fun fetchSalesSummary(
+        bearerToken: String,
+        organizationId: String?,
+        period: String = "today",
+        locationId: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<SalesSummaryResponseDto> = runCatching {
+        val query = buildString {
+            append("?period=${enc(period)}")
+            if (!locationId.isNullOrBlank()) append("&locationId=${enc(locationId)}")
+        }
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/orders/sales-summary$query"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            ApiCallResult.Success(parseSalesSummary(JSONObject(body)))
+        } else {
+            extractErrorResult(code, body, "Failed to load sales summary (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading sales summary.") }
+
     suspend fun listOrders(
         bearerToken: String,
         organizationId: String?,
@@ -2273,11 +2400,18 @@ class ScaceAuthApi(
     }
 
     private fun parseAttendanceLog(obj: JSONObject): AttendanceLogDto {
+        val loc = obj.optJSONObject("location")
+        val reasonsArr = obj.optJSONArray("exceptionReasons") ?: JSONArray()
+        val reasons = buildList {
+            for (i in 0 until reasonsArr.length()) {
+                reasonsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
         return AttendanceLogDto(
             id = obj.optString("id"),
             shiftId = optStringOrNull(obj, "shiftId"),
             staffId = obj.optString("staffId"),
-            locationId = optStringOrNull(obj, "locationId"),
+            locationId = optStringOrNull(obj, "locationId") ?: optStringOrNull(loc, "id"),
             workCenterId = optStringOrNull(obj, "workCenterId"),
             status = obj.optString("status").ifBlank { "CLOCKED_IN" },
             approvalStatus = obj.optString("approvalStatus").ifBlank { "AUTO_APPROVED" },
@@ -2290,7 +2424,14 @@ class ScaceAuthApi(
             overtimeMinutes = obj.optInt("overtimeMinutes", 0),
             geofenceStatus = optStringOrNull(obj, "geofenceStatus"),
             verificationMethod = optStringOrNull(obj, "verificationMethod"),
-            notes = optStringOrNull(obj, "notes")
+            notes = optStringOrNull(obj, "notes"),
+            checkInLatitude = if (obj.has("checkInLatitude") && !obj.isNull("checkInLatitude")) obj.optDouble("checkInLatitude") else null,
+            checkInLongitude = if (obj.has("checkInLongitude") && !obj.isNull("checkInLongitude")) obj.optDouble("checkInLongitude") else null,
+            checkInDistanceMeters = if (obj.has("checkInDistanceMeters") && !obj.isNull("checkInDistanceMeters")) obj.optInt("checkInDistanceMeters") else null,
+            clockOutDistanceMeters = if (obj.has("clockOutDistanceMeters") && !obj.isNull("clockOutDistanceMeters")) obj.optInt("clockOutDistanceMeters") else null,
+            locationName = optStringOrNull(loc, "name") ?: optStringOrNull(obj, "locationName"),
+            reviewNote = optStringOrNull(obj, "reviewNote"),
+            exceptionReasons = reasons
         )
     }
 
@@ -2402,6 +2543,7 @@ class ScaceAuthApi(
             }
         }
         val deviceSession = readinessObj?.optJSONObject("activeDeviceSession")
+        val targetLocObj = readinessObj?.optJSONObject("targetLocation")
         val readiness = CheckInReadinessDto(
             canClockIn = readinessObj?.optBoolean("canClockIn", true) ?: true,
             reasons = reasons,
@@ -2410,7 +2552,11 @@ class ScaceAuthApi(
             geofenceRequired = readinessObj?.optBoolean("geofenceRequired", false) ?: false,
             deviceCheckInRequired = readinessObj?.optBoolean("deviceCheckInRequired", false) ?: false,
             activeDeviceSessionId = optStringOrNull(deviceSession, "id"),
-            activeDeviceName = optStringOrNull(deviceSession?.optJSONObject("device"), "name")
+            activeDeviceName = optStringOrNull(deviceSession?.optJSONObject("device"), "name"),
+            geofenceEnforcementMode = readinessObj?.optString("geofenceEnforcementMode")?.ifBlank { "OFF" } ?: "OFF",
+            geofenceConfigured = readinessObj?.optBoolean("geofenceConfigured", false) ?: false,
+            effectiveGeofenceRadiusMeters = readinessObj?.optInt("effectiveGeofenceRadiusMeters", 150) ?: 150,
+            targetLocation = targetLocObj?.let(::parseLocation)
         )
         val itemsArr = root.optJSONArray("shiftWorkItems") ?: JSONArray()
         val shiftItems = buildList {
@@ -2510,6 +2656,15 @@ class ScaceAuthApi(
         }
         val invoicesArr = obj.optJSONArray("invoices") ?: JSONArray()
         val firstInvoiceId = if (invoicesArr.length() > 0) optStringOrNull(invoicesArr.optJSONObject(0), "id") else null
+        val paymentsArr = obj.optJSONArray("payments")
+        val firstPaymentMethod = if (paymentsArr != null && paymentsArr.length() > 0) {
+            optStringOrNull(paymentsArr.optJSONObject(0), "method")
+        } else {
+            null
+        }
+        val resolvedPaymentMethod = optStringOrNull(obj, "paymentMethod")
+            ?: firstPaymentMethod
+            ?: "CASH"
         return OrderDto(
             id = obj.optString("id"),
             orderNumber = obj.optString("orderNumber").ifBlank { obj.optString("id") },
@@ -2518,7 +2673,7 @@ class ScaceAuthApi(
             locationId = optStringOrNull(obj, "locationId") ?: optStringOrNull(loc, "id"),
             locationName = optStringOrNull(loc, "name"),
             customerName = customer?.optString("name")?.ifBlank { customer.optString("companyName") }.orEmpty().ifBlank { "Walk-In Customer" },
-            paymentMethod = obj.optString("paymentMethod").ifBlank { obj.optString("channel").ifBlank { "CASH" } },
+            paymentMethod = resolvedPaymentMethod,
             paymentRef = obj.optString("reference").ifBlank { obj.optString("orderNumber") },
             currency = obj.optString("currency").ifBlank { "KES" },
             totalCents = obj.optInt("totalCents", 0),
@@ -2527,6 +2682,62 @@ class ScaceAuthApi(
             cashierName = obj.optString("createdByName").ifBlank { obj.optString("channel") },
             invoiceId = firstInvoiceId,
             lines = lines
+        )
+    }
+
+    private fun parseSalesChannelSplit(obj: JSONObject?): SalesChannelSplitDto {
+        if (obj == null) return SalesChannelSplitDto()
+        return SalesChannelSplitDto(
+            mpesaCents = obj.optInt("mpesaCents", 0),
+            cashCents = obj.optInt("cashCents", 0),
+            cardCents = obj.optInt("cardCents", 0),
+            otherCents = obj.optInt("otherCents", 0),
+            mpesaOrderCount = obj.optInt("mpesaOrderCount", 0),
+            cashOrderCount = obj.optInt("cashOrderCount", 0),
+            cardOrderCount = obj.optInt("cardOrderCount", 0)
+        )
+    }
+
+    private fun parseSalesSummary(root: JSONObject): SalesSummaryResponseDto {
+        val orgObj = root.optJSONObject("organizationTotals")
+        val branchesArr = root.optJSONArray("branches") ?: JSONArray()
+        val branches = buildList {
+            for (i in 0 until branchesArr.length()) {
+                val b = branchesArr.optJSONObject(i) ?: continue
+                add(
+                    BranchSalesBreakdownDto(
+                        locationId = b.optString("locationId"),
+                        code = b.optString("code"),
+                        name = b.optString("name"),
+                        status = b.optString("status").ifBlank { "ACTIVE" },
+                        orderCount = b.optInt("orderCount", 0),
+                        cancelledOrderCount = b.optInt("cancelledOrderCount", 0),
+                        totalSalesCents = b.optInt("totalSalesCents", 0),
+                        paidSalesCents = b.optInt("paidSalesCents", 0),
+                        averageOrderCents = b.optInt("averageOrderCents", 0),
+                        channelSplit = parseSalesChannelSplit(b.optJSONObject("channelSplit"))
+                    )
+                )
+            }
+        }
+        return SalesSummaryResponseDto(
+            period = root.optString("period").ifBlank { "today" },
+            periodLabel = root.optString("periodLabel").ifBlank { "Today" },
+            from = root.optString("from"),
+            to = root.optString("to"),
+            currency = root.optString("currency").ifBlank { "KES" },
+            timezone = root.optString("timezone").ifBlank { "Africa/Nairobi" },
+            organizationTotals = OrganizationSalesTotalsDto(
+                orderCount = orgObj?.optInt("orderCount", 0) ?: 0,
+                cancelledOrderCount = orgObj?.optInt("cancelledOrderCount", 0) ?: 0,
+                branchCount = orgObj?.optInt("branchCount", branches.size) ?: branches.size,
+                activeBranchCount = orgObj?.optInt("activeBranchCount", branches.size) ?: branches.size,
+                totalSalesCents = orgObj?.optInt("totalSalesCents", 0) ?: 0,
+                paidSalesCents = orgObj?.optInt("paidSalesCents", 0) ?: 0,
+                averageOrderCents = orgObj?.optInt("averageOrderCents", 0) ?: 0,
+                channelSplit = parseSalesChannelSplit(orgObj?.optJSONObject("channelSplit"))
+            ),
+            branches = branches
         )
     }
 
@@ -2566,18 +2777,48 @@ class ScaceAuthApi(
             "SHIFT_HANDOVER" -> "Handover"
             else -> obj.optString("category").ifBlank { "Request" }
         }
+        val geofenceStatus = optStringOrNull(details, "geofenceStatus")
+        val checkInDist = if (details != null && details.has("checkInDistanceMeters") && !details.isNull("checkInDistanceMeters")) {
+            details.optInt("checkInDistanceMeters")
+        } else null
+        val geoRadius = if (details != null && details.has("geofenceRadiusMeters") && !details.isNull("geofenceRadiusMeters")) {
+            details.optInt("geofenceRadiusMeters")
+        } else null
+        val locName = optStringOrNull(details, "locationName")
+        val locCode = optStringOrNull(details, "locationCode")
+        val lateMinutes = details?.optInt("lateMinutes", 0) ?: 0
+        val verificationMethod = optStringOrNull(details, "verificationMethod")
+        val reasonsArr = details?.optJSONArray("exceptionReasons") ?: JSONArray()
+        val exceptionReasons = buildList {
+            for (i in 0 until reasonsArr.length()) {
+                reasonsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
         val subtitleParts = buildList {
             if (staffDisplay.isNotBlank()) add(staffDisplay)
+            if (!locCode.isNullOrBlank()) add(locCode) else if (!locName.isNullOrBlank()) add(locName)
+            if (checkInDist != null) {
+                val rSuffix = geoRadius?.let { " / ${it}m" }.orEmpty()
+                add("${checkInDist}m$rSuffix")
+            }
             val overtime = details?.optInt("overtimeMinutes", 0) ?: 0
-            val late = details?.optInt("lateMinutes", 0) ?: 0
             if (overtime > 0) add("${overtime}m OT")
-            if (late > 0) add("${late}m late")
+            if (lateMinutes > 0) add("${lateMinutes}m late")
+            if (!verificationMethod.isNullOrBlank()) add(verificationMethod)
             details?.optString("shiftNumber")?.takeIf { it.isNotBlank() && it != "null" }?.let(::add)
             details?.optString("priority")?.takeIf { it.isNotBlank() && it != "null" }?.let(::add)
             if (ageMinutes > 0) add("${ageMinutes}m ago")
         }
+        val geoNarrative = when {
+            geofenceStatus == "OUTSIDE_GEOFENCE" && checkInDist != null ->
+                "Clock-in GPS distance ${checkInDist}m exceeded ${geoRadius ?: 150}m radius at ${locName ?: "branch"}."
+            geofenceStatus == "NO_COORDINATES" ->
+                "Check-in submitted without valid GPS coordinates."
+            else -> null
+        }
         val description = details?.optString("reason")?.takeIf { it.isNotBlank() && it != "null" }
             ?: details?.optString("notes")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: geoNarrative
             ?: if (isOverdue) "Escalated overdue item (${ageMinutes}m waiting review)." else "Submitted for manager review."
         return RemoteApprovalDto(
             id = entityId,
@@ -2591,9 +2832,17 @@ class ScaceAuthApi(
             organizationId = fallbackOrgId.orEmpty(),
             entityType = entityType,
             staffId = optStringOrNull(obj, "staffId"),
-            locationId = optStringOrNull(obj, "locationId"),
+            locationId = optStringOrNull(obj, "locationId") ?: optStringOrNull(details, "locationId"),
             ageMinutes = ageMinutes,
-            isOverdue = isOverdue
+            isOverdue = isOverdue,
+            locationName = locName,
+            locationCode = locCode,
+            geofenceStatus = geofenceStatus,
+            checkInDistanceMeters = checkInDist,
+            geofenceRadiusMeters = geoRadius,
+            lateMinutes = lateMinutes,
+            verificationMethod = verificationMethod,
+            exceptionReasons = exceptionReasons
         )
     }
 

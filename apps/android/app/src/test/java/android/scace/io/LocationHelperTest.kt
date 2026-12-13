@@ -73,5 +73,23 @@ class LocationHelperTest {
         assertEquals("BR-001", sampleBranches[0].code)
         assertEquals("BR-002", sampleBranches[1].code)
         assertTrue(sampleBranches[0].latitude != sampleBranches[1].latitude)
+        assertTrue(sampleBranches[0].hasCoordinates)
+
+        val unconfiguredBranch = BranchEntity(
+            code = "BR-003",
+            shortCode = "BR-03",
+            name = "New Outlet",
+            address = "Pending GPS",
+            terminalsSummary = "1 POS",
+            status = "Open",
+            isPaused = false,
+            todaySalesAmount = 0,
+            activeStaffCount = 0,
+            totalStaffCount = 0,
+            latitude = 0.0,
+            longitude = 0.0
+        )
+        assertFalse(unconfiguredBranch.hasCoordinates)
+        assertEquals(150, unconfiguredBranch.geofenceRadiusMeters)
     }
 }

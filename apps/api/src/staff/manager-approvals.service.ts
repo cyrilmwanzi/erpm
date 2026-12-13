@@ -109,15 +109,31 @@ export class ManagerApprovalsService {
     return tenant.userId;
   }
 
-  private async getEscalationMinutes(organizationId: string): Promise<number> {
+  private async getAttendancePolicyThresholds(organizationId: string): Promise<{
+    escalationMinutes: number;
+    defaultGeofenceRadiusMeters: number;
+    lateApprovalThresholdMinutes: number;
+    overtimeApprovalThresholdMinutes: number;
+  }> {
     const delegate = (this.prismaService.raw as any).shiftAttendancePolicy;
     const policy = delegate?.findUnique
       ? await delegate.findUnique({
           where: { organizationId },
-          select: { approvalEscalationMinutes: true },
+          select: {
+            approvalEscalationMinutes: true,
+            defaultGeofenceRadiusMeters: true,
+            lateApprovalThresholdMinutes: true,
+            overtimeApprovalThresholdMinutes: true,
+          },
         })
       : null;
-    return policy?.approvalEscalationMinutes ?? 240;
+    return {
+      escalationMinutes: policy?.approvalEscalationMinutes ?? 240,
+      defaultGeofenceRadiusMeters: policy?.defaultGeofenceRadiusMeters ?? 150,
+      lateApprovalThresholdMinutes: policy?.lateApprovalThresholdMinutes ?? 15,
+      overtimeApprovalThresholdMinutes:
+        policy?.overtimeApprovalThresholdMinutes ?? 0,
+    };
   }
 
   async getApprovalsInbox(
@@ -125,7 +141,8 @@ export class ManagerApprovalsService {
     query: ListManagerApprovalsQuery = {},
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    const escalationMinutes = await this.getEscalationMinutes(organizationId);
+    const thresholds = await this.getAttendancePolicyThresholds(organizationId);
+    const escalationMinutes = thresholds.escalationMinutes;
     const now = new Date();
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
 
@@ -144,6 +161,14 @@ export class ManagerApprovalsService {
         },
         include: {
           staff: { select: { id: true, employeeCode: true, displayName: true } },
+          location: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              geofenceRadiusMeters: true,
+            },
+          },
           shift: { select: { id: true, shiftNumber: true, startAt: true, endAt: true } },
         },
         orderBy: { clockInAt: "asc" },
@@ -156,6 +181,32 @@ export class ManagerApprovalsService {
           0,
           Math.round((now.getTime() - submittedAtDate.getTime()) / 60_000),
         );
+        const exceptionReasons: string[] = [];
+        if (log.geofenceStatus === "OUTSIDE_GEOFENCE") {
+          exceptionReasons.push("OUTSIDE_GEOFENCE");
+        } else if (log.geofenceStatus === "NO_COORDINATES") {
+          exceptionReasons.push("NO_GPS_COORDINATES");
+        }
+        if ((log.lateMinutes ?? 0) > thresholds.lateApprovalThresholdMinutes) {
+          exceptionReasons.push("LATE_ARRIVAL");
+        }
+        if (!log.shiftId) {
+          exceptionReasons.push("UNSCHEDULED_SHIFT");
+        }
+        if ((log.overtimeMinutes ?? 0) > thresholds.overtimeApprovalThresholdMinutes) {
+          exceptionReasons.push("OVERTIME");
+        }
+        if ((log.earlyLeaveMinutes ?? 0) > thresholds.lateApprovalThresholdMinutes) {
+          exceptionReasons.push("EARLY_DEPARTURE");
+        }
+        if (log.adjustmentReason) {
+          exceptionReasons.push("MANUAL_ADJUSTMENT");
+        }
+
+        const geofenceRadiusMeters =
+          log.location?.geofenceRadiusMeters ??
+          thresholds.defaultGeofenceRadiusMeters;
+
         items.push({
           entityType: "ATTENDANCE_APPROVAL",
           entityId: log.id,
@@ -170,12 +221,23 @@ export class ManagerApprovalsService {
           details: {
             shiftId: log.shiftId,
             shiftNumber: log.shift?.shiftNumber ?? null,
+            locationId: log.locationId ?? null,
+            locationCode: log.location?.code ?? null,
+            locationName: log.location?.name ?? null,
+            geofenceRadiusMeters,
+            checkInDistanceMeters: log.checkInDistanceMeters ?? null,
+            checkInLatitude: log.checkInLatitude ?? null,
+            checkInLongitude: log.checkInLongitude ?? null,
+            clockInAt: log.clockInAt.toISOString(),
+            clockOutAt: log.clockOutAt ? log.clockOutAt.toISOString() : null,
             lateMinutes: log.lateMinutes,
             earlyLeaveMinutes: log.earlyLeaveMinutes,
             overtimeMinutes: log.overtimeMinutes,
             workedMinutes: log.workedMinutes,
             geofenceStatus: log.geofenceStatus,
             verificationMethod: log.verificationMethod,
+            exceptionReasons,
+            notes: log.notes ?? null,
           },
         });
       }

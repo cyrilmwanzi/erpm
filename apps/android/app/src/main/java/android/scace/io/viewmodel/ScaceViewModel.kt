@@ -20,9 +20,11 @@ import android.scace.io.auth.OAuthCallbackBus
 import android.scace.io.auth.OAuthPkceHelper
 import android.scace.io.auth.OtpActionResult
 import android.scace.io.auth.RemoteApprovalDto
+import android.scace.io.auth.SalesSummaryResponseDto
 import android.scace.io.auth.ScaceAuthApi
 import android.scace.io.auth.ScaceAuthCoordinator
 import android.scace.io.auth.ServerPasskeyRecord
+import android.scace.io.auth.ShiftAttendancePolicyDto
 import android.scace.io.auth.ShiftWorkspaceDto
 import android.scace.io.auth.WorkItemChecklistDto
 import android.scace.io.data.local.ActiveSessionEntity
@@ -155,12 +157,32 @@ class ScaceViewModel(
     private val _isApprovalsSyncing = MutableStateFlow(false)
     val isApprovalsSyncing: StateFlow<Boolean> = _isApprovalsSyncing.asStateFlow()
 
+    private val _salesSummary = MutableStateFlow<SalesSummaryResponseDto?>(null)
+    val salesSummary: StateFlow<SalesSummaryResponseDto?> = _salesSummary.asStateFlow()
+
+    private val _selectedSalesPeriod = MutableStateFlow("today")
+    val selectedSalesPeriod: StateFlow<String> = _selectedSalesPeriod.asStateFlow()
+
+    private val _isSalesSummaryLoading = MutableStateFlow(false)
+    val isSalesSummaryLoading: StateFlow<Boolean> = _isSalesSummaryLoading.asStateFlow()
+
+    private val _attendancePolicy = MutableStateFlow<ShiftAttendancePolicyDto?>(null)
+    val attendancePolicy: StateFlow<ShiftAttendancePolicyDto?> = _attendancePolicy.asStateFlow()
+
     val canManageApprovals: StateFlow<Boolean> = combine(preferences, authState) { prefs, auth ->
         isAdminAuthorized(prefs, auth)
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         isAdminAuthorized(preferences.value, authState.value)
+    )
+
+    val canManageShiftPolicy: StateFlow<Boolean> = combine(preferences, authState) { prefs, auth ->
+        isPolicyAdminAuthorized(prefs, auth)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        isPolicyAdminAuthorized(preferences.value, authState.value)
     )
 
     private val _isSessionRestored = MutableStateFlow(false)
@@ -351,6 +373,9 @@ class ScaceViewModel(
             _availableDevices.value = emptyList()
             _clockOutDialogState.value = null
             _geofenceStatus.value = null
+            _salesSummary.value = null
+            _selectedSalesPeriod.value = "today"
+            _attendancePolicy.value = null
             ScaceTelemetry.recordBreadcrumb("auth", "User signed out")
             ScaceTelemetry.clearUserContext()
             ScaceAnalytics.trackFeature("auth_sign_out", mapOf("all_devices" to revokeAllDevices))
@@ -368,6 +393,10 @@ class ScaceViewModel(
                 repository.clearWorkspaceCache()
                 _shiftWorkspace.value = null
                 _availableDevices.value = emptyList()
+                _salesSummary.value = null
+                _selectedSalesPeriod.value = "today"
+                _attendancePolicy.value = null
+                _geofenceStatus.value = null
                 val activeOrg = me.organizations.firstOrNull { it.id == (me.activeOrganizationId ?: organizationId) }
                 if (activeOrg != null) {
                     prefsRepository.setActiveOrganization(
@@ -493,7 +522,17 @@ class ScaceViewModel(
             if (!requireActiveSession()) return@launch
             val isClockedIn = shift.isCurrentActive
             val currentBranches = branches.value.ifEmpty { repository.branches.first() }
-            val geoCheck = LocationHelper.checkNearestBranch(getApplication(), currentBranches)
+            val readiness = _shiftWorkspace.value?.checkInReadiness
+            val targetLocationId = shift.locationId.ifBlank {
+                readiness?.targetLocation?.id
+                    ?: currentBranches.firstOrNull { it.code == preferences.value.defaultBranchCode }?.id.orEmpty()
+            }.ifBlank { null }
+            val geoCheck = LocationHelper.checkNearestBranch(
+                context = getApplication(),
+                branches = currentBranches,
+                targetLocationId = targetLocationId,
+                defaultRadiusMeters = readiness?.effectiveGeofenceRadiusMeters
+            )
             if (geoCheck.hasPermission) {
                 _geofenceStatus.value = geoCheck
             }
@@ -510,9 +549,7 @@ class ScaceViewModel(
                     coords != null -> "GEO"
                     else -> "MANUAL"
                 }
-                val locationId = shift.locationId.ifBlank {
-                    geoCheck.nearestBranch?.id ?: branches.value.firstOrNull { it.code == preferences.value.defaultBranchCode }?.id.orEmpty()
-                }.ifBlank { null }
+                val locationId = targetLocationId ?: geoCheck.nearestBranch?.id?.ifBlank { null }
 
                 when (val res = authCoordinator.clockInAttendance(
                     shiftId = shift.id,
@@ -523,10 +560,17 @@ class ScaceViewModel(
                 )) {
                     is ApiCallResult.Success -> {
                         refreshWorkspaceAndShiftsOnly()
-                        val msg = if (qrVerified) {
-                            "QR & GPS verified clock-in for ${shift.title}."
-                        } else {
-                            "Clocked into ${shift.title} (${shift.station})."
+                        val log = res.data
+                        val msg = when {
+                            log.approvalStatus == "PENDING_APPROVAL" -> {
+                                val distSuffix = log.checkInDistanceMeters?.let { " (${it}m from branch)" }.orEmpty()
+                                "Clocked in — flagged for manager review$distSuffix."
+                            }
+                            qrVerified -> "QR & GPS verified clock-in for ${shift.title}."
+                            else -> "Clocked into ${shift.title} (${shift.station})."
+                        }
+                        if (log.approvalStatus == "PENDING_APPROVAL") {
+                            syncApprovalsInternal(showBannerOnSuccess = false)
                         }
                         recordClockEvent(isClockedIn = false, shift = shift, qrVerified = qrVerified, msg = msg)
                     }
@@ -675,7 +719,20 @@ class ScaceViewModel(
     fun verifyLocationGeofence(autoSelectBranch: Boolean = false) {
         viewModelScope.launch(telemetryExceptionHandler) {
             val currentBranches = branches.value.ifEmpty { repository.branches.first() }
-            val result = LocationHelper.checkNearestBranch(getApplication(), currentBranches)
+            val readiness = _shiftWorkspace.value?.checkInReadiness
+            val targetId = if (autoSelectBranch) {
+                null
+            } else {
+                _shiftWorkspace.value?.activeOrUpcomingShift?.locationId?.takeIf { it.isNotBlank() }
+                    ?: readiness?.targetLocation?.id?.takeIf { it.isNotBlank() }
+                    ?: currentBranches.firstOrNull { it.code == preferences.value.defaultBranchCode }?.id?.takeIf { it.isNotBlank() }
+            }
+            val result = LocationHelper.checkNearestBranch(
+                context = getApplication(),
+                branches = currentBranches,
+                targetLocationId = targetId,
+                defaultRadiusMeters = readiness?.effectiveGeofenceRadiusMeters
+            )
             _geofenceStatus.value = result
             ScaceTelemetry.recordBreadcrumb(
                 category = "location",
@@ -989,6 +1046,16 @@ class ScaceViewModel(
         } else {
             prefs.isSupervisorMode
         }
+    }
+
+    fun isPolicyAdminAuthorized(
+        prefs: UserPreferences = preferences.value,
+        auth: AuthUiState = authState.value
+    ): Boolean {
+        val activeOrgId = auth.activeOrganizationId ?: prefs.activeOrganizationId.takeIf { it.isNotBlank() }
+        val orgMembership = auth.organizations.firstOrNull { it.id == activeOrgId }
+        val role = (orgMembership?.role ?: prefs.activeOrganizationRole).trim().lowercase()
+        return role in setOf("owner", "admin") && prefs.isSupervisorMode
     }
 
     fun submitLeaveRequest(leaveType: String, startDate: String, endDate: String, reason: String = "") {
@@ -1316,9 +1383,17 @@ class ScaceViewModel(
         organizationId = organizationId,
         entityType = entityType,
         staffId = staffId,
+        locationId = locationId,
         ageMinutes = ageMinutes,
         isOverdue = isOverdue,
-        reviewNote = decisionNote
+        reviewNote = decisionNote,
+        locationName = locationName,
+        geofenceStatus = geofenceStatus,
+        checkInDistanceMeters = checkInDistanceMeters,
+        geofenceRadiusMeters = geofenceRadiusMeters,
+        lateMinutes = lateMinutes,
+        verificationMethod = verificationMethod,
+        exceptionReasons = exceptionReasons.split(',').filter { it.isNotBlank() }
     )
 
     fun toggleBranchRegister(branch: BranchEntity) {
@@ -1349,6 +1424,71 @@ class ScaceViewModel(
                 eventName = "branch_register_toggled",
                 properties = mapOf("branch_code" to branch.code, "paused" to !branch.isPaused)
             )
+        }
+    }
+
+    fun updateBranchGeofence(
+        branch: BranchEntity,
+        latitude: Double?,
+        longitude: Double?,
+        geofenceRadiusMeters: Int
+    ) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            if (branch.id.isBlank()) {
+                _bannerMessage.value = "Branch record is missing a server identifier."
+                return@launch
+            }
+            when (val res = authCoordinator.updateLocationGeofence(
+                locationId = branch.id,
+                latitude = latitude,
+                longitude = longitude,
+                geofenceRadiusMeters = geofenceRadiusMeters
+            )) {
+                is ApiCallResult.Success -> {
+                    repository.updateBranchGeofence(branch, res.data.latitude, res.data.longitude, res.data.geofenceRadiusMeters ?: geofenceRadiusMeters)
+                    refreshWorkspaceAndShiftsOnly()
+                    verifyLocationGeofence(false)
+                    _bannerMessage.value = "Saved GPS geofence (${geofenceRadiusMeters}m) for ${branch.name}."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun updateGeofenceEnforcementPolicy(mode: String, defaultRadiusMeters: Int? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.updateShiftAttendancePolicy(
+                geofenceEnforcementMode = mode,
+                defaultGeofenceRadiusMeters = defaultRadiusMeters
+            )) {
+                is ApiCallResult.Success -> {
+                    _attendancePolicy.value = res.data
+                    refreshWorkspaceAndShiftsOnly()
+                    _bannerMessage.value = "Geofence enforcement policy set to $mode."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun loadSalesSummary(period: String = _selectedSalesPeriod.value, locationId: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            _selectedSalesPeriod.value = period
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            _isSalesSummaryLoading.value = true
+            try {
+                when (val res = authCoordinator.fetchSalesSummary(period = period, locationId = locationId)) {
+                    is ApiCallResult.Success -> _salesSummary.value = res.data
+                    is ApiCallResult.Error -> _bannerMessage.value = res.message
+                    is ApiCallResult.Unauthorized -> Unit
+                }
+            } finally {
+                _isSalesSummaryLoading.value = false
+            }
         }
     }
 
@@ -1855,6 +1995,7 @@ class ScaceViewModel(
         val workspace = (workspaceRes as? ApiCallResult.Success)?.data
         if (workspace != null) {
             _shiftWorkspace.value = workspace
+            _attendancePolicy.value = workspace.policy
         }
         val shiftsList = (shiftsRes as? ApiCallResult.Success)?.data.orEmpty()
         if (workspace != null || shiftsRes is ApiCallResult.Success) {
@@ -1908,6 +2049,7 @@ class ScaceViewModel(
                 val sessionsDeferred = async { authCoordinator.listAuthSessions() }
                 val invitationsDeferred = async { authCoordinator.listMyInvitations() }
                 val outboxDeferred = async { authCoordinator.listCommunicationOutbox() }
+                val salesSummaryDeferred = async { authCoordinator.fetchSalesSummary(period = _selectedSalesPeriod.value) }
 
                 val staffMeRes = staffMeDeferred.await()
                 val staffDirRes = staffDirDeferred.await()
@@ -1926,10 +2068,15 @@ class ScaceViewModel(
                 val sessionsRes = sessionsDeferred.await()
                 val invitationsRes = invitationsDeferred.await()
                 val outboxRes = outboxDeferred.await()
+                val salesSummaryRes = salesSummaryDeferred.await()
 
                 val workspace = (workspaceRes as? ApiCallResult.Success)?.data
                 if (workspace != null) {
                     _shiftWorkspace.value = workspace
+                    _attendancePolicy.value = workspace.policy
+                }
+                if (salesSummaryRes is ApiCallResult.Success) {
+                    _salesSummary.value = salesSummaryRes.data
                 }
 
                 if (orgOverviewRes is ApiCallResult.Success) {

@@ -141,6 +141,144 @@ export interface ListOrdersQuery {
   cursor?: string;
 }
 
+export type SalesSummaryPeriod = "today" | "7d" | "30d";
+
+export interface SalesSummaryQuery {
+  period?: SalesSummaryPeriod;
+  locationId?: string;
+  channel?: OrderChannel;
+}
+
+function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = formatter.formatToParts(date);
+  const get = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour") % 24,
+    get("minute"),
+    get("second"),
+  );
+  return asUtc - date.getTime();
+}
+
+function resolveSalesPeriodStart(
+  now: Date,
+  period: SalesSummaryPeriod,
+  rawTimezone?: string | null,
+): { fromDate: Date; timezone: string } {
+  let timezone = rawTimezone?.trim() || "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format(now);
+  } catch {
+    timezone = "UTC";
+  }
+
+  const offsetMs = getTimeZoneOffsetMs(now, timezone);
+  const localNow = new Date(now.getTime() + offsetMs);
+  const lookbackDays = period === "30d" ? 29 : period === "7d" ? 6 : 0;
+  const localMidnightUtc = Date.UTC(
+    localNow.getUTCFullYear(),
+    localNow.getUTCMonth(),
+    localNow.getUTCDate() - lookbackDays,
+    0,
+    0,
+    0,
+    0,
+  );
+  return {
+    fromDate: new Date(localMidnightUtc - offsetMs),
+    timezone,
+  };
+}
+
+function isCardPaymentSignal(
+  reference?: string | null,
+  notes?: string | null,
+  metadata?: unknown,
+): boolean {
+  const meta =
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>)
+      : null;
+  const metaMethod = String(
+    meta?.paymentMethod ?? meta?.tenderMethod ?? "",
+  )
+    .trim()
+    .toUpperCase();
+  if (metaMethod === "CARD" || metaMethod === "VISA" || metaMethod === "MASTERCARD") {
+    return true;
+  }
+  const combined = `${reference ?? ""} ${notes ?? ""}`.toUpperCase();
+  return (
+    combined.startsWith("CARD") ||
+    combined.includes("CARD-") ||
+    combined.includes("CARD PAYMENT") ||
+    combined.includes("POS CARD")
+  );
+}
+
+function resolveOrderPaymentMethod(order: {
+  metadata?: unknown;
+  payments?: Array<{
+    method?: string | null;
+    status?: string | null;
+    reference?: string | null;
+    notes?: string | null;
+  }>;
+  paymentTransactions?: Array<{
+    provider?: string | null;
+    status?: string | null;
+  }>;
+}): "MPESA" | "CARD" | "CASH" | null {
+  const completedPayments = (order.payments ?? []).filter(
+    (p) => !p.status || p.status === CustomerPaymentStatus.COMPLETED,
+  );
+  if (completedPayments.length > 0) {
+    const primary = completedPayments[0]!;
+    if (primary.method === PaymentMethod.MPESA) {
+      return "MPESA";
+    }
+    if (isCardPaymentSignal(primary.reference, primary.notes, order.metadata)) {
+      return "CARD";
+    }
+    return "CASH";
+  }
+
+  const succeededTx = (order.paymentTransactions ?? []).find(
+    (t) => !t.status || t.status === "SUCCEEDED",
+  );
+  if (succeededTx?.provider === "MPESA") {
+    return "MPESA";
+  }
+
+  const meta =
+    order.metadata && typeof order.metadata === "object"
+      ? (order.metadata as Record<string, unknown>)
+      : null;
+  const metaMethod = String(
+    meta?.paymentMethod ?? meta?.tenderMethod ?? "",
+  )
+    .trim()
+    .toUpperCase();
+  if (metaMethod === "MPESA" || metaMethod === "CARD" || metaMethod === "CASH") {
+    return metaMethod as "MPESA" | "CARD" | "CASH";
+  }
+  return null;
+}
+
 function isUniqueConstraintError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -2318,6 +2456,30 @@ export class OrdersService {
             scheduledFulfillmentAt: true,
           },
         },
+        payments: {
+          where: { status: CustomerPaymentStatus.COMPLETED },
+          select: {
+            id: true,
+            method: true,
+            status: true,
+            amountAppliedCents: true,
+            reference: true,
+            notes: true,
+            receivedAt: true,
+          },
+          orderBy: { receivedAt: "desc" },
+        },
+        paymentTransactions: {
+          where: { status: "SUCCEEDED" },
+          select: {
+            id: true,
+            provider: true,
+            status: true,
+            amountCents: true,
+            customerPaymentId: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
         _count: {
           select: { lines: true, invoices: true, payments: true, receipts: true },
         },
@@ -2328,13 +2490,351 @@ export class OrdersService {
     });
 
     const hasMore = records.length > take;
-    const items = hasMore ? records.slice(0, take) : records;
+    const rawItems = hasMore ? records.slice(0, take) : records;
+    const items = rawItems.map((order) => ({
+      ...order,
+      paymentMethod: resolveOrderPaymentMethod(order) ?? "CASH",
+    }));
     const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
 
     return {
       organizationId: tenant.organizationId,
       items,
       nextCursor,
+    };
+  }
+
+  async getSalesSummary(
+    tenant: AuthenticatedOrganization,
+    query: SalesSummaryQuery = {},
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const period: SalesSummaryPeriod = query.period ?? "today";
+    const now = new Date();
+
+    const settings = await (
+      this.prismaService.raw as any
+    ).organizationSettings?.findUnique?.({
+      where: { organizationId },
+      select: { timezone: true, defaultCurrency: true },
+    });
+
+    const { fromDate, timezone } = resolveSalesPeriodStart(
+      now,
+      period,
+      settings?.timezone,
+    );
+
+    const [locations, orders] = await Promise.all([
+      this.prismaService.raw.location.findMany({
+        where: {
+          organizationId,
+          status: { not: LocationStatus.ARCHIVED },
+          ...(query.locationId ? { id: query.locationId } : {}),
+        },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          type: true,
+          status: true,
+          isDefault: true,
+        },
+        orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+      }),
+      this.prismaService.scoped.order.findMany({
+        where: {
+          ...(query.locationId ? { locationId: query.locationId } : {}),
+          ...(query.channel ? { channel: query.channel } : {}),
+          createdAt: { gte: fromDate, lte: now },
+        },
+        select: {
+          id: true,
+          locationId: true,
+          channel: true,
+          status: true,
+          currency: true,
+          totalCents: true,
+          paidAmountCents: true,
+          metadata: true,
+          createdAt: true,
+          location: { select: { id: true, code: true, name: true, type: true } },
+          payments: {
+            where: { status: CustomerPaymentStatus.COMPLETED },
+            select: {
+              id: true,
+              method: true,
+              status: true,
+              amountAppliedCents: true,
+              reference: true,
+              notes: true,
+            },
+          },
+          paymentTransactions: {
+            where: { status: "SUCCEEDED" },
+            select: {
+              id: true,
+              provider: true,
+              status: true,
+              amountCents: true,
+              customerPaymentId: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+
+    type MutableBranchAcc = {
+      locationId: string;
+      locationCode: string;
+      locationName: string;
+      locationType: string;
+      status: string;
+      currency: string;
+      orderCount: number;
+      cancelledOrderCount: number;
+      totalSalesCents: number;
+      paidSalesCents: number;
+      mpesaCents: number;
+      cashCents: number;
+      cardCents: number;
+      otherCents: number;
+      mpesaOrderCount: number;
+      cashOrderCount: number;
+      cardOrderCount: number;
+      lastOrderAt: string | null;
+    };
+
+    const defaultCurrency =
+      settings?.defaultCurrency ||
+      orders.find((o) => Boolean(o.currency))?.currency ||
+      "KES";
+
+    const branchMap = new Map<string, MutableBranchAcc>();
+    for (const loc of locations) {
+      branchMap.set(loc.id, {
+        locationId: loc.id,
+        locationCode: loc.code,
+        locationName: loc.name,
+        locationType: loc.type,
+        status: loc.status,
+        currency: defaultCurrency,
+        orderCount: 0,
+        cancelledOrderCount: 0,
+        totalSalesCents: 0,
+        paidSalesCents: 0,
+        mpesaCents: 0,
+        cashCents: 0,
+        cardCents: 0,
+        otherCents: 0,
+        mpesaOrderCount: 0,
+        cashOrderCount: 0,
+        cardOrderCount: 0,
+        lastOrderAt: null,
+      });
+    }
+
+    let orgOrderCount = 0;
+    let orgCancelledCount = 0;
+    let orgTotalSalesCents = 0;
+    let orgPaidSalesCents = 0;
+    let orgMpesaCents = 0;
+    let orgCashCents = 0;
+    let orgCardCents = 0;
+    let orgOtherCents = 0;
+    let orgMpesaOrders = 0;
+    let orgCashOrders = 0;
+    let orgCardOrders = 0;
+
+    for (const order of orders) {
+      const locId = order.locationId;
+      let acc = branchMap.get(locId);
+      if (!acc) {
+        acc = {
+          locationId: locId,
+          locationCode: order.location?.code ?? locId,
+          locationName: order.location?.name ?? locId,
+          locationType: order.location?.type ?? "RETAIL_STORE",
+          status: "ACTIVE",
+          currency: order.currency || defaultCurrency,
+          orderCount: 0,
+          cancelledOrderCount: 0,
+          totalSalesCents: 0,
+          paidSalesCents: 0,
+          mpesaCents: 0,
+          cashCents: 0,
+          cardCents: 0,
+          otherCents: 0,
+          mpesaOrderCount: 0,
+          cashOrderCount: 0,
+          cardOrderCount: 0,
+          lastOrderAt: null,
+        };
+        branchMap.set(locId, acc);
+      }
+
+      if (order.status === OrderStatus.DRAFT) {
+        continue;
+      }
+      if (order.status === OrderStatus.CANCELLED) {
+        acc.cancelledOrderCount++;
+        orgCancelledCount++;
+        continue;
+      }
+
+      const orderTotalCents = order.totalCents ?? 0;
+      const orderPaidCents = order.paidAmountCents ?? 0;
+      const createdAtIso =
+        order.createdAt instanceof Date
+          ? order.createdAt.toISOString()
+          : new Date(order.createdAt).toISOString();
+
+      acc.orderCount++;
+      acc.totalSalesCents += orderTotalCents;
+      acc.paidSalesCents += orderPaidCents;
+      if (order.currency) {
+        acc.currency = order.currency;
+      }
+      if (!acc.lastOrderAt || createdAtIso > acc.lastOrderAt) {
+        acc.lastOrderAt = createdAtIso;
+      }
+
+      orgOrderCount++;
+      orgTotalSalesCents += orderTotalCents;
+      orgPaidSalesCents += orderPaidCents;
+
+      let orderMpesa = 0;
+      let orderCash = 0;
+      let orderCard = 0;
+      let orderOther = 0;
+
+      const completedPayments = (order.payments ?? []).filter(
+        (p) => !p.status || p.status === CustomerPaymentStatus.COMPLETED,
+      );
+      for (const p of completedPayments) {
+        const amt = p.amountAppliedCents ?? 0;
+        if (amt <= 0) continue;
+        if (p.method === PaymentMethod.MPESA) {
+          orderMpesa += amt;
+        } else if (isCardPaymentSignal(p.reference, p.notes, order.metadata)) {
+          orderCard += amt;
+        } else {
+          orderCash += amt;
+        }
+      }
+
+      const unlinkedSucceededTxs = (order.paymentTransactions ?? []).filter(
+        (t) =>
+          (!t.status || t.status === "SUCCEEDED") && !t.customerPaymentId,
+      );
+      for (const tx of unlinkedSucceededTxs) {
+        if ((tx.amountCents ?? 0) > 0 && tx.provider === "MPESA") {
+          orderMpesa += tx.amountCents;
+        }
+      }
+
+      const attributedSum = orderMpesa + orderCash + orderCard;
+      const fallbackAmount = orderPaidCents > 0 ? orderPaidCents : orderTotalCents;
+      if (attributedSum === 0 && fallbackAmount > 0) {
+        const inferred = resolveOrderPaymentMethod(order);
+        if (inferred === "MPESA") {
+          orderMpesa += fallbackAmount;
+        } else if (inferred === "CARD") {
+          orderCard += fallbackAmount;
+        } else if (inferred === "CASH" || order.channel === OrderChannel.POS) {
+          orderCash += fallbackAmount;
+        } else {
+          orderOther += fallbackAmount;
+        }
+      } else if (orderTotalCents > attributedSum && orderPaidCents >= attributedSum) {
+        const unpaidRemainder = Math.max(0, orderTotalCents - attributedSum);
+        if (unpaidRemainder > 0) {
+          orderOther += unpaidRemainder;
+        }
+      }
+
+      acc.mpesaCents += orderMpesa;
+      acc.cashCents += orderCash;
+      acc.cardCents += orderCard;
+      acc.otherCents += orderOther;
+      if (orderMpesa > 0) {
+        acc.mpesaOrderCount++;
+        orgMpesaOrders++;
+      }
+      if (orderCash > 0) {
+        acc.cashOrderCount++;
+        orgCashOrders++;
+      }
+      if (orderCard > 0) {
+        acc.cardOrderCount++;
+        orgCardOrders++;
+      }
+
+      orgMpesaCents += orderMpesa;
+      orgCashCents += orderCash;
+      orgCardCents += orderCard;
+      orgOtherCents += orderOther;
+    }
+
+    const branches = Array.from(branchMap.values())
+      .map((b) => ({
+        locationId: b.locationId,
+        locationCode: b.locationCode,
+        locationName: b.locationName,
+        locationType: b.locationType,
+        status: b.status,
+        currency: b.currency,
+        orderCount: b.orderCount,
+        cancelledOrderCount: b.cancelledOrderCount,
+        totalSalesCents: b.totalSalesCents,
+        paidSalesCents: b.paidSalesCents,
+        averageOrderCents:
+          b.orderCount > 0 ? Math.round(b.totalSalesCents / b.orderCount) : 0,
+        channelSplit: {
+          mpesaCents: b.mpesaCents,
+          cashCents: b.cashCents,
+          cardCents: b.cardCents,
+          otherCents: b.otherCents,
+          mpesaOrderCount: b.mpesaOrderCount,
+          cashOrderCount: b.cashOrderCount,
+          cardOrderCount: b.cardOrderCount,
+        },
+        lastOrderAt: b.lastOrderAt,
+      }))
+      .sort(
+        (a, b) =>
+          b.totalSalesCents - a.totalSalesCents ||
+          a.locationName.localeCompare(b.locationName),
+      );
+
+    return {
+      organizationId,
+      period,
+      timezone,
+      fromAt: fromDate.toISOString(),
+      toAt: now.toISOString(),
+      currency: defaultCurrency,
+      totals: {
+        orderCount: orgOrderCount,
+        cancelledOrderCount: orgCancelledCount,
+        branchCount: branches.length,
+        activeBranchCount: branches.filter((b) => b.orderCount > 0).length,
+        totalSalesCents: orgTotalSalesCents,
+        paidSalesCents: orgPaidSalesCents,
+        averageOrderCents:
+          orgOrderCount > 0 ? Math.round(orgTotalSalesCents / orgOrderCount) : 0,
+        channelSplit: {
+          mpesaCents: orgMpesaCents,
+          cashCents: orgCashCents,
+          cardCents: orgCardCents,
+          otherCents: orgOtherCents,
+          mpesaOrderCount: orgMpesaOrders,
+          cashOrderCount: orgCashOrders,
+          cardOrderCount: orgCardOrders,
+        },
+      },
+      branches,
     };
   }
 

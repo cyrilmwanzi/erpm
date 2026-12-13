@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShiftSwapRequestEntity::class,
         PasskeyEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ScaceDatabase : RoomDatabase() {
@@ -135,13 +135,29 @@ abstract class ScaceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `branches` ADD COLUMN `hasCoordinates` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `branches` SET `hasCoordinates` = 1 WHERE `latitude` != 0.0 OR `longitude` != 0.0")
+
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `locationId` TEXT")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `locationName` TEXT")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `geofenceStatus` TEXT")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `checkInDistanceMeters` INTEGER")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `geofenceRadiusMeters` INTEGER")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `lateMinutes` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `verificationMethod` TEXT")
+                db.execSQL("ALTER TABLE `approval_requests` ADD COLUMN `exceptionReasons` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): ScaceDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ScaceDatabase::class.java,
                     "scace_workforce.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

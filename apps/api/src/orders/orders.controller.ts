@@ -172,6 +172,12 @@ const listOrdersQuerySchema = z.object({
   cursor: z.string().trim().min(1).optional(),
 });
 
+const salesSummaryQuerySchema = z.object({
+  period: z.enum(["today", "7d", "30d"]).default("today"),
+  locationId: z.string().trim().min(1).optional(),
+  channel: z.enum([OrderChannel.POS, OrderChannel.B2B, OrderChannel.PORTAL]).optional(),
+});
+
 @Controller("api/v1/orders")
 @RequireActiveOrganization()
 export class OrdersController {
@@ -276,6 +282,23 @@ export class OrdersController {
     }
 
     return this.ordersService.listOrders(tenant, parsed.data);
+  }
+
+  @Get("sales-summary")
+  @RequiredOrgPermissions({ order: ["read"] })
+  async getSalesSummary(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Query() query: unknown,
+  ) {
+    const parsed = salesSummaryQuerySchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid sales summary query parameters.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.ordersService.getSalesSummary(tenant, parsed.data);
   }
 
   @Get(":orderId")

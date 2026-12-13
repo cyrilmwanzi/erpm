@@ -2072,8 +2072,16 @@ export class ShiftSchedulingService {
         }
       }
 
+      const staffProfile = await tx.staffProfile.findFirst({
+        where: { id: staffId, organizationId },
+        select: { id: true, locationId: true },
+      });
+
       const resolvedLocationId =
-        input.locationId ?? matchedShift?.locationId ?? null;
+        input.locationId ??
+        matchedShift?.locationId ??
+        staffProfile?.locationId ??
+        null;
       if (
         policy.requireLocationMatch &&
         matchedShift?.locationId &&
@@ -2178,6 +2186,8 @@ export class ShiftSchedulingService {
         input.latitude !== undefined && input.longitude !== undefined;
       let checkInDistanceMeters: number | null = null;
       let geofenceStatus = hasCoords ? "NOT_CONFIGURED" : "NO_COORDINATES";
+      let locationHasCoords = false;
+      let effectiveRadiusMeters = policy.defaultGeofenceRadiusMeters;
 
       if (
         policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT &&
@@ -2195,12 +2205,17 @@ export class ShiftSchedulingService {
           where: { id: resolvedLocationId, organizationId },
           select: {
             id: true,
+            code: true,
+            name: true,
             latitude: true,
             longitude: true,
             geofenceRadiusMeters: true,
           },
         });
         if (loc && loc.latitude != null && loc.longitude != null) {
+          locationHasCoords = true;
+          effectiveRadiusMeters =
+            loc.geofenceRadiusMeters ?? policy.defaultGeofenceRadiusMeters;
           if (hasCoords) {
             checkInDistanceMeters = haversineDistanceMeters(
               input.latitude!,
@@ -2208,10 +2223,8 @@ export class ShiftSchedulingService {
               loc.latitude,
               loc.longitude,
             );
-            const allowedRadius =
-              loc.geofenceRadiusMeters ?? policy.defaultGeofenceRadiusMeters;
             geofenceStatus =
-              checkInDistanceMeters <= allowedRadius
+              checkInDistanceMeters <= effectiveRadiusMeters
                 ? "INSIDE"
                 : "OUTSIDE_GEOFENCE";
           }
@@ -2240,8 +2253,9 @@ export class ShiftSchedulingService {
       ) {
         throw new ForbiddenException({
           code: "OUTSIDE_GEOFENCE",
-          message: `Clock-in location is ${checkInDistanceMeters}m away from the site center, exceeding allowed geofence radius.`,
+          message: `Clock-in location is ${checkInDistanceMeters}m away from the site center, exceeding allowed geofence radius (${effectiveRadiusMeters}m).`,
           distanceMeters: checkInDistanceMeters,
+          allowedRadiusMeters: effectiveRadiusMeters,
         });
       }
 
@@ -2294,8 +2308,9 @@ export class ShiftSchedulingService {
 
       const lateException = lateMinutes > policy.lateApprovalThresholdMinutes;
       const geoException =
-        geofenceStatus === "OUTSIDE_GEOFENCE" &&
-        policy.geofenceEnforcementMode === GeofenceEnforcementMode.WARN;
+        policy.geofenceEnforcementMode === GeofenceEnforcementMode.WARN &&
+        (geofenceStatus === "OUTSIDE_GEOFENCE" ||
+          (geofenceStatus === "NO_COORDINATES" && locationHasCoords));
       const unscheduledException = Boolean(
         policy.id &&
           (!matchedShift || input.allowUnscheduledOverride) &&
@@ -2306,6 +2321,19 @@ export class ShiftSchedulingService {
         (lateException || geoException || unscheduledException)
           ? AttendanceApprovalStatus.PENDING_APPROVAL
           : AttendanceApprovalStatus.AUTO_APPROVED;
+
+      const exceptionReasons: string[] = [];
+      if (geofenceStatus === "OUTSIDE_GEOFENCE") {
+        exceptionReasons.push("OUTSIDE_GEOFENCE");
+      } else if (geofenceStatus === "NO_COORDINATES" && locationHasCoords) {
+        exceptionReasons.push("NO_GPS_COORDINATES");
+      }
+      if (lateException) {
+        exceptionReasons.push("LATE_ARRIVAL");
+      }
+      if (unscheduledException) {
+        exceptionReasons.push("UNSCHEDULED_SHIFT");
+      }
 
       const verificationMethod =
         input.verificationMethod ??
@@ -2339,6 +2367,16 @@ export class ShiftSchedulingService {
         },
         include: {
           staff: { select: { id: true, displayName: true, employeeCode: true } },
+          location: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              latitude: true,
+              longitude: true,
+              geofenceRadiusMeters: true,
+            },
+          },
           shift: {
             select: {
               id: true,
@@ -2366,12 +2404,13 @@ export class ShiftSchedulingService {
             geofenceStatus,
             checkInDistanceMeters,
             approvalStatus,
+            exceptionReasons,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
 
-      return { log, policy };
+      return { log, policy, exceptionReasons, effectiveRadiusMeters };
     });
 
     if (result.log.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL) {
@@ -2387,7 +2426,11 @@ export class ShiftSchedulingService {
         .catch(() => undefined);
     }
 
-    return result.log;
+    return {
+      ...result.log,
+      exceptionReasons: result.exceptionReasons,
+      effectiveGeofenceRadiusMeters: result.effectiveRadiusMeters,
+    };
   }
 
   async toggleBreak(
@@ -2506,9 +2549,10 @@ export class ShiftSchedulingService {
         }
       }
 
-      // Check clock-out geofence if STRICT and coordinates supplied or required
+      // Check clock-out geofence if coordinates supplied under STRICT or WARN
+      let clockOutDistanceMeters: number | null = null;
+      let clockOutOutsideGeofence = false;
       if (
-        policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT &&
         log.locationId &&
         input.latitude !== undefined &&
         input.longitude !== undefined &&
@@ -2523,7 +2567,7 @@ export class ShiftSchedulingService {
           },
         });
         if (loc && loc.latitude != null && loc.longitude != null) {
-          const dist = haversineDistanceMeters(
+          clockOutDistanceMeters = haversineDistanceMeters(
             input.latitude,
             input.longitude,
             loc.latitude,
@@ -2531,12 +2575,16 @@ export class ShiftSchedulingService {
           );
           const allowedRadius =
             loc.geofenceRadiusMeters ?? policy.defaultGeofenceRadiusMeters;
-          if (dist > allowedRadius) {
-            throw new ForbiddenException({
-              code: "OUTSIDE_GEOFENCE",
-              message: `Clock-out location is ${dist}m away from the site center, exceeding allowed geofence radius.`,
-              distanceMeters: dist,
-            });
+          if (clockOutDistanceMeters > allowedRadius) {
+            clockOutOutsideGeofence = true;
+            if (policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT) {
+              throw new ForbiddenException({
+                code: "OUTSIDE_GEOFENCE",
+                message: `Clock-out location is ${clockOutDistanceMeters}m away from the site center, exceeding allowed geofence radius (${allowedRadius}m).`,
+                distanceMeters: clockOutDistanceMeters,
+                allowedRadiusMeters: allowedRadius,
+              });
+            }
           }
         }
       }
@@ -2730,7 +2778,9 @@ export class ShiftSchedulingService {
         policy.requireManagerApprovalForExceptions &&
         (log.lateMinutes > policy.lateApprovalThresholdMinutes ||
           overtimeMinutes > policy.overtimeApprovalThresholdMinutes ||
-          earlyLeaveMinutes > policy.lateApprovalThresholdMinutes);
+          earlyLeaveMinutes > policy.lateApprovalThresholdMinutes ||
+          (clockOutOutsideGeofence &&
+            policy.geofenceEnforcementMode === GeofenceEnforcementMode.WARN));
 
       const nextApprovalStatus =
         log.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL ||
@@ -2755,6 +2805,16 @@ export class ShiftSchedulingService {
         },
         include: {
           staff: { select: { id: true, displayName: true, employeeCode: true } },
+          location: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              latitude: true,
+              longitude: true,
+              geofenceRadiusMeters: true,
+            },
+          },
           shift: {
             select: {
               id: true,
@@ -2781,6 +2841,8 @@ export class ShiftSchedulingService {
             approvalStatus: nextApprovalStatus,
             handoverId: handover?.id ?? null,
             autoStoppedTimersCount,
+            clockOutDistanceMeters,
+            clockOutOutsideGeofence,
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
@@ -2790,6 +2852,8 @@ export class ShiftSchedulingService {
         updated,
         handover,
         autoStoppedTimersCount,
+        clockOutDistanceMeters,
+        clockOutOutsideGeofence,
         policy,
       };
     });
@@ -2827,6 +2891,8 @@ export class ShiftSchedulingService {
       ...result.updated,
       handover: result.handover,
       autoStoppedTimersCount: result.autoStoppedTimersCount,
+      clockOutDistanceMeters: result.clockOutDistanceMeters,
+      clockOutOutsideGeofence: result.clockOutOutsideGeofence,
     };
   }
 
@@ -3594,6 +3660,43 @@ export class ShiftSchedulingService {
         overtimeMinutes: l.overtimeMinutes,
       }));
 
+    const geofenceExceptions = filteredLogs
+      .filter(
+        (l) =>
+          l.geofenceStatus === "OUTSIDE_GEOFENCE" ||
+          l.geofenceStatus === "NO_COORDINATES",
+      )
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        locationId: l.locationId,
+        location: l.location ?? null,
+        clockInAt: l.clockInAt,
+        geofenceStatus: l.geofenceStatus,
+        checkInDistanceMeters: l.checkInDistanceMeters,
+        approvalStatus: l.approvalStatus,
+      }));
+
+    const pendingApprovals = filteredLogs
+      .filter((l) => l.approvalStatus === AttendanceApprovalStatus.PENDING_APPROVAL)
+      .map((l) => ({
+        attendanceId: l.id,
+        staffId: l.staffId,
+        staff: l.staff ?? null,
+        shiftId: l.shiftId,
+        locationId: l.locationId,
+        location: l.location ?? null,
+        clockInAt: l.clockInAt,
+        clockOutAt: l.clockOutAt,
+        lateMinutes: l.lateMinutes,
+        overtimeMinutes: l.overtimeMinutes,
+        geofenceStatus: l.geofenceStatus,
+        checkInDistanceMeters: l.checkInDistanceMeters,
+        approvalStatus: l.approvalStatus,
+      }));
+
     return {
       summaryCounts: {
         missedShifts: missedShifts.length,
@@ -3601,12 +3704,16 @@ export class ShiftSchedulingService {
         lateArrivals: lateArrivals.length,
         earlyDepartures: earlyDepartures.length,
         overtimeAnomalies: overtimeAnomalies.length,
+        geofenceExceptions: geofenceExceptions.length,
+        pendingApprovals: pendingApprovals.length,
       },
       missedShifts,
       unclosedClockIns,
       lateArrivals,
       earlyDepartures,
       overtimeAnomalies,
+      geofenceExceptions,
+      pendingApprovals,
     };
   }
 
@@ -3980,6 +4087,35 @@ export class ShiftSchedulingService {
       reasons.push("Registered device check-in session required.");
     }
 
+    const staffHomeLocation =
+      !candidateShift?.location && staff.locationId
+        ? await this.prismaService.scoped.location.findFirst({
+            where: { id: staff.locationId, organizationId },
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              latitude: true,
+              longitude: true,
+              geofenceRadiusMeters: true,
+            },
+          })
+        : null;
+
+    const targetLocation =
+      candidateShift?.location ??
+      activeAttendance?.location ??
+      staffHomeLocation ??
+      null;
+    const geofenceConfigured = Boolean(
+      targetLocation &&
+        targetLocation.latitude != null &&
+        targetLocation.longitude != null,
+    );
+    const effectiveGeofenceRadiusMeters =
+      targetLocation?.geofenceRadiusMeters ??
+      policy.defaultGeofenceRadiusMeters;
+
     return {
       staff,
       policy,
@@ -3993,6 +4129,10 @@ export class ShiftSchedulingService {
         windowClosesAt,
         geofenceRequired:
           policy.geofenceEnforcementMode === GeofenceEnforcementMode.STRICT,
+        geofenceEnforcementMode: policy.geofenceEnforcementMode,
+        geofenceConfigured,
+        effectiveGeofenceRadiusMeters,
+        targetLocation,
         deviceCheckInRequired: policy.requireRegisteredDeviceCheckIn,
         activeDeviceSession: activeDeviceSession ?? null,
       },
@@ -4051,6 +4191,16 @@ export class ShiftSchedulingService {
         },
         include: {
           staff: { select: { id: true, employeeCode: true, displayName: true } },
+          location: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              latitude: true,
+              longitude: true,
+              geofenceRadiusMeters: true,
+            },
+          },
           shift: {
             select: {
               id: true,

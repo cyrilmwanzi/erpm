@@ -72,6 +72,7 @@ import android.scace.io.platform.CameraCaptureDialog
 import android.scace.io.platform.CameraHelper
 import android.scace.io.platform.CameraMode
 import android.scace.io.platform.GeofenceCheckResult
+import android.scace.io.platform.GeofenceEvaluationStatus
 import android.scace.io.platform.LocationHelper
 import android.scace.io.platform.NotificationHelper
 import android.scace.io.ui.components.KpiTile
@@ -549,12 +550,67 @@ fun ShiftsScreen(
                                 }
 
                                 val readiness = shiftWorkspace?.checkInReadiness
-                                if (!isActive && readiness != null && !readiness.canClockIn && readiness.reasons.isNotEmpty()) {
+                                val targetBranchName = readiness?.targetLocation?.name
+                                    ?: branches.firstOrNull { it.id == activeShift.locationId }?.name
+                                    ?: currentBranch?.name
+                                    ?: preferences.activeOrganizationName.ifBlank { "branch" }
+                                val activeAttendance = shiftWorkspace?.activeAttendance
+
+                                if (activeAttendance != null && activeAttendance.approvalStatus != "AUTO_APPROVED") {
+                                    val (reviewLabel, reviewTone) = when (activeAttendance.approvalStatus) {
+                                        "PENDING_APPROVAL" -> "Pending Manager Review" to StatusTone.WARNING
+                                        "APPROVED" -> "Check-In Approved" to StatusTone.SUCCESS
+                                        "REJECTED" -> "Check-In Rejected" to StatusTone.ERROR
+                                        else -> activeAttendance.approvalStatus.replace('_', ' ') to StatusTone.INFO
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StatusPill(
+                                            text = reviewLabel,
+                                            tone = reviewTone,
+                                            modifier = Modifier.testTag("attendance_approval_status_pill")
+                                        )
+                                        if (!activeAttendance.reviewNote.isNullOrBlank()) {
+                                            Text(
+                                                text = activeAttendance.reviewNote,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (readiness != null) {
+                                    val enforcementLabel = when (readiness.geofenceEnforcementMode) {
+                                        "STRICT" -> "Geofence Strict · ${readiness.effectiveGeofenceRadiusMeters}m"
+                                        "WARN" -> "Geofence Warn · ${readiness.effectiveGeofenceRadiusMeters}m"
+                                        else -> "Geofence Optional"
+                                    }
+                                    val readinessLine = if (!isActive && !readiness.canClockIn && readiness.reasons.isNotEmpty()) {
+                                        "$enforcementLabel · ${readiness.reasons.joinToString(" · ")}"
+                                    } else {
+                                        "$enforcementLabel · $targetBranchName"
+                                    }
                                     Text(
-                                        text = readiness.reasons.joinToString(" · "),
+                                        text = readinessLine,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                }
+
+                                val geoIndicatorColor = when (geofenceStatus?.status) {
+                                    GeofenceEvaluationStatus.INSIDE -> ext.success
+                                    GeofenceEvaluationStatus.OUTSIDE -> if (readiness?.geofenceEnforcementMode == "STRICT") {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        ext.warning
+                                    }
+                                    GeofenceEvaluationStatus.UNCONFIGURED,
+                                    GeofenceEvaluationStatus.GPS_UNAVAILABLE -> ext.warning
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
                                 }
 
                                 Surface(
@@ -581,6 +637,12 @@ fun ShiftsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(geoIndicatorColor)
+                                        )
                                         Icon(
                                             imageVector = Icons.Default.LocationOn,
                                             contentDescription = "GPS Geofence",
@@ -589,9 +651,10 @@ fun ShiftsScreen(
                                         )
                                         Text(
                                             text = geofenceStatus?.message
-                                                ?: "Tap to verify GPS geofence at ${currentBranch?.name ?: preferences.activeOrganizationName.ifBlank { "branch" }}",
+                                                ?: "Tap to verify GPS geofence at $targetBranchName",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }

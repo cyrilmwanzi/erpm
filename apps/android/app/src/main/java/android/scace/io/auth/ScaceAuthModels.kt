@@ -148,7 +148,15 @@ data class RemoteApprovalDto(
     val locationId: String? = null,
     val ageMinutes: Int = 0,
     val isOverdue: Boolean = false,
-    val reviewNote: String? = null
+    val reviewNote: String? = null,
+    val locationName: String? = null,
+    val locationCode: String? = null,
+    val geofenceStatus: String? = null,
+    val checkInDistanceMeters: Int? = null,
+    val geofenceRadiusMeters: Int? = null,
+    val lateMinutes: Int = 0,
+    val verificationMethod: String? = null,
+    val exceptionReasons: List<String> = emptyList()
 )
 
 data class StaffProfileDto(
@@ -239,7 +247,14 @@ data class AttendanceLogDto(
     val overtimeMinutes: Int = 0,
     val geofenceStatus: String? = null,
     val verificationMethod: String? = null,
-    val notes: String? = null
+    val notes: String? = null,
+    val checkInLatitude: Double? = null,
+    val checkInLongitude: Double? = null,
+    val checkInDistanceMeters: Int? = null,
+    val clockOutDistanceMeters: Int? = null,
+    val locationName: String? = null,
+    val reviewNote: String? = null,
+    val exceptionReasons: List<String> = emptyList()
 )
 
 data class HandoverChecklistItemDto(
@@ -270,7 +285,11 @@ data class CheckInReadinessDto(
     val geofenceRequired: Boolean = false,
     val deviceCheckInRequired: Boolean = false,
     val activeDeviceSessionId: String? = null,
-    val activeDeviceName: String? = null
+    val activeDeviceName: String? = null,
+    val geofenceEnforcementMode: String = "OFF",
+    val geofenceConfigured: Boolean = false,
+    val effectiveGeofenceRadiusMeters: Int = 150,
+    val targetLocation: LocationDto? = null
 )
 
 data class WorkItemChecklistDto(
@@ -504,4 +523,49 @@ data class CommunicationOutboxEventDto(
     val target: String? = null,
     val createdAt: String = "",
     val acknowledgedAt: String? = null
+)
+
+data class SalesChannelSplitDto(
+    val mpesaCents: Int = 0,
+    val cashCents: Int = 0,
+    val cardCents: Int = 0,
+    val otherCents: Int = 0,
+    val mpesaOrderCount: Int = 0,
+    val cashOrderCount: Int = 0,
+    val cardOrderCount: Int = 0
+)
+
+data class OrganizationSalesTotalsDto(
+    val orderCount: Int = 0,
+    val cancelledOrderCount: Int = 0,
+    val branchCount: Int = 0,
+    val activeBranchCount: Int = 0,
+    val totalSalesCents: Int = 0,
+    val paidSalesCents: Int = 0,
+    val averageOrderCents: Int = 0,
+    val channelSplit: SalesChannelSplitDto = SalesChannelSplitDto()
+)
+
+data class BranchSalesBreakdownDto(
+    val locationId: String,
+    val code: String,
+    val name: String,
+    val status: String = "ACTIVE",
+    val orderCount: Int = 0,
+    val cancelledOrderCount: Int = 0,
+    val totalSalesCents: Int = 0,
+    val paidSalesCents: Int = 0,
+    val averageOrderCents: Int = 0,
+    val channelSplit: SalesChannelSplitDto = SalesChannelSplitDto()
+)
+
+data class SalesSummaryResponseDto(
+    val period: String = "today",
+    val periodLabel: String = "Today",
+    val from: String = "",
+    val to: String = "",
+    val currency: String = "KES",
+    val timezone: String = "Africa/Nairobi",
+    val organizationTotals: OrganizationSalesTotalsDto = OrganizationSalesTotalsDto(),
+    val branches: List<BranchSalesBreakdownDto> = emptyList()
 )
