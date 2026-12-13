@@ -1,9 +1,11 @@
-FROM node:22-alpine AS base
+# Build on host architecture ($BUILDPLATFORM) so multi-arch builds never run
+# pnpm, Prisma, TypeScript 7, or Vite/Rolldown under slow QEMU arm64 emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder-base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
 
-FROM base AS deps
+FROM builder-base AS deps
 WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
@@ -15,31 +17,33 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm-docs,target=/pnpm/store \
+    pnpm install --frozen-lockfile --filter @scace/docs... --filter @scace/api...
 
 FROM deps AS builder
 WORKDIR /app
 
-COPY . .
+COPY tsconfig.json ./
+COPY packages/typescript-config ./packages/typescript-config
+COPY packages/db ./packages/db
+COPY apps/api ./apps/api
+COPY apps/docs ./apps/docs
 
-RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && pnpm --filter @scace/db db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/docs build
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
+    pnpm --filter @scace/db build && \
+    NODE_ENV=production pnpm --filter @scace/docs build && \
+    node apps/docs/scripts/stage-runtime.mjs /app/docs-runtime
 
-FROM base AS runner
-WORKDIR /app
+FROM node:22-alpine AS runner
+WORKDIR /app/apps/docs
 
 ENV NODE_ENV=production
 ENV SCACE_DEFAULT_API_URL=http://api:3000
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 
-COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/apps/docs/package.json ./apps/docs/package.json
-COPY --from=builder /app/apps/docs/node_modules ./apps/docs/node_modules
-COPY --from=builder /app/apps/docs/dist ./apps/docs/dist
-COPY --from=builder /app/apps/docs/server.mjs ./apps/docs/server.mjs
+COPY --from=builder --chown=scace:nodejs /app/docs-runtime ./
 
-WORKDIR /app/apps/docs
 USER scace
 
 EXPOSE 3000

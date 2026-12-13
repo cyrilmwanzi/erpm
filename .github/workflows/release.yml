@@ -493,14 +493,20 @@ jobs:
       - name: Attach POS assets to unified release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.check-changesets.outputs.current_version }}
         run: |
-          mapfile -d '' assets < <(find release-assets -type f -print0)
+          mapfile -d '' assets < <(find release-assets -type f ! -path '*.app/*' ! -path '*.AppDir/*' -print0 | sort -z)
           if [ "${#assets[@]}" -eq 0 ]; then
             echo "ERROR: No POS release assets were downloaded."
             exit 1
           fi
-          gh release upload "$TAG" "${assets[@]}" --clobber
+          echo "Uploading ${#assets[@]} POS release asset(s) to ${GH_REPO}@${TAG}:"
+          printf '  %s\n' "${assets[@]}"
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
 
   android-release:
     name: Build & Attach Android APK Release
@@ -707,13 +713,14 @@ jobs:
       - name: Attach Android APK & Checksum to Unified GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.check-changesets.outputs.current_version }}
         run: |
           TAG="v${VERSION}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Scace ${TAG}" --generate-notes
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes
           fi
-          gh release upload "$TAG" release-artifacts/* --clobber
+          gh release upload "$TAG" release-artifacts/* --repo "$GH_REPO" --clobber
 
   docker-release:
     name: Smoke Test & Push Release GHCR Images
