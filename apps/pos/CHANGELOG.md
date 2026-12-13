@@ -1,5 +1,13 @@
 # pos
 
+## 1.2.1
+
+### Patch Changes
+
+- 5440726: update
+- Updated dependencies [5440726]
+  - @scace/sdk@1.2.1
+
 ## 1.2.0
 
 ### Minor Changes

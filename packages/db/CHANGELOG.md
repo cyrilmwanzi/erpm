@@ -1,5 +1,11 @@
 # @scace/db
 
+## 1.2.1
+
+### Patch Changes
+
+- 5440726: update
+
 ## 1.2.0
 
 ### Minor Changes
