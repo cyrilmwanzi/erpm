@@ -16,5 +16,9 @@ permissions:
     skills: true
   "@tanstack/react-start":
     skills: true
+  core-js:
+    build: true
   dotenv:
     skills: true
+  pnpm:
+    build: true
