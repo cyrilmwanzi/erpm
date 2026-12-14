@@ -59,15 +59,51 @@ export function normalizeError(error: unknown): Error {
 
 export function readTelemetryConfigFromEnv(): TelemetryConfig {
   const env = import.meta.env as Record<string, string | undefined>;
-  const rawSampleRate = Number.parseFloat(env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? '1.0');
+  const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
+  const winCfg =
+    typeof window !== 'undefined'
+      ? (
+          window as unknown as {
+            __SCACE_RUNTIME_CONFIG__?: Partial<TelemetryConfig>;
+          }
+        ).__SCACE_RUNTIME_CONFIG__
+      : undefined;
+
+  const rawSampleRateValue =
+    winCfg?.sentryTracesSampleRate ??
+    (procEnv.VITE_SENTRY_TRACES_SAMPLE_RATE ||
+      procEnv.SENTRY_TRACES_SAMPLE_RATE ||
+      env.VITE_SENTRY_TRACES_SAMPLE_RATE ||
+      '1.0');
+  const rawSampleRate =
+    typeof rawSampleRateValue === 'number'
+      ? rawSampleRateValue
+      : Number.parseFloat(String(rawSampleRateValue));
+
   return {
-    sentryDsn: env.VITE_SENTRY_DSN,
-    sentryEnvironment: env.VITE_SENTRY_ENVIRONMENT || env.MODE || 'production',
+    sentryDsn:
+      winCfg?.sentryDsn || procEnv.VITE_SENTRY_DSN || procEnv.SENTRY_DSN || env.VITE_SENTRY_DSN,
+    sentryEnvironment:
+      winCfg?.sentryEnvironment ||
+      procEnv.VITE_SENTRY_ENVIRONMENT ||
+      procEnv.SENTRY_ENVIRONMENT ||
+      env.VITE_SENTRY_ENVIRONMENT ||
+      env.MODE ||
+      'production',
     sentryTracesSampleRate: Number.isFinite(rawSampleRate)
       ? Math.min(1, Math.max(0, rawSampleRate))
       : 1.0,
-    posthogKey: env.VITE_POSTHOG_KEY,
-    posthogHost: env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com',
+    posthogKey:
+      winCfg?.posthogKey ||
+      procEnv.VITE_POSTHOG_KEY ||
+      procEnv.POSTHOG_API_KEY ||
+      env.VITE_POSTHOG_KEY,
+    posthogHost:
+      winCfg?.posthogHost ||
+      procEnv.VITE_POSTHOG_HOST ||
+      procEnv.POSTHOG_HOST ||
+      env.VITE_POSTHOG_HOST ||
+      'https://us.i.posthog.com',
   };
 }
 

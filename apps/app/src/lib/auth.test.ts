@@ -5,9 +5,14 @@ import {
   clearStoredSession,
   createAuthenticatedScaceClient,
   getApiBaseUrl,
+  getAppUrl,
   getAuthPortalUrl,
+  getCustomerAuthDomain,
   getOAuthClientId,
+  getPublicApiBaseUrl,
+  getRuntimeConfig,
   getStoredSession,
+  getTenantAppDomain,
   handleOAuthCallback,
   initiateOAuthSignIn,
   isSessionExpired,
@@ -30,25 +35,73 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     sessionStorage.clear();
   });
 
-  it('resolves default API, Auth Portal, and OAuth client ID endpoints', () => {
+  it('resolves default API, Auth Portal, tenant domains, and OAuth client ID endpoints', () => {
     expect(getApiBaseUrl()).toBe('https://api.scace.io');
+    expect(getPublicApiBaseUrl()).toBe('https://api.scace.io');
     expect(getAuthPortalUrl()).toBe('https://auth.scace.io');
+    expect(getTenantAppDomain()).toBe('app.scace.io');
+    expect(getCustomerAuthDomain()).toBe('customers.auth.scace.io');
+    expect(getAppUrl()).toBe('https://app.scace.io');
     expect(getOAuthClientId()).toBe('scace_erp');
   });
 
-  it('prefers injected window.__SCACE_RUNTIME_CONFIG__ endpoints over defaults', () => {
+  it('prefers injected window.__SCACE_RUNTIME_CONFIG__ endpoints and domains over defaults', () => {
     const win = window as unknown as { __SCACE_RUNTIME_CONFIG__?: Record<string, string> };
     win.__SCACE_RUNTIME_CONFIG__ = {
-      apiBaseUrl: 'https://api.scace.test/',
+      apiUrl: 'http://api:3000',
+      publicApiUrl: 'https://api.scace.test/',
       authPortalUrl: 'https://auth.scace.test/',
+      tenantAppDomain: 'https://erp.acme.test/app',
+      customerAuthDomain: 'id.acme.test',
       oauthClientId: 'scace_erp_custom',
     };
     try {
+      expect(getRuntimeConfig().apiUrl).toBe('http://api:3000');
       expect(getApiBaseUrl()).toBe('https://api.scace.test');
+      expect(getPublicApiBaseUrl()).toBe('https://api.scace.test');
       expect(getAuthPortalUrl()).toBe('https://auth.scace.test');
+      expect(getTenantAppDomain()).toBe('erp.acme.test');
+      expect(getCustomerAuthDomain()).toBe('id.acme.test');
+      expect(getAppUrl()).toBe('https://erp.acme.test');
       expect(getOAuthClientId()).toBe('scace_erp_custom');
     } finally {
       delete win.__SCACE_RUNTIME_CONFIG__;
+    }
+  });
+
+  it('resolves runtime domains from server process.env after build without rebuild', () => {
+    const prevEnv = {
+      SCACE_API_URL: process.env.SCACE_API_URL,
+      SCACE_PUBLIC_API_URL: process.env.SCACE_PUBLIC_API_URL,
+      AUTH_PORTAL_URL: process.env.AUTH_PORTAL_URL,
+      TENANT_APP_DOMAIN: process.env.TENANT_APP_DOMAIN,
+      CUSTOMER_AUTH_DOMAIN: process.env.CUSTOMER_AUTH_DOMAIN,
+      SCACE_APP_URL: process.env.SCACE_APP_URL,
+      SCACE_OAUTH_CLIENT_ID: process.env.SCACE_OAUTH_CLIENT_ID,
+    };
+    process.env.SCACE_API_URL = 'http://api:3000';
+    process.env.SCACE_PUBLIC_API_URL = 'https://api.acme.example/';
+    process.env.AUTH_PORTAL_URL = 'https://auth.acme.example/';
+    process.env.TENANT_APP_DOMAIN = 'apps.acme.example';
+    process.env.CUSTOMER_AUTH_DOMAIN = 'customers.acme.example';
+    process.env.SCACE_APP_URL = 'https://erp.acme.example/';
+    process.env.SCACE_OAUTH_CLIENT_ID = 'acme_erp_client';
+
+    try {
+      const cfg = getRuntimeConfig();
+      expect(cfg.apiUrl).toBe('http://api:3000');
+      expect(cfg.publicApiUrl).toBe('https://api.acme.example');
+      expect(cfg.apiBaseUrl).toBe('https://api.acme.example');
+      expect(cfg.authPortalUrl).toBe('https://auth.acme.example');
+      expect(cfg.tenantAppDomain).toBe('apps.acme.example');
+      expect(cfg.customerAuthDomain).toBe('customers.acme.example');
+      expect(cfg.appUrl).toBe('https://erp.acme.example');
+      expect(cfg.oauthClientId).toBe('acme_erp_client');
+    } finally {
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     }
   });
 

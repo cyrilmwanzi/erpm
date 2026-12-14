@@ -58,20 +58,41 @@ export const AUTH_STORAGE_KEYS = {
   activeOrgId: 'scace_erp_active_org_id_v1',
 } as const;
 
+export const DEFAULT_API_URL = 'https://api.scace.io';
+export const DEFAULT_AUTH_PORTAL_URL = 'https://auth.scace.io';
+export const TENANT_APP_DOMAIN = 'app.scace.io';
+export const CUSTOMER_AUTH_DOMAIN = 'customers.auth.scace.io';
+
 export interface ErpRuntimeConfig {
+  apiUrl: string;
+  publicApiUrl: string;
   apiBaseUrl: string;
   authPortalUrl: string;
+  appUrl: string;
+  tenantAppDomain: string;
+  customerAuthDomain: string;
   oauthClientId: string;
+  sentryDsn?: string;
+  sentryEnvironment?: string;
+  sentryTracesSampleRate?: number;
+  posthogKey?: string;
+  posthogHost?: string;
 }
 
-function normalizeServiceUrl(raw: string | undefined, fallback: string): string {
-  const trimmed =
-    typeof raw === 'string'
-      ? raw
-          .trim()
-          .replace(/^["']+|["']+$/g, '')
-          .trim()
-      : '';
+function stripMatchingOuterQuotes(raw: string | undefined | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeServiceUrl(raw: string | undefined | null, fallback: string): string {
+  const trimmed = stripMatchingOuterQuotes(raw);
   if (!trimmed) {
     return fallback;
   }
@@ -79,63 +100,207 @@ function normalizeServiceUrl(raw: string | undefined, fallback: string): string 
   return withProtocol.replace(/\/+$/, '');
 }
 
+function normalizeDomainHost(raw: string | undefined | null, fallback: string): string {
+  const trimmed = stripMatchingOuterQuotes(raw);
+  if (!trimmed) {
+    return fallback;
+  }
+  return (
+    trimmed
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '')
+      .toLowerCase() || fallback
+  );
+}
+
 export function getRuntimeConfig(): ErpRuntimeConfig {
+  const metaEnv =
+    typeof import.meta !== 'undefined'
+      ? ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {})
+      : {};
+
   if (typeof window !== 'undefined') {
     const winCfg = (
       window as unknown as {
-        __SCACE_RUNTIME_CONFIG__?: Partial<ErpRuntimeConfig> & {
-          apiUrl?: string;
-        };
+        __SCACE_RUNTIME_CONFIG__?: Partial<ErpRuntimeConfig>;
       }
     ).__SCACE_RUNTIME_CONFIG__;
 
     if (
       winCfg &&
-      (winCfg.apiBaseUrl || winCfg.apiUrl || winCfg.authPortalUrl || winCfg.oauthClientId)
+      (winCfg.apiBaseUrl ||
+        winCfg.publicApiUrl ||
+        winCfg.apiUrl ||
+        winCfg.authPortalUrl ||
+        winCfg.appUrl ||
+        winCfg.tenantAppDomain ||
+        winCfg.customerAuthDomain ||
+        winCfg.oauthClientId)
     ) {
-      const metaEnv = import.meta.env ?? {};
+      const apiUrl = normalizeServiceUrl(
+        winCfg.apiUrl ||
+          winCfg.publicApiUrl ||
+          winCfg.apiBaseUrl ||
+          metaEnv.VITE_SCACE_API_URL ||
+          metaEnv.VITE_API_URL,
+        DEFAULT_API_URL,
+      );
+      const publicApiUrl = normalizeServiceUrl(
+        winCfg.publicApiUrl ||
+          winCfg.apiBaseUrl ||
+          metaEnv.VITE_SCACE_PUBLIC_API_URL ||
+          metaEnv.VITE_SCACE_API_URL ||
+          metaEnv.VITE_API_URL ||
+          winCfg.apiUrl,
+        apiUrl,
+      );
+      const tenantAppDomain = normalizeDomainHost(
+        winCfg.tenantAppDomain || metaEnv.VITE_TENANT_APP_DOMAIN,
+        TENANT_APP_DOMAIN,
+      );
+      const customerAuthDomain = normalizeDomainHost(
+        winCfg.customerAuthDomain || metaEnv.VITE_CUSTOMER_AUTH_DOMAIN,
+        CUSTOMER_AUTH_DOMAIN,
+      );
+      const appUrl = normalizeServiceUrl(
+        winCfg.appUrl || metaEnv.VITE_APP_URL,
+        `https://${tenantAppDomain}`,
+      );
+
       return {
-        apiBaseUrl: normalizeServiceUrl(
-          winCfg.apiBaseUrl || winCfg.apiUrl || metaEnv.VITE_SCACE_API_URL,
-          'https://api.scace.io',
-        ),
+        apiUrl,
+        publicApiUrl,
+        apiBaseUrl: publicApiUrl,
         authPortalUrl: normalizeServiceUrl(
-          winCfg.authPortalUrl || metaEnv.VITE_SCACE_AUTH_URL,
-          'https://auth.scace.io',
+          winCfg.authPortalUrl || metaEnv.VITE_SCACE_AUTH_URL || metaEnv.VITE_AUTH_PORTAL_URL,
+          DEFAULT_AUTH_PORTAL_URL,
         ),
+        appUrl,
+        tenantAppDomain,
+        customerAuthDomain,
         oauthClientId:
-          (winCfg.oauthClientId || metaEnv.VITE_SCACE_OAUTH_CLIENT_ID || 'scace_erp').trim() ||
-          'scace_erp',
+          stripMatchingOuterQuotes(
+            winCfg.oauthClientId || metaEnv.VITE_SCACE_OAUTH_CLIENT_ID || 'scace_erp',
+          ) || 'scace_erp',
+        ...(winCfg.sentryDsn ? { sentryDsn: winCfg.sentryDsn } : {}),
+        ...(winCfg.sentryEnvironment ? { sentryEnvironment: winCfg.sentryEnvironment } : {}),
+        ...(typeof winCfg.sentryTracesSampleRate === 'number'
+          ? { sentryTracesSampleRate: winCfg.sentryTracesSampleRate }
+          : {}),
+        ...(winCfg.posthogKey ? { posthogKey: winCfg.posthogKey } : {}),
+        ...(winCfg.posthogHost ? { posthogHost: winCfg.posthogHost } : {}),
       };
     }
   }
 
   const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
-  const metaEnv = import.meta.env ?? {};
+
+  const apiUrl = normalizeServiceUrl(
+    procEnv.SCACE_API_URL ||
+      procEnv.API_URL ||
+      procEnv.VITE_SCACE_API_URL ||
+      procEnv.VITE_API_URL ||
+      procEnv.SCACE_API_BASE_URL ||
+      metaEnv.VITE_SCACE_API_URL ||
+      metaEnv.VITE_API_URL,
+    DEFAULT_API_URL,
+  );
+  const publicApiRaw =
+    procEnv.SCACE_PUBLIC_API_URL ||
+    procEnv.PUBLIC_API_URL ||
+    procEnv.VITE_SCACE_PUBLIC_API_URL ||
+    procEnv.VITE_SCACE_API_URL ||
+    procEnv.VITE_API_URL ||
+    procEnv.SCACE_API_BASE_URL ||
+    metaEnv.VITE_SCACE_PUBLIC_API_URL ||
+    metaEnv.VITE_SCACE_API_URL ||
+    metaEnv.VITE_API_URL ||
+    '';
+  const publicApiUrl = stripMatchingOuterQuotes(publicApiRaw)
+    ? normalizeServiceUrl(publicApiRaw, apiUrl)
+    : apiUrl;
+
+  const tenantAppDomain = normalizeDomainHost(
+    procEnv.SCACE_TENANT_APP_DOMAIN || procEnv.TENANT_APP_DOMAIN || metaEnv.VITE_TENANT_APP_DOMAIN,
+    TENANT_APP_DOMAIN,
+  );
+  const customerAuthDomain = normalizeDomainHost(
+    procEnv.SCACE_CUSTOMER_AUTH_DOMAIN ||
+      procEnv.CUSTOMER_AUTH_DOMAIN ||
+      metaEnv.VITE_CUSTOMER_AUTH_DOMAIN,
+    CUSTOMER_AUTH_DOMAIN,
+  );
+  const appUrl = normalizeServiceUrl(
+    procEnv.SCACE_APP_URL ||
+      procEnv.VITE_SCACE_APP_URL ||
+      procEnv.VITE_APP_URL ||
+      metaEnv.VITE_SCACE_APP_URL ||
+      metaEnv.VITE_APP_URL,
+    `https://${tenantAppDomain}`,
+  );
+
+  const sentryDsn = stripMatchingOuterQuotes(
+    procEnv.VITE_SENTRY_DSN || procEnv.SENTRY_DSN || metaEnv.VITE_SENTRY_DSN,
+  );
+  const sentryEnvironment = stripMatchingOuterQuotes(
+    procEnv.VITE_SENTRY_ENVIRONMENT ||
+      procEnv.SENTRY_ENVIRONMENT ||
+      metaEnv.VITE_SENTRY_ENVIRONMENT ||
+      procEnv.NODE_ENV ||
+      metaEnv.MODE ||
+      'production',
+  );
+  const rawSampleRate = Number.parseFloat(
+    stripMatchingOuterQuotes(
+      procEnv.VITE_SENTRY_TRACES_SAMPLE_RATE ||
+        procEnv.SENTRY_TRACES_SAMPLE_RATE ||
+        metaEnv.VITE_SENTRY_TRACES_SAMPLE_RATE ||
+        '1.0',
+    ) || '1.0',
+  );
+  const posthogKey = stripMatchingOuterQuotes(
+    procEnv.VITE_POSTHOG_KEY ||
+      procEnv.POSTHOG_API_KEY ||
+      procEnv.POSTHOG_PROJECT_TOKEN ||
+      metaEnv.VITE_POSTHOG_KEY,
+  );
+  const posthogHost = normalizeServiceUrl(
+    procEnv.VITE_POSTHOG_HOST || procEnv.POSTHOG_HOST || metaEnv.VITE_POSTHOG_HOST,
+    'https://us.i.posthog.com',
+  );
 
   return {
-    apiBaseUrl: normalizeServiceUrl(
-      procEnv.SCACE_API_URL ||
-        procEnv.API_URL ||
-        procEnv.VITE_SCACE_API_URL ||
-        metaEnv.VITE_SCACE_API_URL,
-      'https://api.scace.io',
-    ),
+    apiUrl,
+    publicApiUrl,
+    apiBaseUrl: publicApiUrl,
     authPortalUrl: normalizeServiceUrl(
       procEnv.SCACE_AUTH_URL ||
         procEnv.SCACE_AUTH_PORTAL_URL ||
         procEnv.AUTH_PORTAL_URL ||
+        procEnv.SCACE_AUTH_BASE_URL ||
         procEnv.VITE_SCACE_AUTH_URL ||
-        metaEnv.VITE_SCACE_AUTH_URL,
-      'https://auth.scace.io',
+        procEnv.VITE_AUTH_PORTAL_URL ||
+        metaEnv.VITE_SCACE_AUTH_URL ||
+        metaEnv.VITE_AUTH_PORTAL_URL,
+      DEFAULT_AUTH_PORTAL_URL,
     ),
+    appUrl,
+    tenantAppDomain,
+    customerAuthDomain,
     oauthClientId:
-      (
+      stripMatchingOuterQuotes(
         procEnv.SCACE_OAUTH_CLIENT_ID ||
-        procEnv.VITE_SCACE_OAUTH_CLIENT_ID ||
-        metaEnv.VITE_SCACE_OAUTH_CLIENT_ID ||
-        'scace_erp'
-      ).trim() || 'scace_erp',
+          procEnv.VITE_SCACE_OAUTH_CLIENT_ID ||
+          metaEnv.VITE_SCACE_OAUTH_CLIENT_ID ||
+          'scace_erp',
+      ) || 'scace_erp',
+    ...(sentryDsn ? { sentryDsn } : {}),
+    sentryEnvironment: sentryEnvironment || 'production',
+    sentryTracesSampleRate: Number.isFinite(rawSampleRate)
+      ? Math.min(1, Math.max(0, rawSampleRate))
+      : 1.0,
+    ...(posthogKey ? { posthogKey } : {}),
+    posthogHost,
   };
 }
 
@@ -143,8 +308,24 @@ export function getApiBaseUrl(): string {
   return getRuntimeConfig().apiBaseUrl;
 }
 
+export function getPublicApiBaseUrl(): string {
+  return getRuntimeConfig().publicApiUrl;
+}
+
 export function getAuthPortalUrl(): string {
   return getRuntimeConfig().authPortalUrl;
+}
+
+export function getAppUrl(): string {
+  return getRuntimeConfig().appUrl;
+}
+
+export function getTenantAppDomain(): string {
+  return getRuntimeConfig().tenantAppDomain;
+}
+
+export function getCustomerAuthDomain(): string {
+  return getRuntimeConfig().customerAuthDomain;
 }
 
 export function getOAuthClientId(): string {

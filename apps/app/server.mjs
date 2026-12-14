@@ -1,45 +1,186 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function applyEnvFile(filePath) {
+  if (!filePath) return;
+  const resolved = path.resolve(filePath);
+  if (!existsSync(resolved)) return;
+  for (const rawLine of readFileSync(resolved, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let val = line.slice(eqIndex + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    const current = process.env[key];
+    if (key && (current === undefined || current.trim() === '') && val.trim() !== '') {
+      process.env[key] = val;
+    }
+  }
+}
+
+const explicitEnvFile =
+  process.env.ENV_FILE?.trim() || process.env.SCACE_ENV_FILE?.trim();
+for (const envCandidate of [
+  explicitEnvFile,
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(__dirname, '.env'),
+  path.resolve(__dirname, '../.env'),
+  path.resolve(__dirname, '../../.env'),
+]) {
+  applyEnvFile(envCandidate);
+}
+
 const distClientDir = path.resolve(__dirname, 'dist/client');
 const publicDir = path.resolve(__dirname, 'public');
 const serverEntryPath = path.resolve(__dirname, 'dist/server/server.js');
 
-const PORT = Number.parseInt(process.env.PORT ?? '3000', 10);
-const HOST = process.env.HOST ?? '0.0.0.0';
+function stripMatchingOuterQuotes(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
 
 function normalizeServiceUrl(raw, fallback) {
-  const trimmed = typeof raw === 'string' ? raw.trim().replace(/^["']+|["']+$/g, '').trim() : '';
+  const trimmed = stripMatchingOuterQuotes(raw);
   if (!trimmed) return fallback;
   const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   return withProtocol.replace(/\/+$/, '');
 }
 
+function normalizeDomainHost(raw, fallback) {
+  const trimmed = stripMatchingOuterQuotes(raw);
+  if (!trimmed) return fallback;
+  return (
+    trimmed
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '')
+      .toLowerCase() || fallback
+  );
+}
+
 function getRuntimeConfig() {
-  return {
-    apiBaseUrl: normalizeServiceUrl(
-      process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_SCACE_API_URL,
-      'https://api.scace.io',
-    ),
-    authPortalUrl: normalizeServiceUrl(
-      process.env.SCACE_AUTH_URL ||
-        process.env.SCACE_AUTH_PORTAL_URL ||
-        process.env.AUTH_PORTAL_URL ||
-        process.env.VITE_SCACE_AUTH_URL,
-      'https://auth.scace.io',
-    ),
-    oauthClientId:
-      (
-        process.env.SCACE_OAUTH_CLIENT_ID ||
+  const apiUrl = normalizeServiceUrl(
+    process.env.SCACE_API_URL ||
+      process.env.API_URL ||
+      process.env.VITE_SCACE_API_URL ||
+      process.env.VITE_API_URL ||
+      process.env.SCACE_API_BASE_URL,
+    'https://api.scace.io',
+  );
+  const publicApiRaw =
+    process.env.SCACE_PUBLIC_API_URL ||
+    process.env.PUBLIC_API_URL ||
+    process.env.VITE_SCACE_PUBLIC_API_URL ||
+    process.env.VITE_SCACE_API_URL ||
+    process.env.VITE_API_URL ||
+    process.env.SCACE_API_BASE_URL ||
+    '';
+  const publicApiUrl = stripMatchingOuterQuotes(publicApiRaw)
+    ? normalizeServiceUrl(publicApiRaw, apiUrl)
+    : apiUrl;
+  const authPortalUrl = normalizeServiceUrl(
+    process.env.SCACE_AUTH_URL ||
+      process.env.SCACE_AUTH_PORTAL_URL ||
+      process.env.AUTH_PORTAL_URL ||
+      process.env.SCACE_AUTH_BASE_URL ||
+      process.env.VITE_SCACE_AUTH_URL ||
+      process.env.VITE_AUTH_PORTAL_URL,
+    'https://auth.scace.io',
+  );
+  const tenantAppDomain = normalizeDomainHost(
+    process.env.SCACE_TENANT_APP_DOMAIN ||
+      process.env.TENANT_APP_DOMAIN ||
+      process.env.VITE_TENANT_APP_DOMAIN,
+    'app.scace.io',
+  );
+  const customerAuthDomain = normalizeDomainHost(
+    process.env.SCACE_CUSTOMER_AUTH_DOMAIN ||
+      process.env.CUSTOMER_AUTH_DOMAIN ||
+      process.env.VITE_CUSTOMER_AUTH_DOMAIN,
+    'customers.auth.scace.io',
+  );
+  const appUrl = normalizeServiceUrl(
+    process.env.SCACE_APP_URL ||
+      process.env.VITE_SCACE_APP_URL ||
+      process.env.VITE_APP_URL,
+    `https://${tenantAppDomain}`,
+  );
+  const oauthClientId =
+    stripMatchingOuterQuotes(
+      process.env.SCACE_OAUTH_CLIENT_ID ||
         process.env.VITE_SCACE_OAUTH_CLIENT_ID ||
-        'scace_erp'
-      ).trim() || 'scace_erp',
+        'scace_erp',
+    ) || 'scace_erp';
+
+  const sentryDsn = stripMatchingOuterQuotes(
+    process.env.VITE_SENTRY_DSN || process.env.SENTRY_DSN || '',
+  );
+  const sentryEnvironment = stripMatchingOuterQuotes(
+    process.env.VITE_SENTRY_ENVIRONMENT || process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'production',
+  );
+  const rawSampleRate = Number.parseFloat(
+    stripMatchingOuterQuotes(
+      process.env.VITE_SENTRY_TRACES_SAMPLE_RATE || process.env.SENTRY_TRACES_SAMPLE_RATE || '1.0',
+    ) || '1.0',
+  );
+  const posthogKey = stripMatchingOuterQuotes(
+    process.env.VITE_POSTHOG_KEY || process.env.POSTHOG_API_KEY || process.env.POSTHOG_PROJECT_TOKEN || '',
+  );
+  const posthogHost =
+    normalizeServiceUrl(
+      process.env.VITE_POSTHOG_HOST || process.env.POSTHOG_HOST,
+      'https://us.i.posthog.com',
+    );
+
+  return {
+    apiUrl,
+    publicApiUrl,
+    apiBaseUrl: publicApiUrl,
+    authPortalUrl,
+    appUrl,
+    tenantAppDomain,
+    customerAuthDomain,
+    oauthClientId,
+    ...(sentryDsn ? { sentryDsn } : {}),
+    sentryEnvironment: sentryEnvironment || 'production',
+    sentryTracesSampleRate: Number.isFinite(rawSampleRate)
+      ? Math.min(1, Math.max(0, rawSampleRate))
+      : 1.0,
+    ...(posthogKey ? { posthogKey } : {}),
+    posthogHost,
   };
 }
+
+const HOST = process.env.HOST?.trim() || '0.0.0.0';
+const rawPort =
+  process.env.PORT?.trim() ||
+  process.env.SCACE_APP_PORT?.trim() ||
+  process.env.APP_PORT?.trim() ||
+  '3000';
+const PORT = Number(
+  process.env.NGINX_PORT && rawPort === process.env.NGINX_PORT
+    ? process.env.SCACE_APP_PORT?.trim() || process.env.APP_PORT?.trim() || '3000'
+    : rawPort,
+);
+const apiTarget = getRuntimeConfig().apiUrl;
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -67,6 +208,26 @@ if (!existsSync(serverEntryPath)) {
 
 const serverModule = await import(serverEntryPath);
 const ssrEntry = serverModule.default;
+
+function isProxiedApiPath(pathname) {
+  return (
+    pathname === '/api/v1' ||
+    pathname.startsWith('/api/v1/') ||
+    pathname === '/api/auth' ||
+    pathname.startsWith('/api/auth/') ||
+    pathname === '/.well-known' ||
+    pathname.startsWith('/.well-known/')
+  );
+}
+
+function readNodeRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 
 function resolveSafeStaticFile(baseDir, urlPath) {
   if (!existsSync(baseDir)) {
@@ -104,7 +265,7 @@ function sendStaticFile(req, res, fileInfo, isHashedAsset) {
   res.setHeader('Content-Length', fileInfo.stat.size);
   res.setHeader(
     'Cache-Control',
-    isHashedAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'
+    isHashedAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
   );
 
   if (req.method === 'HEAD') {
@@ -124,10 +285,51 @@ function sendStaticFile(req, res, fileInfo, isHashedAsset) {
   stream.pipe(res);
 }
 
+async function sendWebResponse(res, webResponse) {
+  res.statusCode = webResponse.status;
+  if (webResponse.statusText) {
+    res.statusMessage = webResponse.statusText;
+  }
+
+  const setCookies =
+    typeof webResponse.headers.getSetCookie === 'function'
+      ? webResponse.headers.getSetCookie()
+      : [];
+
+  for (const [key, value] of webResponse.headers.entries()) {
+    const lower = key.toLowerCase();
+    if (lower === 'set-cookie' || lower === 'transfer-encoding') continue;
+    res.setHeader(key, value);
+  }
+  if (setCookies.length > 0) {
+    res.setHeader('set-cookie', setCookies);
+  }
+
+  if (!webResponse.body) {
+    res.end();
+    return;
+  }
+
+  const nodeStream = Readable.fromWeb(webResponse.body);
+  nodeStream.on('error', (err) => {
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.end('Internal Server Error');
+    } else {
+      res.destroy(err);
+    }
+  });
+  nodeStream.pipe(res);
+}
+
 function createWebRequest(req) {
   const protoHeader = req.headers['x-forwarded-proto'];
   const protocol = typeof protoHeader === 'string' ? protoHeader.split(',')[0].trim() : 'http';
-  const host = req.headers.host ?? `127.0.0.1:${PORT}`;
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const host =
+    typeof forwardedHost === 'string' && forwardedHost.trim().length > 0
+      ? forwardedHost.split(',')[0].trim()
+      : (req.headers.host ?? `127.0.0.1:${PORT}`);
   const url = new URL(req.url ?? '/', `${protocol}://${host}`);
 
   const headers = new Headers();
@@ -158,13 +360,36 @@ function createWebRequest(req) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const requestUrl = req.url ?? '/';
-    const pathname = requestUrl.split('?')[0] ?? '/';
+    const method = req.method ?? 'GET';
+    const protoHeader = req.headers['x-forwarded-proto'];
+    const proto =
+      typeof protoHeader === 'string' && protoHeader.trim().length > 0
+        ? protoHeader.split(',')[0].trim()
+        : 'http';
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const effectiveHost =
+      typeof forwardedHost === 'string' && forwardedHost.trim().length > 0
+        ? forwardedHost.split(',')[0].trim()
+        : (req.headers.host ?? `127.0.0.1:${PORT}`);
+    const reqUrl = new URL(req.url ?? '/', `${proto}://${effectiveHost}`);
+    const pathname = reqUrl.pathname;
 
     if (pathname === '/healthz' || pathname === '/health') {
+      const cfg = getRuntimeConfig();
       res.statusCode = 200;
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.end('OK');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(
+        JSON.stringify({
+          status: 'ok',
+          service: 'scace-app',
+          apiTarget: cfg.apiUrl,
+          publicApiUrl: cfg.publicApiUrl,
+          authPortalUrl: cfg.authPortalUrl,
+          tenantAppDomain: cfg.tenantAppDomain,
+          customerAuthDomain: cfg.customerAuthDomain,
+        }),
+      );
       return;
     }
 
@@ -185,7 +410,31 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === 'GET' || req.method === 'HEAD') {
+    if (isProxiedApiPath(pathname)) {
+      const targetUrl = `${apiTarget}${reqUrl.pathname}${reqUrl.search}`;
+      const forwardHeaders = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        const lower = key.toLowerCase();
+        if (!value || lower === 'host' || lower === 'connection' || lower === 'content-length') {
+          continue;
+        }
+        forwardHeaders.set(key, Array.isArray(value) ? value.join(', ') : value);
+      }
+      forwardHeaders.set('x-forwarded-host', effectiveHost);
+      forwardHeaders.set('x-forwarded-proto', proto);
+
+      const body = method !== 'GET' && method !== 'HEAD' ? await readNodeRequestBody(req) : undefined;
+      const upstream = await fetch(targetUrl, {
+        method,
+        headers: forwardHeaders,
+        body,
+        redirect: 'manual',
+      });
+      await sendWebResponse(res, upstream);
+      return;
+    }
+
+    if (method === 'GET' || method === 'HEAD') {
       const clientFile = resolveSafeStaticFile(distClientDir, pathname);
       if (clientFile) {
         sendStaticFile(req, res, clientFile, pathname.startsWith('/assets/'));
@@ -202,39 +451,20 @@ const server = http.createServer(async (req, res) => {
     const webRequest = createWebRequest(req);
     const webResponse = await ssrEntry.fetch(webRequest);
 
-    res.statusCode = webResponse.status;
-    if (webResponse.statusText) {
-      res.statusMessage = webResponse.statusText;
-    }
-
-    const setCookies =
-      typeof webResponse.headers.getSetCookie === 'function'
-        ? webResponse.headers.getSetCookie()
-        : [];
-
-    for (const [key, value] of webResponse.headers.entries()) {
-      if (key.toLowerCase() === 'set-cookie') continue;
-      res.setHeader(key, value);
-    }
-    if (setCookies.length > 0) {
-      res.setHeader('set-cookie', setCookies);
-    }
-
-    if (!webResponse.body || req.method === 'HEAD') {
+    if (method === 'HEAD') {
+      res.statusCode = webResponse.status;
+      if (webResponse.statusText) {
+        res.statusMessage = webResponse.statusText;
+      }
+      for (const [key, value] of webResponse.headers.entries()) {
+        if (key.toLowerCase() === 'transfer-encoding') continue;
+        res.setHeader(key, value);
+      }
       res.end();
       return;
     }
 
-    const nodeStream = Readable.fromWeb(webResponse.body);
-    nodeStream.on('error', (err) => {
-      if (!res.headersSent) {
-        res.statusCode = 500;
-        res.end('Internal Server Error');
-      } else {
-        res.destroy(err);
-      }
-    });
-    nodeStream.pipe(res);
+    await sendWebResponse(res, webResponse);
   } catch (error) {
     console.error('SSR server error:', error);
     if (!res.headersSent) {
@@ -248,7 +478,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Scace ERP server listening on http://${HOST}:${PORT}`);
+  console.log(`Scace ERP server listening on http://${HOST}:${PORT} (API proxy: ${apiTarget})`);
 });
 
 function shutdown(signal) {
