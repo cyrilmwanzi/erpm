@@ -64,13 +64,13 @@ jobs:
           context: .
           push: false
           load: true
-          tags: scace-erp:ci-${{ github.sha }}
+          tags: scace-app:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Smoke test container HTTP response
         run: |
-          docker run -d --name scace-smoke -p 3000:3000 scace-erp:ci-${{ github.sha }}
+          docker run -d --name scace-smoke -p 3000:3000 scace-app:ci-${{ github.sha }}
           trap 'docker logs scace-smoke || true; docker rm -f scace-smoke || true' EXIT
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3000/ >/dev/null; then

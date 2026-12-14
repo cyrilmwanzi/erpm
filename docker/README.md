@@ -4,9 +4,10 @@ Deploy individual Scace applications or the full platform using pre-built contai
 
 ## Compose Files
 
-- `docker-compose.full.yml` — Full stack (PostgreSQL 18, Redis 7, RustFS, API, Auth, Docs, POS Web, plus optional `temporal` and `worker` profiles).
+- `docker-compose.full.yml` — Full stack (PostgreSQL 18, Redis 7, RustFS, API, Auth, Docs, POS Web, ERP App, plus optional `temporal` and `worker` profiles).
 - `docker-compose.infra.yml` — Backing infrastructure only (PostgreSQL 18, Redis 7, RustFS, optional Temporal).
 - `docker-compose.api.yml` — Standalone Scace API service (automatically runs `prisma migrate deploy` on boot via `apps/api/docker-entrypoint.sh`).
+- `docker-compose.app.yml` — Standalone Scace ERP web application (`scace-app`).
 - `docker-compose.auth.yml` — Standalone Scace Auth portal (`@scace/auth`).
 - `docker-compose.docs.yml` — Standalone Scace Docs & API Reference portal (`@scace/docs`).
 - `docker-compose.pos.yml` — Standalone Scace POS Web terminal (`scace-pos`).
@@ -55,6 +56,9 @@ docker compose -f docker/docker-compose.auth.yml up -d
 # Docs portal only (set SCACE_API_URL in root .env)
 docker compose -f docker/docker-compose.docs.yml up -d
 
+# ERP web application only (set SCACE_PUBLIC_API_URL / SCACE_AUTH_URL in root .env)
+docker compose -f docker/docker-compose.app.yml up -d
+
 # POS web terminal only (set SCACE_PUBLIC_API_URL / SCACE_AUTH_PORTAL_URL in root .env)
 docker compose -f docker/docker-compose.pos.yml up -d
 ```
@@ -66,6 +70,7 @@ All Compose manifests have host port bindings (`ports:`) omitted to prevent dire
 | Service | Container Name | Internal Target | Purpose |
 | :--- | :--- | :--- | :--- |
 | **API** | `scace-api` | `http://api:3000` | REST / Fastify API & Health |
+| **ERP App** | `scace-app` | `http://app:3000` | TanStack Start ERP Web App |
 | **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
 | **Docs** | `scace-docs` | `http://docs:3000` | Developer Docs & API Spec |
 | **POS Web** | `scace-pos` | `http://pos:3000` | Web Point-of-Sale Terminal |
@@ -80,7 +85,7 @@ Attach your reverse proxy container to `scace-network` (or run it on the host wi
 
 ## Runtime Customization on Pre-built GHCR Images
 
-All pre-built images (`scace-api`, `scace-auth`, `scace-docs`, `scace-pos`) load environment variables at container startup rather than baking them at build time:
+All pre-built images (`scace-api`, `scace-app`, `scace-auth`, `scace-docs`, `scace-pos`) load environment variables at container startup rather than baking them at build time:
 
 - **Direct `docker run` with flags or `--env-file` attached to a network**:
   ```bash
@@ -90,6 +95,6 @@ All pre-built images (`scace-api`, `scace-auth`, `scace-docs`, `scace-pos`) load
   ```bash
   docker run --rm --network scace-network -v "$(pwd)/.env:/app/.env:ro" ghcr.io/cyrilmwanzi/scace-api:latest
   ```
-- **Browser & SSR runtime settings** in `scace-auth`, `scace-docs`, and `scace-pos` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `SCACE_AUTH_PORTAL_URL`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
+- **Browser & SSR runtime settings** in `scace-app`, `scace-auth`, `scace-docs`, and `scace-pos` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `SCACE_AUTH_URL`, `SCACE_AUTH_PORTAL_URL`, `SCACE_OAUTH_CLIENT_ID`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
 - **Production Email (Resend)** in `scace-api` and `scace-worker`: pass `RESEND_API_KEY` and a verified-domain `RESEND_FROM_EMAIL` via root `.env` or Compose `environment:` variables. Both `docker-compose.api.yml` and `docker-compose.full.yml` forward these variables to API and worker containers.
 - Explicit `-e` / Compose `environment:` variables take precedence over `.env` files, and blank `KEY=` lines in `.env` fall back cleanly to defaults.

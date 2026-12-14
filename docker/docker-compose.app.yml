@@ -1,0 +1,35 @@
+name: scace-app
+
+services:
+  app:
+    image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-app:${SCACE_VERSION:-latest}
+    container_name: scace-app
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=3000
+      - SCACE_API_URL=${SCACE_PUBLIC_API_URL:-${PUBLIC_API_URL:-${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}}}
+      - API_URL
+      - VITE_SCACE_API_URL
+      - SCACE_AUTH_URL=${SCACE_AUTH_URL:-${SCACE_AUTH_PORTAL_URL:-${AUTH_PORTAL_URL:-http://auth:3001}}}
+      - SCACE_AUTH_PORTAL_URL
+      - AUTH_PORTAL_URL
+      - VITE_SCACE_AUTH_URL
+      - SCACE_OAUTH_CLIENT_ID
+      - VITE_SCACE_OAUTH_CLIENT_ID
+    networks:
+      - scace-network
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+networks:
+  scace-network:
+    external: true
