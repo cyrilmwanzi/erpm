@@ -1323,132 +1323,142 @@ class ScaceViewModelTest {
             writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
         }
 
-        installLiveApiDispatcher(
-            managerApprovalsJson = """
-                {
-                  "items": [
+        try {
+            installLiveApiDispatcher(
+                managerApprovalsJson = """
                     {
-                      "entityType": "TRANSFER_REQUEST",
-                      "entityId": "trf_01",
-                      "title": "Stock Transfer #TRF-01",
-                      "staffDisplay": "Amina",
-                      "details": { "locationCode": "BR-NBO", "reason": "Restock Westlands" }
+                      "items": [
+                        {
+                          "entityType": "TRANSFER_REQUEST",
+                          "entityId": "trf_01",
+                          "title": "Stock Transfer #TRF-01",
+                          "staffDisplay": "Amina",
+                          "details": { "locationCode": "BR-NBO", "reason": "Restock Westlands" }
+                        }
+                      ]
                     }
-                  ]
+                """.trimIndent(),
+                customHandler = { path, method, request ->
+                    when {
+                        path == "/api/v1/work-shifts/attendance/clock-in" && method == "POST" -> {
+                            clockInBody = request.body.readUtf8()
+                            jsonResponse("""{ "attendance": { "id": "att_self_1", "shiftId": "shf_self", "staffId": "stf_01", "status": "CLOCKED_IN" } }""")
+                        }
+                        path == "/api/v1/work-items" && method == "POST" -> {
+                            createTaskBody = request.body.readUtf8()
+                            jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "TODO" }""")
+                        }
+                        path == "/api/v1/work-items/wi_norm_1/review" && method == "POST" -> {
+                            val body = request.body.readUtf8()
+                            if (body.contains("APPROVE")) reviewItemApproveBody = body else reviewItemRejectBody = body
+                            jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "IN_PROGRESS" }""")
+                        }
+                        path == "/api/v1/storage/objects" && method == "POST" -> {
+                            jsonResponse("""{ "id": "att_obj_1", "filename": "qa_proof_test.jpg", "mimeType": "image/jpeg", "sizeBytes": 4, "contentUrl": "/api/v1/storage/objects/att_obj_1/content" }""")
+                        }
+                        path == "/api/v1/work-items/wi_norm_1" && method == "PATCH" -> {
+                            proofPatchBody = request.body.readUtf8()
+                            jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "IN_PROGRESS", "photoProofUrl": "/api/v1/storage/objects/att_obj_1/content" }""")
+                        }
+                        else -> null
+                    }
                 }
-            """.trimIndent(),
-            customHandler = { path, method, request ->
-                when {
-                    path == "/api/v1/work-shifts/shf_self/clock-in" && method == "POST" -> {
-                        clockInBody = request.body.readUtf8()
-                        jsonResponse("""{ "attendance": { "id": "att_self_1", "shiftId": "shf_self", "staffId": "stf_01", "status": "CLOCKED_IN" } }""")
-                    }
-                    path == "/api/v1/work-items" && method == "POST" -> {
-                        createTaskBody = request.body.readUtf8()
-                        jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "TODO" }""")
-                    }
-                    path == "/api/v1/work-items/wi_norm_1/review" && method == "POST" -> {
-                        val body = request.body.readUtf8()
-                        if (body.contains("APPROVE")) reviewItemApproveBody = body else reviewItemRejectBody = body
-                        jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "IN_PROGRESS" }""")
-                    }
-                    path == "/api/v1/storage/objects" && method == "POST" -> {
-                        jsonResponse("""{ "id": "att_obj_1", "filename": "qa_proof_test.jpg", "mimeType": "image/jpeg", "sizeBytes": 4, "contentUrl": "/api/v1/storage/objects/att_obj_1/content" }""")
-                    }
-                    path == "/api/v1/work-items/wi_norm_1" && method == "PATCH" -> {
-                        proofPatchBody = request.body.readUtf8()
-                        jsonResponse("""{ "id": "wi_norm_1", "itemNumber": "WI-801", "title": "Shelf Audit", "priority": "NORMAL", "status": "IN_PROGRESS", "photoProofUrl": "/api/v1/storage/objects/att_obj_1/content" }""")
-                    }
-                    else -> null
-                }
+            )
+
+            viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
+            withTimeout(5000) {
+                prefsRepository.preferencesFlow.first { it.isLoggedIn }
+                viewModel.isWorkspaceSyncing.first { !it }
+                viewModel.isApprovalsSyncing.first { !it }
             }
-        )
 
-        viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
-        withTimeout(5000) {
-            prefsRepository.preferencesFlow.first { it.isLoggedIn }
-            viewModel.isWorkspaceSyncing.first { !it }
-            viewModel.isApprovalsSyncing.first { !it }
+            // Verify TRANSFER_REQUEST is hydrated with category "Transfer"
+            val approvals = withTimeout(5000) {
+                database.scaceDao().observeApprovals().first { list -> list.any { it.id == "trf_01" } }
+            }
+            assertEquals("Transfer", approvals.first { it.id == "trf_01" }.category)
+
+            // Verify clock-in sends valid ShiftVerificationMethod ("KIOSK_BADGE" when qrVerified, "SELF" otherwise)
+            val pendingShift = ShiftEntity(
+                id = "shf_self",
+                title = "Evening Shift",
+                dateLabel = "Today",
+                dayNumber = 7,
+                dayShort = "Mon",
+                timeRange = "14:00 – 22:00",
+                hoursLabel = "8h",
+                station = "Line A",
+                branchName = "Central Hub",
+                supervisor = "Manager",
+                roleLabel = "Operator",
+                status = "Upcoming",
+                isCurrentActive = false
+            )
+            viewModel.toggleClockInOut(pendingShift, qrVerified = true)
+            withTimeout(5000) {
+                while (clockInBody.isEmpty()) delay(20)
+            }
+            assertTrue(clockInBody.contains("\"shiftId\":\"shf_self\""))
+            assertTrue(clockInBody.contains("\"verificationMethod\":\"KIOSK_BADGE\""))
+
+            // Verify createTask maps "Normal" UI priority to "NORMAL" wire enum
+            viewModel.createTask(
+                title = "Shelf Audit",
+                priority = "Normal",
+                instructions = "Check seals",
+                assignee = "Test Lead",
+                stationArea = "Line A",
+                linkedShiftId = "shf_self",
+                dueDate = "2026-12-08",
+                dueTime = "17:00",
+                steps = emptyList()
+            )
+            withTimeout(5000) {
+                while (createTaskBody.isEmpty()) delay(20)
+            }
+            assertTrue(createTaskBody.contains("\"priority\":\"NORMAL\""))
+
+            // Verify reviewWorkItem sends APPROVE and REJECT with targetStatus IN_PROGRESS
+            val task = TaskEntity(
+                id = "wi_norm_1",
+                title = "Shelf Audit",
+                description = "Check seals",
+                priority = "Medium",
+                dueTime = "17:00",
+                dueDate = "2026-12-08",
+                stationArea = "Line A",
+                assignedBy = "Manager",
+                assignee = "Test Lead",
+                linkedShiftId = "shf_self",
+                supervisorNote = "",
+                status = "In Review",
+                isDueToday = true,
+                itemNumber = "WI-801"
+            )
+            database.scaceDao().insertTasks(listOf(task))
+
+            viewModel.reviewWorkItem(task, approve = true, note = "Verified")
+            withTimeout(5000) {
+                while (reviewItemApproveBody.isEmpty()) delay(20)
+            }
+            assertTrue(reviewItemApproveBody.contains("\"decision\":\"APPROVE\""))
+
+            viewModel.reviewWorkItem(task, approve = false, note = "Retake photo")
+            withTimeout(5000) {
+                while (reviewItemRejectBody.isEmpty()) delay(20)
+            }
+            assertTrue(reviewItemRejectBody.contains("\"decision\":\"REJECT\""))
+            assertTrue(reviewItemRejectBody.contains("\"targetStatus\":\"IN_PROGRESS\""))
+
+            // Verify attachTaskProof uploads storage object and persists metadata.photoProofUrl via PATCH
+            viewModel.attachTaskProof(task, Uri.fromFile(proofTempFile))
+            withTimeout(5000) {
+                while (proofPatchBody.isEmpty()) delay(20)
+            }
+            assertTrue(proofPatchBody.contains("photoProofUrl"))
+            assertTrue(proofPatchBody.contains("/api/v1/storage/objects/att_obj_1/content"))
+        } finally {
+            proofTempFile.delete()
         }
-
-        // Verify TRANSFER_REQUEST is hydrated with category "Transfer"
-        val approvals = database.scaceDao().observeApprovals().first { list -> list.any { it.id == "trf_01" } }
-        assertEquals("Transfer", approvals.first { it.id == "trf_01" }.category)
-
-        // Verify clock-in sends valid ShiftVerificationMethod ("KIOSK_BADGE" when qrVerified, "SELF" otherwise)
-        val pendingShift = ShiftEntity(
-            id = "shf_self",
-            title = "Evening Shift",
-            dateLabel = "Today",
-            dayNumber = 7,
-            dayShort = "Mon",
-            timeRange = "14:00 – 22:00",
-            hoursLabel = "8h",
-            station = "Line A",
-            branchName = "Central Hub",
-            supervisor = "Manager",
-            roleLabel = "Operator",
-            status = "Upcoming",
-            isCurrentActive = false
-        )
-        viewModel.toggleClockInOut(pendingShift, qrVerified = true)
-        withTimeout(5000) {
-            while (clockInBody.isEmpty()) delay(20)
-        }
-        assertTrue(clockInBody.contains("\"verificationMethod\":\"KIOSK_BADGE\""))
-
-        // Verify createTask maps "Normal" UI priority to "NORMAL" wire enum
-        viewModel.createTask(
-            title = "Shelf Audit",
-            priority = "Normal",
-            instructions = "Check seals",
-            assignee = "Test Lead",
-            stationArea = "Line A",
-            linkedShiftId = "shf_self",
-            dueDate = "2026-12-08",
-            dueTime = "17:00",
-            steps = emptyList()
-        )
-        withTimeout(5000) {
-            while (createTaskBody.isEmpty()) delay(20)
-        }
-        assertTrue(createTaskBody.contains("\"priority\":\"NORMAL\""))
-
-        // Verify reviewWorkItem sends APPROVE and REJECT with targetStatus IN_PROGRESS
-        val task = TaskEntity(
-            id = "wi_norm_1",
-            itemNumber = "WI-801",
-            title = "Shelf Audit",
-            instructions = "Check seals",
-            priority = "Medium",
-            status = "In Review",
-            assignee = "Test Lead",
-            dueTime = "17:00",
-            stationArea = "Line A",
-            linkedShiftId = "shf_self"
-        )
-        database.scaceDao().insertTasks(listOf(task))
-
-        viewModel.reviewWorkItem(task, approve = true, note = "Verified")
-        withTimeout(5000) {
-            while (reviewItemApproveBody.isEmpty()) delay(20)
-        }
-        assertTrue(reviewItemApproveBody.contains("\"decision\":\"APPROVE\""))
-
-        viewModel.reviewWorkItem(task, approve = false, note = "Retake photo")
-        withTimeout(5000) {
-            while (reviewItemRejectBody.isEmpty()) delay(20)
-        }
-        assertTrue(reviewItemRejectBody.contains("\"decision\":\"REJECT\""))
-        assertTrue(reviewItemRejectBody.contains("\"targetStatus\":\"IN_PROGRESS\""))
-
-        // Verify attachTaskProof uploads storage object and persists metadata.photoProofUrl via PATCH
-        viewModel.attachTaskProof(task, Uri.fromFile(proofTempFile))
-        withTimeout(5000) {
-            while (proofPatchBody.isEmpty()) delay(20)
-        }
-        assertTrue(proofPatchBody.contains("photoProofUrl"))
-        assertTrue(proofPatchBody.contains("/api/v1/storage/objects/att_obj_1/content"))
-        proofTempFile.delete()
     }
 }
