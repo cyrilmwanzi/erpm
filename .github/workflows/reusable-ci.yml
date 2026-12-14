@@ -80,7 +80,7 @@ jobs:
           pnpm --filter pos test
           pnpm --filter pos build
 
-      - name: Lint, test, and build app app
+      - name: Lint, test, and build Scace ERP app
         run: |
           pnpm --filter app lint
           pnpm --filter app test

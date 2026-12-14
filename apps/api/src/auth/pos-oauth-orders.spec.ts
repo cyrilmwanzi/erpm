@@ -307,6 +307,95 @@ describe("First-Party POS OAuth & POS Hold/Refund Flows", () => {
     assert.equal(afterRevoke, null);
   });
 
+  it("supports scace_erp first-party PKCE preview, workspace selection, code exchange, refresh, revoke, and rejects untrusted redirect URIs", async () => {
+    const { prismaService, redisService } = createInMemoryOAuthPrisma();
+    const oauth = new OAuthProviderService(prismaService as never, redisService as never);
+    const { verifier, challenge } = makePkcePair();
+
+    await assert.rejects(() =>
+      oauth.previewAuthorizationRequest(
+        { userId: "user_1", organizationId: "org_roastery" },
+        {
+          clientId: "scace_erp",
+          redirectUri: "https://evil.example.com/callback",
+          scope: "openid profile email offline_access",
+          state: "state_bad_erp",
+          codeChallenge: challenge,
+          codeChallengeMethod: "S256",
+        },
+      ),
+    );
+
+    const preview = await oauth.previewAuthorizationRequest(
+      { userId: "user_1", organizationId: "org_roastery" },
+      {
+        clientId: "scace_erp",
+        redirectUri: "http://localhost:3000/callback",
+        organizationId: "org_bakery",
+        scope: "openid profile email offline_access",
+        state: "state_erp_1",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+      },
+    );
+
+    assert.equal(preview.client.clientId, "scace_erp");
+    assert.equal(preview.client.isFirstParty, true);
+    assert.equal(preview.client.appCategory, "WEB_APP");
+    assert.equal(preview.organization.id, "org_bakery");
+    assert.equal(preview.requiresOrganizationSwitch, true);
+
+    const authz = await oauth.authorizePkce(
+      {
+        organizationId: "org_bakery",
+        memberId: "mem_2",
+        role: "manager",
+        userId: "user_1",
+      },
+      {
+        clientId: "scace_erp",
+        redirectUri: "http://localhost:3000/callback",
+        scope: "openid profile email offline_access",
+        state: "state_erp_1",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+      },
+    );
+
+    const tokenRes = await oauth.exchangeToken({
+      grant_type: "authorization_code",
+      client_id: "scace_erp",
+      code: authz.code,
+      redirect_uri: "http://localhost:3000/callback",
+      code_verifier: verifier,
+    });
+
+    assert.equal(tokenRes.token_type, "Bearer");
+    assert.ok(tokenRes.access_token);
+    assert.ok(tokenRes.refresh_token);
+
+    const verified = await oauth.verifyAccessToken(tokenRes.access_token);
+    assert.ok(verified);
+    assert.equal(verified.organizationId, "org_bakery");
+    assert.equal(verified.userId, "user_1");
+    assert.equal(verified.principalType, "USER");
+
+    const refreshed = await oauth.exchangeToken({
+      grant_type: "refresh_token",
+      client_id: "scace_erp",
+      refresh_token: tokenRes.refresh_token!,
+    });
+    assert.ok(refreshed.access_token);
+    assert.notEqual(refreshed.refresh_token, tokenRes.refresh_token);
+
+    await oauth.revokeToken({
+      client_id: "scace_erp",
+      token: refreshed.access_token,
+    });
+    const afterRevoke = await oauth.verifyAccessToken(refreshed.access_token);
+    assert.equal(afterRevoke, null);
+  });
+
   it("supports scace_android first-party PKCE preview, Android RegisteredDevice provisioning, refresh, revoke, and rejects untrusted redirect URIs", async () => {
     const { prismaService, redisService } = createInMemoryOAuthPrisma();
     const oauth = new OAuthProviderService(prismaService as never, redisService as never);

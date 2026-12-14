@@ -8,8 +8,11 @@ import {
 import * as React from 'react';
 import { AppErrorBoundary, RouteErrorFallback } from '@/components/erp/AppErrorBoundary';
 import { AppShell } from '@/components/erp/AppShell';
+import { AuthGatewayScreen } from '@/components/erp/AuthGatewayScreen';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { getRuntimeConfig } from '@/lib/auth';
+import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { WorkspaceProvider } from '@/lib/store';
 import { initTelemetry, trackPageView } from '@/lib/telemetry';
 import { THEME_BOOTSTRAP_SCRIPT, ThemeProvider } from '@/lib/theme';
@@ -29,7 +32,38 @@ function TelemetryRouteObserver() {
   return null;
 }
 
+function AuthenticatedAppRoot() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { isLoading, isAuthenticated } = useAuth();
+
+  if (pathname === '/callback') {
+    return <Outlet />;
+  }
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface-canvas p-4 text-foreground">
+        <div className="flex flex-col items-center gap-3">
+          <div className="size-6 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+          <p className="text-xs font-mono text-muted-foreground">Authenticating Scace session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthGatewayScreen />;
+  }
+
+  return (
+    <AppShell>
+      <Outlet />
+    </AppShell>
+  );
+}
+
 export const Route = createRootRoute({
+  loader: () => getRuntimeConfig(),
   head: () => ({
     meta: [
       { charSet: 'utf-8' },
@@ -54,10 +88,19 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
+  const runtimeConfig = Route.useLoaderData();
+  const serializedRuntimeConfig = JSON.stringify(runtimeConfig).replace(/</g, '\\u003c');
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <script
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: SSR runtime config injection for Docker container environment overrides
+          dangerouslySetInnerHTML={{
+            __html: `window.__SCACE_RUNTIME_CONFIG__=${serializedRuntimeConfig};`,
+          }}
+        />
         <script
           // biome-ignore lint/security/noDangerouslySetInnerHtml: SSR theme initialization prevents dark/light flicker
           dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP_SCRIPT }}
@@ -66,15 +109,15 @@ function RootComponent() {
       <body className="min-h-screen bg-surface-canvas text-foreground antialiased">
         <AppErrorBoundary>
           <ThemeProvider>
-            <WorkspaceProvider>
-              <TooltipProvider>
-                <TelemetryRouteObserver />
-                <AppShell>
-                  <Outlet />
-                </AppShell>
-                <Toaster position="bottom-right" richColors closeButton />
-              </TooltipProvider>
-            </WorkspaceProvider>
+            <AuthProvider>
+              <WorkspaceProvider>
+                <TooltipProvider>
+                  <TelemetryRouteObserver />
+                  <AuthenticatedAppRoot />
+                  <Toaster position="bottom-right" richColors closeButton />
+                </TooltipProvider>
+              </WorkspaceProvider>
+            </AuthProvider>
           </ThemeProvider>
         </AppErrorBoundary>
         <Scripts />

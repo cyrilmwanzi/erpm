@@ -12,6 +12,35 @@ const serverEntryPath = path.resolve(__dirname, 'dist/server/server.js');
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10);
 const HOST = process.env.HOST ?? '0.0.0.0';
 
+function normalizeServiceUrl(raw, fallback) {
+  const trimmed = typeof raw === 'string' ? raw.trim().replace(/^["']+|["']+$/g, '').trim() : '';
+  if (!trimmed) return fallback;
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withProtocol.replace(/\/+$/, '');
+}
+
+function getRuntimeConfig() {
+  return {
+    apiBaseUrl: normalizeServiceUrl(
+      process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_SCACE_API_URL,
+      'https://api.scace.io',
+    ),
+    authPortalUrl: normalizeServiceUrl(
+      process.env.SCACE_AUTH_URL ||
+        process.env.SCACE_AUTH_PORTAL_URL ||
+        process.env.AUTH_PORTAL_URL ||
+        process.env.VITE_SCACE_AUTH_URL,
+      'https://auth.scace.io',
+    ),
+    oauthClientId:
+      (
+        process.env.SCACE_OAUTH_CLIENT_ID ||
+        process.env.VITE_SCACE_OAUTH_CLIENT_ID ||
+        'scace_erp'
+      ).trim() || 'scace_erp',
+  };
+}
+
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.gif': 'image/gif',
@@ -131,6 +160,30 @@ const server = http.createServer(async (req, res) => {
   try {
     const requestUrl = req.url ?? '/';
     const pathname = requestUrl.split('?')[0] ?? '/';
+
+    if (pathname === '/healthz' || pathname === '/health') {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end('OK');
+      return;
+    }
+
+    if (pathname === '/runtime-config.json') {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify(getRuntimeConfig()));
+      return;
+    }
+
+    if (pathname === '/runtime-config.js') {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, '\\u003c');
+      res.end(`window.__SCACE_RUNTIME_CONFIG__=${serialized};\n`);
+      return;
+    }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
       const clientFile = resolveSafeStaticFile(distClientDir, pathname);

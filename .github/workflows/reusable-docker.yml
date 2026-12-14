@@ -48,6 +48,9 @@ jobs:
           - target: pos
             dockerfile: apps/pos/Dockerfile
             image_suffix: scace-pos
+          - target: app
+            dockerfile: apps/app/Dockerfile
+            image_suffix: scace-app
 
     steps:
       - name: Checkout repository
@@ -278,6 +281,42 @@ jobs:
           curl -sSf http://127.0.0.1:3003/runtime-config.json | grep -q 'auth.scace.test'
           curl -sSf http://127.0.0.1:3003/ | grep -q '__SCACE_POS_RUNTIME_CONFIG__'
           curl -sSf http://127.0.0.1:3003/ | grep -q 'api.scace.test'
+
+      - name: Smoke test Scace ERP container
+        if: ${{ matrix.target == 'app' }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f scace-smoke-app >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name scace-smoke-app \
+            -p 127.0.0.1:3004:3000 \
+            -e SCACE_API_URL=https://api.scace.test \
+            -e SCACE_AUTH_URL=https://auth.scace.test \
+            scace-smoke-app:ci
+
+          READY="false"
+          for i in $(seq 1 30); do
+            if curl -sSf http://127.0.0.1:3004/healthz >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "Scace ERP container failed smoke check. Container logs:"
+            docker logs scace-smoke-app || true
+            exit 1
+          fi
+
+          curl -sSf http://127.0.0.1:3004/healthz | grep -q 'OK'
+          curl -sSf http://127.0.0.1:3004/runtime-config.json | grep -q 'api.scace.test'
+          curl -sSf http://127.0.0.1:3004/runtime-config.json | grep -q 'auth.scace.test'
+          curl -sSf http://127.0.0.1:3004/ | grep -q '__SCACE_RUNTIME_CONFIG__'
+          curl -sSf http://127.0.0.1:3004/ | grep -q 'api.scace.test'
 
       - name: Build and push multi-arch Docker image (linux/amd64, linux/arm64)
         if: ${{ inputs.push }}

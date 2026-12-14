@@ -11,6 +11,7 @@ import {
   Clock,
   HelpCircle,
   LayoutDashboard,
+  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -48,6 +49,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { useAuth } from '@/lib/auth-context';
 import { getItemStock, getStockHealth } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
@@ -100,6 +102,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { state, dispatch } = useWorkspace();
   const { preference, setPreference } = useTheme();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { user, organization, organizations, signOut, switchOrganization } = useAuth();
+
+  const displayName = user?.name || user?.email || 'Alex Morgan';
+  const displayRole = user?.role || 'Operations Lead';
+  const initials =
+    displayName
+      .split(' ')
+      .filter(Boolean)
+      .map((p) => p[0])
+      .slice(0, 2)
+      .join('')
+      .toUpperCase() || 'SC';
 
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -375,17 +389,79 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {(!collapsed || isMobile) && <span>Settings</span>}
         </Link>
 
-        {(!collapsed || isMobile) && (
-          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-[4px] bg-surface-subtle border border-border">
-            <div className="size-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-semibold shrink-0">
-              AM
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-foreground truncate">Alex Morgan</p>
-              <p className="text-[11px] text-muted-foreground truncate">Operations Lead</p>
-            </div>
-          </div>
-        )}
+        <div className="pt-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="User account menu"
+                  className={cn(
+                    'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[4px] bg-surface-subtle border border-border hover:bg-surface-hover hover:border-border-strong transition-colors text-left',
+                    collapsed && !isMobile && 'justify-center p-2',
+                  )}
+                />
+              }
+            >
+              <div className="size-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-semibold shrink-0">
+                {initials}
+              </div>
+              {(!collapsed || isMobile) && (
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground truncate">{displayName}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {organization?.name ? `${organization.name} · ${displayRole}` : displayRole}
+                  </p>
+                </div>
+              )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align={collapsed && !isMobile ? 'center' : 'end'} className="w-56">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="font-normal">
+                  <div className="flex flex-col space-y-1">
+                    <p className="text-xs font-semibold text-foreground truncate">{displayName}</p>
+                    {user?.email && (
+                      <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
+                    )}
+                  </div>
+                </DropdownMenuLabel>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              {organizations.length > 1 && (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
+                      Switch Organization
+                    </DropdownMenuLabel>
+                    {organizations.map((org) => (
+                      <DropdownMenuItem
+                        key={org.id}
+                        onClick={() => switchOrganization(org.id)}
+                        className={cn(
+                          'text-xs justify-between',
+                          organization?.id === org.id && 'font-semibold text-primary',
+                        )}
+                      >
+                        <span className="truncate">{org.name}</span>
+                        {organization?.id === org.id && (
+                          <span className="size-1.5 rounded-full bg-primary shrink-0" />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onClick={() => signOut()}
+                className="text-xs text-status-error focus:text-status-error focus:bg-status-error-bg cursor-pointer"
+              >
+                <LogOut className="size-3.5 mr-2" />
+                <span>Sign Out</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </div>
   );
@@ -511,6 +587,67 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <HelpCircle className="size-4" />
             </button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="User account"
+                    className="size-8 rounded-[4px] border border-border bg-surface-base flex items-center justify-center text-xs font-semibold text-foreground hover:bg-surface-hover transition-colors"
+                  />
+                }
+              >
+                <span className="text-[11px] font-semibold text-primary">{initials}</span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="font-normal">
+                    <div className="flex flex-col space-y-1">
+                      <p className="text-xs font-semibold text-foreground truncate">
+                        {displayName}
+                      </p>
+                      {user?.email && (
+                        <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
+                      )}
+                    </div>
+                  </DropdownMenuLabel>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                {organizations.length > 1 && (
+                  <>
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
+                        Switch Organization
+                      </DropdownMenuLabel>
+                      {organizations.map((org) => (
+                        <DropdownMenuItem
+                          key={org.id}
+                          onClick={() => switchOrganization(org.id)}
+                          className={cn(
+                            'text-xs justify-between',
+                            organization?.id === org.id && 'font-semibold text-primary',
+                          )}
+                        >
+                          <span className="truncate">{org.name}</span>
+                          {organization?.id === org.id && (
+                            <span className="size-1.5 rounded-full bg-primary shrink-0" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem
+                  onClick={() => signOut()}
+                  className="text-xs text-status-error focus:text-status-error focus:bg-status-error-bg cursor-pointer"
+                >
+                  <LogOut className="size-3.5 mr-2" />
+                  <span>Sign Out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
