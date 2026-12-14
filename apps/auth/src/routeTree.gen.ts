@@ -24,7 +24,6 @@ import { Route as AcceptInviteIndexRouteImport } from './routes/accept-invite.in
 import { Route as AcceptInviteInvitationIdRouteImport } from './routes/accept-invite.$invitationId'
 import { Route as AndroidCallbackRouteImport } from './routes/android.callback'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
-import { Route as AndroidCallbackRouteImport } from './routes/android.callback'
 import { Route as COrgSlugRouteImport } from './routes/c.$orgSlug'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as OauthDeviceRouteImport } from './routes/oauth.device'
@@ -103,11 +102,6 @@ const AndroidCallbackRoute = AndroidCallbackRouteImport.update({
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
   id: '/auth/callback',
   path: '/auth/callback',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AndroidCallbackRoute = AndroidCallbackRouteImport.update({
-  id: '/android/callback',
-  path: '/android/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const COrgSlugRoute = COrgSlugRouteImport.update({
@@ -362,13 +356,6 @@ declare module '@tanstack/react-router' {
       path: '/accept-invite/$invitationId'
       fullPath: '/accept-invite/$invitationId'
       preLoaderRoute: typeof AcceptInviteInvitationIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/android/callback': {
-      id: '/android/callback'
-      path: '/android/callback'
-      fullPath: '/android/callback'
-      preLoaderRoute: typeof AndroidCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/android/callback': {

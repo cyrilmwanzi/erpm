@@ -22,7 +22,10 @@ class NotificationHelperTest {
         NotificationHelper.ensureChannels(context)
 
         val soundUri = NotificationHelper.getNotificationSoundUri(context)
-        assertTrue(soundUri.toString().contains("scace_notification"))
+        assertEquals("android.resource", soundUri.scheme)
+        assertEquals(context.packageName, soundUri.authority)
+        assertEquals("scace_notification", context.resources.getResourceEntryName(R.raw.scace_notification))
+        assertEquals("/${R.raw.scace_notification}", soundUri.path)
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val shiftChannel = manager.getNotificationChannel(NotificationHelper.CHANNEL_SHIFTS)
