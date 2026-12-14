@@ -130,6 +130,15 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
 ]);
 
 let sharedPool: Pool | null = null;
+let sharedMockActive = false;
+
+export function isPrismaMockActive(): boolean {
+  return sharedMockActive;
+}
+
+function shouldAllowOfflineMockFallback(): boolean {
+  return (process.env.NODE_ENV ?? "").trim().toLowerCase() !== "production";
+}
 
 function isConnectionError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
@@ -224,6 +233,7 @@ function createMockPrismaClient(silent = false): PrismaClient {
 function wrapPrismaWithOfflineFallback(
   realClient: PrismaClient,
   pool: Pool,
+  onFallback?: () => void,
 ): PrismaClient {
   let useMock = false;
   const mockClient = createMockPrismaClient(true);
@@ -231,6 +241,7 @@ function wrapPrismaWithOfflineFallback(
   const switchToMock = () => {
     if (!useMock) {
       useMock = true;
+      onFallback?.();
       console.warn(" PostgreSQL unreachable — falling back to in-memory Prisma mock");
       void pool.end().catch(() => undefined);
     }
@@ -270,7 +281,7 @@ function wrapPrismaWithOfflineFallback(
           const extended = (
             realClient.$extends as unknown as (...a: unknown[]) => PrismaClient
           )(...args);
-          return wrapPrismaWithOfflineFallback(extended, pool);
+          return wrapPrismaWithOfflineFallback(extended, pool, onFallback);
         };
       }
 
@@ -330,24 +341,41 @@ function wrapPrismaWithOfflineFallback(
 export function createPrismaClient(connectionString?: string): PrismaClient {
   const configuredUrl = connectionString ?? process.env.DATABASE_URL;
   if (!configuredUrl || configuredUrl.trim().length === 0) {
+    if (!connectionString) {
+      sharedMockActive = true;
+    }
     return createMockPrismaClient();
   }
 
   try {
     const pool = new Pool({
       connectionString: configuredUrl,
-      connectionTimeoutMillis: 500,
+      connectionTimeoutMillis: 5000,
     });
     pool.on("error", (err: Error) => {
       console.warn(` PostgreSQL pool warning: ${err.message}`);
     });
     if (!connectionString) {
       sharedPool = pool;
+      sharedMockActive = false;
     }
     const adapter = new PrismaPg(pool);
     const client = new PrismaClient({ adapter });
-    return wrapPrismaWithOfflineFallback(client, pool);
-  } catch {
+    if (!shouldAllowOfflineMockFallback()) {
+      return client;
+    }
+    return wrapPrismaWithOfflineFallback(client, pool, () => {
+      if (!connectionString) {
+        sharedMockActive = true;
+      }
+    });
+  } catch (err) {
+    if (!shouldAllowOfflineMockFallback()) {
+      throw err;
+    }
+    if (!connectionString) {
+      sharedMockActive = true;
+    }
     return createMockPrismaClient();
   }
 }

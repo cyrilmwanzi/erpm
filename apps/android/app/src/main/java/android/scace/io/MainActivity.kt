@@ -341,6 +341,20 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                         onError = onError
                                     )
                                 },
+                                onSignInPassword = { email, password, keepSignedIn ->
+                                    viewModel.signInWithEmailPassword(
+                                        email = email,
+                                        password = password,
+                                        keepSignedIn = keepSignedIn,
+                                        onSuccess = { navController.navigateToShiftsAfterSignIn() }
+                                    )
+                                },
+                                onVerifyEmailOtp = viewModel::verifyEmailOtp,
+                                onResetPasswordWithOtp = viewModel::resetPasswordWithOtp,
+                                onLaunchOAuthPkce = { ctx ->
+                                    viewModel.launchOAuthPkce(ctx)
+                                },
+                                onDismissVerificationPrompt = viewModel::dismissVerificationPrompt,
                                 onResetOtpPrompt = viewModel::resetOtpPrompt,
                                 onClearAuthMessages = viewModel::clearAuthMessages
                             )

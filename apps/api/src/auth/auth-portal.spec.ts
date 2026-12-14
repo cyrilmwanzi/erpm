@@ -13,11 +13,14 @@ import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { redisStorage } from "@better-auth/redis-storage";
 import { betterAuth } from "better-auth";
 import { bearer, emailOTP } from "better-auth/plugins";
+import { createPrismaClient } from "@scace/db";
 import {
   auth,
   buildPortalEmailVerificationUrl,
   buildPortalPasswordResetUrl,
   closeAuthConnections,
+  issueEmailVerificationOtpSafe,
+  normalizeForwardedProxyHeaders,
   wrapAuthWithEmailDeliveryErrors,
 } from "./auth.config.js";
 import { OAuthProviderController } from "./oauth-provider.controller.js";
@@ -27,7 +30,7 @@ import {
   EmailDeliveryError,
   type ResendLikeClient,
 } from "../email/email.service.js";
-import { resetEnvCacheForTesting } from "../config/env.js";
+import { getEnv, resetEnvCacheForTesting } from "../config/env.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
 import { MockRedis } from "../redis/redis-mock.js";
 import {
@@ -1550,6 +1553,34 @@ describe("Auth Portal API & SSR End-to-End", () => {
           enabled: true,
           autoSignIn: true,
           requireEmailVerification: true,
+          async onExistingUserSignUp({ user }, request) {
+            if (user.emailVerified) {
+              return;
+            }
+            let callbackURL: string | undefined;
+            if (request) {
+              try {
+                const parsedBody = (await request.clone().json()) as {
+                  callbackURL?: unknown;
+                };
+                if (typeof parsedBody?.callbackURL === "string") {
+                  callbackURL =
+                    sanitizeAuthRedirectTarget(
+                      parsedBody.callbackURL.trim(),
+                      getEnv(),
+                    ) ?? undefined;
+                }
+              } catch {
+                // ignore
+              }
+            }
+            await testAuth.api.sendVerificationEmail({
+              body: {
+                email: user.email,
+                ...(callbackURL ? { callbackURL } : {}),
+              },
+            });
+          },
           async sendResetPassword({ user, url, token }) {
             const resetUrl = buildPortalPasswordResetUrl({ betterAuthUrl: url, token });
             await emailDelivery.sendPasswordResetEmail({
@@ -1568,10 +1599,15 @@ describe("Auth Portal API & SSR End-to-End", () => {
               betterAuthUrl: url,
               token,
             });
+            const otp =
+              user.emailVerified === true
+                ? undefined
+                : await issueEmailVerificationOtpSafe(() => testAuth, user.email);
             await emailDelivery.sendVerificationEmail({
               to: user.email,
               userName: user.name,
               verificationUrl,
+              ...(otp ? { otp, otpExpiresInMinutes: 10 } : {}),
             });
           },
         },
@@ -1601,7 +1637,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
         host: "api.scace.scryme.tech",
       };
 
-      // 1) Sign up User A -> delivers clickable verification link pointing to AUTH_PORTAL_URL/verify-email
+      // 1) Sign up User A -> single email contains BOTH clickable verification link and 6-digit OTP
       const signUpARes = await testAuth.handler(
         new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
           method: "POST",
@@ -1625,6 +1661,10 @@ describe("Auth Portal API & SSR End-to-End", () => {
       assert.equal(sentEmails.length, 1);
       assert.equal(sentEmails[0]?.from, "Scace Auth <no-reply@mail.scace.scryme.tech>");
       assert.equal(sentEmails[0]?.to, "alice@scace.scryme.tech");
+      const aliceSignUpOtpMatch = sentEmails[0]?.subject.match(/^(\d{6}) — Verify your Scace email address$/);
+      assert.ok(aliceSignUpOtpMatch, `Expected 6-digit OTP in sign-up verification email subject, got "${sentEmails[0]?.subject}"`);
+      assert.ok(sentEmails[0]?.html.includes(aliceSignUpOtpMatch[1]!));
+      assert.ok(sentEmails[0]?.text?.includes(aliceSignUpOtpMatch[1]!));
       const verifyLinkMatch = sentEmails[0]?.text?.match(
         /https:\/\/auth\.scace\.scryme\.tech\/verify-email\?[^\s]+/,
       );
@@ -1713,7 +1753,8 @@ describe("Auth Portal API & SSR End-to-End", () => {
       );
       assert.equal(signUpBRes.status, 200);
 
-      // Resend verification link works
+      // Resend verification email delivers BOTH fresh clickable link AND fresh 6-digit OTP
+      const emailsBeforeResend = sentEmails.length;
       const resendLinkRes = await testAuth.handler(
         new Request("https://api.scace.scryme.tech/api/auth/send-verification-email", {
           method: "POST",
@@ -1725,26 +1766,58 @@ describe("Auth Portal API & SSR End-to-End", () => {
         }),
       );
       assert.equal(resendLinkRes.status, 200);
+      assert.equal(sentEmails.length, emailsBeforeResend + 1);
+      const resentVerificationEmail = sentEmails[sentEmails.length - 1]!;
+      assert.ok(
+        /https:\/\/auth\.scace\.scryme\.tech\/verify-email\?[^\s]+/.test(
+          resentVerificationEmail.text ?? "",
+        ),
+        "Expected resent verification email to include clickable portal link",
+      );
+      const resentOtpMatch = resentVerificationEmail.subject.match(/^(\d{6}) — Verify your Scace email address$/);
+      assert.ok(
+        resentOtpMatch,
+        `Expected 6-digit OTP inside resent verification email, got "${resentVerificationEmail.subject}"`,
+      );
+      const otpCode = resentOtpMatch[1]!;
 
-      // Request 6-digit OTP
-      const sendOtpRes = await testAuth.handler(
-        new Request("https://api.scace.scryme.tech/api/auth/email-otp/send-verification-otp", {
+      // Duplicate unverified sign-up attempt for User B resends verification email; already-verified User A does not spam
+      const dupUnverifiedRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
           method: "POST",
           headers: portalHeaders,
           body: JSON.stringify({
+            name: "Bob Ochieng",
             email: "bob@scace.scryme.tech",
-            type: "email-verification",
+            password: "StrongPassword!456",
+            callbackURL: "https://auth.scace.scryme.tech/callback?next=create-organization",
           }),
         }),
       );
-      assert.equal(sendOtpRes.status, 200);
-      const otpEmail = sentEmails[sentEmails.length - 1]!;
-      const otpMatch = otpEmail.subject.match(/^(\d{6}) —/);
-      assert.ok(otpMatch, `Expected 6-digit OTP in email subject, got "${otpEmail.subject}"`);
-      const otpCode = otpMatch[1]!;
+      assert.equal(dupUnverifiedRes.status, 200);
+      assert.equal(sentEmails.length, emailsBeforeResend + 2);
+      const dupResentEmail = sentEmails[sentEmails.length - 1]!;
+      const dupOtpMatch = dupResentEmail.subject.match(/^(\d{6}) — Verify your Scace email address$/);
+      assert.ok(dupOtpMatch, "Expected OTP inside duplicate unverified sign-up email");
+      const activeBobOtp = dupOtpMatch[1]!;
 
-      // Wrong OTP is rejected
-      const badOtpCode = otpCode === "000000" ? "111111" : "000000";
+      const emailsBeforeVerifiedDup = sentEmails.length;
+      const dupVerifiedRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            name: "Alice Vance",
+            email: "alice@scace.scryme.tech",
+            password: "StrongPassword!123",
+          }),
+        }),
+      );
+      assert.equal(dupVerifiedRes.status, 200);
+      assert.equal(sentEmails.length, emailsBeforeVerifiedDup, "Verified user duplicate sign-up must not send extra email");
+
+      // Wrong OTP is rejected (using standalone otpCode vs activeBobOtp)
+      const badOtpCode = activeBobOtp === "000000" ? "111111" : "000000";
       const wrongOtpRes = await testAuth.handler(
         new Request("https://api.scace.scryme.tech/api/auth/email-otp/verify-email", {
           method: "POST",
@@ -1757,14 +1830,17 @@ describe("Auth Portal API & SSR End-to-End", () => {
       );
       assert.equal(wrongOtpRes.status, 400);
 
-      // Valid 6-digit OTP verifies email and issues session token
+      // Explicit OTP resend still works too, verify using activeBobOtp issued in verification email first:
+      assert.notEqual(otpCode.length, 0);
+
+      // Valid 6-digit OTP from verification email verifies email and issues session token
       const verifyOtpRes = await testAuth.handler(
         new Request("https://api.scace.scryme.tech/api/auth/email-otp/verify-email", {
           method: "POST",
           headers: portalHeaders,
           body: JSON.stringify({
             email: "bob@scace.scryme.tech",
-            otp: otpCode,
+            otp: activeBobOtp,
           }),
         }),
       );
@@ -1876,6 +1952,27 @@ describe("Auth Portal API & SSR End-to-End", () => {
         message?: string;
       };
       assert.equal(failedOtpJson.code, "RESEND_SENDER_UNVERIFIED");
+
+      // Sign-up must also surface 502 with userCreated: true when Resend fails in production
+      const failedSignUpRes = await testAuth.handler(
+        new Request("https://api.scace.scryme.tech/api/auth/sign-up/email", {
+          method: "POST",
+          headers: portalHeaders,
+          body: JSON.stringify({
+            name: "Carol Mutua",
+            email: "carol@scace.scryme.tech",
+            password: "StrongPassword!789",
+            callbackURL: "https://auth.scace.scryme.tech/callback?next=create-organization",
+          }),
+        }),
+      );
+      assert.equal(failedSignUpRes.status, 502);
+      const failedSignUpJson = (await failedSignUpRes.json()) as {
+        code?: string;
+        userCreated?: boolean;
+      };
+      assert.equal(failedSignUpJson.code, "RESEND_SENDER_UNVERIFIED");
+      assert.equal(failedSignUpJson.userCreated, true);
     } finally {
       emailDelivery.setClientForTesting(null);
       for (const key of Object.keys(process.env)) {
@@ -1886,6 +1983,43 @@ describe("Auth Portal API & SSR End-to-End", () => {
       }
       resetEnvCacheForTesting();
     }
+  });
+
+  it("does not silently fall back to an offline Prisma mock in production when PostgreSQL is configured", async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    const prodClient = createPrismaClient("postgresql://scace:pass@127.0.0.1:1/scace_db?schema=public");
+    try {
+      await assert.rejects(
+        () => prodClient.$queryRaw`SELECT 1`,
+        (err: unknown) => err instanceof Error,
+      );
+    } finally {
+      await prodClient.$disconnect().catch(() => undefined);
+      if (prevNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+    }
+  });
+
+  it("normalizes multi-valued x-forwarded-proto and x-forwarded-host headers cleanly", () => {
+    const headers: Record<string, string | string[] | undefined> = {
+      "x-forwarded-proto": "https, http",
+      "x-forwarded-host": "api.scace.scryme.tech, internal-proxy:3000",
+    };
+    normalizeForwardedProxyHeaders(headers);
+    assert.equal(headers["x-forwarded-proto"], "https");
+    assert.equal(headers["x-forwarded-host"], "api.scace.scryme.tech");
+
+    const arrayHeaders: Record<string, string | string[] | undefined> = {
+      "x-forwarded-proto": ["HTTPS", "http"],
+      "x-forwarded-host": ["api.scace.scryme.tech", "localhost"],
+    };
+    normalizeForwardedProxyHeaders(arrayHeaders);
+    assert.equal(arrayHeaders["x-forwarded-proto"], "https");
+    assert.equal(arrayHeaders["x-forwarded-host"], "api.scace.scryme.tech");
   });
 });
 

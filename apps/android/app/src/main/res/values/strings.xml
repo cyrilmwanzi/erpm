@@ -26,4 +26,18 @@
     <string name="signin_otp_resend_button">Resend Code</string>
     <string name="signin_otp_change_email">Change email</string>
     <string name="signin_passkey_checking">Checking passkeys…</string>
+    <string name="signin_sso_browser_button">Continue with Scace SSO</string>
+    <string name="signin_password_toggle">Sign in with email &amp; password</string>
+    <string name="signin_password_hide">Hide password sign-in</string>
+    <string name="signin_password_label">Password</string>
+    <string name="signin_password_placeholder">Enter your password</string>
+    <string name="signin_keep_signed_in">Keep me signed in</string>
+    <string name="signin_password_submit">Sign In with Password</string>
+    <string name="signin_forgot_password">Forgot password?</string>
+    <string name="signin_reset_send_code">Send Reset Code</string>
+    <string name="signin_reset_new_password_label">New Password</string>
+    <string name="signin_reset_submit">Reset Password</string>
+    <string name="signin_verify_email_title">Verify your email</string>
+    <string name="signin_verify_email_submit">Confirm Email Code</string>
+    <string name="signin_verify_email_resend">Resend Verification Code</string>
 </resources>

@@ -16,6 +16,7 @@ import android.scace.io.auth.OtpActionResult
 import android.scace.io.auth.PendingPkceState
 import android.scace.io.auth.ScaceAuthApi
 import android.scace.io.auth.ScaceAuthCoordinator
+import android.scace.io.auth.ScaceAuthHeaderStore
 import android.scace.io.auth.StoredAuthSession
 import android.scace.io.data.preferences.UserPreferences
 import android.scace.io.ui.screens.auth.SignInScreen
@@ -348,6 +349,8 @@ class ScaceAuthTest {
         )
         assertTrue(okRes.isSuccess)
         assertEquals("oa_access_1", tokenStore.loadSession()?.bearerToken)
+        assertEquals("oa_access_1", ScaceAuthHeaderStore.bearerToken)
+        assertEquals("org_sso", ScaceAuthHeaderStore.organizationId)
         assertEquals(AuthMethod.OAUTH_PKCE, tokenStore.loadSession()?.authMethod)
         mockServer.takeRequest() // /api/v1/oauth/token
         mockServer.takeRequest() // /api/v1/me
@@ -387,17 +390,20 @@ class ScaceAuthTest {
         assertNotNull(restored)
         assertEquals("oa_access_2", tokenStore.loadSession()?.bearerToken)
         assertEquals("oa_refresh_2", tokenStore.loadSession()?.refreshToken)
+        assertEquals("oa_access_2", ScaceAuthHeaderStore.bearerToken)
         val refreshReq = mockServer.takeRequest()
         assertEquals("/api/v1/oauth/token", refreshReq.path)
         assertTrue(refreshReq.body.readUtf8().contains("grant_type=refresh_token"))
         mockServer.takeRequest() // /api/v1/me
 
-        // Sign out revokes OAuth token
+        // Sign out revokes OAuth token and clears ScaceAuthHeaderStore
         mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{}"""))
         coordinator.signOut()
         val revokeReq = mockServer.takeRequest()
         assertEquals("/api/v1/oauth/revoke", revokeReq.path)
         assertNull(tokenStore.loadSession())
+        assertNull(ScaceAuthHeaderStore.bearerToken)
+        assertNull(ScaceAuthHeaderStore.organizationId)
     }
 
     @Test
@@ -615,5 +621,85 @@ class ScaceAuthTest {
         assertTrue(orderRes is ApiCallResult.Success)
         assertEquals(1, (orderRes as ApiCallResult.Success).data.lines.size)
         assertEquals("/api/v1/orders/ord_99", mockServer.takeRequest().path)
+    }
+
+    @Test
+    fun testAttendanceReviewAndPhotoProofApiContracts() = runBlocking {
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "attendance": { "id": "att_1", "shiftId": "shf_1", "staffId": "stf_1", "status": "CLOCKED_IN" } }"""
+            )
+        )
+        val reviewRes = api.reviewAttendance("t_live", "org_1", "att_1", approve = true, note = "Verified shift")
+        assertTrue(reviewRes is ApiCallResult.Success)
+        val reviewReq = mockServer.takeRequest()
+        assertEquals("/api/v1/work-shifts/attendance/att_1/review", reviewReq.path)
+        val reviewJson = JSONObject(reviewReq.body.readUtf8())
+        assertTrue(reviewJson.getBoolean("approve"))
+        assertFalse(reviewJson.has("decision"))
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{ "id": "wi_1", "itemNumber": "WI-1", "title": "Seal check", "status": "IN_PROGRESS", "priority": "NORMAL", "photoProofUrl": "/api/v1/storage/objects/obj_9/content" }"""
+            )
+        )
+        val proofRes = api.updateWorkItemPhotoProof("t_live", "org_1", "wi_1", "/api/v1/storage/objects/obj_9/content")
+        assertTrue(proofRes is ApiCallResult.Success)
+        val proofReq = mockServer.takeRequest()
+        assertEquals("PATCH", proofReq.method)
+        assertEquals("/api/v1/work-items/wi_1", proofReq.path)
+        assertEquals(
+            "/api/v1/storage/objects/obj_9/content",
+            JSONObject(proofReq.body.readUtf8()).getJSONObject("metadata").getString("photoProofUrl")
+        )
+    }
+
+    @Test
+    fun testSignInScreenSupportsBrowserSsoPasswordResetAndEmailVerification() {
+        var ssoLaunched = false
+        var passwordSubmitted: Triple<String, String, Boolean>? = null
+        var verifiedOtpSubmitted: Pair<String, String>? = null
+        var resetSubmitted: Triple<String, String, String>? = null
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                SignInScreen(
+                    preferences = UserPreferences(),
+                    authState = AuthUiState(pendingVerificationEmail = "pending@scace.io"),
+                    onSignInPassword = { email, pwd, keep -> passwordSubmitted = Triple(email, pwd, keep) },
+                    onVerifyEmailOtp = { email, otp -> verifiedOtpSubmitted = email to otp },
+                    onResetPasswordWithOtp = { email, otp, newPwd, onSuccess ->
+                        resetSubmitted = Triple(email, otp, newPwd)
+                        onSuccess()
+                    },
+                    onLaunchOAuthPkce = { ssoLaunched = true }
+                )
+            }
+        }
+
+        // SSO button is rendered and triggers Chrome Custom Tabs launch
+        composeTestRule.onNodeWithTag("signin_sso_browser_button").performScrollTo().performClick()
+        assertTrue(ssoLaunched)
+
+        // Pending 403 Email Verification card submits 6-digit code
+        composeTestRule.onNodeWithTag("signin_email_verification_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("signin_verify_email_otp_input").performScrollTo().performTextInput("123456")
+        composeTestRule.onNodeWithTag("signin_verify_email_confirm_button").performScrollTo().performClick()
+        assertEquals("pending@scace.io" to "123456", verifiedOtpSubmitted)
+
+        // Password accordion starts collapsed and expands on toggle click
+        composeTestRule.onNodeWithTag("signin_password_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("signin_identifier_input").performScrollTo().performTextInput("ops@scace.io")
+        composeTestRule.onNodeWithTag("signin_password_section_toggle").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("signin_password_input").performScrollTo().performTextInput("Secret123!")
+        composeTestRule.onNodeWithTag("signin_password_submit_button").performScrollTo().performClick()
+        assertEquals(Triple("ops@scace.io", "Secret123!", true), passwordSubmitted)
+
+        // Forgot-password view inside accordion submits reset OTP + new password
+        composeTestRule.onNodeWithTag("signin_forgot_password_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("signin_reset_otp_input").performScrollTo().performTextInput("654321")
+        composeTestRule.onNodeWithTag("signin_reset_new_password_input").performScrollTo().performTextInput("NewPass123!")
+        composeTestRule.onNodeWithTag("signin_reset_submit_button").performScrollTo().performClick()
+        assertEquals(Triple("ops@scace.io", "654321", "NewPass123!"), resetSubmitted)
     }
 }

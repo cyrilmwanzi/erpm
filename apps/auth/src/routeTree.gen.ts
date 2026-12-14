@@ -10,16 +10,21 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as CreateOrganizationRouteImport } from './routes/create-organization'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as VerifyOtpRouteImport } from './routes/verify-otp'
 import { Route as WorkspacesRouteImport } from './routes/workspaces'
 import { Route as AcceptInviteIndexRouteImport } from './routes/accept-invite.index'
 import { Route as AcceptInviteInvitationIdRouteImport } from './routes/accept-invite.$invitationId'
+import { Route as AndroidCallbackRouteImport } from './routes/android.callback'
+import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as AndroidCallbackRouteImport } from './routes/android.callback'
 import { Route as COrgSlugRouteImport } from './routes/c.$orgSlug'
 import { Route as OauthConsentRouteImport } from './routes/oauth.consent'
 import { Route as OauthDeviceRouteImport } from './routes/oauth.device'
@@ -27,6 +32,11 @@ import { Route as OauthDeviceRouteImport } from './routes/oauth.device'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CallbackRoute = CallbackRouteImport.update({
+  id: '/callback',
+  path: '/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CreateOrganizationRoute = CreateOrganizationRouteImport.update({
@@ -59,6 +69,11 @@ const SignUpRoute = SignUpRouteImport.update({
   path: '/sign-up',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VerifyEmailRoute = VerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VerifyOtpRoute = VerifyOtpRouteImport.update({
   id: '/verify-otp',
   path: '/verify-otp',
@@ -80,6 +95,21 @@ const AcceptInviteInvitationIdRoute =
     path: '/accept-invite/$invitationId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AndroidCallbackRoute = AndroidCallbackRouteImport.update({
+  id: '/android/callback',
+  path: '/android/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCallbackRoute = AuthCallbackRouteImport.update({
+  id: '/auth/callback',
+  path: '/auth/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AndroidCallbackRoute = AndroidCallbackRouteImport.update({
+  id: '/android/callback',
+  path: '/android/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const COrgSlugRoute = COrgSlugRouteImport.update({
   id: '/c/$orgSlug',
   path: '/c/$orgSlug',
@@ -98,15 +128,19 @@ const OauthDeviceRoute = OauthDeviceRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/callback': typeof CallbackRoute
   '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/android/callback': typeof AndroidCallbackRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
@@ -114,15 +148,19 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/callback': typeof CallbackRoute
   '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/android/callback': typeof AndroidCallbackRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
@@ -131,15 +169,19 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/callback': typeof CallbackRoute
   '/create-organization': typeof CreateOrganizationRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/mcp': typeof McpRoute
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/verify-otp': typeof VerifyOtpRoute
   '/workspaces': typeof WorkspacesRoute
   '/accept-invite/$invitationId': typeof AcceptInviteInvitationIdRoute
+  '/android/callback': typeof AndroidCallbackRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/c/$orgSlug': typeof COrgSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/oauth/device': typeof OauthDeviceRoute
@@ -149,15 +191,19 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/callback'
     | '/create-organization'
     | '/forgot-password'
     | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
+    | '/verify-email'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/android/callback'
+    | '/auth/callback'
     | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
@@ -165,15 +211,19 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/callback'
     | '/create-organization'
     | '/forgot-password'
     | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
+    | '/verify-email'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/android/callback'
+    | '/auth/callback'
     | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
@@ -181,15 +231,19 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/callback'
     | '/create-organization'
     | '/forgot-password'
     | '/mcp'
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
+    | '/verify-email'
     | '/verify-otp'
     | '/workspaces'
     | '/accept-invite/$invitationId'
+    | '/android/callback'
+    | '/auth/callback'
     | '/c/$orgSlug'
     | '/oauth/consent'
     | '/oauth/device'
@@ -198,15 +252,19 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CallbackRoute: typeof CallbackRoute
   CreateOrganizationRoute: typeof CreateOrganizationRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   McpRoute: typeof McpRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
+  VerifyEmailRoute: typeof VerifyEmailRoute
   VerifyOtpRoute: typeof VerifyOtpRoute
   WorkspacesRoute: typeof WorkspacesRoute
   AcceptInviteInvitationIdRoute: typeof AcceptInviteInvitationIdRoute
+  AndroidCallbackRoute: typeof AndroidCallbackRoute
+  AuthCallbackRoute: typeof AuthCallbackRoute
   COrgSlugRoute: typeof COrgSlugRoute
   OauthConsentRoute: typeof OauthConsentRoute
   OauthDeviceRoute: typeof OauthDeviceRoute
@@ -220,6 +278,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/callback': {
+      id: '/callback'
+      path: '/callback'
+      fullPath: '/callback'
+      preLoaderRoute: typeof CallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/create-organization': {
@@ -264,6 +329,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/verify-email': {
+      id: '/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof VerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/verify-otp': {
       id: '/verify-otp'
       path: '/verify-otp'
@@ -292,6 +364,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcceptInviteInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/android/callback': {
+      id: '/android/callback'
+      path: '/android/callback'
+      fullPath: '/android/callback'
+      preLoaderRoute: typeof AndroidCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/android/callback': {
+      id: '/android/callback'
+      path: '/android/callback'
+      fullPath: '/android/callback'
+      preLoaderRoute: typeof AndroidCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/callback': {
+      id: '/auth/callback'
+      path: '/auth/callback'
+      fullPath: '/auth/callback'
+      preLoaderRoute: typeof AuthCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/c/$orgSlug': {
       id: '/c/$orgSlug'
       path: '/c/$orgSlug'
@@ -318,15 +411,19 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CallbackRoute: CallbackRoute,
   CreateOrganizationRoute: CreateOrganizationRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   McpRoute: McpRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
+  VerifyEmailRoute: VerifyEmailRoute,
   VerifyOtpRoute: VerifyOtpRoute,
   WorkspacesRoute: WorkspacesRoute,
   AcceptInviteInvitationIdRoute: AcceptInviteInvitationIdRoute,
+  AndroidCallbackRoute: AndroidCallbackRoute,
+  AuthCallbackRoute: AuthCallbackRoute,
   COrgSlugRoute: COrgSlugRoute,
   OauthConsentRoute: OauthConsentRoute,
   OauthDeviceRoute: OauthDeviceRoute,

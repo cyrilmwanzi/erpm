@@ -758,6 +758,9 @@ describe("Android Digital Asset Links & Passkey Authentication", () => {
     assert.equal(config.packageName, "android.scace.io");
     assert.equal(config.namespace, "android_app");
     assert.equal(config.assetLinksConfigured, true);
+    assert.ok(Array.isArray(config.sha256CertFingerprints));
+    assert.equal(config.sha256CertFingerprints.length, 1);
+    assert.ok(config.assetLinksUrl.endsWith("/.well-known/assetlinks.json"));
 
     const deleted = await service.deletePasskey("usr_owner_1", String(reg1.passkey.id));
     assert.equal(deleted.deleted, true);

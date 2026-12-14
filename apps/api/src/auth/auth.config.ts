@@ -1,3 +1,4 @@
+import "../config/env.js";
 import { disconnectPrisma, prisma, PlatformRole, type Prisma } from "@scace/db";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { passkey } from "@better-auth/passkey";
@@ -496,12 +497,69 @@ if (
 }
 
 const EMAIL_DELIVERY_CRITICAL_PATHS = new Set([
+  "/api/auth/sign-up/email",
   "/api/auth/email-otp/send-verification-otp",
   "/api/auth/send-verification-email",
   "/api/auth/request-password-reset",
   "/api/auth/forget-password",
   "/api/auth/email-otp/request-password-reset",
 ]);
+
+export async function issueEmailVerificationOtpSafe(
+  getAuth: () =>
+    | {
+        api?: {
+          createVerificationOTP?: (input: {
+            body: { email: string; type: "email-verification" };
+          }) => Promise<string>;
+        };
+      }
+    | null
+    | undefined,
+  email: string,
+): Promise<string | undefined> {
+  try {
+    const authInstance = getAuth();
+    const otp = await authInstance?.api?.createVerificationOTP?.({
+      body: {
+        email: email.trim().toLowerCase(),
+        type: "email-verification",
+      },
+    });
+    return typeof otp === "string" && otp.trim().length > 0
+      ? otp.trim()
+      : undefined;
+  } catch (err) {
+    console.warn(
+      `[better-auth:email-verification] Failed to issue companion OTP for ${email}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+export function normalizeForwardedProxyHeaders(
+  headers: Record<string, string | string[] | undefined>,
+): void {
+  const rawProto = headers["x-forwarded-proto"];
+  const protoCandidate = Array.isArray(rawProto) ? rawProto[0] : rawProto;
+  if (typeof protoCandidate === "string" && (Array.isArray(rawProto) || protoCandidate.includes(","))) {
+    const firstProto = protoCandidate.split(",")[0]?.trim().toLowerCase();
+    if (firstProto === "http" || firstProto === "https") {
+      headers["x-forwarded-proto"] = firstProto;
+    }
+  }
+
+  const rawHost = headers["x-forwarded-host"];
+  const hostCandidate = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+  if (typeof hostCandidate === "string" && (Array.isArray(rawHost) || hostCandidate.includes(","))) {
+    const firstHost = hostCandidate.split(",")[0]?.trim();
+    if (firstHost) {
+      headers["x-forwarded-host"] = firstHost;
+    }
+  }
+}
 
 export function wrapAuthWithEmailDeliveryErrors<
   T extends { handler: (req: Request) => Promise<Response> },
@@ -530,6 +588,9 @@ export function wrapAuthWithEmailDeliveryErrors<
           JSON.stringify({
             code: deliveryError.code,
             message: deliveryError.message,
+            ...(pathname === "/api/auth/sign-up/email"
+              ? { userCreated: true }
+              : {}),
           }),
           {
             status,
@@ -590,6 +651,46 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
     enabled: true,
     autoSignIn: true,
     requireEmailVerification: true,
+    async onExistingUserSignUp({ user }, request) {
+      if (user.emailVerified) {
+        return;
+      }
+      let callbackURL: string | undefined;
+      if (request) {
+        try {
+          const contentType = request.headers.get("content-type") ?? "";
+          if (contentType.includes("application/json")) {
+            const parsedBody = (await request.clone().json()) as {
+              callbackURL?: unknown;
+            };
+            if (
+              typeof parsedBody?.callbackURL === "string" &&
+              parsedBody.callbackURL.trim().length > 0
+            ) {
+              callbackURL =
+                sanitizeAuthRedirectTarget(
+                  parsedBody.callbackURL.trim(),
+                  getEnv(),
+                ) ?? undefined;
+            }
+          }
+        } catch {
+          // Ignore malformed request body
+        }
+      }
+      const forwardedHeaders = new Headers();
+      const originHeader = request?.headers.get("origin");
+      if (originHeader) forwardedHeaders.set("origin", originHeader);
+      const hostHeader = request?.headers.get("host");
+      if (hostHeader) forwardedHeaders.set("host", hostHeader);
+      await auth.api.sendVerificationEmail({
+        body: {
+          email: user.email,
+          ...(callbackURL ? { callbackURL } : {}),
+        },
+        headers: forwardedHeaders,
+      });
+    },
     async sendResetPassword({ user, url, token }) {
       const runtimeEnv = getEnv();
       const resetUrl = buildPortalPasswordResetUrl({
@@ -615,10 +716,15 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
         token,
         env: runtimeEnv,
       });
+      const otp =
+        user.emailVerified === true
+          ? undefined
+          : await issueEmailVerificationOtpSafe(() => auth, user.email);
       await emailDelivery.sendVerificationEmail({
         to: user.email,
         userName: user.name,
         verificationUrl,
+        ...(otp ? { otp, otpExpiresInMinutes: 10 } : {}),
       });
     },
   },

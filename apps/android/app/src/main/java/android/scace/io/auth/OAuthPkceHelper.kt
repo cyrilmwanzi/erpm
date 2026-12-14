@@ -31,7 +31,9 @@ sealed interface OAuthCallbackParseResult {
 object OAuthPkceHelper {
     const val REDIRECT_URI_CUSTOM_SCHEME = "scace://oauth/callback"
     const val REDIRECT_URI_APP_LINK = "https://auth.scace.io/android/callback"
-    const val DEFAULT_SCOPE = "openid profile email offline_access org:read inventory:read order:read"
+    const val DEFAULT_FIRST_PARTY_CLIENT_ID = "scace_android"
+    const val DEFAULT_SCOPE =
+        "openid profile email offline_access erpWorkspace:read organizationSettings:read staff:read staff:selfUpdate location:read device:read device:checkIn workShift:read workShift:clockIn workItem:read workItem:create workItem:update workItem:logTime workItem:submitReview workItem:approve workItem:complete timeOff:read timeOff:request timeOff:approve storage:read storage:upload order:read invoice:read receipt:read communication:read"
     private const val PLACEHOLDER_CLIENT_ID = "YOUR_SCACE_OAUTH_CLIENT_ID"
 
     private val secureRandom = SecureRandom()

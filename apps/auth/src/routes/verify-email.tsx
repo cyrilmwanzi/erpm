@@ -329,7 +329,7 @@ function VerifyEmailPage() {
         callbackURL: `${portalOrigin}/callback${callbackSuffix}`,
       });
       setResendNotice(
-        `If an unverified account exists for ${cleanEmail}, a new verification link has been sent.`,
+        `If an unverified account exists for ${cleanEmail}, a new verification email (link and 6-digit code) has been sent.`,
       );
     } catch (err) {
       setError(formatAuthError(err));

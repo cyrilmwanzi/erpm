@@ -327,7 +327,7 @@ function SignInPage() {
         callbackURL: `${portalOrigin}/callback${suffix}`,
       });
       setVerificationLinkNotice(
-        `Verification link sent to ${cleanEmail}. Check your inbox and click the link to verify your email.`,
+        `Verification email (link and 6-digit code) sent to ${cleanEmail}. Check your inbox to verify your email.`,
       );
     } catch (err) {
       setError(formatAuthError(err));

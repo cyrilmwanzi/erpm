@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import {
   disconnectPrisma,
   forOrganization,
+  isPrismaMockActive,
   organizationPrisma,
   prisma,
 } from "@scace/db";
@@ -28,6 +29,9 @@ export class PrismaService implements OnModuleDestroy {
   }
 
   async ping(): Promise<boolean> {
+    if (process.env.NODE_ENV === "production" && isPrismaMockActive()) {
+      throw new Error("PostgreSQL is not connected (running without DATABASE_URL in production).");
+    }
     await this.raw.$queryRaw`SELECT 1`;
     return true;
   }

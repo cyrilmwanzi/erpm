@@ -85,7 +85,7 @@ function VerifyOtpPage() {
   );
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [trustBrowser, setTrustBrowser] = useState(true);
-  const [cooldown, setCooldown] = useState(search.deliveryError ? 0 : 30);
+  const [cooldown, setCooldown] = useState(0);
   const [resending, setResending] = useState(false);
   const [resendingLink, setResendingLink] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -93,7 +93,7 @@ function VerifyOtpPage() {
   const [error, setError] = useState<FormattedAuthError | null>(() =>
     search.deliveryError
       ? {
-          message: `Account created, but sending the verification code failed: ${search.deliveryError}`,
+          message: `Account created, but sending the verification email failed: ${search.deliveryError}`,
           needsEmailVerification: true,
         }
       : null,
@@ -254,7 +254,7 @@ function VerifyOtpPage() {
       });
       setCooldown(30);
       setStatusMessage(
-        `A verification link was sent to ${targetEmail}. Click the link in your inbox or enter your 6-digit code below.`,
+        `A verification email (link and 6-digit code) was sent to ${targetEmail}. Click the link in your inbox or enter your 6-digit code below.`,
       );
     } catch (err) {
       setError(formatAuthError(err));

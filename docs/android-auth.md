@@ -285,9 +285,11 @@ suspend fun signInWithEmailOtp(
 
 Use **OAuth2 Authorization Code + PKCE (`S256`)** when you want Scace Auth's hosted UI (`https://auth.scace.io`) to handle Sign-In (**Passkeys**, **Email + Password**, **6-digit Email OTP**, **Enterprise SSO**), consent, and organization selection automatically, returning scoped `access_token` + rotating `refresh_token` credentials.
 
-### Step 1: Register an Android OAuth Client
+### Step 1: Use the Built-in First-Party Client (`scace_android`) or Register a Per-Organization Client
 
-Create a public PKCE client in your organization via `POST /api/v1/auth/oauth-clients`:
+For the first-party Scace Workforce Android app, set `client_id` to `scace_android` directly—Scace API automatically provisions a first-party `PUBLIC_PKCE` client (`scace_android_<organizationId>`) for the active workspace and enables `ANDROID_MOBILE` device registration, `scace://oauth/callback`, and `/android/callback`.
+
+If you want to register a custom per-organization Android OAuth client instead, create one via `POST /api/v1/auth/oauth-clients`:
 
 ```json
 {
@@ -305,11 +307,31 @@ Create a public PKCE client in your organization via `POST /api/v1/auth/oauth-cl
     "profile",
     "email",
     "offline_access",
-    "org:read",
-    "inventory:read",
-    "inventory:write",
+    "erpWorkspace:read",
+    "organizationSettings:read",
+    "staff:read",
+    "staff:selfUpdate",
+    "location:read",
+    "device:read",
+    "device:checkIn",
+    "workShift:read",
+    "workShift:clockIn",
+    "workItem:read",
+    "workItem:create",
+    "workItem:update",
+    "workItem:logTime",
+    "workItem:submitReview",
+    "workItem:approve",
+    "workItem:complete",
+    "timeOff:read",
+    "timeOff:request",
+    "timeOff:approve",
+    "storage:read",
+    "storage:upload",
     "order:read",
-    "order:write"
+    "invoice:read",
+    "receipt:read",
+    "communication:read"
   ],
   "isFirstParty": true,
   "requireConsent": false
@@ -317,6 +339,8 @@ Create a public PKCE client in your organization via `POST /api/v1/auth/oauth-cl
 ```
 
 ### Step 2: Generate PKCE (`S256`) & Launch Chrome Custom Tabs
+
+`https://auth.scace.io/android/callback` in Scace Auth forwards validated authorization parameters (`code`, `state`, `iss`, `error`, `error_description`) directly back to `scace://oauth/callback`.
 
 ```kotlin
 fun generateCodeVerifier(): String {
@@ -333,11 +357,11 @@ fun generateCodeChallengeS256(verifier: String): String {
 
 fun launchScaceCustomTabsLogin(
     context: Context,
-    clientId: String,
+    clientId: String = "scace_android",
     redirectUri: String = "scace://oauth/callback",
     codeChallenge: String,
     state: String,
-    scope: String = "openid profile email offline_access org:read inventory:read order:read",
+    scope: String = "openid profile email offline_access erpWorkspace:read organizationSettings:read staff:read location:read workShift:read workShift:clockIn workItem:read communication:read",
 ) {
     val authUri = Uri.parse("https://auth.scace.io/oauth/consent").buildUpon()
         .appendQueryParameter("client_id", clientId)
@@ -359,14 +383,14 @@ fun launchScaceCustomTabsLogin(
 
 ### Step 3: Exchange Authorization Code for Tokens (`POST /api/v1/oauth/token`)
 
-Inside `OAuthCallbackActivity`, verify the returned `state` equals the saved `state`, then exchange `code` + `code_verifier`:
+Inside `MainActivity` / callback handler, verify the returned `state` equals the saved `state`, then exchange `code` + `code_verifier`:
 
 ```http
 POST /api/v1/oauth/token HTTP/1.1
 Host: api.scace.io
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=authorization_code&client_id=scace_cli_...&code=scace_ac_...&redirect_uri=scace%3A%2F%2Foauth%2Fcallback&code_verifier=...
+grant_type=authorization_code&client_id=scace_android&code=scace_ac_...&redirect_uri=scace%3A%2F%2Foauth%2Fcallback&code_verifier=...
 ```
 
 Refresh tokens use rotation with reuse detection (`POST /api/v1/oauth/token` with `grant_type=refresh_token`). Sign-out revokes tokens via `POST /api/v1/oauth/revoke`.

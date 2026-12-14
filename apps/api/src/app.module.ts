@@ -3,7 +3,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { SentryModule } from "@sentry/nestjs/setup";
 import { AuthModule } from "@thallesp/nestjs-better-auth";
 import { AddonsModule } from "./addons/addons.module.js";
-import { auth } from "./auth/auth.config.js";
+import { auth, normalizeForwardedProxyHeaders } from "./auth/auth.config.js";
 import { EnterpriseAuthModule } from "./auth/enterprise-auth.module.js";
 import { MeController } from "./auth/me.controller.js";
 import { UnifiedAuthGuard } from "./auth/unified-auth.guard.js";
@@ -55,6 +55,18 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
       isGlobal: true,
       disableGlobalAuthGuard: true,
       disableTrustedOriginsCors: true,
+      middleware: (req, _res, next) => {
+        const nodeReq = (req as unknown as {
+          raw?: { headers?: Record<string, string | string[] | undefined> };
+          headers?: Record<string, string | string[] | undefined>;
+        }).raw ?? (req as unknown as {
+          headers?: Record<string, string | string[] | undefined>;
+        });
+        if (nodeReq?.headers) {
+          normalizeForwardedProxyHeaders(nodeReq.headers);
+        }
+        return next();
+      },
       bodyParser: {
         json: { limit: "1mb" },
         urlencoded: { limit: "1mb", extended: false },

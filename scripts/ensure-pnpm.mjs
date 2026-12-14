@@ -20,7 +20,8 @@ export function ensurePnpm() {
   });
 
   const localBinDir = path.join(rootDir, "node_modules/.bin");
-  if (fs.existsSync(localBinDir)) {
+  try {
+    fs.mkdirSync(localBinDir, { recursive: true });
     const localPnpm = path.join(
       localBinDir,
       process.platform === "win32" ? "pnpm.cmd" : "pnpm",
@@ -39,10 +40,19 @@ export function ensurePnpm() {
     if (!currentPath.split(pathSep).includes(localBinDir)) {
       process.env.PATH = `${localBinDir}${pathSep}${currentPath}`;
     }
+  } catch {
+    // Ignore read-only node_modules errors
   }
 
   const recheck = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
   if (!recheck.error && recheck.status === 0) {
+    return true;
+  }
+
+  const corepackCheck = spawnSync(corepackBin, ["pnpm", "--version"], {
+    stdio: "ignore",
+  });
+  if (!corepackCheck.error && corepackCheck.status === 0) {
     return true;
   }
 
