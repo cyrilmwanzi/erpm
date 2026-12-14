@@ -285,7 +285,7 @@ function SignUpPage() {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="marcus.vance@vektor.co.ke"
+            placeholder="marcus.vance@Scace.co.ke"
             autoComplete="email"
             required
             className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface text-body-md focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"

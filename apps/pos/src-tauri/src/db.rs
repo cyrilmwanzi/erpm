@@ -796,7 +796,7 @@ fn seed_if_empty(conn: &Connection) -> Result<()> {
                 opened_at, opening_float, status
              ) VALUES (
                 1, 'SHIFT-0402', 'BR-04 Chicago', 'Register #02', 'Elena Rostova',
-                'elena.rostova@vektor-ops.com', '08:00', 500.00, 'Locked'
+                'elena.rostova@Scace-ops.com', '08:00', 500.00, 'Locked'
              )",
             [],
         )?;

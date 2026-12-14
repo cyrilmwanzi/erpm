@@ -498,7 +498,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
     assert.equal(pending.email, "maya.lin@apexretail.com");
     assert.equal(pending.emailMasked, "ma******@apexretail.com");
     assert.equal(pending.organization.name, "Apex Retail Group");
-    assert.deepEqual(pending.grantedApps, ["Vektor ERP", "Scace POS"]);
+    assert.deepEqual(pending.grantedApps, ["Scace ERP", "Scace POS"]);
 
     const expired = await service.getInvitationPreview("inv_expired_1");
     assert.equal(expired.expired, true);
@@ -535,7 +535,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
         {
           id: "client_row_1",
           organizationId: "org_1",
-          clientId: "vektor-web-pos",
+          clientId: "Scace-web-pos",
           name: "Scace POS Terminal",
           description: "Front-counter checkout client",
           clientType: "PUBLIC",
@@ -558,7 +558,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
     };
 
     const preview = await oauthService.previewAuthorizationRequest(tenant, {
-      clientId: "vektor-web-pos",
+      clientId: "Scace-web-pos",
       redirectUri: "https://pos.scace.io/callback",
       scope: "openid item:read",
       state: "xyz_state_123",
@@ -566,7 +566,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
       codeChallengeMethod: "S256",
     });
 
-    assert.equal(preview.client.clientId, "vektor-web-pos");
+    assert.equal(preview.client.clientId, "Scace-web-pos");
     assert.equal(preview.client.name, "Scace POS Terminal");
     assert.equal(preview.organization.name, "Apex Retail Group");
     assert.deepEqual(preview.scopes, ["openid", "item:read"]);
@@ -575,7 +575,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
     await assert.rejects(
       () =>
         oauthService.previewAuthorizationRequest(tenant, {
-          clientId: "vektor-web-pos",
+          clientId: "Scace-web-pos",
           redirectUri: "https://evil.example.com/callback",
           codeChallenge: "a".repeat(43),
           codeChallengeMethod: "S256",
@@ -586,7 +586,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
     await assert.rejects(
       () =>
         oauthService.previewAuthorizationRequest(tenant, {
-          clientId: "vektor-web-pos",
+          clientId: "Scace-web-pos",
           redirectUri: "https://pos.scace.io/callback",
           scope: "erp:admin",
           codeChallenge: "a".repeat(43),
@@ -766,7 +766,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
                 name: "Liam Vance",
                 email: "liam@apexretail.com",
               },
-              grantedApps: ["Vektor ERP", "Scace POS"],
+              grantedApps: ["Scace ERP", "Scace POS"],
             }),
           );
           return;

@@ -527,7 +527,7 @@ export const SEED_SHIFT: ShiftSession = {
   branchName: 'BR-04 Chicago',
   registerName: 'Register #02',
   cashierName: 'Elena Rostova',
-  cashierEmail: 'elena.rostova@vektor-ops.com',
+  cashierEmail: 'elena.rostova@Scace-ops.com',
   openedAt: '08:00',
   openingFloat: 500.0,
   status: 'Locked',

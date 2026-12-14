@@ -467,11 +467,27 @@ jobs:
       - name: Build POS Tauri installer
         run: pnpm --filter pos tauri build ${{ matrix.args }}
 
+      - name: Stage POS desktop installers
+        shell: bash
+        run: |
+          mkdir -p pos-dist
+          find "${{ matrix.bundle_path }}" -maxdepth 2 -type f \( \
+            -name "*.dmg" -o \
+            -name "*.AppImage" -o \
+            -name "*.deb" -o \
+            -name "*.rpm" -o \
+            -name "*.msi" -o \
+            -name "*.exe" -o \
+            -name "*.zip" -o \
+            -name "*.sig" -o \
+            \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" -exec cp -v {} pos-dist/ \;
+
       - name: Upload POS desktop installers
         uses: actions/upload-artifact@v4
         with:
           name: scace-pos-${{ matrix.platform }}
-          path: ${{ matrix.bundle_path }}/
+          path: pos-dist/
           if-no-files-found: error
           retention-days: 7
 
@@ -496,9 +512,24 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.check-changesets.outputs.current_version }}
         run: |
-          mapfile -d '' assets < <(find release-assets -type f ! -path '*.app/*' ! -path '*.AppDir/*' -print0 | sort -z)
+          mkdir -p final-pos-assets
+          rm -rf final-pos-assets/*
+          find release-assets -type f \( \
+            -name "*.dmg" -o \
+            -name "*.AppImage" -o \
+            -name "*.deb" -o \
+            -name "*.rpm" -o \
+            -name "*.msi" -o \
+            -name "*.exe" -o \
+            -name "*.zip" -o \
+            -name "*.sig" -o \
+            -name "scace-pos-web.tar.gz" -o \
+            \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" ! -path "*/tools/*" ! -path "*/share/*" ! -path "*/data/*" ! -path "*/control/*" ! -path "*.app/*" ! -path "*.AppDir/*" -exec cp -v {} final-pos-assets/ \;
+
+          mapfile -d '' assets < <(find final-pos-assets -maxdepth 1 -type f -print0 | sort -z)
           if [ "${#assets[@]}" -eq 0 ]; then
-            echo "ERROR: No POS release assets were downloaded."
+            echo "ERROR: No POS release assets were downloaded or matched."
             exit 1
           fi
           echo "Uploading ${#assets[@]} POS release asset(s) to ${GH_REPO}@${TAG}:"

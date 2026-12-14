@@ -66,7 +66,7 @@ class PasskeyTest {
         val jsonStr = ScacePasskeyManager.buildCreatePasskeyRequestJson(
             challenge = challenge,
             staffId = "EMP-0419",
-            userEmail = "elena.rostova@vektor.co.ke",
+            userEmail = "elena.rostova@scace.co.ke",
             displayName = "Elena Rostova",
             excludeCredentialIds = listOf("cred-existing-1")
         )
@@ -74,7 +74,7 @@ class PasskeyTest {
         assertEquals(challenge, json.getString("challenge"))
         assertEquals("auth.scace.io", json.getJSONObject("rp").getString("id"))
         assertEquals("Scace Workforce", json.getJSONObject("rp").getString("name"))
-        assertEquals("elena.rostova@vektor.co.ke", json.getJSONObject("user").getString("name"))
+        assertEquals("elena.rostova@scace.co.ke", json.getJSONObject("user").getString("name"))
         assertEquals("Elena Rostova", json.getJSONObject("user").getString("displayName"))
         val decodedUserId = String(
             ScacePasskeyManager.decodeBase64Url(json.getJSONObject("user").getString("id")),
@@ -144,7 +144,7 @@ class PasskeyTest {
             label = "Google Password Manager (Pixel 8 Pro)",
             providerName = "Google Password Manager",
             rpId = "auth.scace.io",
-            userEmail = "elena.rostova@vektor.co.ke",
+            userEmail = "elena.rostova@scace.co.ke",
             staffId = "EMP-0419",
             createdAtLabel = "Dec 01, 2026 · 23:10",
             lastUsedLabel = "Registered Dec 01, 2026 · 23:10"
@@ -194,7 +194,7 @@ class PasskeyTest {
             label = "Google Password Manager (Pixel 8)",
             providerName = "Google Password Manager",
             rpId = "auth.scace.io",
-            userEmail = "elena.rostova@vektor.co.ke",
+            userEmail = "elena.rostova@scace.co.ke",
             staffId = "EMP-0419",
             createdAtLabel = "Dec 01, 2026 · 23:00",
             lastUsedLabel = "Registered Dec 01, 2026 · 23:00"

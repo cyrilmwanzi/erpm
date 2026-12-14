@@ -108,7 +108,7 @@ function ResetPasswordPage() {
     <AuthSplitLayout
       panelSubtitle="Account Recovery"
       panelTitle="Set a new password for your workspace."
-      panelDescription="Completing this step updates your credentials across Vektor ERP, Scace POS, and Production and revokes older browser sessions."
+      panelDescription="Completing this step updates your credentials across Scace ERP, Scace POS, and Production and revokes older browser sessions."
       panelFooterLeft="AUDIT LOGGED · TLS 1.3"
       panelBody={
         <div className="flex flex-col gap-gutter-sm pt-2">

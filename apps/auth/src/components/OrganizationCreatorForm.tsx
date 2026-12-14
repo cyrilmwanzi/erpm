@@ -72,7 +72,7 @@ const MODULE_ITEMS: Array<{
 }> = [
   {
     key: "erp",
-    title: "Vektor ERP",
+    title: "Scace ERP",
     description: "Inventory, procurement, suppliers, orders & invoicing",
   },
   {
@@ -82,7 +82,7 @@ const MODULE_ITEMS: Array<{
   },
   {
     key: "production",
-    title: "Vektor Production",
+    title: "Scace Production",
     description: "Bills of material, batch runs, QC checkpoints & costing",
   },
 ];
@@ -537,7 +537,7 @@ export function OrganizationCreatorForm({
           type="text"
           value={name}
           onChange={(e) => handleNameChange(e.target.value)}
-          placeholder="Vektor Operations Ltd"
+          placeholder="Scace Operations Ltd"
           autoComplete="organization"
           required
           minLength={2}
@@ -575,7 +575,7 @@ export function OrganizationCreatorForm({
             type="text"
             value={slug}
             onChange={(e) => handleSlugChange(e.target.value)}
-            placeholder="vektor-operations"
+            placeholder="Scace-operations"
             required
             minLength={2}
             maxLength={48}
