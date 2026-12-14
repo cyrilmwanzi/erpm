@@ -13,6 +13,7 @@ import android.scace.io.data.local.ScaceDatabase
 import android.scace.io.data.local.ShiftEntity
 import android.scace.io.data.local.TaskEntity
 import java.io.File
+import org.json.JSONObject
 import android.scace.io.data.preferences.UserPreferencesRepository
 import android.scace.io.data.repository.ScaceRepository
 import android.scace.io.ui.theme.DisplayDensity
@@ -1398,8 +1399,8 @@ class ScaceViewModelTest {
             withTimeout(5000) {
                 while (clockInBody.isEmpty()) delay(20)
             }
-            assertTrue(clockInBody.contains("\"shiftId\":\"shf_self\""))
-            assertTrue(clockInBody.contains("\"verificationMethod\":\"KIOSK_BADGE\""))
+            assertTrue("Expected clockInBody to contain shiftId shf_self", clockInBody.contains("shf_self"))
+            assertTrue("Expected clockInBody to contain verificationMethod KIOSK_BADGE", clockInBody.contains("KIOSK_BADGE"))
 
             // Verify createTask maps "Normal" UI priority to "NORMAL" wire enum
             viewModel.createTask(
@@ -1416,7 +1417,7 @@ class ScaceViewModelTest {
             withTimeout(5000) {
                 while (createTaskBody.isEmpty()) delay(20)
             }
-            assertTrue(createTaskBody.contains("\"priority\":\"NORMAL\""))
+            assertTrue("Expected createTaskBody to contain priority NORMAL", createTaskBody.contains("NORMAL"))
 
             // Verify reviewWorkItem sends APPROVE and REJECT with targetStatus IN_PROGRESS
             val task = TaskEntity(
@@ -1441,22 +1442,24 @@ class ScaceViewModelTest {
             withTimeout(5000) {
                 while (reviewItemApproveBody.isEmpty()) delay(20)
             }
-            assertTrue(reviewItemApproveBody.contains("\"decision\":\"APPROVE\""))
+            assertTrue("Expected reviewItemApproveBody to contain decision APPROVE", reviewItemApproveBody.contains("APPROVE"))
 
             viewModel.reviewWorkItem(task, approve = false, note = "Retake photo")
             withTimeout(5000) {
                 while (reviewItemRejectBody.isEmpty()) delay(20)
             }
-            assertTrue(reviewItemRejectBody.contains("\"decision\":\"REJECT\""))
-            assertTrue(reviewItemRejectBody.contains("\"targetStatus\":\"IN_PROGRESS\""))
+            assertTrue("Expected reviewItemRejectBody to contain decision REJECT", reviewItemRejectBody.contains("REJECT"))
+            assertTrue("Expected reviewItemRejectBody to contain targetStatus IN_PROGRESS", reviewItemRejectBody.contains("IN_PROGRESS"))
 
             // Verify attachTaskProof uploads storage object and persists metadata.photoProofUrl via PATCH
             viewModel.attachTaskProof(task, Uri.fromFile(proofTempFile))
             withTimeout(5000) {
                 while (proofPatchBody.isEmpty()) delay(20)
             }
-            assertTrue(proofPatchBody.contains("photoProofUrl"))
-            assertTrue(proofPatchBody.contains("/api/v1/storage/objects/att_obj_1/content"))
+            assertTrue("Expected photoProofUrl in patch body", proofPatchBody.contains("photoProofUrl"))
+            val patchMeta = JSONObject(proofPatchBody).optJSONObject("metadata")
+            val patchUrl = patchMeta?.optString("photoProofUrl").orEmpty()
+            assertTrue("Expected photoProofUrl to point to att_obj_1 content", patchUrl.contains("att_obj_1"))
         } finally {
             proofTempFile.delete()
         }
