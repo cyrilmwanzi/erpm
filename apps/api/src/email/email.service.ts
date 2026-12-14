@@ -18,6 +18,7 @@ export interface SendEmailPayload {
   html: string;
   text: string;
   devPreviewUrl?: string;
+  devPreviewOtp?: string;
 }
 
 export interface SendEmailResult {
@@ -29,6 +30,8 @@ export interface VerificationEmailInput {
   to: string;
   userName: string;
   verificationUrl: string;
+  otp?: string;
+  otpExpiresInMinutes?: number;
 }
 
 export interface PasswordResetEmailInput {
@@ -238,8 +241,8 @@ export class EmailService {
 
       this.logger.log(
         `[DEV EMAIL FALLBACK] To=${payload.to} | Subject="${payload.subject}"${
-          payload.devPreviewUrl ? ` | ActionURL=${payload.devPreviewUrl}` : ""
-        }`,
+          payload.devPreviewOtp ? ` | OTP=${payload.devPreviewOtp}` : ""
+        }${payload.devPreviewUrl ? ` | ActionURL=${payload.devPreviewUrl}` : ""}`,
       );
       return { deliveredVia: "dev-fallback", messageId: null };
     }
@@ -294,19 +297,54 @@ export class EmailService {
   async sendVerificationEmail(input: VerificationEmailInput): Promise<void> {
     const safeName = escapeHtml(input.userName || "there");
     const safeUrl = escapeHtml(input.verificationUrl);
+    const otp = input.otp?.trim();
+    const ttlMinutes = input.otpExpiresInMinutes ?? 10;
+    const safeOtp = otp ? escapeHtml(otp) : null;
+
+    const textParts = [
+      `Hello ${input.userName || "there"},`,
+      "",
+      otp
+        ? "Verify your Scace email address using either the 6-digit code or the verification link below:"
+        : "Verify your email address to activate your Scace account:",
+      ...(otp
+        ? [
+            "",
+            `Your 6-digit Scace verification code is: ${otp}`,
+            `This code expires in ${ttlMinutes} minutes.`,
+          ]
+        : []),
+      "",
+      `Verification link: ${input.verificationUrl}`,
+      "",
+      "If you did not request this, you can safely ignore this email.",
+    ];
+
+    const otpHtmlSection = safeOtp
+      ? `
+          <div style="margin:0 0 20px;padding:16px 20px;background:#f5f3f4;border:1px solid #c5c6cd;border-radius:6px;text-align:center;">
+            <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#45474c;margin-bottom:8px;">
+              6-Digit Verification Code (expires in ${ttlMinutes} minutes)
+            </div>
+            <span style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:8px;color:#091426;">${safeOtp}</span>
+          </div>`
+      : "";
 
     await this.deliverEmail({
       to: input.to,
-      subject: "Verify your Scace email address",
+      subject: otp
+        ? `${otp} — Verify your Scace email address`
+        : "Verify your Scace email address",
       devPreviewUrl: input.verificationUrl,
-      text: `Hello ${input.userName || "there"},\n\nVerify your email address to activate your Scace account:\n${input.verificationUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+      ...(otp ? { devPreviewOtp: otp } : {}),
+      text: textParts.join("\n"),
       html: `
         <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#111827;">
           <h2 style="margin:0 0 12px;font-size:20px;">Verify your Scace email</h2>
           <p style="margin:0 0 16px;line-height:1.5;">Hi ${safeName},</p>
           <p style="margin:0 0 20px;line-height:1.5;">
             Please verify your email address before signing in to your Scace workspace.
-          </p>
+          </p>${otpHtmlSection}
           <p style="margin:0 0 24px;">
             <a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">
               Verify Email Address

@@ -345,5 +345,36 @@ describe('webIndexedDbBackend POS & Delivery persistence', () => {
     const afterDismiss = await webIndexedDbBackend.dismissPrintJob(jobs[0].id);
     expect(afterDismiss).toHaveLength(1);
   });
+
+  it('prints cloud receipt payloads and Z-reports and records retryable jobs on failure', async () => {
+    const currentSettings = await webIndexedDbBackend.getSettings();
+    const tcpSettings = {
+      ...currentSettings,
+      printerType: 'tcp' as const,
+      printerTarget: '192.168.1.99:9100',
+    };
+    await webIndexedDbBackend.updateSettings(tcpSettings);
+    const [receipt, report] = await Promise.all([
+      webIndexedDbBackend.listReceipts().then((list) => list[0]),
+      webIndexedDbBackend.getZReport(),
+    ]);
+
+    const receiptRes = await webIndexedDbBackend.printReceiptPayload(
+      { ...receipt, id: 'cloud-rec-1', receiptNumber: 'RCP-CLOUD-01' },
+      tcpSettings,
+      true,
+    );
+    expect(receiptRes.ok).toBe(false);
+    expect(receiptRes.jobId).toBeTruthy();
+
+    const zRes = await webIndexedDbBackend.printZReportPayload(report, tcpSettings);
+    expect(zRes.ok).toBe(false);
+    expect(zRes.jobId).toBeTruthy();
+
+    const jobs = await webIndexedDbBackend.listPrintJobs();
+    expect(jobs).toHaveLength(2);
+    const retryCloud = await webIndexedDbBackend.retryPrintJob(receiptRes.jobId!);
+    expect(retryCloud.fallbackToBrowser).toBe(true);
+  });
 });
 

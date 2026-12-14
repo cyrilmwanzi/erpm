@@ -1,5 +1,6 @@
 package android.scace.io.auth
 
+import android.scace.io.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -14,8 +15,8 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class ScaceAuthApi(
-    val apiBaseUrl: String = DEFAULT_API_BASE_URL,
-    val authBaseUrl: String = DEFAULT_AUTH_BASE_URL,
+    val apiBaseUrl: String = BuildConfig.SCACE_API_BASE_URL.trim().ifBlank { DEFAULT_API_BASE_URL },
+    val authBaseUrl: String = BuildConfig.SCACE_AUTH_BASE_URL.trim().ifBlank { DEFAULT_AUTH_BASE_URL },
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
     companion object {
@@ -1159,7 +1160,7 @@ class ScaceAuthApi(
         deviceCheckInToken: String? = null
     ): ApiCallResult<AttendanceLogDto> = runCatching {
         val payload = JSONObject().apply {
-            put("decision", if (approve) "APPROVE" else "REJECT")
+            put("approve", approve)
             if (!note.isNullOrBlank()) put("note", note.trim())
         }.toString().toRequestBody(JSON_MEDIA)
 
@@ -1614,6 +1615,29 @@ class ScaceAuthApi(
         if (code in 200..299) ApiCallResult.Success(parseWorkItem(JSONObject(body)))
         else extractErrorResult(code, body, "Failed to update checklist (HTTP $code).")
     }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating checklist.") }
+
+    suspend fun updateWorkItemPhotoProof(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        photoProofUrl: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<WorkItemDto> = runCatching {
+        val payload = JSONObject().apply {
+            put("metadata", JSONObject().apply {
+                put("photoProofUrl", photoProofUrl)
+            })
+        }.toString().toRequestBody(JSON_MEDIA)
+
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .patch(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(parseWorkItem(JSONObject(body)))
+        else extractErrorResult(code, body, "Failed to attach photo proof to work item (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating photo proof.") }
 
     suspend fun updateWorkItemStatus(
         bearerToken: String,
@@ -2775,6 +2799,7 @@ class ScaceAuthApi(
             "WORK_ITEM_REVIEW" -> "Work Review"
             "SHIFT_SWAP" -> "Swap"
             "SHIFT_HANDOVER" -> "Handover"
+            "TRANSFER_REQUEST" -> "Transfer"
             else -> obj.optString("category").ifBlank { "Request" }
         }
         val geofenceStatus = optStringOrNull(details, "geofenceStatus")

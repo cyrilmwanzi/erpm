@@ -754,6 +754,7 @@ pub async fn pos_get_branch_balances(
     location_id: Option<String>,
     item_id: Option<String>,
     search: Option<String>,
+    cursor: Option<String>,
 ) -> Result<Value, ScaceApiErrorPayload> {
     let mut path = "/api/v1/inventory/balances?limit=100".to_string();
     if let Some(loc) = location_id.filter(|l| !l.trim().is_empty()) {
@@ -764,6 +765,9 @@ pub async fn pos_get_branch_balances(
     }
     if let Some(s) = search.filter(|v| !v.trim().is_empty()) {
         path.push_str(&format!("&search={}", urlencoding::encode(s.trim())));
+    }
+    if let Some(c) = cursor.filter(|v| !v.trim().is_empty()) {
+        path.push_str(&format!("&cursor={}", urlencoding::encode(c.trim())));
     }
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)
@@ -1046,10 +1050,16 @@ pub async fn pos_quote_cart(
 pub async fn pos_search_customers(
     state: State<'_, PosState>,
     search: Option<String>,
+    cursor: Option<String>,
+    limit: Option<u32>,
 ) -> Result<Value, ScaceApiErrorPayload> {
-    let mut path = "/api/v1/customers?status=ACTIVE&limit=50".to_string();
+    let take = limit.unwrap_or(100).clamp(1, 100);
+    let mut path = format!("/api/v1/customers?status=ACTIVE&limit={take}");
     if let Some(s) = search.filter(|s| !s.trim().is_empty()) {
         path.push_str(&format!("&search={}", urlencoding::encode(s.trim())));
+    }
+    if let Some(c) = cursor.filter(|c| !c.trim().is_empty()) {
+        path.push_str(&format!("&cursor={}", urlencoding::encode(c.trim())));
     }
     state
         .request_json::<Value, Value>(Method::GET, &path, None, true)

@@ -115,21 +115,37 @@ function removeStaleTsBuildInfo(pkgRelDir) {
   }
 }
 
-if (
-  !resolveBin("apps/api", "tsx") ||
-  !resolveBin("apps/auth", "vite") ||
-  !resolveBin("apps/docs", "vite")
-) {
-  await runSyncCommand(
-    pnpmCmd.bin,
-    [...pnpmCmd.prefixArgs, "install", "--prefer-offline"],
-    rootDir,
-    "pnpm install",
+function hasWorkspaceDepsReady() {
+  return (
+    fs.existsSync(path.join(rootDir, "apps/api/node_modules/.bin/tsx")) &&
+    fs.existsSync(path.join(rootDir, "apps/api/node_modules/@scace/db/package.json")) &&
+    fs.existsSync(path.join(rootDir, "apps/auth/node_modules/.bin/vite")) &&
+    fs.existsSync(path.join(rootDir, "apps/auth/node_modules/@scace/sdk/package.json")) &&
+    fs.existsSync(path.join(rootDir, "apps/docs/node_modules/.bin/vite"))
   );
+}
+
+if (!hasWorkspaceDepsReady()) {
+  try {
+    await runSyncCommand(
+      pnpmCmd.bin,
+      [...pnpmCmd.prefixArgs, "install", "--prefer-offline"],
+      rootDir,
+      "pnpm install",
+    );
+  } catch {
+    await runSyncCommand(
+      pnpmCmd.bin,
+      [...pnpmCmd.prefixArgs, "install"],
+      rootDir,
+      "pnpm install",
+    );
+  }
 }
 
 const needsDbBuild =
   !fs.existsSync(path.join(rootDir, "packages/db/dist/index.js")) ||
+  !fs.existsSync(path.join(rootDir, "packages/db/dist/generated/prisma/client.js")) ||
   !fs.existsSync(path.join(rootDir, "packages/db/src/generated/prisma/client.ts"));
 
 const needsSdkBuild =
@@ -295,7 +311,7 @@ const docsReadyPromise = ensureDocsCatalogGenerated().then(() => {
   const docsProc = spawn(
     docsViteBin ?? pnpmCmd.bin,
     docsViteBin
-      ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+      ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0"]
       : [
           ...pnpmCmd.prefixArgs,
           "run",
@@ -306,7 +322,6 @@ const docsReadyPromise = ensureDocsCatalogGenerated().then(() => {
           "--strictPort",
           "--host",
           "0.0.0.0",
-          "--bypass-lock",
         ],
     {
       ...spawnOptionsBase,
@@ -344,7 +359,7 @@ const backendReadyPromise = ensureBackendPackagesBuilt().then(() => {
   const authProc = spawn(
     authViteBin ?? pnpmCmd.bin,
     authViteBin
-      ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0", "--bypass-lock"]
+      ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0"]
       : [
           ...pnpmCmd.prefixArgs,
           "run",
@@ -355,7 +370,6 @@ const backendReadyPromise = ensureBackendPackagesBuilt().then(() => {
           "--strictPort",
           "--host",
           "0.0.0.0",
-          "--bypass-lock",
         ],
     {
       ...spawnOptionsBase,

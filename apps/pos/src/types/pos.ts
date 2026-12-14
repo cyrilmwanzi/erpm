@@ -96,6 +96,8 @@ export interface Product {
   variants?: ProductVariant[];
   addons?: ProductAddon[];
   addonGroups?: ScaceAddonGroup[];
+  hasAddons?: boolean;
+  imageUrl?: string | null;
   variantKind?: 'STANDARD' | 'TEMPLATE' | 'VARIANT' | string;
   scaceTemplateId?: string;
   locationStocks?: ProductLocationStock[];
@@ -714,6 +716,20 @@ export interface ScaceShiftWorkspace {
   windowClosesAt?: string | null;
   requireScheduledShiftForClockIn?: boolean;
   geofenceRequired?: boolean;
+  geofenceEnforcementMode?: 'OFF' | 'WARN' | 'STRICT' | string;
+  geofenceConfigured?: boolean;
+  effectiveGeofenceRadiusMeters?: number | null;
+  targetLocation?: {
+    id: string;
+    code?: string | null;
+    name: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    geofenceRadiusMeters?: number | null;
+  } | null;
+  activeAttendanceGeofenceStatus?: string | null;
+  activeAttendanceApprovalStatus?: string | null;
+  activeAttendanceDistanceMeters?: number | null;
   deviceCheckInRequired?: boolean;
 }
 

@@ -6,6 +6,8 @@ export interface PrintableLineItem {
   unitPriceCents: number;
   discountCents: number;
   lineTotalCents: number;
+  variantAttributes?: unknown;
+  selectedAddons?: unknown[];
 }
 
 export interface PrintableParty {

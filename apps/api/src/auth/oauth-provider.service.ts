@@ -36,6 +36,7 @@ import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
 
 const FIRST_PARTY_POS_WEB_CLIENT_ID = "scace_pos_web";
 const FIRST_PARTY_POS_DESKTOP_CLIENT_ID = "scace_pos_desktop";
+export const FIRST_PARTY_ANDROID_CLIENT_ID = "scace_android";
 
 function buildFirstPartyPosOrgClientId(
   organizationId: string,
@@ -44,6 +45,50 @@ function buildFirstPartyPosOrgClientId(
   return kind === "web"
     ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_${organizationId}`
     : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_${organizationId}`;
+}
+
+export function buildFirstPartyAndroidOrgClientId(organizationId: string): string {
+  return `${FIRST_PARTY_ANDROID_CLIENT_ID}_${organizationId}`;
+}
+
+export function isAllowedFirstPartyAndroidRedirectUri(rawUri: string): boolean {
+  if (rawUri === "scace://oauth/callback") {
+    return true;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUri);
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.hash) {
+    return false;
+  }
+  if (parsed.protocol === "https:") {
+    if (parsed.pathname !== "/android/callback") {
+      return false;
+    }
+    const env = getEnv();
+    const authPortalOrigin = (() => {
+      try {
+        return new URL(env.AUTH_PORTAL_URL).origin;
+      } catch {
+        return "";
+      }
+    })();
+    if (
+      parsed.origin === authPortalOrigin ||
+      parsed.origin === "https://auth.scace.io" ||
+      isOriginAllowedByTrustedEnv(parsed.origin, env)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return (
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+  );
 }
 
 export interface VerifiedOAuthAccessToken {
@@ -814,6 +859,72 @@ export class OAuthProviderService {
     }
   }
 
+  private async ensureFirstPartyAndroidClient(
+    organizationId: string,
+    redirectUri?: string,
+  ): Promise<ClientAuthResult["client"]> {
+    const clientId = buildFirstPartyAndroidOrgClientId(organizationId);
+    const existing = await this.prismaService.raw.oAuthClient.findUnique({
+      where: { clientId },
+    });
+
+    if (existing) {
+      if (existing.status !== "ACTIVE") {
+        this.oauthError(
+          "unauthorized_client",
+          "First-party Android OAuth2 client is inactive for this organization.",
+        );
+      }
+      if (redirectUri && !existing.redirectUris.includes(redirectUri)) {
+        return this.prismaService.raw.oAuthClient.update({
+          where: { id: existing.id },
+          data: {
+            redirectUris: [...existing.redirectUris, redirectUri],
+          },
+        });
+      }
+      return existing;
+    }
+
+    const defaultUris = ["scace://oauth/callback"];
+    const initialUris =
+      redirectUri && !defaultUris.includes(redirectUri)
+        ? [...defaultUris, redirectUri]
+        : defaultUris;
+
+    try {
+      return await this.prismaService.raw.oAuthClient.create({
+        data: {
+          organizationId,
+          clientId,
+          name: "Scace Android",
+          description: "First-party Scace Android Workforce app",
+          clientType: "PUBLIC_PKCE",
+          appCategory: "ANDROID_MOBILE",
+          status: "ACTIVE",
+          authMethods: ["none"],
+          allowedGrantTypes: ["authorization_code", "refresh_token"],
+          redirectUris: initialUris,
+          allowedScopes: [...ALL_SUPPORTED_OAUTH_SCOPES],
+          serviceRole: "member",
+          isFirstParty: true,
+          requireConsent: false,
+        },
+      });
+    } catch {
+      const raced = await this.prismaService.raw.oAuthClient.findUnique({
+        where: { clientId },
+      });
+      if (raced && raced.status === "ACTIVE") {
+        return raced;
+      }
+      this.oauthError(
+        "unauthorized_client",
+        "Unable to provision first-party Android OAuth2 client.",
+      );
+    }
+  }
+
   async previewAuthorizationRequest(
     actor: {
       userId: string;
@@ -841,8 +952,19 @@ export class OAuthProviderService {
 
     const activeOrgId = actor.organizationId ?? null;
 
-    if (input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID) {
-      if (!this.isAllowedFirstPartyPosRedirectUri(input.redirectUri)) {
+    if (
+      input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
+      input.clientId === FIRST_PARTY_ANDROID_CLIENT_ID
+    ) {
+      const isAndroidFirstParty = input.clientId === FIRST_PARTY_ANDROID_CLIENT_ID;
+      if (isAndroidFirstParty) {
+        if (!isAllowedFirstPartyAndroidRedirectUri(input.redirectUri)) {
+          this.oauthError(
+            "invalid_request",
+            "redirect_uri is not allowed for Scace Android.",
+          );
+        }
+      } else if (!this.isAllowedFirstPartyPosRedirectUri(input.redirectUri)) {
         this.oauthError(
           "invalid_request",
           "redirect_uri origin is not allowed for Scace Web POS.",
@@ -888,16 +1010,23 @@ export class OAuthProviderService {
           : undefined) ??
         memberships[0]!;
 
-      const client = await this.ensureFirstPartyPosClient(
-        activeMembership.organizationId,
-        "web",
-        input.redirectUri,
-      );
+      const client = isAndroidFirstParty
+        ? await this.ensureFirstPartyAndroidClient(
+            activeMembership.organizationId,
+            input.redirectUri,
+          )
+        : await this.ensureFirstPartyPosClient(
+            activeMembership.organizationId,
+            "web",
+            input.redirectUri,
+          );
       const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
 
       return {
         client: {
-          clientId: FIRST_PARTY_POS_WEB_CLIENT_ID,
+          clientId: isAndroidFirstParty
+            ? FIRST_PARTY_ANDROID_CLIENT_ID
+            : FIRST_PARTY_POS_WEB_CLIENT_ID,
           name: client.name,
           description: client.description,
           clientType: client.clientType,
@@ -1028,6 +1157,17 @@ export class OAuthProviderService {
       client = await this.ensureFirstPartyPosClient(
         tenant.organizationId,
         "web",
+        input.redirectUri,
+      );
+    } else if (input.clientId === FIRST_PARTY_ANDROID_CLIENT_ID) {
+      if (!isAllowedFirstPartyAndroidRedirectUri(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri is not allowed for Scace Android.",
+        );
+      }
+      client = await this.ensureFirstPartyAndroidClient(
+        tenant.organizationId,
         input.redirectUri,
       );
     } else {
@@ -1385,12 +1525,20 @@ export class OAuthProviderService {
     if (
       !authorizationHeader &&
       (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
-        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID)
+        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID ||
+        requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID)
     ) {
       const expectedKind =
-        requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ? "web" : "desktop";
+        requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID
+          ? "android"
+          : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
+            ? "web"
+            : "desktop";
 
-      if (expectedKind === "web" && grantType === "authorization_code") {
+      if (
+        (expectedKind === "web" || expectedKind === "android") &&
+        grantType === "authorization_code"
+      ) {
         const code = typeof body.code === "string" ? body.code : "";
         if (!code) {
           this.oauthError(
@@ -1402,11 +1550,15 @@ export class OAuthProviderService {
           where: { codeHash: sha256Hex(code) },
           include: { oauthClient: true },
         });
+        const expectedClientId = authCode?.oauthClient
+          ? expectedKind === "android"
+            ? buildFirstPartyAndroidOrgClientId(authCode.oauthClient.organizationId)
+            : buildFirstPartyPosOrgClientId(authCode.oauthClient.organizationId, "web")
+          : null;
         if (
           !authCode?.oauthClient ||
           authCode.oauthClient.status !== "ACTIVE" ||
-          authCode.oauthClient.clientId !==
-            buildFirstPartyPosOrgClientId(authCode.oauthClient.organizationId, "web")
+          authCode.oauthClient.clientId !== expectedClientId
         ) {
           this.oauthError("invalid_grant", "Invalid, consumed, or expired authorization code.");
         }
@@ -1455,14 +1607,20 @@ export class OAuthProviderService {
           where: { tokenHash: sha256Hex(rawRefresh) },
           include: { oauthClient: true },
         });
+        const expectedClientId = existingRefresh?.oauthClient
+          ? expectedKind === "android"
+            ? buildFirstPartyAndroidOrgClientId(
+                existingRefresh.oauthClient.organizationId,
+              )
+            : buildFirstPartyPosOrgClientId(
+                existingRefresh.oauthClient.organizationId,
+                expectedKind,
+              )
+          : null;
         if (
           !existingRefresh?.oauthClient ||
           existingRefresh.oauthClient.status !== "ACTIVE" ||
-          existingRefresh.oauthClient.clientId !==
-            buildFirstPartyPosOrgClientId(
-              existingRefresh.oauthClient.organizationId,
-              expectedKind,
-            )
+          existingRefresh.oauthClient.clientId !== expectedClientId
         ) {
           this.oauthError("invalid_grant", "Invalid refresh_token.");
         }
@@ -2029,15 +2187,18 @@ export class OAuthProviderService {
     if (
       !authorizationHeader &&
       (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
-        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID)
+        requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID ||
+        requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID)
     ) {
       if (!token) {
         return { revoked: true };
       }
       const expectedPrefix =
-        requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
-          ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_`
-          : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_`;
+        requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID
+          ? `${FIRST_PARTY_ANDROID_CLIENT_ID}_`
+          : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
+            ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_`
+            : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_`;
       const decoded = decodeJwt(token);
       if (
         decoded &&

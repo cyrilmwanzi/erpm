@@ -1384,6 +1384,121 @@ pub fn reprint_receipt(
     Ok(res)
 }
 
+pub fn print_receipt_payload(
+    conn: &Connection,
+    receipt: &Receipt,
+    draft_settings: Option<&TerminalSettings>,
+    kick_drawer: bool,
+) -> Result<HardwareActionResult, String> {
+    let settings = match draft_settings {
+        Some(s) => s.clone(),
+        None => get_settings(conn)?,
+    };
+    if settings.printer_type == "browser" {
+        return Ok(HardwareActionResult {
+            ok: true,
+            message: format!(
+                "Prepared {} ({}) thermal slip for browser print.",
+                receipt.receipt_number, settings.receipt_paper_width
+            ),
+            fallback_to_browser: true,
+            job_id: None,
+        });
+    }
+
+    let mut bytes = escpos::build_receipt_escpos_bytes(receipt, &settings);
+    if kick_drawer && settings.auto_open_drawer {
+        bytes.extend_from_slice(&escpos::build_drawer_kick_bytes());
+    }
+    let mut res = escpos::dispatch_escpos_bytes(&bytes, &settings);
+    if !res.ok {
+        // Cache cloud receipt snapshot so Settings -> Print Queue Retry can reprint it natively.
+        if let Ok(items_json) = serde_json::to_string(&receipt.items) {
+            let _ = conn.execute(
+                "DELETE FROM receipts WHERE id = ?1 OR receipt_number = ?2",
+                params![receipt.id, receipt.receipt_number],
+            );
+            let _ = conn.execute(
+                "INSERT INTO receipts (id, receipt_number, created_at, time_label, customer_name, item_count, items_json, tender_method, subtotal, discount_amount, tax_amount, total_amount, amount_tendered, change_due, mpesa_phone, payment_code, status, cashier_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                params![
+                    receipt.id,
+                    receipt.receipt_number,
+                    receipt.created_at,
+                    receipt.time_label,
+                    receipt.customer_name,
+                    receipt.item_count,
+                    items_json,
+                    receipt.tender_method,
+                    receipt.subtotal,
+                    receipt.discount_amount,
+                    receipt.tax_amount,
+                    receipt.total_amount,
+                    receipt.amount_tendered,
+                    receipt.change_due,
+                    receipt.mpesa_phone,
+                    receipt.payment_code,
+                    receipt.status,
+                    receipt.cashier_name,
+                ],
+            );
+        }
+        if let Ok(job) = record_print_job(
+            conn,
+            PrintJobRecord {
+                job_type: "receipt",
+                target_id: &receipt.id,
+                reference_number: &receipt.receipt_number,
+                settings: &settings,
+                status: "failed",
+                last_error: &res.message,
+                existing_job_id: None,
+            },
+        ) {
+            res.job_id = Some(job.id);
+        }
+    }
+    Ok(res)
+}
+
+pub fn print_z_report_payload(
+    conn: &Connection,
+    report: &ZReportSummary,
+    draft_settings: Option<&TerminalSettings>,
+) -> Result<HardwareActionResult, String> {
+    let settings = match draft_settings {
+        Some(s) => s.clone(),
+        None => get_settings(conn)?,
+    };
+    if settings.printer_type == "browser" {
+        return Ok(HardwareActionResult {
+            ok: true,
+            message: "Shift Z-Report ready for browser thermal print.".to_string(),
+            fallback_to_browser: true,
+            job_id: None,
+        });
+    }
+    let bytes = escpos::build_z_report_escpos_bytes(report, &settings.receipt_paper_width);
+    let mut res = escpos::dispatch_escpos_bytes(&bytes, &settings);
+    if !res.ok {
+        if let Ok(job) = record_print_job(
+            conn,
+            PrintJobRecord {
+                job_type: "z-report",
+                target_id: &report.shift_id,
+                reference_number: &format!("Z-{}", report.shift_id),
+                settings: &settings,
+                status: "failed",
+                last_error: &res.message,
+                existing_job_id: None,
+            },
+        ) {
+            res.job_id = Some(job.id);
+        }
+    }
+    Ok(res)
+}
+
 pub fn print_z_report(conn: &Connection) -> Result<HardwareActionResult, String> {
     let report = generate_z_report(conn)?;
     let settings = get_settings(conn)?;

@@ -333,6 +333,8 @@ const myWorkspaceQuerySchema = z.object({
   staffId: z.string().trim().min(1).optional(),
   shiftId: z.string().trim().min(1).optional(),
   at: z.string().datetime().optional(),
+  deviceId: z.string().trim().min(1).optional(),
+  locationId: z.string().trim().min(1).optional(),
 });
 
 const reviewAttendanceSchema = z.object({

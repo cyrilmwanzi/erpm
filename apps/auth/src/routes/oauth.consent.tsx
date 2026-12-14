@@ -53,6 +53,10 @@ export const Route = createFileRoute("/oauth/consent")({
     code_challenge_method: "S256";
     resource?: string;
     nonce?: string;
+    device_identifier?: string;
+    device_name?: string;
+    device_os_version?: string;
+    device_app_version?: string;
   } => ({
     client_id:
       typeof search.client_id === "string"
@@ -83,6 +87,30 @@ export const Route = createFileRoute("/oauth/consent")({
     code_challenge_method: "S256",
     resource: typeof search.resource === "string" ? search.resource : undefined,
     nonce: typeof search.nonce === "string" ? search.nonce : undefined,
+    device_identifier:
+      typeof search.device_identifier === "string"
+        ? search.device_identifier
+        : typeof search.deviceIdentifier === "string"
+          ? search.deviceIdentifier
+          : undefined,
+    device_name:
+      typeof search.device_name === "string"
+        ? search.device_name
+        : typeof search.deviceName === "string"
+          ? search.deviceName
+          : undefined,
+    device_os_version:
+      typeof search.device_os_version === "string"
+        ? search.device_os_version
+        : typeof search.deviceOsVersion === "string"
+          ? search.deviceOsVersion
+          : undefined,
+    device_app_version:
+      typeof search.device_app_version === "string"
+        ? search.device_app_version
+        : typeof search.deviceAppVersion === "string"
+          ? search.deviceAppVersion
+          : undefined,
   }),
   head: () => ({
     meta: [{ title: "Authorize Application — Scace Auth" }],
@@ -231,6 +259,10 @@ function OAuthConsentPage() {
           codeChallenge: search.code_challenge,
           codeChallengeMethod: search.code_challenge_method,
           nonce: search.nonce,
+          deviceIdentifier: search.device_identifier,
+          deviceName: search.device_name,
+          deviceOsVersion: search.device_os_version,
+          deviceAppVersion: search.device_app_version,
           responseMode: "json",
         },
         {

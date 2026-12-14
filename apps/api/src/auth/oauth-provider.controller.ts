@@ -43,9 +43,13 @@ const authorizeSchema = z.object({
   code_challenge_method: z.enum(["S256"]).optional(),
   nonce: z.string().trim().max(200).optional(),
   deviceIdentifier: z.string().trim().max(160).optional(),
+  device_identifier: z.string().trim().max(160).optional(),
   deviceName: z.string().trim().max(120).optional(),
+  device_name: z.string().trim().max(120).optional(),
   deviceOsVersion: z.string().trim().max(64).optional(),
+  device_os_version: z.string().trim().max(64).optional(),
   deviceAppVersion: z.string().trim().max(64).optional(),
+  device_app_version: z.string().trim().max(64).optional(),
   organizationId: z.string().trim().min(1).optional(),
   organization_id: z.string().trim().min(1).optional(),
   responseMode: z.enum(["json", "redirect"]).optional(),
@@ -270,10 +274,10 @@ export class OAuthProviderController {
       codeChallenge,
       codeChallengeMethod,
       nonce: d.nonce,
-      deviceIdentifier: d.deviceIdentifier,
-      deviceName: d.deviceName,
-      deviceOsVersion: d.deviceOsVersion,
-      deviceAppVersion: d.deviceAppVersion,
+      deviceIdentifier: d.deviceIdentifier ?? d.device_identifier,
+      deviceName: d.deviceName ?? d.device_name,
+      deviceOsVersion: d.deviceOsVersion ?? d.device_os_version,
+      deviceAppVersion: d.deviceAppVersion ?? d.device_app_version,
     });
 
     if (responseMode === "redirect") {

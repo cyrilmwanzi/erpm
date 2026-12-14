@@ -10,6 +10,38 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+object ScaceAuthHeaderStore {
+    @Volatile
+    var bearerToken: String? = null
+
+    @Volatile
+    var organizationId: String? = null
+
+    @Volatile
+    var deviceCheckInToken: String? = null
+
+    @Volatile
+    var apiBaseUrl: String = ScaceAuthApi.DEFAULT_API_BASE_URL
+
+    fun update(
+        bearerToken: String? = this.bearerToken,
+        organizationId: String? = this.organizationId,
+        deviceCheckInToken: String? = this.deviceCheckInToken,
+        apiBaseUrl: String = this.apiBaseUrl
+    ) {
+        this.bearerToken = bearerToken
+        this.organizationId = organizationId
+        this.deviceCheckInToken = deviceCheckInToken
+        this.apiBaseUrl = apiBaseUrl
+    }
+
+    fun clear() {
+        bearerToken = null
+        organizationId = null
+        deviceCheckInToken = null
+    }
+}
+
 data class AuthUiState(
     val isBusy: Boolean = false,
     val isHydratingWorkspace: Boolean = false,
@@ -32,8 +64,13 @@ class ScaceAuthCoordinator(
     private val tokenStore: EncryptedTokenStore,
     private val oauthClientIdProvider: () -> String? = {
         OAuthPkceHelper.resolveClientId(BuildConfig.SCACE_OAUTH_CLIENT_ID)
+            ?: OAuthPkceHelper.DEFAULT_FIRST_PARTY_CLIENT_ID
     }
 ) {
+    init {
+        ScaceAuthHeaderStore.apiBaseUrl = api.apiBaseUrl
+    }
+
     private val _state = MutableStateFlow(AuthUiState())
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
@@ -67,9 +104,17 @@ class ScaceAuthCoordinator(
         if (validSession == null) {
             tokenStore.clearSession()
             _deviceCheckInState.value = null
+            ScaceAuthHeaderStore.clear()
             _state.value = _state.value.copy(activeSession = null, deviceCheckIn = null)
             return null
         }
+
+        ScaceAuthHeaderStore.update(
+            bearerToken = validSession.bearerToken,
+            organizationId = validSession.activeOrganizationId,
+            deviceCheckInToken = restoredDeviceCheckIn?.checkInToken,
+            apiBaseUrl = api.apiBaseUrl
+        )
 
         _state.value = _state.value.copy(
             activeSession = validSession,
@@ -87,6 +132,7 @@ class ScaceAuthCoordinator(
                 } else {
                     tokenStore.clearSession()
                     _deviceCheckInState.value = null
+                    ScaceAuthHeaderStore.clear()
                     _state.value = AuthUiState()
                     return null
                 }
@@ -512,6 +558,7 @@ class ScaceAuthCoordinator(
     suspend fun clearDeviceCheckIn() {
         tokenStore.clearDeviceCheckIn()
         _deviceCheckInState.value = null
+        ScaceAuthHeaderStore.deviceCheckInToken = null
         _state.value = _state.value.copy(deviceCheckIn = null)
     }
 
@@ -530,6 +577,7 @@ class ScaceAuthCoordinator(
         tokenStore.clearSession()
         tokenStore.clearPendingPkce()
         _deviceCheckInState.value = null
+        ScaceAuthHeaderStore.clear()
         _state.value = AuthUiState()
         return remoteResult
     }
@@ -652,6 +700,7 @@ class ScaceAuthCoordinator(
         if (res is ApiCallResult.Success) {
             tokenStore.saveDeviceCheckIn(res.data)
             _deviceCheckInState.value = res.data
+            ScaceAuthHeaderStore.deviceCheckInToken = res.data.checkInToken
             _state.value = _state.value.copy(deviceCheckIn = res.data)
         }
         return res
@@ -885,6 +934,13 @@ class ScaceAuthCoordinator(
         api.uploadStorageObject(token, orgId, filename, mimeType, bytes, entityType, entityId, checkIn)
     }
 
+    suspend fun updateWorkItemPhotoProof(
+        workItemId: String,
+        photoProofUrl: String
+    ): ApiCallResult<WorkItemDto> = withValidToken { token, orgId, checkIn ->
+        api.updateWorkItemPhotoProof(token, orgId, workItemId, photoProofUrl, checkIn)
+    }
+
     // ==========================================
     // Unified Manager Approvals & Leave Requests
     // ==========================================
@@ -959,10 +1015,10 @@ class ScaceAuthCoordinator(
 
         val approve = decision.equals("Approved", ignoreCase = true) || decision.equals("APPROVE", ignoreCase = true)
         val wireDecision = if (approve) "APPROVE" else "REJECT"
-        val uiStatus = if (approve) "Approved" else "Rejected"
+        val uiStatus = if (approve) "Approved" else "Declined"
 
         val managerItems = approvals.filter {
-            it.entityType in setOf("ATTENDANCE_APPROVAL", "WORK_ITEM_REVIEW", "SHIFT_SWAP", "SHIFT_HANDOVER")
+            it.entityType in setOf("ATTENDANCE_APPROVAL", "WORK_ITEM_REVIEW", "SHIFT_SWAP", "SHIFT_HANDOVER", "TRANSFER_REQUEST")
         }
         val timeOffItems = approvals.filter { it.entityType == "TIME_OFF" }
         val legacyItems = approvals.filter {
@@ -1207,6 +1263,12 @@ class ScaceAuthCoordinator(
                     expiresAtEpochMs = data.expiresInSeconds?.let { System.currentTimeMillis() + (it * 1000L) }
                 )
                 tokenStore.saveSession(newSession)
+                ScaceAuthHeaderStore.update(
+                    bearerToken = newSession.bearerToken,
+                    organizationId = newSession.activeOrganizationId,
+                    deviceCheckInToken = _deviceCheckInState.value?.checkInToken,
+                    apiBaseUrl = api.apiBaseUrl
+                )
                 _state.value = _state.value.copy(activeSession = newSession)
                 newSession
             }
@@ -1248,11 +1310,18 @@ class ScaceAuthCoordinator(
     }
 
     private fun applyHydratedMe(session: StoredAuthSession, me: MeProfileResult) {
+        val resolvedOrgId = me.activeOrganizationId ?: session.activeOrganizationId
+        ScaceAuthHeaderStore.update(
+            bearerToken = session.bearerToken,
+            organizationId = resolvedOrgId,
+            deviceCheckInToken = _deviceCheckInState.value?.checkInToken,
+            apiBaseUrl = api.apiBaseUrl
+        )
         _state.value = _state.value.copy(
             activeSession = session,
             meProfile = me,
             organizations = me.organizations,
-            activeOrganizationId = me.activeOrganizationId ?: session.activeOrganizationId
+            activeOrganizationId = resolvedOrgId
         )
     }
 }

@@ -37,8 +37,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.scace.io.R
@@ -84,6 +90,11 @@ fun SignInScreen(
     onSendEmailOtp: (email: String, purpose: EmailOtpPurpose) -> Unit = { _, _ -> },
     onSignInEmailOtp: (email: String, otp: String) -> Unit = { _, _ -> },
     onSignInPasskey: (Context, emailHint: String?, onError: (String) -> Unit) -> Unit = { _, _, _ -> },
+    onSignInPassword: (email: String, password: String, keepSignedIn: Boolean) -> Unit = { _, _, _ -> },
+    onVerifyEmailOtp: (email: String, otp: String) -> Unit = { _, _ -> },
+    onResetPasswordWithOtp: (email: String, otp: String, newPassword: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onLaunchOAuthPkce: (Context) -> Unit = {},
+    onDismissVerificationPrompt: () -> Unit = {},
     onResetOtpPrompt: () -> Unit = {},
     onClearAuthMessages: () -> Unit = {}
 ) {
@@ -93,6 +104,13 @@ fun SignInScreen(
         mutableStateOf(preferences.workEmail)
     }
     var otpCode by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var keepSignedIn by rememberSaveable { mutableStateOf(true) }
+    var showPasswordLogin by rememberSaveable { mutableStateOf(false) }
+    var showForgotPassword by rememberSaveable { mutableStateOf(false) }
+    var resetOtpCode by rememberSaveable { mutableStateOf("") }
+    var newPassword by rememberSaveable { mutableStateOf("") }
+    var verifyEmailOtpCode by rememberSaveable { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(preferences.workEmail, preferences.activeOrganizationId) {
@@ -370,6 +388,363 @@ fun SignInScreen(
                                         text = "  Sign in with a passkey (${ScacePasskeyManager.RP_ID})",
                                         style = MaterialTheme.typography.labelMedium
                                     )
+                                }
+                            }
+
+                            // Browser SSO / OAuth2 PKCE via Chrome Custom Tabs
+                            OutlinedButton(
+                                onClick = {
+                                    localError = null
+                                    onClearAuthMessages()
+                                    onLaunchOAuthPkce(context)
+                                },
+                                enabled = !busy,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("signin_sso_browser_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "  ${stringResource(R.string.signin_sso_browser_button)}",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            // Pending Email Verification Prompt (403 from password sign-in)
+                            val pendingEmail = authState.pendingVerificationEmail
+                            if (pendingEmail != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("signin_email_verification_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.signin_verify_email_title),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            TextButton(
+                                                onClick = onDismissVerificationPrompt,
+                                                enabled = !busy
+                                            ) {
+                                                Text("Dismiss", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        Text(
+                                            text = "Enter the 6-digit verification code sent to $pendingEmail.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedTextField(
+                                            value = verifyEmailOtpCode,
+                                            onValueChange = { raw ->
+                                                verifyEmailOtpCode = raw.filter(Char::isDigit).take(6)
+                                                localError = null
+                                            },
+                                            singleLine = true,
+                                            label = { Text(stringResource(R.string.signin_otp_label)) },
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.NumberPassword,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("signin_verify_email_otp_input")
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    localError = null
+                                                    onSendEmailOtp(pendingEmail, EmailOtpPurpose.EMAIL_VERIFICATION)
+                                                },
+                                                enabled = !busy,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("signin_verify_email_resend_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.signin_verify_email_resend),
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    if (verifyEmailOtpCode.length != 6) {
+                                                        localError = invalidOtpMessage
+                                                    } else {
+                                                        localError = null
+                                                        onVerifyEmailOtp(pendingEmail, verifyEmailOtpCode)
+                                                    }
+                                                },
+                                                enabled = !busy,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("signin_verify_email_confirm_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.signin_verify_email_submit),
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Expandable Email + Password & Forgot Password Accordion
+                            TextButton(
+                                onClick = {
+                                    showPasswordLogin = !showPasswordLogin
+                                    if (!showPasswordLogin) showForgotPassword = false
+                                    localError = null
+                                },
+                                enabled = !busy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signin_password_section_toggle")
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (showPasswordLogin) R.string.signin_password_hide
+                                        else R.string.signin_password_toggle
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Icon(
+                                    imageVector = if (showPasswordLogin) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .padding(start = 6.dp)
+                                        .size(18.dp)
+                                )
+                            }
+
+                            if (showPasswordLogin) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (!showForgotPassword) {
+                                        OutlinedTextField(
+                                            value = password,
+                                            onValueChange = {
+                                                password = it
+                                                localError = null
+                                                if (authState.authError != null) onClearAuthMessages()
+                                            },
+                                            singleLine = true,
+                                            label = { Text(stringResource(R.string.signin_password_label)) },
+                                            placeholder = { Text(stringResource(R.string.signin_password_placeholder)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Lock,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("signin_password_input")
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = keepSignedIn,
+                                                    onCheckedChange = { keepSignedIn = it },
+                                                    enabled = !busy
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.signin_keep_signed_in),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    showForgotPassword = true
+                                                    localError = null
+                                                    onClearAuthMessages()
+                                                },
+                                                enabled = !busy,
+                                                modifier = Modifier.testTag("signin_forgot_password_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.signin_forgot_password),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                val trimmedEmail = identifier.trim()
+                                                val atIdx = trimmedEmail.indexOf('@')
+                                                if (atIdx <= 0 || atIdx >= trimmedEmail.lastIndex) {
+                                                    localError = invalidEmailMessage
+                                                } else if (password.isBlank()) {
+                                                    localError = "Enter your password."
+                                                } else {
+                                                    localError = null
+                                                    onClearAuthMessages()
+                                                    onSignInPassword(trimmedEmail, password, keepSignedIn)
+                                                }
+                                            },
+                                            enabled = !busy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("signin_password_submit_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.signin_password_submit),
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Reset password using a 6-digit code sent to your work email.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val trimmedEmail = identifier.trim()
+                                                val atIdx = trimmedEmail.indexOf('@')
+                                                if (atIdx <= 0 || atIdx >= trimmedEmail.lastIndex) {
+                                                    localError = invalidEmailMessage
+                                                } else {
+                                                    localError = null
+                                                    onClearAuthMessages()
+                                                    onSendEmailOtp(trimmedEmail, EmailOtpPurpose.FORGET_PASSWORD)
+                                                }
+                                            },
+                                            enabled = !busy,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("signin_reset_send_code_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.signin_reset_send_code),
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                        OutlinedTextField(
+                                            value = resetOtpCode,
+                                            onValueChange = { raw ->
+                                                resetOtpCode = raw.filter(Char::isDigit).take(6)
+                                                localError = null
+                                            },
+                                            singleLine = true,
+                                            label = { Text(stringResource(R.string.signin_otp_label)) },
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.NumberPassword,
+                                                imeAction = ImeAction.Next
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("signin_reset_otp_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = newPassword,
+                                            onValueChange = {
+                                                newPassword = it
+                                                localError = null
+                                            },
+                                            singleLine = true,
+                                            label = { Text(stringResource(R.string.signin_reset_new_password_label)) },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Password,
+                                                imeAction = ImeAction.Done
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("signin_reset_new_password_input")
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            TextButton(
+                                                onClick = {
+                                                    showForgotPassword = false
+                                                    resetOtpCode = ""
+                                                    newPassword = ""
+                                                    localError = null
+                                                },
+                                                enabled = !busy
+                                            ) {
+                                                Text("Back to password", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    val trimmedEmail = identifier.trim()
+                                                    val atIdx = trimmedEmail.indexOf('@')
+                                                    if (atIdx <= 0 || atIdx >= trimmedEmail.lastIndex) {
+                                                        localError = invalidEmailMessage
+                                                    } else if (resetOtpCode.length != 6) {
+                                                        localError = invalidOtpMessage
+                                                    } else if (newPassword.length < 8) {
+                                                        localError = "New password must be at least 8 characters."
+                                                    } else {
+                                                        localError = null
+                                                        onResetPasswordWithOtp(trimmedEmail, resetOtpCode, newPassword) {
+                                                            showForgotPassword = false
+                                                            resetOtpCode = ""
+                                                            newPassword = ""
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !busy,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("signin_reset_submit_button")
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.signin_reset_submit),
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

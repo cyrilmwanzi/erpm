@@ -175,6 +175,28 @@ describe("EmailService & Production Resend Delivery", () => {
     assert.equal(deliverRes.deliveredVia, "resend");
     assert.equal(deliverRes.messageId, "re_msg_4");
     assert.equal(sentPayloads[3]?.from, "Scace Ops <auth@scace.example>");
+
+    // Combined verification email with both clickable link and 6-digit OTP
+    await service.sendVerificationEmail({
+      to: "carol@company.example",
+      userName: "Carol",
+      verificationUrl:
+        "https://auth.scace.example/verify-email?token=jwt_carol&callbackURL=%2Fcallback",
+      otp: "739204",
+      otpExpiresInMinutes: 10,
+    });
+    assert.equal(sentPayloads.length, 5);
+    assert.equal(
+      sentPayloads[4]?.subject,
+      "739204 — Verify your Scace email address",
+    );
+    assert.ok(sentPayloads[4]?.html.includes("739204"));
+    assert.ok(sentPayloads[4]?.text?.includes("739204"));
+    assert.ok(
+      sentPayloads[4]?.text?.includes(
+        "https://auth.scace.example/verify-email?token=jwt_carol",
+      ),
+    );
   });
 
   it("classifies Resend 401, 403, 429, and network transport failures cleanly", async () => {

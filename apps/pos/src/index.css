@@ -94,15 +94,48 @@
 }
 
 @media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+  }
   body * {
     visibility: hidden !important;
+  }
+  [data-print-slip-dialog="true"] {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+  .print-slip-scroll-wrap {
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: transparent !important;
+    display: block !important;
+  }
+  .print-slip-chrome {
+    display: none !important;
   }
   #thermal-receipt-print-area,
   #thermal-receipt-print-area * {
     visibility: visible !important;
   }
   #thermal-receipt-print-area {
-    position: fixed !important;
+    position: absolute !important;
     left: 0 !important;
     top: 0 !important;
     width: 80mm !important;

@@ -1184,17 +1184,17 @@ curl -X POST https://api.scace.io/api/auth/sign-in/email-otp \\
         id: "android-custom-tabs-pkce",
         heading: "4. Chrome Custom Tabs OAuth2 PKCE",
         paragraphs: [
-          "Register a PUBLIC_PKCE client with appCategory ANDROID_MOBILE via /api/v1/auth/oauth-clients, launch https://auth.scace.io/oauth/consent in Chrome Custom Tabs with code_challenge_method=S256, and exchange the authorization code at /api/v1/oauth/token.",
+          "Launch https://auth.scace.io/oauth/consent in Chrome Custom Tabs with code_challenge_method=S256 using the built-in first-party public client scace_android (or a per-organization PUBLIC_PKCE client registered with appCategory ANDROID_MOBILE via /api/v1/auth/oauth-clients). Scace Auth redirects back through https://auth.scace.io/android/callback or scace://oauth/callback, then exchanges the authorization code at /api/v1/oauth/token.",
         ],
         codeBlocks: [
           {
             language: "kotlin",
             label: "KOTLIN CUSTOM TABS PKCE LAUNCH",
             code: `val authUri = Uri.parse("https://auth.scace.io/oauth/consent").buildUpon()
-    .appendQueryParameter("client_id", clientId)
+    .appendQueryParameter("client_id", "scace_android")
     .appendQueryParameter("redirect_uri", "scace://oauth/callback")
     .appendQueryParameter("response_type", "code")
-    .appendQueryParameter("scope", "openid profile email offline_access org:read inventory:read")
+    .appendQueryParameter("scope", "openid profile email offline_access erpWorkspace:read organizationSettings:read staff:read location:read workShift:read workShift:clockIn workItem:read communication:read")
     .appendQueryParameter("state", state)
     .appendQueryParameter("code_challenge", codeChallengeS256)
     .appendQueryParameter("code_challenge_method", "S256")

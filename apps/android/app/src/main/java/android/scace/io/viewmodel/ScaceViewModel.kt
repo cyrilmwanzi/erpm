@@ -544,10 +544,10 @@ class ScaceViewModel(
 
             if (!isClockedIn) {
                 val verificationMethod = when {
-                    qrVerified -> "QR"
-                    deviceCheckIn.value != null -> "PIN"
+                    qrVerified -> "KIOSK_BADGE"
+                    deviceCheckIn.value != null -> "KIOSK_PIN"
                     coords != null -> "GEO"
-                    else -> "MANUAL"
+                    else -> "SELF"
                 }
                 val locationId = targetLocationId ?: geoCheck.nearestBranch?.id?.ifBlank { null }
 
@@ -799,7 +799,7 @@ class ScaceViewModel(
             val res = if (completed && requiresReview) {
                 authCoordinator.submitWorkItemForReview(task.id)
             } else {
-                val target = if (completed) "COMPLETED" else "IN_PROGRESS"
+                val target = if (completed) "DONE" else "IN_PROGRESS"
                 authCoordinator.updateWorkItemStatus(task.id, target)
             }
             when (res) {
@@ -861,7 +861,7 @@ class ScaceViewModel(
                 workItemId = task.id,
                 decision = decision,
                 note = note,
-                targetStatus = if (approve) "COMPLETED" else "REWORK"
+                targetStatus = if (approve) null else "IN_PROGRESS"
             )) {
                 is ApiCallResult.Success -> {
                     refreshWorkItemsOnly()
@@ -900,12 +900,17 @@ class ScaceViewModel(
             )) {
                 is ApiCallResult.Success -> {
                     val storedProofUrl = res.data.contentUrl.ifBlank { uri.toString() }
+                    val persistRes = authCoordinator.updateWorkItemPhotoProof(task.id, storedProofUrl)
                     repository.attachTaskPhotoProof(task, storedProofUrl)
                     ScaceAnalytics.trackFeature(
                         eventName = "task_photo_proof_attached",
                         properties = mapOf("task_id" to task.id, "has_uri" to true)
                     )
-                    _bannerMessage.value = "QA photo proof uploaded for ${task.itemNumber.ifBlank { task.id }}."
+                    _bannerMessage.value = if (persistRes is ApiCallResult.Error) {
+                        "Photo proof uploaded, but could not attach to work item: ${persistRes.message}"
+                    } else {
+                        "QA photo proof uploaded for ${task.itemNumber.ifBlank { task.id }}."
+                    }
                 }
                 is ApiCallResult.Error -> _bannerMessage.value = res.message
                 is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
@@ -974,7 +979,7 @@ class ScaceViewModel(
             val prefs = preferences.value
             val wirePriority = when {
                 priority.contains("High", ignoreCase = true) -> "HIGH"
-                priority.contains("Medium", ignoreCase = true) -> "MEDIUM"
+                priority.contains("Low", ignoreCase = true) -> "LOW"
                 else -> "NORMAL"
             }
             val resolvedStaffId = assignedStaffId ?: teamMembers.value.ifEmpty { repository.teamMembers.first() }.firstOrNull {

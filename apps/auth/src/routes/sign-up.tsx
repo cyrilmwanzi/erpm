@@ -115,16 +115,6 @@ function SignUpPage() {
         nextStep: "create-organization",
       });
 
-      let deliveryError: string | undefined;
-      try {
-        await sdk.auth.sendVerificationOtp({
-          email: cleanEmail,
-          type: "email-verification",
-        });
-      } catch (otpErr) {
-        deliveryError = formatAuthError(otpErr).message;
-      }
-
       await navigate({
         to: "/verify-otp",
         search: {
@@ -132,11 +122,30 @@ function SignUpPage() {
           mode: "email-verification",
           next: "create-organization",
           ...(safeRedirectTo ? { redirectTo: safeRedirectTo } : {}),
-          ...(deliveryError ? { deliveryError } : {}),
         },
       });
     } catch (err) {
-      setError(formatAuthError(err));
+      const formatted = formatAuthError(err);
+      if (formatted.code?.startsWith("RESEND_")) {
+        savePendingAuthFlow({
+          email: cleanEmail,
+          mode: "email-verification",
+          redirectTo: safeRedirectTo,
+          nextStep: "create-organization",
+        });
+        await navigate({
+          to: "/verify-otp",
+          search: {
+            email: cleanEmail,
+            mode: "email-verification",
+            next: "create-organization",
+            ...(safeRedirectTo ? { redirectTo: safeRedirectTo } : {}),
+            deliveryError: formatted.message,
+          },
+        });
+        return;
+      }
+      setError(formatted);
     } finally {
       setSubmitting(false);
     }

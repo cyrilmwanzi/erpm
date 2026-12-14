@@ -542,7 +542,7 @@ export function getEnv(): AppEnv {
     (!parsed.BETTER_AUTH_SECRET || parsed.BETTER_AUTH_SECRET.length < 32)
   ) {
     console.warn(
-      "[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret.",
+      "[AI Studio] BETTER_AUTH_SECRET not configured (>=32 chars) — using ephemeral fallback secret. Set BETTER_AUTH_SECRET in your environment so sessions and emailed verification links do not fail with 401 INVALID_TOKEN across restarts or replicas.",
     );
   }
 

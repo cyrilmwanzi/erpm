@@ -307,6 +307,109 @@ describe("First-Party POS OAuth & POS Hold/Refund Flows", () => {
     assert.equal(afterRevoke, null);
   });
 
+  it("supports scace_android first-party PKCE preview, Android RegisteredDevice provisioning, refresh, revoke, and rejects untrusted redirect URIs", async () => {
+    const { prismaService, redisService } = createInMemoryOAuthPrisma();
+    const oauth = new OAuthProviderService(prismaService as never, redisService as never);
+    const { verifier, challenge } = makePkcePair();
+
+    await assert.rejects(() =>
+      oauth.previewAuthorizationRequest(
+        { userId: "user_1", organizationId: "org_roastery" },
+        {
+          clientId: "scace_android",
+          redirectUri: "https://evil.example.com/android/callback",
+          scope: "openid profile email offline_access workShift:read",
+          state: "state_bad",
+          codeChallenge: challenge,
+          codeChallengeMethod: "S256",
+        },
+      ),
+    );
+
+    const androidDefaultScope =
+      "openid profile email offline_access erpWorkspace:read organizationSettings:read staff:read staff:selfUpdate location:read device:read device:checkIn workShift:read workShift:clockIn workItem:read workItem:create workItem:update workItem:logTime workItem:submitReview workItem:approve workItem:complete timeOff:read timeOff:request timeOff:approve storage:read storage:upload order:read invoice:read receipt:read communication:read";
+
+    const preview = await oauth.previewAuthorizationRequest(
+      { userId: "user_1", organizationId: "org_roastery" },
+      {
+        clientId: "scace_android",
+        redirectUri: "scace://oauth/callback",
+        organizationId: "org_bakery",
+        scope: androidDefaultScope,
+        state: "state_android_1",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+      },
+    );
+
+    assert.equal(preview.client.clientId, "scace_android");
+    assert.equal(preview.client.isFirstParty, true);
+    assert.equal(preview.organization.id, "org_bakery");
+
+    const authz = await oauth.authorizePkce(
+      {
+        organizationId: "org_bakery",
+        memberId: "mem_2",
+        role: "manager",
+        userId: "user_1",
+      },
+      {
+        clientId: "scace_android",
+        redirectUri: "scace://oauth/callback",
+        scope: androidDefaultScope,
+        state: "state_android_1",
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+        deviceIdentifier: "pixel-9-hw-001",
+        deviceName: "Pixel 9 Pro",
+        deviceOsVersion: "Android 15",
+        deviceAppVersion: "1.0.0",
+      },
+    );
+
+    const tokenRes = await oauth.exchangeToken({
+      grant_type: "authorization_code",
+      client_id: "scace_android",
+      code: authz.code,
+      redirect_uri: "scace://oauth/callback",
+      code_verifier: verifier,
+    });
+
+    assert.equal(tokenRes.token_type, "Bearer");
+    assert.ok(tokenRes.access_token);
+    assert.ok(tokenRes.refresh_token);
+
+    const verified = await oauth.verifyAccessToken(tokenRes.access_token);
+    assert.ok(verified);
+    assert.equal(verified.organizationId, "org_bakery");
+    assert.equal(verified.userId, "user_1");
+    assert.equal(verified.principalType, "USER");
+    assert.ok(verified.deviceId);
+
+    const registeredDevice = await prismaService.raw.registeredDevice.findUnique({
+      where: { id: verified.deviceId },
+    });
+    assert.ok(registeredDevice);
+    assert.equal(registeredDevice.deviceType, "ANDROID");
+    assert.equal(registeredDevice.deviceIdentifier, "pixel-9-hw-001");
+    assert.equal(registeredDevice.name, "Pixel 9 Pro");
+
+    const refreshed = await oauth.exchangeToken({
+      grant_type: "refresh_token",
+      client_id: "scace_android",
+      refresh_token: tokenRes.refresh_token!,
+    });
+    assert.ok(refreshed.access_token);
+    assert.notEqual(refreshed.refresh_token, tokenRes.refresh_token);
+
+    await oauth.revokeToken({
+      client_id: "scace_android",
+      token: refreshed.access_token,
+    });
+    const afterRevoke = await oauth.verifyAccessToken(refreshed.access_token);
+    assert.equal(afterRevoke, null);
+  });
+
   it("supports scace_pos_desktop RFC 8628 flow with Auth Portal verification URI and RegisteredDevice locationId", async () => {
     const { prismaService, redisService } = createInMemoryOAuthPrisma();
     const oauth = new OAuthProviderService(prismaService as never, redisService as never);

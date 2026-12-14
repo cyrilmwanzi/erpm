@@ -48,7 +48,12 @@ export function buildCartLineKey(
 }
 
 export function isConfigurableProduct(product: Product): boolean {
-  return Boolean((product.variants && product.variants.length > 0) || (product.addons && product.addons.length > 0));
+  return Boolean(
+    (product.variants && product.variants.length > 0) ||
+      (product.addons && product.addons.length > 0) ||
+      (product.addonGroups && product.addonGroups.length > 0) ||
+      product.hasAddons,
+  );
 }
 
 export function getProductEffectiveStock(product: Product, variantId?: string | null): number {

@@ -1136,7 +1136,19 @@ export class WorkItemsService {
             ? { dueAt: input.dueAt ? new Date(input.dueAt) : null }
             : {}),
           ...(input.metadata !== undefined
-            ? { metadata: input.metadata as Prisma.InputJsonValue }
+            ? {
+                metadata: (input.metadata &&
+                typeof input.metadata === "object" &&
+                !Array.isArray(input.metadata) &&
+                existing.metadata &&
+                typeof existing.metadata === "object" &&
+                !Array.isArray(existing.metadata)
+                  ? {
+                      ...(existing.metadata as Record<string, unknown>),
+                      ...input.metadata,
+                    }
+                  : input.metadata) as Prisma.InputJsonValue,
+              }
             : {}),
         },
       });

@@ -121,13 +121,20 @@ export class PasskeysService {
     const androidOrigins = resolveAndroidApkKeyHashOrigins(env);
     const allOrigins = resolvePasskeyOrigins(env);
 
+    const authPortalBase = (env.AUTH_PORTAL_URL || env.APP_URL || "https://auth.scace.io").replace(
+      /\/+$/,
+      "",
+    );
+
     return {
       namespace: "android_app",
       packageName: env.ANDROID_APP_PACKAGE_NAME,
       rpId: resolvePasskeyRpId(env),
       rpName: env.PASSKEY_RP_NAME,
       assetLinksPath: "/.well-known/assetlinks.json",
+      assetLinksUrl: `${authPortalBase}/.well-known/assetlinks.json`,
       assetLinksConfigured: statements.length > 0,
+      sha256CertFingerprints: [...env.ANDROID_APP_SHA256_FINGERPRINTS],
       configuredFingerprintsCount: env.ANDROID_APP_SHA256_FINGERPRINTS.length,
       androidOriginsCount: androidOrigins.length,
       allowedOriginsCount: allOrigins.length,

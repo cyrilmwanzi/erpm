@@ -960,6 +960,47 @@ export const webIndexedDbBackend = {
     };
   },
 
+  async printReceiptPayload(
+    receipt: Receipt,
+    draftSettings?: TerminalSettings,
+    kickDrawer = false,
+  ): Promise<HardwareActionResult> {
+    const db = await getDb();
+    const settings = draftSettings ?? (await this.getSettings());
+    const receiptBytes = buildReceiptEscposBytes(receipt, settings);
+    const bytes =
+      kickDrawer && settings.autoOpenDrawer
+        ? new Uint8Array([...receiptBytes, ...buildDrawerKickBytes()])
+        : receiptBytes;
+
+    if (hasConnectedWebSerialPrinter() || settings.printerType === 'serial' || settings.printerType === 'tcp') {
+      const res = await dispatchWebHardwarePayload(bytes, settings);
+      if (!res.ok) {
+        await db.put('receipts', receipt);
+        const job = await recordPrintJob(db, {
+          jobType: 'receipt',
+          targetId: receipt.id,
+          referenceNumber: receipt.receiptNumber,
+          settings,
+          status: 'failed',
+          lastError: res.message,
+        });
+        return { ...res, jobId: job.id };
+      }
+      return res;
+    }
+
+    if (kickDrawer && settings.autoOpenDrawer && hasConnectedWebSerialPrinter()) {
+      await writeEscposToWebSerial(buildDrawerKickBytes());
+    }
+
+    return {
+      ok: true,
+      fallbackToBrowser: true,
+      message: `Prepared ${receipt.receiptNumber} (${settings.receiptPaperWidth}) thermal slip for browser print.`,
+    };
+  },
+
   async refundReceipt(receiptId: string, managerPin?: string): Promise<Receipt> {
     const db = await getDb();
     const settings = await db.get('settings', 'current');
@@ -1042,8 +1083,16 @@ export const webIndexedDbBackend = {
   },
 
   async printZReport(): Promise<HardwareActionResult> {
-    const db = await getDb();
     const [report, settings] = await Promise.all([this.getZReport(), this.getSettings()]);
+    return this.printZReportPayload(report, settings);
+  },
+
+  async printZReportPayload(
+    report: ZReportSummary,
+    draftSettings?: TerminalSettings,
+  ): Promise<HardwareActionResult> {
+    const db = await getDb();
+    const settings = draftSettings ?? (await this.getSettings());
     const bytes = buildZReportEscposBytes(report, settings.receiptPaperWidth);
     if (hasConnectedWebSerialPrinter() || settings.printerType === 'serial' || settings.printerType === 'tcp') {
       const res = await dispatchWebHardwarePayload(bytes, settings);

@@ -70,6 +70,8 @@ export interface PosCheckoutInput {
   taxCents?: number;
   cashTenderedCents?: number;
   paymentMethod?: "CASH" | "MPESA";
+  manualPayment?: boolean;
+  paymentChannel?: "CASH" | "MPESA_STK" | "MPESA_MANUAL" | "AIRTEL_MONEY" | "CARD";
   mpesaPhoneNumber?: string | null;
   mpesaAccountReference?: string | null;
   mpesaTransactionDesc?: string | null;
@@ -415,7 +417,14 @@ export class OrdersService {
       input.orderNumber?.trim().toUpperCase() || generateDocNumber("POS");
     const now = new Date();
 
-    if (resolvedMethod === PaymentMethod.MPESA) {
+    const isManualPayment =
+      Boolean(input.manualPayment) ||
+      input.paymentChannel === "MPESA_MANUAL" ||
+      input.paymentChannel === "AIRTEL_MONEY" ||
+      input.paymentChannel === "CARD";
+    const isStkPush = resolvedMethod === PaymentMethod.MPESA && !isManualPayment;
+
+    if (isStkPush) {
       const rawPhone = input.mpesaPhoneNumber?.trim() || customer?.phone?.trim();
       if (!rawPhone) {
         throw new BadRequestException(
@@ -609,8 +618,23 @@ export class OrdersService {
       }
     }
 
-    const cashTenderedCents =
-      input.cashTenderedCents !== undefined
+    const isManualMobileChannel =
+      input.paymentChannel === "MPESA_MANUAL" ||
+      input.paymentChannel === "AIRTEL_MONEY" ||
+      (resolvedMethod === PaymentMethod.MPESA && isManualPayment);
+    const settledPaymentMethod = isManualMobileChannel
+      ? PaymentMethod.MPESA
+      : PaymentMethod.CASH;
+    const trimmedReference = input.reference?.trim() || null;
+    if (isManualMobileChannel && !trimmedReference) {
+      throw new BadRequestException(
+        "A payment confirmation code (reference) is required for manual mobile money checkout.",
+      );
+    }
+
+    const cashTenderedCents = isManualMobileChannel
+      ? totalCents
+      : input.cashTenderedCents !== undefined
         ? input.cashTenderedCents
         : totalCents;
 
@@ -620,7 +644,24 @@ export class OrdersService {
       );
     }
 
-    const changeGivenCents = cashTenderedCents - totalCents;
+    const changeGivenCents = isManualMobileChannel
+      ? 0
+      : cashTenderedCents - totalCents;
+    const resolvedChannelLabel =
+      input.paymentChannel === "AIRTEL_MONEY"
+        ? "Airtel Money"
+        : isManualMobileChannel
+          ? "M-Pesa STK"
+          : input.paymentChannel === "CARD"
+            ? "Card"
+            : PaymentMethod.CASH;
+    const resolvedNotes =
+      input.notes?.trim() ||
+      (input.paymentChannel === "AIRTEL_MONEY"
+        ? "Airtel Money manual confirmation"
+        : isManualMobileChannel
+          ? "M-Pesa manual confirmation"
+          : null);
     const paymentNumber = generateDocNumber("PAY");
     const receiptNumber = generateDocNumber("RCP");
 
@@ -656,7 +697,18 @@ export class OrdersService {
             taxCents,
             totalCents,
             paidAmountCents: totalCents,
-            notes: input.notes?.trim() || null,
+            notes: resolvedNotes,
+            metadata: {
+              paymentMethod:
+                input.paymentChannel === "CARD"
+                  ? "CARD"
+                  : settledPaymentMethod,
+              ...(input.paymentChannel ? { paymentChannel: input.paymentChannel } : {}),
+              ...(trimmedReference ? { paymentReference: trimmedReference } : {}),
+              ...(input.mpesaPhoneNumber?.trim()
+                ? { mpesaPhoneNumber: input.mpesaPhoneNumber.trim() }
+                : {}),
+            } as Prisma.InputJsonValue,
             confirmedAt: now,
             confirmedByUserId: tenant.userId,
             fulfilledAt: now,
@@ -754,14 +806,14 @@ export class OrdersService {
             paymentNumber,
             orderId: order.id,
             customerId: customer?.id ?? null,
-            method: PaymentMethod.CASH,
+            method: settledPaymentMethod,
             status: CustomerPaymentStatus.COMPLETED,
             currency: order.currency,
             amountAppliedCents: totalCents,
             cashTenderedCents,
             changeGivenCents,
-            reference: input.reference?.trim() || null,
-            notes: input.notes?.trim() || null,
+            reference: trimmedReference,
+            notes: resolvedNotes,
             receivedByUserId: tenant.userId,
             receivedAt: now,
           },
@@ -773,7 +825,10 @@ export class OrdersService {
           orderNumber: order.orderNumber,
           invoiceNumber: null,
           channel: OrderChannel.POS,
-          paymentMethod: PaymentMethod.CASH,
+          paymentMethod: resolvedChannelLabel,
+          reference: trimmedReference,
+          mpesaReceiptNumber: isManualMobileChannel ? trimmedReference : null,
+          phoneNumber: input.mpesaPhoneNumber?.trim() || null,
           currency: order.currency,
           issuedAt: now.toISOString(),
           locationName: location.name,
@@ -808,6 +863,18 @@ export class OrdersService {
             unitPriceCents: l.unitPriceCents,
             discountCents: l.discountCents,
             lineTotalCents: l.lineTotalCents,
+            variantAttributes:
+              (l.pricingSnapshot as Record<string, unknown> | null)
+                ?.variantAttributes ?? undefined,
+            selectedAddons:
+              l.addons && l.addons.length > 0
+                  ? l.addons.map((a) => ({
+                      addonOptionId: a.addonOptionId,
+                      addonGroupId: a.addonGroupId,
+                      name: a.optionName,
+                      extraPriceCents: a.unitPriceDeltaCents,
+                    }))
+                : undefined,
           })),
         };
 
@@ -881,7 +948,7 @@ export class OrdersService {
           currency: result.order.currency,
           total_cents: result.order.totalCents,
           line_count: result.order.lines.length,
-          payment_method: PaymentMethod.CASH,
+          payment_method: settledPaymentMethod,
         },
       });
 
@@ -893,7 +960,9 @@ export class OrdersService {
           channel: result.order.channel,
           requiresPayment: false,
           triggeredByUserId: tenant.userId,
-          triggerSource: "POS_CHECKOUT_CASH",
+          triggerSource: isManualMobileChannel
+            ? "POS_CHECKOUT_MOBILE_MANUAL"
+            : "POS_CHECKOUT_CASH",
         })
         .catch(() => undefined);
 

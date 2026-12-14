@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   Param,
@@ -19,6 +20,7 @@ import {
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { hasOrganizationPermission } from "../auth/permissions.js";
 import {
   CurrentOrganization,
   RequireActiveOrganization,
@@ -205,7 +207,7 @@ export class CommunicationsController {
   }
 
   @Post("outbox/:eventId/acknowledge")
-  @RequiredOrgPermissions({ communication: ["dispatch"] })
+  @RequiredOrgPermissions({ communication: ["read"] })
   async acknowledgeOutboxEvent(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("eventId") eventId: string,
@@ -219,6 +221,26 @@ export class CommunicationsController {
         issues: parsed.error.issues,
       });
     }
+    const isMemberAckOnly =
+      (parsed.data.status === undefined || parsed.data.status === "ACKNOWLEDGED") &&
+      parsed.data.channel === undefined &&
+      parsed.data.target === undefined &&
+      parsed.data.providerMessageId === undefined &&
+      parsed.data.errorMessage === undefined;
+
+    if (
+      !isMemberAckOnly &&
+      !hasOrganizationPermission(
+        tenant.role,
+        { communication: ["dispatch"] },
+        tenant.grantedScopes,
+      )
+    ) {
+      throw new ForbiddenException(
+        "Insufficient organization permissions to dispatch or override outbox delivery status.",
+      );
+    }
+
     return this.outboxService.acknowledgeOutboxEvent(
       tenant,
       eventId,

@@ -65,6 +65,16 @@ export function ProductConfigureSheet({
       const targetItemId = preferred?.id || product.id;
       setLoadingAddons(true);
       onLoadItemAddons(targetItemId)
+        .then(async (res) => {
+          if (
+            res.addonGroups.length === 0 &&
+            product.scaceTemplateId &&
+            product.scaceTemplateId !== targetItemId
+          ) {
+            return onLoadItemAddons(product.scaceTemplateId);
+          }
+          return res;
+        })
         .then((res) => {
           setRemoteAddonGroups(res.addonGroups);
           setRemoteAddons(res.addons);

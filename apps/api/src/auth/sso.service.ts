@@ -22,7 +22,16 @@ import {
   sha256Hex,
   validateSafeExternalEndpoint,
 } from "./crypto.utils.js";
-import { isValidOrganizationRole, normalizeScopesInput } from "./permissions.js";
+import {
+  ALL_SUPPORTED_OAUTH_SCOPES,
+  isValidOrganizationRole,
+  normalizeScopesInput,
+} from "./permissions.js";
+import {
+  buildFirstPartyAndroidOrgClientId,
+  FIRST_PARTY_ANDROID_CLIENT_ID,
+  isAllowedFirstPartyAndroidRedirectUri,
+} from "./oauth-provider.service.js";
 
 export type SsoProviderTypeValue = "GOOGLE" | "MICROSOFT_ENTRA" | "OKTA" | "OIDC";
 
@@ -665,19 +674,25 @@ export class SsoService {
           "android_pkce mode requires androidClientId, androidRedirectUri, and androidCodeChallenge.",
         );
       }
-      const androidClient = await this.prismaService.raw.oAuthClient.findUnique({
-        where: { clientId: params.androidClientId },
-        select: { status: true, redirectUris: true, allowedGrantTypes: true, organizationId: true },
-      });
-      if (
-        !androidClient ||
-        androidClient.status !== "ACTIVE" ||
-        !androidClient.allowedGrantTypes.includes("authorization_code") ||
-        !androidClient.redirectUris.includes(params.androidRedirectUri)
-      ) {
-        throw new BadRequestException("Invalid Android OAuth2 client or unregistered redirect URI.");
+      if (params.androidClientId === FIRST_PARTY_ANDROID_CLIENT_ID) {
+        if (!isAllowedFirstPartyAndroidRedirectUri(params.androidRedirectUri)) {
+          throw new BadRequestException("Invalid Android OAuth2 redirect URI.");
+        }
+      } else {
+        const androidClient = await this.prismaService.raw.oAuthClient.findUnique({
+          where: { clientId: params.androidClientId },
+          select: { status: true, redirectUris: true, allowedGrantTypes: true, organizationId: true },
+        });
+        if (
+          !androidClient ||
+          androidClient.status !== "ACTIVE" ||
+          !androidClient.allowedGrantTypes.includes("authorization_code") ||
+          !androidClient.redirectUris.includes(params.androidRedirectUri)
+        ) {
+          throw new BadRequestException("Invalid Android OAuth2 client or unregistered redirect URI.");
+        }
+        resolvedOrgId = resolvedOrgId ?? androidClient.organizationId;
       }
-      resolvedOrgId = resolvedOrgId ?? androidClient.organizationId;
     }
 
     const config = await this.resolveProviderConfig(params.providerKey, resolvedOrgId);
@@ -930,9 +945,60 @@ export class SsoService {
       pending.androidCodeChallenge &&
       activeOrganizationId
     ) {
-      const client = await this.prismaService.raw.oAuthClient.findUnique({
-        where: { clientId: pending.androidClientId },
-      });
+      let client =
+        pending.androidClientId === FIRST_PARTY_ANDROID_CLIENT_ID
+          ? await this.prismaService.raw.oAuthClient.findUnique({
+              where: {
+                clientId: buildFirstPartyAndroidOrgClientId(activeOrganizationId),
+              },
+            })
+          : await this.prismaService.raw.oAuthClient.findUnique({
+              where: { clientId: pending.androidClientId },
+            });
+
+      if (
+        !client &&
+        pending.androidClientId === FIRST_PARTY_ANDROID_CLIENT_ID &&
+        isAllowedFirstPartyAndroidRedirectUri(pending.androidRedirectUri)
+      ) {
+        const defaultUris = ["scace://oauth/callback"];
+        const redirectUris = defaultUris.includes(pending.androidRedirectUri)
+          ? defaultUris
+          : [...defaultUris, pending.androidRedirectUri];
+        client = await this.prismaService.raw.oAuthClient.create({
+          data: {
+            organizationId: activeOrganizationId,
+            clientId: buildFirstPartyAndroidOrgClientId(activeOrganizationId),
+            name: "Scace Android",
+            description: "First-party Scace Android Workforce app",
+            clientType: "PUBLIC_PKCE",
+            appCategory: "ANDROID_MOBILE",
+            status: "ACTIVE",
+            authMethods: ["none"],
+            allowedGrantTypes: ["authorization_code", "refresh_token"],
+            redirectUris,
+            allowedScopes: [...ALL_SUPPORTED_OAUTH_SCOPES],
+            serviceRole: "member",
+            isFirstParty: true,
+            requireConsent: false,
+          },
+        });
+      }
+
+      if (
+        client &&
+        pending.androidClientId === FIRST_PARTY_ANDROID_CLIENT_ID &&
+        isAllowedFirstPartyAndroidRedirectUri(pending.androidRedirectUri) &&
+        !client.redirectUris.includes(pending.androidRedirectUri)
+      ) {
+        client = await this.prismaService.raw.oAuthClient.update({
+          where: { id: client.id },
+          data: {
+            redirectUris: [...client.redirectUris, pending.androidRedirectUri],
+          },
+        });
+      }
+
       if (
         client &&
         client.status === "ACTIVE" &&

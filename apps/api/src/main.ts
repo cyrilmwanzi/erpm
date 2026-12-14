@@ -1,4 +1,5 @@
 import "./instrument.js";
+import "./config/env.js";
 import "reflect-metadata";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -11,7 +12,10 @@ import {
 import * as Sentry from "@sentry/nestjs";
 import { Readable } from "node:stream";
 import { AppModule } from "./app.module.js";
-import { authRedisClient } from "./auth/auth.config.js";
+import {
+  authRedisClient,
+  normalizeForwardedProxyHeaders,
+} from "./auth/auth.config.js";
 import {
   isOriginAllowedByConfiguredCors,
   isOriginAllowedByTrustedEnv,
@@ -98,6 +102,9 @@ async function bootstrap() {
   const fastifyInstance = app.getHttpAdapter().getInstance();
 
   fastifyInstance.addHook("onRequest", async (request, reply) => {
+    normalizeForwardedProxyHeaders(request.raw.headers);
+    normalizeForwardedProxyHeaders(request.headers);
+
     const requestId = sanitizeRequestId(
       request.headers["x-request-id"] ?? request.id,
     );

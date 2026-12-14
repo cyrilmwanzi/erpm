@@ -223,12 +223,44 @@ fn get_z_report(state: State<'_, AppState>) -> Result<ZReportSummary, String> {
 }
 
 #[tauri::command]
+fn print_receipt_payload(
+    state: State<'_, AppState>,
+    receipt: Receipt,
+    draft_settings: Option<TerminalSettings>,
+    kick_drawer: Option<bool>,
+) -> Result<HardwareActionResult, String> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| "Database lock poisoned".to_string())?;
+    pos_engine::print_receipt_payload(
+        &conn,
+        &receipt,
+        draft_settings.as_ref(),
+        kick_drawer.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
 fn print_z_report(state: State<'_, AppState>) -> Result<HardwareActionResult, String> {
     let conn = state
         .db
         .lock()
         .map_err(|_| "Database lock poisoned".to_string())?;
     pos_engine::print_z_report(&conn)
+}
+
+#[tauri::command]
+fn print_z_report_payload(
+    state: State<'_, AppState>,
+    report: ZReportSummary,
+    draft_settings: Option<TerminalSettings>,
+) -> Result<HardwareActionResult, String> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| "Database lock poisoned".to_string())?;
+    pos_engine::print_z_report_payload(&conn, &report, draft_settings.as_ref())
 }
 
 #[tauri::command]
@@ -666,9 +698,11 @@ pub fn run() {
             process_checkout,
             list_receipts,
             reprint_receipt,
+            print_receipt_payload,
             refund_receipt,
             get_z_report,
             print_z_report,
+            print_z_report_payload,
             list_print_jobs,
             retry_print_job,
             dismiss_print_job,
