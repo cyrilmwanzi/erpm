@@ -1,0 +1,550 @@
+import { Link, useRouterState } from '@tanstack/react-router';
+import {
+  Activity,
+  ArrowLeftRight,
+  BarChart3,
+  Bell,
+  Building2,
+  CalendarDays,
+  CheckSquare,
+  ChevronDown,
+  Clock,
+  HelpCircle,
+  LayoutDashboard,
+  Menu,
+  Monitor,
+  Moon,
+  Package,
+  PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ReceiptText,
+  Search,
+  Settings,
+  Store,
+  Sun,
+  Tag,
+  Truck,
+  Users,
+} from 'lucide-react';
+import * as React from 'react';
+import { CommandSearchDialog } from '@/components/erp/CommandSearchDialog';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { getItemStock, getStockHealth } from '@/lib/erp-logic';
+import { useWorkspace } from '@/lib/store';
+import { type ThemePreference, useTheme } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+
+interface NavEntry {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: number;
+}
+
+function getBreadcrumb(pathname: string): { section: string; page: string } {
+  if (pathname === '/') return { section: 'Overview', page: 'Dashboard Overview' };
+  if (pathname.startsWith('/inventory'))
+    return { section: 'Operations', page: 'Inventory & Stock' };
+  if (pathname.startsWith('/items/new'))
+    return { section: 'Catalog', page: 'Create Item / Service' };
+  if (pathname.startsWith('/items/')) return { section: 'Catalog', page: 'Item Detail' };
+  if (pathname.startsWith('/services/')) return { section: 'Catalog', page: 'Service Detail' };
+  if (pathname.startsWith('/items')) return { section: 'Operations', page: 'Items & Services' };
+  if (pathname.startsWith('/orders/new')) return { section: 'Orders', page: 'Create Order' };
+  if (pathname.startsWith('/orders/')) return { section: 'Orders', page: 'Order Detail' };
+  if (pathname.startsWith('/orders')) return { section: 'Operations', page: 'Orders' };
+  if (pathname.startsWith('/manifests/')) return { section: 'Logistics', page: 'Stock Manifest' };
+  if (pathname.startsWith('/transfers')) return { section: 'Operations', page: 'Stock Transfers' };
+  if (pathname.startsWith('/purchase-orders/new'))
+    return { section: 'Procurement', page: 'Create Purchase Order' };
+  if (pathname.startsWith('/purchase-orders/'))
+    return { section: 'Procurement', page: 'Purchase Order Detail' };
+  if (pathname.startsWith('/reception')) return { section: 'Operations', page: 'Goods Reception' };
+  if (pathname.startsWith('/suppliers/')) return { section: 'Suppliers', page: 'Supplier Detail' };
+  if (pathname.startsWith('/suppliers'))
+    return { section: 'Operations', page: 'Suppliers & Vendors' };
+  if (pathname.startsWith('/branches/')) return { section: 'Branches', page: 'Branch Detail' };
+  if (pathname.startsWith('/branches')) return { section: 'Operations', page: 'Branches & Zones' };
+  if (pathname.startsWith('/staff/')) return { section: 'Workforce', page: 'Staff Profile' };
+  if (pathname.startsWith('/staff')) return { section: 'Workforce', page: 'Staff & Roles' };
+  if (pathname.startsWith('/shifts')) return { section: 'Workforce', page: 'Shift Coverage' };
+  if (pathname.startsWith('/tasks')) return { section: 'Workforce', page: 'Task Management' };
+  if (pathname.startsWith('/calendar'))
+    return { section: 'Workforce', page: 'Operations Calendar' };
+  if (pathname.startsWith('/valuation')) return { section: 'Analytics', page: 'Stock Valuation' };
+  if (pathname.startsWith('/audit-log')) return { section: 'Analytics', page: 'Audit Log' };
+  if (pathname.startsWith('/settings')) return { section: 'System', page: 'Workspace Settings' };
+  return { section: 'Scace', page: 'Workspace' };
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const { state, dispatch } = useWorkspace();
+  const { preference, setPreference } = useTheme();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const [collapsed, setCollapsed] = React.useState(false);
+  const [mobileOpen, setMobileOpen] = React.useState(false);
+  const [commandOpen, setCommandOpen] = React.useState(false);
+  const [helpOpen, setHelpOpen] = React.useState(false);
+
+  const openOrdersCount = state.orders.filter(
+    (o) => o.status !== 'Fulfilled' && o.status !== 'Cancelled',
+  ).length;
+  const activeTransfersCount = state.transfers.filter((t) => t.status !== 'Completed').length;
+  const pendingReceptionsCount = state.purchaseOrders.filter((p) => p.status !== 'Received').length;
+  const openTasksCount = state.tasks.filter((t) => t.status !== 'Completed').length;
+
+  const alerts = React.useMemo(() => {
+    const lowItems = state.items
+      .filter((item) => {
+        if (item.type === 'service') return false;
+        const qty = getItemStock(item, state.activeBranchId);
+        const threshold =
+          state.activeBranchId === 'ALL' ? item.reorderPoint * 2 : item.reorderPoint;
+        return getStockHealth(qty, threshold) !== 'In Stock';
+      })
+      .map((item) => ({
+        id: item.id,
+        title: `${item.id} · ${item.name}`,
+        meta: `${getItemStock(item, state.activeBranchId)} units left`,
+        to: `/items/${item.id}`,
+        severity: getItemStock(item, state.activeBranchId) === 0 ? 'Stockout' : 'Low Stock',
+      }));
+
+    const overdueTasks = state.tasks
+      .filter((t) => t.status === 'Overdue')
+      .map((t) => ({
+        id: t.id,
+        title: `${t.id} · ${t.title}`,
+        meta: `Due ${t.dueDate}`,
+        to: '/tasks',
+        severity: 'Overdue',
+      }));
+
+    return [...overdueTasks, ...lowItems].slice(0, 6);
+  }, [state.items, state.tasks, state.activeBranchId]);
+
+  const activeBranch = state.branches.find((b) => b.id === state.activeBranchId);
+  const breadcrumb = getBreadcrumb(pathname);
+
+  const navGroups: { title: string; items: NavEntry[] }[] = [
+    {
+      title: 'Core',
+      items: [{ to: '/', label: 'Overview', icon: LayoutDashboard }],
+    },
+    {
+      title: 'Operations',
+      items: [
+        { to: '/inventory', label: 'Inventory', icon: Package },
+        { to: '/items', label: 'Items & Services', icon: Tag },
+        { to: '/orders', label: 'Orders', icon: ReceiptText, badge: openOrdersCount },
+        {
+          to: '/transfers',
+          label: 'Stock Transfers',
+          icon: ArrowLeftRight,
+          badge: activeTransfersCount,
+        },
+        {
+          to: '/reception',
+          label: 'Goods Reception',
+          icon: PackageCheck,
+          badge: pendingReceptionsCount,
+        },
+        { to: '/suppliers', label: 'Suppliers', icon: Truck },
+        { to: '/branches', label: 'Branches & Zones', icon: Building2 },
+      ],
+    },
+    {
+      title: 'Workforce',
+      items: [
+        { to: '/staff', label: 'Staff & Roles', icon: Users },
+        { to: '/shifts', label: 'Shift Coverage', icon: Clock },
+        { to: '/tasks', label: 'Tasks', icon: CheckSquare, badge: openTasksCount },
+        { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+      ],
+    },
+    {
+      title: 'Analytics',
+      items: [
+        { to: '/valuation', label: 'Stock Valuation', icon: BarChart3 },
+        { to: '/audit-log', label: 'Audit Log', icon: Activity },
+      ],
+    },
+  ];
+
+  const isRouteActive = (to: string) => {
+    if (to === '/') return pathname === '/';
+    return pathname === to || pathname.startsWith(`${to}/`);
+  };
+
+  const renderSidebarBody = (isMobile = false) => (
+    <div className="flex h-full flex-col justify-between bg-surface-base">
+      <div className="flex flex-col min-h-0 flex-1 overflow-y-auto">
+        <div className="h-14 shrink-0 px-3.5 border-b border-border flex items-center justify-between">
+          <Link
+            to="/"
+            onClick={() => isMobile && setMobileOpen(false)}
+            className="flex items-center gap-2 min-w-0"
+          >
+            <div className="size-7 shrink-0 rounded-[4px] bg-primary text-primary-foreground flex items-center justify-center font-headline text-sm font-bold">
+              S
+            </div>
+            {(!collapsed || isMobile) && (
+              <>
+                <span className="font-headline text-[17px] font-semibold tracking-tight text-foreground">
+                  {state.settings.companyName}
+                </span>
+                <span className="px-1.5 py-0.5 rounded-[2px] bg-surface-elevated border border-border text-muted-foreground font-mono text-[10px] font-medium">
+                  ERP
+                </span>
+              </>
+            )}
+          </Link>
+          {!isMobile && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="p-1 rounded-[4px] text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {(!collapsed || isMobile) && (
+          <div className="p-3 border-b border-border">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    className="w-full px-2.5 py-1.5 bg-surface-subtle border border-border rounded-[4px] flex items-center justify-between gap-2 hover:border-border-strong transition-colors text-left"
+                  />
+                }
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Store className="size-4 shrink-0 text-primary" />
+                  <span className="text-xs font-medium text-foreground truncate">
+                    {activeBranch
+                      ? `${activeBranch.id} · ${activeBranch.city}`
+                      : `All Branches (${state.branches.length})`}
+                  </span>
+                </div>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-60">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                    Branch Scope
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onClick={() => dispatch({ type: 'SET_BRANCH', branchId: 'ALL' })}
+                  >
+                    <span className="font-medium">All Branches ({state.branches.length})</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                {state.branches.map((b) => (
+                  <DropdownMenuItem
+                    key={b.id}
+                    onClick={() => dispatch({ type: 'SET_BRANCH', branchId: b.id })}
+                  >
+                    <span className="font-mono text-[11px] text-muted-foreground mr-2">{b.id}</span>
+                    <span className="truncate">{b.name}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+
+        <nav aria-label="Main navigation" className="p-2.5 flex flex-col gap-4">
+          {navGroups.map((group) => (
+            <div key={group.title} className="flex flex-col gap-0.5">
+              {(!collapsed || isMobile) && (
+                <span className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                  {group.title}
+                </span>
+              )}
+              {group.items.map((item) => {
+                const active = isRouteActive(item.to);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    onClick={() => isMobile && setMobileOpen(false)}
+                    title={collapsed && !isMobile ? item.label : undefined}
+                    className={cn(
+                      'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors duration-100',
+                      active
+                        ? 'bg-secondary text-secondary-foreground'
+                        : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                      collapsed && !isMobile && 'justify-center px-2',
+                    )}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className={cn('size-4 shrink-0', active && 'text-primary')} />
+                      {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {(!collapsed || isMobile) && item.badge !== undefined && item.badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-[3px] bg-surface-elevated border border-border text-[11px] font-mono tabular-nums text-foreground">
+                        {item.badge}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      <div className="p-2.5 border-t border-border flex flex-col gap-2 shrink-0">
+        {(!collapsed || isMobile) && (
+          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[4px] bg-surface-subtle border border-border">
+            {(
+              [
+                { id: 'system', label: 'System', icon: Monitor },
+                { id: 'dark', label: 'Dark', icon: Moon },
+                { id: 'light', label: 'Light', icon: Sun },
+              ] as {
+                id: ThemePreference;
+                label: string;
+                icon: React.ComponentType<{ className?: string }>;
+              }[]
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const selected = preference === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPreference(opt.id)}
+                  className={cn(
+                    'flex items-center justify-center gap-1 py-1 rounded-[3px] text-[11px] font-medium transition-colors',
+                    selected
+                      ? 'bg-surface-base text-foreground border border-border'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Icon className="size-3" />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <Link
+          to="/settings"
+          onClick={() => isMobile && setMobileOpen(false)}
+          className={cn(
+            'flex items-center gap-2.5 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors',
+            isRouteActive('/settings')
+              ? 'bg-secondary text-secondary-foreground'
+              : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+            collapsed && !isMobile && 'justify-center px-2',
+          )}
+        >
+          <Settings className="size-4 shrink-0" />
+          {(!collapsed || isMobile) && <span>Settings</span>}
+        </Link>
+
+        {(!collapsed || isMobile) && (
+          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-[4px] bg-surface-subtle border border-border">
+            <div className="size-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-semibold shrink-0">
+              AM
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground truncate">Alex Morgan</p>
+              <p className="text-[11px] text-muted-foreground truncate">Operations Lead</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-surface-canvas text-foreground">
+      <aside
+        className={cn(
+          'hidden lg:flex shrink-0 sticky top-0 h-screen border-r border-border flex-col transition-[width] duration-150',
+          collapsed ? 'w-16' : 'w-56',
+        )}
+      >
+        {renderSidebarBody(false)}
+      </aside>
+
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent side="left" className="w-64 p-0">
+          <SheetHeader className="sr-only">
+            <SheetTitle>Scace Navigation</SheetTitle>
+          </SheetHeader>
+          {renderSidebarBody(true)}
+        </SheetContent>
+      </Sheet>
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="h-14 shrink-0 bg-surface-base border-b border-border px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              className="lg:hidden rounded-[4px]"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu className="size-4" />
+            </Button>
+            <div className="flex items-center gap-2 min-w-0 text-sm">
+              <span className="text-xs text-muted-foreground hidden sm:inline">
+                {breadcrumb.section}
+              </span>
+              <span className="text-muted-foreground hidden sm:inline">/</span>
+              <h1 className="font-headline text-[15px] font-semibold text-foreground truncate">
+                {breadcrumb.page}
+              </h1>
+              {activeBranch && (
+                <span className="ml-1 hidden md:inline-flex items-center px-2 py-0.5 rounded-[4px] bg-secondary text-secondary-foreground font-mono text-[11px]">
+                  {activeBranch.id}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="h-8 w-44 sm:w-64 md:w-72 px-2.5 rounded-[4px] bg-surface-subtle border border-border flex items-center justify-between text-xs text-muted-foreground hover:border-border-strong transition-colors"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Search className="size-3.5 shrink-0" />
+                <span className="truncate">Search SKU, order, task...</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 rounded-[2px] bg-surface-base border border-border font-mono text-[10px] text-muted-foreground shrink-0">
+                ⌘K
+              </kbd>
+            </button>
+
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="Operational alerts"
+                    className="relative size-8 rounded-[4px] border border-border bg-surface-base flex items-center justify-center text-muted-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
+                  />
+                }
+              >
+                <Bell className="size-4" />
+                {alerts.length > 0 && (
+                  <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-status-error" />
+                )}
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 p-0">
+                <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
+                  <span className="text-xs font-semibold text-foreground">
+                    Operational Alerts ({alerts.length})
+                  </span>
+                  <span className="text-[11px] font-mono text-muted-foreground">Live</span>
+                </div>
+                <div className="divide-y divide-border max-h-72 overflow-y-auto">
+                  {alerts.length === 0 ? (
+                    <div className="p-4 text-xs text-muted-foreground">
+                      All branch thresholds and SLA tasks are nominal.
+                    </div>
+                  ) : (
+                    alerts.map((alert) => (
+                      <Link
+                        key={alert.id}
+                        to={alert.to}
+                        className="flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground truncate">
+                            {alert.title}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">{alert.meta}</p>
+                        </div>
+                        <span className="shrink-0 px-1.5 py-0.5 rounded-[3px] bg-status-error-bg text-status-error-fg text-[10px] font-semibold">
+                          {alert.severity}
+                        </span>
+                      </Link>
+                    ))
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-label="Help & Shortcuts"
+              className="size-8 rounded-[4px] border border-border bg-surface-base flex items-center justify-center text-muted-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
+            >
+              <HelpCircle className="size-4" />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">{children}</main>
+      </div>
+
+      <CommandSearchDialog open={commandOpen} onOpenChange={setCommandOpen} />
+
+      <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
+        <DialogContent className="sm:max-w-md rounded-[6px]">
+          <DialogHeader>
+            <DialogTitle className="font-headline">Scace Workspace Guide</DialogTitle>
+            <DialogDescription>
+              Keyboard shortcuts and quick operational references.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="flex items-center justify-between py-1.5 border-b border-border">
+              <span className="text-muted-foreground">Open Global Command Search</span>
+              <kbd className="px-2 py-0.5 rounded-[3px] bg-surface-subtle border border-border font-mono">
+                ⌘K / Ctrl+K
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-border">
+              <span className="text-muted-foreground">Active Theme Configuration</span>
+              <span className="font-mono capitalize">{preference} (Default: System)</span>
+            </div>
+            <div className="flex items-center justify-between py-1.5">
+              <span className="text-muted-foreground">Local Persistence</span>
+              <span className="text-status-success-fg font-medium">Auto-saved in browser</span>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
