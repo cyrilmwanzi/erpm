@@ -8,6 +8,7 @@ WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/api/package.json ./apps/api/package.json
+COPY apps/app/package.json ./apps/app/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
 COPY apps/docs/package.json ./apps/docs/package.json
 COPY apps/pos/package.json ./apps/pos/package.json

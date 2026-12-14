@@ -89,7 +89,7 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
 
 ## 5. Automated Database Migrations
 
-- The `scace-api` container includes an entrypoint script (`docker-entrypoint.sh`) that automatically checks PostgreSQL connectivity and runs `prisma migrate deploy` prior to starting the NestJS process.
+- The `scace-api` container includes an entrypoint script (`apps/api/docker-entrypoint.sh`) that automatically checks PostgreSQL connectivity and runs `prisma migrate deploy` prior to starting the NestJS process.
 - **Retry Logic**: If the database is starting up concurrently, the entrypoint automatically retries up to 5 times with backoff before failing safely.
 - **Manual Migration Command**: Operators can also execute migrations manually via pnpm:
   ```bash

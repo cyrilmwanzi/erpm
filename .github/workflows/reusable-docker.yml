@@ -37,7 +37,7 @@ jobs:
       matrix:
         include:
           - target: api
-            dockerfile: Dockerfile
+            dockerfile: apps/api/Dockerfile
             image_suffix: scace-api
           - target: auth
             dockerfile: apps/auth/Dockerfile

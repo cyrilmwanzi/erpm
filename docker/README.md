@@ -6,7 +6,7 @@ Deploy individual Scace applications or the full platform using pre-built contai
 
 - `docker-compose.full.yml` — Full stack (PostgreSQL 18, Redis 7, RustFS, API, Auth, Docs, POS Web, plus optional `temporal` and `worker` profiles).
 - `docker-compose.infra.yml` — Backing infrastructure only (PostgreSQL 18, Redis 7, RustFS, optional Temporal).
-- `docker-compose.api.yml` — Standalone Scace API service (automatically runs `prisma migrate deploy` on boot via `docker-entrypoint.sh`).
+- `docker-compose.api.yml` — Standalone Scace API service (automatically runs `prisma migrate deploy` on boot via `apps/api/docker-entrypoint.sh`).
 - `docker-compose.auth.yml` — Standalone Scace Auth portal (`@scace/auth`).
 - `docker-compose.docs.yml` — Standalone Scace Docs & API Reference portal (`@scace/docs`).
 - `docker-compose.pos.yml` — Standalone Scace POS Web terminal (`scace-pos`).

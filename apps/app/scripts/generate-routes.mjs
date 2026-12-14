@@ -9,22 +9,27 @@ try {
   Generator = mod.Generator;
   getConfig = mod.getConfig;
 } catch (err) {
-  const pnpmDir = path.resolve(process.cwd(), 'node_modules/.pnpm');
+  const pnpmDirs = [
+    path.resolve(process.cwd(), 'node_modules/.pnpm'),
+    path.resolve(process.cwd(), '../../node_modules/.pnpm'),
+  ];
   let fallbackFound = false;
-  if (existsSync(pnpmDir)) {
+  for (const pnpmDir of pnpmDirs) {
+    if (!existsSync(pnpmDir)) continue;
     const entries = readdirSync(pnpmDir);
     const genEntry = entries.find((e) => e.startsWith('@tanstack+router-generator@'));
     if (genEntry) {
       const targetPath = path.resolve(
         pnpmDir,
         genEntry,
-        'node_modules/@tanstack/router-generator/dist/esm/index.js'
+        'node_modules/@tanstack/router-generator/dist/esm/index.js',
       );
       if (existsSync(targetPath)) {
         const mod = await import(`file://${targetPath}`);
         Generator = mod.Generator;
         getConfig = mod.getConfig;
         fallbackFound = true;
+        break;
       }
     }
   }

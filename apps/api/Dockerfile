@@ -9,6 +9,7 @@ WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
 COPY apps/api/package.json ./apps/api/package.json
+COPY apps/app/package.json ./apps/app/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
 COPY apps/docs/package.json ./apps/docs/package.json
 COPY apps/pos/package.json ./apps/pos/package.json
@@ -16,14 +17,17 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @scace/api... --filter @scace/db...
 
 FROM deps AS builder
 WORKDIR /app
 
 COPY . .
 
-RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && pnpm --filter @scace/db db:generate && pnpm build
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
+    pnpm --filter @scace/db db:generate && \
+    pnpm --filter @scace/db build && \
+    pnpm --filter @scace/api build
 
 FROM base AS runner
 WORKDIR /app
@@ -42,7 +46,7 @@ COPY --from=builder /app/packages/db/node_modules ./packages/db/node_modules
 COPY --from=builder /app/packages/db/dist ./packages/db/dist
 COPY --from=builder /app/packages/db/prisma ./packages/db/prisma
 COPY --from=builder /app/packages/db/prisma.config.ts ./packages/db/prisma.config.ts
-COPY --from=builder /app/docker-entrypoint.sh ./
+COPY --from=builder /app/apps/api/docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh
 
 USER scace

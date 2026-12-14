@@ -304,7 +304,7 @@ console.log(overview.organization.name, items.items.length);`,
         id: "docker-deployment",
         heading: "Docker & Release Containers",
         paragraphs: [
-          "Both @scace/api (root Dockerfile) and @scace/docs (apps/docs/Dockerfile) ship multi-stage Node 22 container builds and are published to GHCR during tagged releases. Use apps/docs/docker-compose.yml to launch the documentation portal alongside the API, PostgreSQL 18, Redis 7, and RustFS.",
+          "Both @scace/api (apps/api/Dockerfile) and @scace/docs (apps/docs/Dockerfile) ship multi-stage Node 22 container builds and are published to GHCR during tagged releases. Use apps/docs/docker-compose.yml to launch the documentation portal alongside the API, PostgreSQL 18, Redis 7, and RustFS.",
         ],
         codeBlocks: [
           {
