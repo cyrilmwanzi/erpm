@@ -80,11 +80,11 @@ jobs:
           pnpm --filter pos test
           pnpm --filter pos build
 
-      - name: Lint, test, and build web app
+      - name: Lint, test, and build app app
         run: |
-          pnpm --filter web lint
-          pnpm --filter web test
-          pnpm --filter web build
+          pnpm --filter app lint
+          pnpm --filter app test
+          pnpm --filter app build
 
       - name: Verify @scace/sdk tests and npm tarball pack
         run: |
