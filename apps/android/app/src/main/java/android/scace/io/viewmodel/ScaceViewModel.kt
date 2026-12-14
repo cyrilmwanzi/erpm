@@ -1,9 +1,11 @@
 package android.scace.io.viewmodel
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -921,12 +923,26 @@ class ScaceViewModel(
     private suspend fun readUriBytes(context: Context, uri: Uri): Triple<String, String, ByteArray>? =
         withContext(Dispatchers.IO) {
             runCatching {
+                if (uri.scheme == ContentResolver.SCHEME_FILE) {
+                    val path = uri.path ?: return@runCatching null
+                    val file = File(path)
+                    if (!file.exists()) return@runCatching null
+                    val ext = file.extension.lowercase()
+                    val mimeType = when (ext) {
+                        "png" -> "image/png"
+                        "webp" -> "image/webp"
+                        else -> "image/jpeg"
+                    }
+                    return@runCatching Triple(file.name.ifBlank { "proof_${System.currentTimeMillis()}.jpg" }, mimeType, file.readBytes())
+                }
                 val resolver = context.contentResolver
                 val mimeType = resolver.getType(uri) ?: "image/jpeg"
-                var filename = "proof_${System.currentTimeMillis()}.jpg"
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { filename = it }
+                var filename = uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "proof_${System.currentTimeMillis()}.jpg"
+                runCatching {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { filename = it }
+                        }
                     }
                 }
                 val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
