@@ -18,7 +18,7 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "Centralized authentication, workspace provisioning, team invitations, email OTP verification, and OAuth2 consent for Vektor ERP, Scace POS, and Vektor Production.",
+          "Centralized authentication, workspace provisioning, team invitations, email OTP verification, and OAuth2 consent for Scace ERP, Scace POS, and Scace Production.",
       },
     ],
     links: [

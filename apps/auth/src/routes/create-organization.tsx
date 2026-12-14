@@ -42,9 +42,9 @@ export const Route = createFileRoute("/create-organization")({
 function formatEnabledModulesList(summary: OrganizationCreatorSummary | null): string {
   if (!summary) return "ERP · POS · Production";
   const labels: string[] = [];
-  if (summary.features.erp) labels.push("Vektor ERP");
+  if (summary.features.erp) labels.push("Scace ERP");
   if (summary.features.pos) labels.push("Scace POS");
-  if (summary.features.production) labels.push("Vektor Production");
+  if (summary.features.production) labels.push("Scace Production");
   return labels.length > 0 ? labels.join(" · ") : "None";
 }
 

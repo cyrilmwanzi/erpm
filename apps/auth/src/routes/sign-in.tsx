@@ -473,7 +473,7 @@ function SignInPage() {
             </span>
             <div>
               <p className="font-label text-label-lg text-light-on-primary">
-                Vektor ERP
+                Scace ERP
               </p>
               <p className="font-body text-body-sm text-light-on-primary-container">
                 Inventory, procurement, HR &amp; ledger
@@ -505,7 +505,7 @@ function SignInPage() {
             </span>
             <div>
               <p className="font-label text-label-lg text-light-on-primary">
-                Vektor Production
+                Scace Production
               </p>
               <p className="font-body text-body-sm text-light-on-primary-container">
                 BOMs, live batches &amp; quality control
@@ -794,7 +794,7 @@ function SignInPage() {
               type="text"
               value={ssoLookupInput}
               onChange={(e) => setSsoLookupInput(e.target.value)}
-              placeholder="Work email or org slug (e.g. vektor-ops)"
+              placeholder="Work email or org slug (e.g. Scace-ops)"
               className="flex-1 px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm text-light-on-surface focus:border-light-primary focus:outline-none"
             />
             <button

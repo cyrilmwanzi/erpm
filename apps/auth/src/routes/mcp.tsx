@@ -781,7 +781,7 @@ function McpAuthPage() {
                   type="text"
                   value={newOrgName}
                   onChange={(e) => setNewOrgName(e.target.value)}
-                  placeholder="Workspace name (e.g. Vektor Nairobi)"
+                  placeholder="Workspace name (e.g. Scace Nairobi)"
                   required
                   className="flex-1 px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-body-sm text-light-on-surface focus:border-light-primary focus:outline-none"
                 />

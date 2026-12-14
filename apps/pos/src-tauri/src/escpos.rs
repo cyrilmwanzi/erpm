@@ -617,7 +617,7 @@ mod tests {
     #[test]
     fn respects_custom_receipt_branding_and_58mm_width() {
         let mut custom = sample_settings();
-        custom.receipt_business_name = "VEKTOR DEPOT".to_string();
+        custom.receipt_business_name = "Scace DEPOT".to_string();
         custom.receipt_footer_message = "Keep slip for warranty.".to_string();
         custom.receipt_paper_width = "58mm".to_string();
         custom.receipt_show_cashier = false;
@@ -626,7 +626,7 @@ mod tests {
 
         let bytes = build_receipt_escpos_bytes(&sample_receipt(), &custom);
         let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("VEKTOR DEPOT"));
+        assert!(text.contains("Scace DEPOT"));
         assert!(text.contains("Keep slip for warranty."));
         assert!(text.contains("--------------------------------\n"));
         assert!(!text.contains("Cashier:"));

@@ -267,7 +267,7 @@ function AcceptInvitePage() {
   const grantedAppsLabel =
     invite && invite.grantedApps.length > 0
       ? invite.grantedApps.join(" · ")
-      : "Vektor ERP · Scace POS · Vektor Production";
+      : "Scace ERP · Scace POS · Scace Production";
 
   return (
     <AuthSplitLayout

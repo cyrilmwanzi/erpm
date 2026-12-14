@@ -25,7 +25,7 @@ describe('webIndexedDbBackend POS & Delivery persistence', () => {
 
     const auth = await webIndexedDbBackend.signInTerminal({
       branchRegister: 'BR-04 Chicago · Register #02',
-      email: 'elena.rostova@vektor-ops.com',
+      email: 'elena.rostova@Scace-ops.com',
       passwordOrPin: '1234',
       keepBound: true,
     });
@@ -43,7 +43,7 @@ describe('webIndexedDbBackend POS & Delivery persistence', () => {
   it('completes cash checkout, updates stock/customer spend, and restores stock on PIN-verified refund', async () => {
     await webIndexedDbBackend.signInTerminal({
       branchRegister: 'BR-04 Chicago · Register #02',
-      email: 'elena.rostova@vektor-ops.com',
+      email: 'elena.rostova@Scace-ops.com',
       passwordOrPin: '1234',
       keepBound: true,
     });

@@ -554,10 +554,10 @@ export class OrganizationsService {
         ? (features as Record<string, unknown>)
         : null;
     const grantedApps: string[] = [];
-    if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Vektor ERP");
+    if (!featuresObj || featuresObj.erp !== false) grantedApps.push("Scace ERP");
     if (!featuresObj || featuresObj.pos !== false) grantedApps.push("Scace POS");
     if (!featuresObj || featuresObj.production !== false) {
-      grantedApps.push("Vektor Production");
+      grantedApps.push("Scace Production");
     }
 
     return {

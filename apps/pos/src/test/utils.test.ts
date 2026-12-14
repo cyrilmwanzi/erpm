@@ -120,7 +120,7 @@ describe('POS formatting & hardware ESC/POS builders', () => {
   it('applies receipt customization and 58mm column width to ESC/POS bytes', () => {
     const customSettings = {
       ...SEED_SETTINGS,
-      receiptBusinessName: 'VEKTOR HUB',
+      receiptBusinessName: 'Scace HUB',
       receiptFooterMessage: 'Warranty valid 30 days',
       receiptPaperWidth: '58mm' as const,
       receiptShowCashier: false,
@@ -130,7 +130,7 @@ describe('POS formatting & hardware ESC/POS builders', () => {
     };
     const bytes = buildReceiptEscposBytes(SEED_RECEIPTS[0], customSettings);
     const decoded = new TextDecoder().decode(bytes);
-    expect(decoded).toContain('VEKTOR HUB');
+    expect(decoded).toContain('Scace HUB');
     expect(decoded).toContain('Warranty valid 30 days');
     expect(decoded).toContain('--------------------------------\n');
     expect(decoded).not.toContain('Cashier:');
