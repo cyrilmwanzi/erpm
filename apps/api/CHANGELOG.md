@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.2.3
+
+### Patch Changes
+
+- 68fef1a: App
+- Updated dependencies [68fef1a]
+  - @scace/db@1.2.3
+
 ## 1.2.2
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @scace/sdk
 
+## 1.2.3
+
+### Patch Changes
+
+- 68fef1a: App
+
 ## 1.2.2
 
 ### Patch Changes
