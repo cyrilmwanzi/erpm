@@ -93,7 +93,7 @@ interface SalesRegisterViewProps {
   onApplyPromoCode?: (promoCode: string) => Promise<void>;
   onRemovePromoCode?: (promoCode: string) => Promise<void>;
   onQuickCreateCustomer?: (input: { name: string; phone?: string }) => Promise<void>;
-  onClockInShift?: () => Promise<void>;
+  onClockInShift?: (options?: { allowUnscheduledOverride?: boolean }) => Promise<void>;
   onToggleShiftBreak?: (action: 'START' | 'END') => Promise<void>;
   onClockOutShift?: (
     handoverNotes: string,
@@ -180,8 +180,11 @@ export function SalesRegisterView({
 
   const customerNames = useMemo(() => {
     const names = customers.map((c) => c.name);
-    if (!names.includes(cart.customerName)) {
-      names.unshift(cart.customerName);
+    if (!names.includes('Walk-In Customer')) {
+      names.unshift('Walk-In Customer');
+    }
+    if (cart.customerName && !names.includes(cart.customerName)) {
+      names.push(cart.customerName);
     }
     return names;
   }, [customers, cart.customerName]);
@@ -314,6 +317,28 @@ export function SalesRegisterView({
           ? 'No staff profile linked to account'
           : null)
       : null;
+  const canUnscheduledOverride = Boolean(
+    !isClockedIn &&
+      !isOnBreak &&
+      !hasAvailableShift &&
+      shiftWorkspace?.requireScheduledShiftForClockIn &&
+      shiftWorkspace?.hasStaffProfile !== false,
+  );
+  const geofenceMetaLabel = (() => {
+    if (!shiftWorkspace) return null;
+    if (shiftWorkspace.activeAttendanceGeofenceStatus === 'OUTSIDE_GEOFENCE') {
+      return typeof shiftWorkspace.activeAttendanceDistanceMeters === 'number'
+        ? `Outside geofence (${Math.round(shiftWorkspace.activeAttendanceDistanceMeters)}m)`
+        : 'Outside geofence';
+    }
+    if (shiftWorkspace.activeAttendanceGeofenceStatus === 'INSIDE') {
+      return 'In geofence';
+    }
+    if (shiftWorkspace.geofenceConfigured && shiftWorkspace.geofenceEnforcementMode && shiftWorkspace.geofenceEnforcementMode !== 'OFF') {
+      return `Geofence ${shiftWorkspace.effectiveGeofenceRadiusMeters ?? 150}m (${shiftWorkspace.geofenceEnforcementMode})`;
+    }
+    return null;
+  })();
   const isClockInDisabled =
     shiftBusy ||
     (hasAvailableShift
@@ -479,6 +504,21 @@ export function SalesRegisterView({
                   · {shiftWorkspace.workCenterName}
                 </span>
               )}
+              {geofenceMetaLabel && (
+                <span
+                  className={cn(
+                    'hidden lg:inline',
+                    shiftWorkspace?.activeAttendanceGeofenceStatus === 'OUTSIDE_GEOFENCE'
+                      ? 'text-warning font-medium'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  · {geofenceMetaLabel}
+                </span>
+              )}
+              {shiftWorkspace?.activeAttendanceApprovalStatus === 'PENDING_APPROVAL' && (
+                <span className="text-warning font-medium">· Pending Manager Approval</span>
+              )}
               {clockInBlockedReason && (
                 <span className="text-warning hidden md:inline">
                   · {clockInBlockedReason}
@@ -488,31 +528,52 @@ export function SalesRegisterView({
 
             <div className="flex items-center gap-1.5 shrink-0">
               {!isClockedIn && !isOnBreak && (
-                <Button
-                  type="button"
-                  variant={hasAvailableShift ? 'default' : 'outline'}
-                  size="sm"
-                  disabled={isClockInDisabled}
-                  title={clockInBlockedReason || undefined}
-                  onClick={async () => {
-                    setShiftBusy(true);
-                    try {
-                      await onClockInShift();
-                    } finally {
-                      setShiftBusy(false);
-                    }
-                  }}
-                  className="h-7 px-2.5 text-[11px]"
-                >
-                  <Clock className="w-3 h-3" aria-hidden="true" />
-                  <span>
-                    {shiftBusy
-                      ? 'Clocking In...'
-                      : hasAvailableShift
-                        ? 'Clock In to Shift'
-                        : 'Clock In'}
-                  </span>
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant={hasAvailableShift ? 'default' : 'outline'}
+                    size="sm"
+                    disabled={isClockInDisabled}
+                    title={clockInBlockedReason || undefined}
+                    onClick={async () => {
+                      setShiftBusy(true);
+                      try {
+                        await onClockInShift();
+                      } finally {
+                        setShiftBusy(false);
+                      }
+                    }}
+                    className="h-7 px-2.5 text-[11px]"
+                  >
+                    <Clock className="w-3 h-3" aria-hidden="true" />
+                    <span>
+                      {shiftBusy
+                        ? 'Clocking In...'
+                        : hasAvailableShift
+                          ? 'Clock In to Shift'
+                          : 'Clock In'}
+                    </span>
+                  </Button>
+                  {canUnscheduledOverride && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={shiftBusy}
+                      onClick={async () => {
+                        setShiftBusy(true);
+                        try {
+                          await onClockInShift({ allowUnscheduledOverride: true });
+                        } finally {
+                          setShiftBusy(false);
+                        }
+                      }}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      <span>Override Shift</span>
+                    </Button>
+                  )}
+                </>
               )}
               {(isClockedIn || isOnBreak) && onToggleShiftBreak && (
                 <Button
@@ -609,7 +670,11 @@ export function SalesRegisterView({
                   const priceSummary = getProductPriceSummary(product);
                   const configParts = [
                     product.variants?.length ? `${product.variants.length} variants` : null,
-                    product.addons?.length ? `${product.addons.length} addons` : null,
+                    product.addons?.length
+                      ? `${product.addons.length} addons`
+                      : product.hasAddons
+                        ? 'Add-ons'
+                        : null,
                   ].filter(Boolean);
 
                   return (
@@ -618,12 +683,8 @@ export function SalesRegisterView({
                       type="button"
                       disabled={isOutOfStock}
                       onClick={() => {
-                        if (configurable || (isCloudMode && onLoadItemAddons)) {
-                          if (configurable) {
-                            setConfigureTarget(product);
-                          } else {
-                            void onAddToCart(product.id);
-                          }
+                        if (configurable) {
+                          setConfigureTarget(product);
                         } else {
                           void onAddToCart(product.id);
                         }

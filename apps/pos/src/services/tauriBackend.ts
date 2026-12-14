@@ -53,10 +53,28 @@ export const tauriBackend = {
   listReceipts: (): Promise<Receipt[]> => invoke('list_receipts'),
   reprintReceipt: (receiptId: string): Promise<HardwareActionResult> =>
     invoke('reprint_receipt', { receiptId }),
+  printReceiptPayload: (
+    receipt: Receipt,
+    draftSettings?: TerminalSettings,
+    kickDrawer?: boolean,
+  ): Promise<HardwareActionResult> =>
+    invoke('print_receipt_payload', {
+      receipt,
+      draftSettings: draftSettings ?? null,
+      kickDrawer: kickDrawer ?? false,
+    }),
   refundReceipt: (receiptId: string, managerPin?: string): Promise<Receipt> =>
     invoke('refund_receipt', { receiptId, managerPin: managerPin ?? null }),
   getZReport: (): Promise<ZReportSummary> => invoke('get_z_report'),
   printZReport: (): Promise<HardwareActionResult> => invoke('print_z_report'),
+  printZReportPayload: (
+    report: ZReportSummary,
+    draftSettings?: TerminalSettings,
+  ): Promise<HardwareActionResult> =>
+    invoke('print_z_report_payload', {
+      report,
+      draftSettings: draftSettings ?? null,
+    }),
   listPrintJobs: (): Promise<PrintJob[]> => invoke('list_print_jobs'),
   retryPrintJob: (jobId: string): Promise<HardwareActionResult> =>
     invoke('retry_print_job', { jobId }),
@@ -187,11 +205,13 @@ export const tauriBackend = {
     locationId?: string,
     itemId?: string,
     search?: string,
+    cursor?: string,
   ): Promise<Record<string, unknown>> =>
     invoke('pos_get_branch_balances', {
       locationId: locationId ?? null,
       itemId: itemId ?? null,
       search: search ?? null,
+      cursor: cursor ?? null,
     }),
   posListTransferRequests: (params?: {
     status?: string;
@@ -277,8 +297,16 @@ export const tauriBackend = {
     }),
   posQuoteCart: (quoteRequest: Record<string, unknown>): Promise<Record<string, unknown>> =>
     invoke('pos_quote_cart', { quoteRequest }),
-  posSearchCustomers: (search?: string): Promise<Record<string, unknown>> =>
-    invoke('pos_search_customers', { search: search ?? null }),
+  posSearchCustomers: (
+    search?: string,
+    cursor?: string,
+    limit?: number,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_search_customers', {
+      search: search ?? null,
+      cursor: cursor ?? null,
+      limit: limit ?? 100,
+    }),
   posCreateCustomer: (customerInput: Record<string, unknown>): Promise<Record<string, unknown>> =>
     invoke('pos_create_customer', { customerInput }),
   posCheckout: (checkoutInput: Record<string, unknown>): Promise<Record<string, unknown>> =>

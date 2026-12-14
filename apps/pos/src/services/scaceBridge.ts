@@ -295,6 +295,10 @@ export function mapScaceItemsAndBalancesToProducts(
         ? raw.category
         : String((raw.category as Record<string, unknown> | undefined)?.name ?? 'All Items');
 
+    const hasAddons =
+      Number((raw._count as Record<string, unknown> | undefined)?.addonGroupBindings ?? 0) > 0;
+    const imageUrl = typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl : null;
+
     products.push({
       id,
       sku: String(raw.sku ?? id),
@@ -306,6 +310,8 @@ export function mapScaceItemsAndBalancesToProducts(
       hqStock: stockCount,
       whStock: 0,
       isService,
+      hasAddons,
+      imageUrl,
       variantKind: String(raw.variantKind ?? 'STANDARD'),
     });
   }
@@ -320,6 +326,10 @@ export function mapScaceItemsAndBalancesToProducts(
       typeof meta?.category === 'string'
         ? meta.category
         : String((meta?.category as Record<string, unknown> | undefined)?.name ?? 'Hardware');
+    const hasAddons =
+      Number((meta?._count as Record<string, unknown> | undefined)?.addonGroupBindings ?? 0) > 0;
+    const imageUrl =
+      typeof meta?.imageUrl === 'string' && meta.imageUrl.trim() ? meta.imageUrl : null;
 
     products.push({
       id: firstVar.id,
@@ -333,6 +343,8 @@ export function mapScaceItemsAndBalancesToProducts(
       hqStock: totalStock,
       whStock: 0,
       isService,
+      hasAddons,
+      imageUrl,
       variantKind: 'VARIANT',
       variants,
     });
@@ -343,15 +355,25 @@ export function mapScaceItemsAndBalancesToProducts(
 
 export function mapScaceCustomer(raw: Record<string, unknown>): Customer {
   const id = String(raw.id ?? '');
+  const rawType = String(raw.type ?? raw.accountType ?? 'INDIVIDUAL').toUpperCase();
+  const accountType =
+    rawType === 'BUSINESS' || rawType === 'CORPORATE' ? 'Corporate' : 'Retail';
+  const meta =
+    raw.metadata && typeof raw.metadata === 'object'
+      ? (raw.metadata as Record<string, unknown>)
+      : null;
+  const creditLimitCents =
+    raw.creditLimitCents ?? meta?.creditLimitCents ?? 0;
+
   return {
     id,
     accountId: String(raw.code ?? id),
     name: String(raw.name ?? 'Customer'),
     phone: String(raw.phone ?? ''),
     email: String(raw.email ?? ''),
-    accountType: String(raw.type ?? 'RETAIL'),
-    priceTier: String(raw.customerSegment ?? 'Retail'),
-    creditLimit: centsToCurrency(raw.creditLimitCents ?? 0),
+    accountType,
+    priceTier: String(raw.customerSegment ?? (accountType === 'Corporate' ? 'Corporate' : 'Retail')),
+    creditLimit: centsToCurrency(creditLimitCents),
     lifetimeSpend: centsToCurrency(raw.lifetimeSpendCents ?? 0),
     balanceDue: centsToCurrency(raw.balanceDueCents ?? 0),
     taxId: String(raw.taxId ?? ''),
@@ -364,14 +386,29 @@ export function mapScaceReceipt(
   fallbackCashier = 'Cashier',
 ): Receipt {
   const id = String(raw.id ?? '');
-  const createdAt = String(raw.createdAt ?? raw.issuedAt ?? new Date().toISOString());
+  const snap =
+    raw.snapshot && typeof raw.snapshot === 'object'
+      ? (raw.snapshot as Record<string, unknown>)
+      : null;
+  const paymentObj =
+    raw.payment && typeof raw.payment === 'object'
+      ? (raw.payment as Record<string, unknown>)
+      : null;
+  const orderObj =
+    raw.order && typeof raw.order === 'object'
+      ? (raw.order as Record<string, unknown>)
+      : null;
+
+  const createdAt = String(
+    raw.issuedAt ?? snap?.issuedAt ?? raw.createdAt ?? new Date().toISOString(),
+  );
   const dateObj = new Date(createdAt);
   const timeLabel = Number.isNaN(dateObj.getTime())
     ? '--:--'
     : dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   const rawLines = asArray<Record<string, unknown>>(
-    raw.lines ?? raw.items ?? (raw.snapshot as Record<string, unknown> | undefined)?.lines ?? [],
+    raw.lines ?? raw.items ?? snap?.lines ?? [],
     ['lines', 'items'],
   );
 
@@ -382,45 +419,164 @@ export function mapScaceReceipt(
       line.lineTotalCents !== undefined
         ? centsToCurrency(line.lineTotalCents)
         : roundCurrency(unitPrice * qty);
+
+    const rawVariantAttrs = Array.isArray(line.variantAttributes)
+      ? (line.variantAttributes as Array<Record<string, unknown>>)
+          .map((a) => String(a.valueLabel ?? a.valueName ?? a.valueCode ?? a.value ?? ''))
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+    const variantLabel =
+      typeof line.variantName === 'string'
+        ? line.variantName
+        : typeof line.variantLabel === 'string'
+          ? line.variantLabel
+          : rawVariantAttrs || null;
+
+    const rawAddons = Array.isArray(line.selectedAddons)
+      ? (line.selectedAddons as Array<Record<string, unknown>>)
+      : Array.isArray(line.addons)
+        ? (line.addons as Array<Record<string, unknown>>)
+        : [];
+    const addons = rawAddons
+      .map((a, idx) => ({
+        addonId: String(a.addonOptionId ?? a.addonId ?? a.id ?? `addon-${idx}`),
+        addonGroupId: typeof a.addonGroupId === 'string' ? a.addonGroupId : undefined,
+        name: String(a.name ?? a.optionName ?? 'Add-on'),
+        price:
+          a.extraPriceCents !== undefined
+            ? centsToCurrency(a.extraPriceCents)
+            : a.unitPriceDeltaCents !== undefined
+              ? centsToCurrency(a.unitPriceDeltaCents)
+              : a.unitPriceCents !== undefined
+                ? centsToCurrency(a.unitPriceCents)
+                : Number(a.price ?? 0),
+      }))
+      .filter((a) => Boolean(a.name));
+
     return {
       productId: String(line.itemId ?? line.productId ?? ''),
       sku: String(line.sku ?? line.itemSku ?? ''),
       name: String(line.description ?? line.itemName ?? line.name ?? 'Item'),
-      variantLabel: typeof line.variantName === 'string' ? line.variantName : null,
+      variantLabel,
+      ...(addons.length > 0 ? { addons } : {}),
       unitPrice,
       quantity: qty,
       lineTotal,
     };
   });
 
-  const paymentMethodRaw = String(raw.paymentMethod ?? raw.tenderMethod ?? 'CASH').toUpperCase();
-  const tenderMethod =
-    paymentMethodRaw === 'MPESA'
-      ? 'M-Pesa STK'
-      : paymentMethodRaw === 'CASH'
-        ? 'Cash'
-        : paymentMethodRaw;
+  const paymentChannelUpper = String(
+    snap?.paymentChannel ?? raw.paymentChannel ?? '',
+  )
+    .trim()
+    .toUpperCase();
+  const paymentMethodRaw = String(
+    snap?.paymentMethod ??
+      raw.paymentMethod ??
+      raw.tenderMethod ??
+      paymentObj?.method ??
+      'CASH',
+  ).trim();
+  const paymentMethodUpper = paymentMethodRaw.toUpperCase();
+  const paymentNotesUpper = String(paymentObj?.notes ?? snap?.notes ?? '').toUpperCase();
 
-  const subtotal = centsToCurrency(raw.subtotalCents ?? 0);
-  const discountAmount = centsToCurrency(raw.discountCents ?? raw.discountAmountCents ?? 0);
-  const taxAmount = centsToCurrency(raw.taxCents ?? raw.taxAmountCents ?? 0);
-  const totalAmount = centsToCurrency(raw.totalCents ?? raw.amountCents ?? 0);
+  let tenderMethod: string;
+  if (
+    paymentChannelUpper === 'AIRTEL_MONEY' ||
+    paymentMethodUpper.includes('AIRTEL') ||
+    (paymentMethodUpper === 'MPESA' && paymentNotesUpper.includes('AIRTEL'))
+  ) {
+    tenderMethod = 'Airtel Money';
+  } else if (
+    paymentChannelUpper === 'MPESA_STK' ||
+    paymentChannelUpper === 'MPESA_MANUAL' ||
+    paymentMethodUpper === 'MPESA' ||
+    paymentMethodUpper === 'M-PESA' ||
+    paymentMethodUpper === 'M-PESA STK' ||
+    paymentMethodUpper === 'MPESA_STK' ||
+    paymentMethodUpper === 'MPESA_MANUAL'
+  ) {
+    tenderMethod = 'M-Pesa STK';
+  } else if (paymentChannelUpper === 'CARD' || paymentMethodUpper === 'CARD') {
+    tenderMethod = 'Card';
+  } else if (paymentChannelUpper === 'CASH' || paymentMethodUpper === 'CASH') {
+    tenderMethod = 'Cash';
+  } else {
+    tenderMethod = paymentMethodRaw;
+  }
+
+  const subtotal = centsToCurrency(
+    raw.subtotalCents ?? snap?.subtotalCents ?? 0,
+  );
+  const discountAmount = centsToCurrency(
+    raw.discountCents ?? raw.discountAmountCents ?? snap?.discountTotalCents ?? 0,
+  );
+  const taxAmount = centsToCurrency(
+    raw.taxCents ?? raw.taxAmountCents ?? snap?.taxCents ?? 0,
+  );
+  const totalAmount = centsToCurrency(
+    raw.totalCents ?? raw.amountCents ?? snap?.totalCents ?? 0,
+  );
   const amountTendered =
-    raw.cashTenderedCents !== undefined ? centsToCurrency(raw.cashTenderedCents) : totalAmount;
-  const changeDue = centsToCurrency(raw.changeGivenCents ?? 0);
+    raw.cashTenderedCents !== undefined
+      ? centsToCurrency(raw.cashTenderedCents)
+      : snap?.cashTenderedCents !== undefined
+        ? centsToCurrency(snap.cashTenderedCents)
+        : totalAmount;
+  const changeDue = centsToCurrency(
+    raw.changeGivenCents ?? snap?.changeGivenCents ?? 0,
+  );
 
-  const customerObj = raw.customer as Record<string, unknown> | undefined;
-  const customerName = String(raw.customerName ?? customerObj?.name ?? 'Walk-In Customer');
+  const customerObj =
+    (raw.customer as Record<string, unknown> | undefined) ??
+    (snap?.customer as Record<string, unknown> | undefined);
+  const customerName = String(
+    raw.customerName ?? customerObj?.companyName ?? customerObj?.name ?? 'Walk-In Customer',
+  );
   const cashierObj = raw.cashier as Record<string, unknown> | undefined;
   const cashierName = String(
     raw.cashierName ?? cashierObj?.displayName ?? cashierObj?.name ?? fallbackCashier,
   );
 
+  const paymentStatusUpper = String(
+    raw.status ?? paymentObj?.status ?? 'COMPLETED',
+  ).toUpperCase();
+  const isRefunded =
+    paymentStatusUpper === 'VOIDED' ||
+    paymentStatusUpper === 'REFUNDED' ||
+    Boolean(paymentObj?.voidedAt);
+
+  const paymentCode =
+    typeof raw.mpesaReceiptNumber === 'string' && raw.mpesaReceiptNumber.trim()
+      ? raw.mpesaReceiptNumber
+      : typeof snap?.mpesaReceiptNumber === 'string' && snap.mpesaReceiptNumber.trim()
+        ? snap.mpesaReceiptNumber
+        : typeof raw.reference === 'string' && raw.reference.trim()
+          ? raw.reference
+          : typeof snap?.reference === 'string' && snap.reference.trim()
+            ? snap.reference
+            : typeof paymentObj?.reference === 'string' && paymentObj.reference.trim()
+              ? paymentObj.reference
+              : null;
+
+  const mpesaPhone =
+    typeof raw.mpesaPhoneNumber === 'string' && raw.mpesaPhoneNumber.trim()
+      ? raw.mpesaPhoneNumber
+      : typeof snap?.phoneNumber === 'string' && snap.phoneNumber.trim()
+        ? snap.phoneNumber
+        : null;
+
   return {
     id,
     cloudReceiptId: id,
-    cloudOrderId: typeof raw.orderId === 'string' ? raw.orderId : null,
-    receiptNumber: String(raw.receiptNumber ?? `#${id.slice(0, 8)}`),
+    cloudOrderId:
+      typeof raw.orderId === 'string'
+        ? raw.orderId
+        : typeof orderObj?.id === 'string'
+          ? orderObj.id
+          : null,
+    receiptNumber: String(raw.receiptNumber ?? snap?.receiptNumber ?? `#${id.slice(0, 8)}`),
     createdAt,
     timeLabel,
     customerName: customerName || fallbackBranchName,
@@ -433,14 +589,9 @@ export function mapScaceReceipt(
     totalAmount,
     amountTendered,
     changeDue,
-    mpesaPhone: typeof raw.mpesaPhoneNumber === 'string' ? raw.mpesaPhoneNumber : null,
-    paymentCode:
-      typeof raw.mpesaReceiptNumber === 'string'
-        ? raw.mpesaReceiptNumber
-        : typeof raw.reference === 'string'
-          ? raw.reference
-          : null,
-    status: String(raw.status ?? 'ISSUED').toUpperCase() === 'VOIDED' ? 'Refunded' : 'Paid',
+    mpesaPhone,
+    paymentCode,
+    status: isRefunded ? 'Refunded' : 'Paid',
     cashierName,
   };
 }
@@ -553,6 +704,47 @@ export function mapScaceShiftWorkspace(raw: unknown): ScaceShiftWorkspace {
       typeof readinessObj?.windowClosesAt === 'string' ? readinessObj.windowClosesAt : null,
     requireScheduledShiftForClockIn: Boolean(policyObj?.requireScheduledShiftForClockIn),
     geofenceRequired: Boolean(readinessObj?.geofenceRequired),
+    geofenceEnforcementMode:
+      typeof readinessObj?.geofenceEnforcementMode === 'string'
+        ? readinessObj.geofenceEnforcementMode
+        : typeof policyObj?.geofenceEnforcementMode === 'string'
+          ? policyObj.geofenceEnforcementMode
+          : undefined,
+    geofenceConfigured:
+      typeof readinessObj?.geofenceConfigured === 'boolean'
+        ? readinessObj.geofenceConfigured
+        : undefined,
+    effectiveGeofenceRadiusMeters:
+      typeof readinessObj?.effectiveGeofenceRadiusMeters === 'number'
+        ? readinessObj.effectiveGeofenceRadiusMeters
+        : null,
+    targetLocation: (() => {
+      const locSource =
+        (readinessObj?.targetLocation as Record<string, unknown> | undefined | null) ??
+        shiftLocation;
+      if (!locSource) return null;
+      return {
+        id: String(locSource.id ?? ''),
+        code: typeof locSource.code === 'string' ? locSource.code : null,
+        name: String(locSource.name ?? 'Branch'),
+        latitude: typeof locSource.latitude === 'number' ? locSource.latitude : null,
+        longitude: typeof locSource.longitude === 'number' ? locSource.longitude : null,
+        geofenceRadiusMeters:
+          typeof locSource.geofenceRadiusMeters === 'number'
+            ? locSource.geofenceRadiusMeters
+            : null,
+      };
+    })(),
+    activeAttendanceGeofenceStatus:
+      typeof activeLog?.geofenceStatus === 'string' ? activeLog.geofenceStatus : null,
+    activeAttendanceApprovalStatus:
+      typeof activeLog?.approvalStatus === 'string' ? activeLog.approvalStatus : null,
+    activeAttendanceDistanceMeters:
+      typeof activeLog?.checkInDistanceMeters === 'number'
+        ? activeLog.checkInDistanceMeters
+        : typeof activeLog?.distanceMeters === 'number'
+          ? activeLog.distanceMeters
+          : null,
     deviceCheckInRequired: Boolean(readinessObj?.deviceCheckInRequired),
   };
 }
@@ -1537,21 +1729,59 @@ export const scaceBridge = {
   },
 
   fetchCatalogAndStock: async (locationId: string, search?: string): Promise<Product[]> => {
-    const [itemsPayload, balancesPayload] = await Promise.all([
-      isTauriRuntime()
-        ? tauriBackend.posListItems({ search, limit: 100, includeTemplates: false })
-        : scaceSdk.items.listItems({
-            status: 'ACTIVE',
-            includeTemplates: 'false' as const,
-            search,
-            limit: 100,
-          }),
-      isTauriRuntime()
-        ? tauriBackend.posGetBranchBalances(locationId)
-        : scaceSdk.inventory.listBalances({ locationId, limit: 100 }),
+    const fetchAllItems = async (): Promise<Record<string, unknown>[]> => {
+      const all: Record<string, unknown>[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const payload = isTauriRuntime()
+          ? await tauriBackend.posListItems({ search, cursor, limit: 100, includeTemplates: false })
+          : await scaceSdk.items.listItems({
+              status: 'ACTIVE',
+              includeTemplates: 'false' as const,
+              search,
+              cursor,
+              limit: 100,
+            });
+        const rows = asArray<Record<string, unknown>>(payload, ['items', 'data', 'results']);
+        all.push(...rows);
+        const nextCursor =
+          payload && typeof payload === 'object'
+            ? ((payload as Record<string, unknown>).nextCursor as string | null | undefined)
+            : null;
+        if (!nextCursor || rows.length === 0) break;
+        cursor = nextCursor;
+      }
+      return all;
+    };
+
+    const fetchAllBalances = async (locId: string): Promise<Record<string, unknown>[]> => {
+      const all: Record<string, unknown>[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const payload = isTauriRuntime()
+          ? await tauriBackend.posGetBranchBalances(locId, undefined, undefined, cursor)
+          : await scaceSdk.inventory.listBalances({ locationId: locId, cursor, limit: 100 });
+        const rows = asArray<Record<string, unknown>>(payload, ['balances', 'items', 'data']);
+        all.push(...rows);
+        const nextCursor =
+          payload && typeof payload === 'object'
+            ? ((payload as Record<string, unknown>).nextCursor as string | null | undefined)
+            : null;
+        if (!nextCursor || rows.length === 0) break;
+        cursor = nextCursor;
+      }
+      return all;
+    };
+
+    const [itemsList, balancesList] = await Promise.all([
+      fetchAllItems(),
+      fetchAllBalances(locationId),
     ]);
 
-    return mapScaceItemsAndBalancesToProducts(itemsPayload, balancesPayload);
+    return mapScaceItemsAndBalancesToProducts(
+      { items: itemsList },
+      { balances: balancesList },
+    );
   },
 
   enrichProductsWithMultiBranchStock: async (
@@ -1563,12 +1793,24 @@ export const scaceBridge = {
     const targetLocations = locations.slice(0, 8);
     const settled = await Promise.allSettled(
       targetLocations.map(async (loc) => {
-        const payload = isTauriRuntime()
-          ? await tauriBackend.posGetBranchBalances(loc.id)
-          : await scaceSdk.inventory.listBalances({ locationId: loc.id, limit: 100 });
+        const allBalances: Record<string, unknown>[] = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 20; page++) {
+          const payload = isTauriRuntime()
+            ? await tauriBackend.posGetBranchBalances(loc.id, undefined, undefined, cursor)
+            : await scaceSdk.inventory.listBalances({ locationId: loc.id, cursor, limit: 100 });
+          const rows = asArray<Record<string, unknown>>(payload, ['balances', 'items', 'data']);
+          allBalances.push(...rows);
+          const nextCursor =
+            payload && typeof payload === 'object'
+              ? ((payload as Record<string, unknown>).nextCursor as string | null | undefined)
+              : null;
+          if (!nextCursor || rows.length === 0) break;
+          cursor = nextCursor;
+        }
         return {
           loc,
-          balances: asArray<Record<string, unknown>>(payload, ['balances', 'items', 'data']),
+          balances: allBalances,
         };
       }),
     );
@@ -1597,8 +1839,27 @@ export const scaceBridge = {
     const secondaryB = otherLocs[1];
 
     return products.map((product) => {
+      const variants = product.variants?.length ? product.variants : null;
+      const sumItemIdsForLoc = (locId: string) => {
+        const locMap = qtyMap.get(locId);
+        if (!locMap) return null;
+        if (!variants) {
+          return locMap.get(product.id) ?? { availableQty: 0, onHandQty: 0 };
+        }
+        let availableQty = 0;
+        let onHandQty = 0;
+        for (const v of variants) {
+          const hit = locMap.get(v.id);
+          if (hit) {
+            availableQty += hit.availableQty;
+            onHandQty += hit.onHandQty;
+          }
+        }
+        return { availableQty, onHandQty };
+      };
+
       const locationStocks: ProductLocationStock[] = targetLocations.map((loc) => {
-        const found = qtyMap.get(loc.id)?.get(product.id);
+        const found = sumItemIdsForLoc(loc.id);
         return {
           locationId: loc.id,
           locationName: loc.name,
@@ -1606,11 +1867,26 @@ export const scaceBridge = {
           onHandQty: product.isService ? 999 : (found?.onHandQty ?? 0),
         };
       });
-      const activeEntry = qtyMap.get(activeLocationId)?.get(product.id);
-      const secAEntry = secondaryA ? qtyMap.get(secondaryA.id)?.get(product.id) : undefined;
-      const secBEntry = secondaryB ? qtyMap.get(secondaryB.id)?.get(product.id) : undefined;
+
+      const updatedVariants = variants
+        ? variants.map((v) => ({
+            ...v,
+            stockCount: qtyMap.get(activeLocationId)?.get(v.id)?.availableQty ?? v.stockCount,
+            hqStock: secondaryA
+              ? (qtyMap.get(secondaryA.id)?.get(v.id)?.availableQty ?? v.hqStock)
+              : v.hqStock,
+            whStock: secondaryB
+              ? (qtyMap.get(secondaryB.id)?.get(v.id)?.availableQty ?? v.whStock)
+              : v.whStock,
+          }))
+        : undefined;
+
+      const activeEntry = sumItemIdsForLoc(activeLocationId);
+      const secAEntry = secondaryA ? sumItemIdsForLoc(secondaryA.id) : undefined;
+      const secBEntry = secondaryB ? sumItemIdsForLoc(secondaryB.id) : undefined;
       return {
         ...product,
+        ...(updatedVariants ? { variants: updatedVariants } : {}),
         stockCount: product.isService
           ? product.stockCount
           : (activeEntry?.availableQty ?? product.stockCount),
@@ -1895,12 +2171,27 @@ export const scaceBridge = {
   },
 
   fetchCustomers: async (search?: string): Promise<Customer[]> => {
-    const payload = isTauriRuntime()
-      ? await tauriBackend.posSearchCustomers(search)
-      : await scaceSdk.customers.listCustomers({ search, status: 'ACTIVE', limit: 50 });
-    return asArray<Record<string, unknown>>(payload, ['customers', 'items', 'data']).map(
-      mapScaceCustomer,
-    );
+    const allRows: Record<string, unknown>[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const payload = isTauriRuntime()
+        ? await tauriBackend.posSearchCustomers(search, cursor, 100)
+        : await scaceSdk.customers.listCustomers({
+            search: search?.trim() || undefined,
+            status: 'ACTIVE',
+            cursor,
+            limit: 100,
+          });
+      const rows = asArray<Record<string, unknown>>(payload, ['customers', 'items', 'data']);
+      allRows.push(...rows);
+      const nextCursor =
+        payload && typeof payload === 'object'
+          ? ((payload as Record<string, unknown>).nextCursor as string | null | undefined)
+          : null;
+      if (!nextCursor || rows.length === 0) break;
+      cursor = nextCursor;
+    }
+    return allRows.map(mapScaceCustomer);
   },
 
   createCustomer: async (input: {
@@ -1909,12 +2200,37 @@ export const scaceBridge = {
     email?: string;
     type?: string;
     customerSegment?: string;
+    creditLimit?: number;
     taxId?: string;
     code?: string;
   }): Promise<Customer> => {
+    const rawType = String(input.type ?? 'INDIVIDUAL').trim().toUpperCase();
+    const normalizedType =
+      rawType === 'BUSINESS' || rawType === 'CORPORATE' ? 'BUSINESS' : 'INDIVIDUAL';
+    const cleanEmail = input.email?.trim() || undefined;
+    const cleanPhone = input.phone?.trim() || undefined;
+    const cleanTaxId = input.taxId?.trim() || undefined;
+    const cleanCode = input.code?.trim().replace(/[^A-Za-z0-9._-]/g, '') || undefined;
+    const cleanSegment = input.customerSegment?.trim() || undefined;
+    const creditLimitCents =
+      typeof input.creditLimit === 'number' && input.creditLimit > 0
+        ? currencyToCents(input.creditLimit)
+        : 0;
+
+    const body = {
+      name: input.name.trim(),
+      type: normalizedType,
+      ...(cleanCode ? { code: cleanCode } : {}),
+      ...(cleanPhone ? { phone: cleanPhone } : {}),
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanTaxId ? { taxId: cleanTaxId } : {}),
+      ...(cleanSegment ? { customerSegment: cleanSegment } : {}),
+      ...(creditLimitCents > 0 ? { metadata: { creditLimitCents } } : {}),
+    };
+
     const payload = isTauriRuntime()
-      ? await tauriBackend.posCreateCustomer(input)
-      : ((await scaceSdk.customers.createCustomer(input as never)) as unknown as Record<
+      ? await tauriBackend.posCreateCustomer(body)
+      : ((await scaceSdk.customers.createCustomer(body as never)) as unknown as Record<
           string,
           unknown
         >);
@@ -2029,7 +2345,16 @@ export const scaceBridge = {
     cashTendered: number;
     branchName: string;
     cashierName: string;
+    paymentChannel?: 'CASH' | 'MPESA_MANUAL' | 'AIRTEL_MONEY' | 'CARD';
+    manualPayment?: boolean;
+    reference?: string | null;
+    mpesaPhone?: string | null;
+    notes?: string | null;
   }): Promise<{ receipt: Receipt }> => {
+    const isManualMobile =
+      params.paymentChannel === 'MPESA_MANUAL' ||
+      params.paymentChannel === 'AIRTEL_MONEY' ||
+      Boolean(params.manualPayment);
     const body = {
       orderNumber: params.orderNumber,
       ...(params.heldOrderId ? { heldOrderId: params.heldOrderId } : {}),
@@ -2039,7 +2364,12 @@ export const scaceBridge = {
       promoCodes: params.promoCodes ?? [],
       currency: 'KES',
       taxCents: 0,
-      paymentMethod: 'CASH',
+      paymentMethod: isManualMobile ? 'MPESA' : 'CASH',
+      ...(isManualMobile ? { manualPayment: true } : {}),
+      ...(params.paymentChannel ? { paymentChannel: params.paymentChannel } : {}),
+      ...(params.reference?.trim() ? { reference: params.reference.trim() } : {}),
+      ...(params.mpesaPhone?.trim() ? { mpesaPhoneNumber: params.mpesaPhone.trim() } : {}),
+      ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
       cashTenderedCents: currencyToCents(params.cashTendered),
       lines: buildScaceQuoteLines(params.items),
     };
@@ -2503,6 +2833,41 @@ export const scaceBridge = {
     return mapScaceShiftWorkspace(payload);
   },
 
+  getCurrentCoordinates: async (): Promise<{ latitude: number; longitude: number } | null> => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return null;
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (coords: { latitude: number; longitude: number } | null) => {
+        if (!settled) {
+          settled = true;
+          resolve(coords);
+        }
+      };
+      const timer = setTimeout(() => done(null), 4500);
+      try {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            clearTimeout(timer);
+            done({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+            });
+          },
+          () => {
+            clearTimeout(timer);
+            done(null);
+          },
+          { enableHighAccuracy: true, timeout: 4000, maximumAge: 30_000 },
+        );
+      } catch {
+        clearTimeout(timer);
+        done(null);
+      }
+    });
+  },
+
   clockInShift: async (params: {
     deviceId?: string;
     deviceCheckInSessionId?: string;
@@ -2510,9 +2875,20 @@ export const scaceBridge = {
     shiftId?: string | null;
     verificationMethod?: 'SELF' | 'KIOSK_PIN' | 'KIOSK_BADGE';
     allowUnscheduledOverride?: boolean;
+    latitude?: number;
+    longitude?: number;
   }): Promise<ScaceShiftWorkspace> => {
     const resolvedMethod =
       params.verificationMethod ?? (params.deviceCheckInSessionId ? 'KIOSK_PIN' : 'SELF');
+    let lat = params.latitude;
+    let lng = params.longitude;
+    if (lat === undefined || lng === undefined) {
+      const gps = await scaceBridge.getCurrentCoordinates();
+      if (gps) {
+        lat = gps.latitude;
+        lng = gps.longitude;
+      }
+    }
     const body = {
       ...(params.deviceId ? { deviceId: params.deviceId } : {}),
       ...(params.deviceCheckInSessionId
@@ -2521,6 +2897,9 @@ export const scaceBridge = {
       ...(params.shiftId ? { shiftId: params.shiftId } : {}),
       locationId: params.locationId,
       verificationMethod: resolvedMethod,
+      ...(typeof lat === 'number' && typeof lng === 'number'
+        ? { latitude: lat, longitude: lng }
+        : {}),
       ...(params.allowUnscheduledOverride ? { allowUnscheduledOverride: true } : {}),
     };
     const payload = isTauriRuntime()
@@ -2548,12 +2927,14 @@ export const scaceBridge = {
     handoverNotes?: string,
     handoverChecklist?: Array<{ id?: string; label: string; done?: boolean; completed?: boolean }>,
   ): Promise<ScaceShiftWorkspace> => {
+    const gps = await scaceBridge.getCurrentCoordinates().catch(() => null);
     const formattedChecklist = handoverChecklist?.map((item, idx) => ({
       id: item.id?.trim() || `chk-${idx + 1}`,
       label: item.label,
       done: Boolean(item.done ?? item.completed ?? false),
     }));
     const body = {
+      ...(gps ? { latitude: gps.latitude, longitude: gps.longitude } : {}),
       ...(handoverNotes ? { handoverNotes } : {}),
       ...(formattedChecklist && formattedChecklist.length > 0
         ? { handoverChecklist: formattedChecklist }

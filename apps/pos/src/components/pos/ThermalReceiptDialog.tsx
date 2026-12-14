@@ -41,6 +41,7 @@ export function ThermalReceiptDialog({
   const [cloudHtml, setCloudHtml] = useState<string | null>(null);
   const [loadingCloudHtml, setLoadingCloudHtml] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [printingNative, setPrintingNative] = useState(false);
 
   const cloudReceiptId = receipt?.cloudReceiptId ?? null;
 
@@ -79,7 +80,22 @@ export function ThermalReceiptDialog({
   };
 
   const handleBrowserPrint = () => {
+    if (viewTab !== 'thermal') {
+      setViewTab('thermal');
+      setTimeout(() => window.print(), 50);
+      return;
+    }
     window.print();
+  };
+
+  const handleNativePrint = async () => {
+    if (!onNativePrint) return;
+    setPrintingNative(true);
+    try {
+      await onNativePrint();
+    } finally {
+      setPrintingNative(false);
+    }
   };
 
   const paperWidth = settings.receiptPaperWidth === '58mm' ? '58mm' : '80mm';
@@ -88,9 +104,9 @@ export function ThermalReceiptDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[460px]">
+      <DialogContent data-print-slip-dialog="true" className="max-w-[460px]">
         <style media="print">{`@page { size: ${paperWidth} auto; margin: 0; }`}</style>
-        <DialogHeader>
+        <DialogHeader className="print-slip-chrome">
           <DialogTitle>
             {zReport ? 'Shift Z-Report Slip' : `Thermal Receipt ${receipt?.receiptNumber ?? ''}`}
           </DialogTitle>
@@ -100,7 +116,7 @@ export function ThermalReceiptDialog({
         </DialogHeader>
 
         {cloudReceiptId && onLoadCloudReceiptHtml && (
-          <div className="px-6 pt-3 flex items-center justify-between gap-2">
+          <div className="print-slip-chrome px-6 pt-3 flex items-center justify-between gap-2">
             <div
               role="tablist"
               aria-label="Receipt preview format"
@@ -154,7 +170,7 @@ export function ThermalReceiptDialog({
         {fallbackReason && (
           <div
             role="status"
-            className="mx-6 mt-3 rounded border border-warning/40 bg-warning-container px-3 py-2 flex items-start gap-2 text-xs text-on-warning-container"
+            className="print-slip-chrome mx-6 mt-3 rounded border border-warning/40 bg-warning-container px-3 py-2 flex items-start gap-2 text-xs text-on-warning-container"
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{fallbackReason}</span>
@@ -162,7 +178,7 @@ export function ThermalReceiptDialog({
         )}
 
         {viewTab === 'cloud-html' && cloudReceiptId ? (
-          <div className="p-6 bg-surface-low flex justify-center max-h-[65vh] overflow-y-auto">
+          <div className="print-slip-chrome p-6 bg-surface-low flex justify-center max-h-[65vh] overflow-y-auto">
             {loadingCloudHtml ? (
               <div className="h-[360px] w-full flex items-center justify-center text-xs text-muted-foreground">
                 <FileText className="w-4 h-4 mr-2" aria-hidden="true" />
@@ -178,7 +194,7 @@ export function ThermalReceiptDialog({
             )}
           </div>
         ) : (
-          <div className="p-6 bg-surface-low flex justify-center max-h-[65vh] overflow-y-auto">
+          <div className="print-slip-scroll-wrap p-6 bg-surface-low flex justify-center max-h-[65vh] overflow-y-auto">
             <div
               id="thermal-receipt-print-area"
               data-paper-width={paperWidth}
@@ -392,13 +408,18 @@ export function ThermalReceiptDialog({
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="print-slip-chrome">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
           {onNativePrint && (
-            <Button type="button" variant="secondary" onClick={onNativePrint}>
-              Send ESC/POS
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={printingNative}
+              onClick={() => void handleNativePrint()}
+            >
+              {printingNative ? 'Sending...' : 'Send ESC/POS'}
             </Button>
           )}
           <Button type="button" onClick={handleBrowserPrint}>

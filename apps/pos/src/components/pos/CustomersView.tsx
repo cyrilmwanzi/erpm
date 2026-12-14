@@ -36,10 +36,15 @@ export function CustomersView({
   const [filter, setFilter] = useState<CustomerFilter>('All');
   const [sheetOpen, setSheetOpen] = useState(false);
 
+  const isCorporateCustomer = (accountType: string) => {
+    const normalized = accountType.trim().toLowerCase();
+    return normalized === 'corporate' || normalized === 'business' || normalized === 'enterprise';
+  };
+
   const counts = useMemo(() => {
     const all = customers.length;
-    const corporate = customers.filter((c) => c.accountType === 'Corporate').length;
-    const retail = customers.filter((c) => c.accountType === 'Retail').length;
+    const corporate = customers.filter((c) => isCorporateCustomer(c.accountType)).length;
+    const retail = customers.filter((c) => !isCorporateCustomer(c.accountType)).length;
     const balanceDue = customers.filter((c) => c.balanceDue > 0).length;
     const creditPool = customers.reduce((sum, c) => sum + c.creditLimit, 0);
     return { all, corporate, retail, balanceDue, creditPool };
@@ -48,17 +53,19 @@ export function CustomersView({
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return customers.filter((c) => {
+      const corporate = isCorporateCustomer(c.accountType);
       const filterOk =
         filter === 'All' ||
-        (filter === 'Corporate' && c.accountType === 'Corporate') ||
-        (filter === 'Retail' && c.accountType === 'Retail') ||
+        (filter === 'Corporate' && corporate) ||
+        (filter === 'Retail' && !corporate) ||
         (filter === 'Balance Due' && c.balanceDue > 0);
       if (!filterOk) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
         c.accountId.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q)
+        c.phone.toLowerCase().includes(q) ||
+        (c.email?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [customers, filter, searchQuery]);

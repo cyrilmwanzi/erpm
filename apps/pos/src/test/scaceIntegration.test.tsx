@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CustomersView } from '@/src/components/pos/CustomersView';
 import { MobileMoneyDialog } from '@/src/components/pos/MobileMoneyDialog';
 import { SalesRegisterView } from '@/src/components/pos/SalesRegisterView';
 import { SignInView } from '@/src/components/pos/SignInView';
@@ -9,7 +10,9 @@ import {
   centsToCurrency,
   currencyToCents,
   mapScaceAddonGroups,
+  mapScaceCustomer,
   mapScaceItemsAndBalancesToProducts,
+  mapScaceReceipt,
   mapScaceShiftWorkspace,
   normalizeKenyaMpesaPhone,
   scaceBridge,
@@ -27,7 +30,7 @@ import {
 } from '@/src/services/scaceSdk';
 import { tauriBackend } from '@/src/services/tauriBackend';
 import { SEED_CUSTOMERS, SEED_PRODUCTS, SEED_RECEIPTS, SEED_SETTINGS, SEED_SHIFT } from '@/src/services/seedData';
-import type { CartState, ScacePendingMpesaCheckout } from '@/src/types/pos';
+import type { CartState, Customer, ScacePendingMpesaCheckout } from '@/src/types/pos';
 
 describe('Scace Cloud SDK & Bridge', () => {
   beforeEach(() => {
@@ -1103,5 +1106,509 @@ describe('Scace Cloud UI Flows', () => {
     expect(screen.getByText(/morning counter shift/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /clock in to shift/i }));
     await waitFor(() => expect(onClockInShift).toHaveBeenCalledTimes(1));
+  });
+
+  it('paginates all catalog items, branch balances, and variant multi-branch stocks, and preserves hasAddons', async () => {
+    persistBrowserPairing({
+      apiBaseUrl: 'https://api.scace.io',
+      credential: 'scace_dev_secret_123',
+      locationId: 'loc-nbo',
+    });
+    persistBrowserCheckInToken('scace_dchk_live_456');
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('/api/v1/items')) {
+          if (url.includes('cursor=cur-items-2')) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: 'var-esp-s',
+                    variantKind: 'VARIANT',
+                    parentItemId: 'tpl-2',
+                    variantName: 'Single Group',
+                    sku: 'ESP-1G',
+                    sellingPriceCents: 150000,
+                  },
+                  {
+                    id: 'var-esp-d',
+                    variantKind: 'VARIANT',
+                    parentItemId: 'tpl-2',
+                    variantName: 'Dual Group',
+                    sku: 'ESP-2G',
+                    sellingPriceCents: 240000,
+                  },
+                ],
+                nextCursor: null,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'tpl-2',
+                  variantKind: 'TEMPLATE',
+                  name: 'Espresso Machine Pro',
+                  sku: 'ESP-TPL',
+                  _count: { addonGroupBindings: 2 },
+                  imageUrl: 'https://cdn.scace.io/espresso.png',
+                },
+              ],
+              nextCursor: 'cur-items-2',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('cursor=cur-bal-2')) {
+          return new Response(
+            JSON.stringify({
+              balances: [{ itemId: 'var-esp-d', onHandQty: 7, reservedQty: 2 }],
+              nextCursor: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            balances: [{ itemId: 'var-esp-s', availableQty: 3 }],
+            nextCursor: 'cur-bal-2',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      });
+
+    const baseProducts = await scaceBridge.fetchCatalogAndStock('loc-nbo');
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(baseProducts).toHaveLength(1);
+    expect(baseProducts[0]).toMatchObject({
+      scaceTemplateId: 'tpl-2',
+      hasAddons: true,
+      imageUrl: 'https://cdn.scace.io/espresso.png',
+      stockCount: 8,
+    });
+    expect(utils.isConfigurableProduct(baseProducts[0])).toBe(true);
+
+    // Multi-branch enrichment across Warehouse + HQ secondary branches
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('locationId=loc-hq')) {
+        return new Response(
+          JSON.stringify({
+            balances: [
+              { itemId: 'var-esp-s', availableQty: 4 },
+              { itemId: 'var-esp-d', availableQty: 6 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('locationId=loc-wh')) {
+        return new Response(
+          JSON.stringify({
+            balances: [
+              { itemId: 'var-esp-s', availableQty: 12 },
+              { itemId: 'var-esp-d', availableQty: 8 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          balances: [
+            { itemId: 'var-esp-s', availableQty: 3 },
+            { itemId: 'var-esp-d', availableQty: 5 },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const enriched = await scaceBridge.enrichProductsWithMultiBranchStock(
+      baseProducts,
+      [
+        { id: 'loc-nbo', code: 'NBO', name: 'Nairobi Branch', type: 'RETAIL_STORE' },
+        { id: 'loc-hq', code: 'HQ', name: 'Main HQ', type: 'HQ' },
+        { id: 'loc-wh', code: 'WH', name: 'Central Warehouse', type: 'WAREHOUSE' },
+      ],
+      'loc-nbo',
+    );
+    expect(enriched[0].hqStock).toBe(10);
+    expect(enriched[0].whStock).toBe(20);
+    expect(enriched[0].variants?.[0].hqStock).toBe(4);
+    expect(enriched[0].variants?.[1].whStock).toBe(8);
+  });
+
+  it('normalizes Corporate/Retail customers, omits empty optional fields on creation, and maps manual Airtel/M-Pesa receipts faithfully', async () => {
+    const corpCust = mapScaceCustomer({
+      id: 'cust-1',
+      code: 'CUST-101',
+      name: 'Meridian Logistics',
+      phone: '+254700111222',
+      type: 'BUSINESS',
+      customerSegment: 'Corporate',
+      metadata: { creditLimitCents: 2500000 },
+      balanceDueCents: 50000,
+    });
+    expect(corpCust).toMatchObject({
+      accountType: 'Corporate',
+      priceTier: 'Corporate',
+      creditLimit: 25000,
+      balanceDue: 500,
+    });
+
+    persistBrowserPairing({
+      apiBaseUrl: 'https://api.scace.io',
+      credential: 'scace_dev_secret_123',
+      locationId: 'loc-nbo',
+    });
+    persistBrowserCheckInToken('scace_dchk_live_456');
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            customer: {
+              id: 'cust-new',
+              code: 'C-88',
+              name: 'Safari Traders',
+              type: 'BUSINESS',
+              metadata: { creditLimitCents: 500000 },
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            receipt: {
+              id: 'rec-airtel-1',
+              orderId: 'ord-airtel-1',
+              receiptNumber: 'RCP-7701',
+              totalCents: 185000,
+              subtotalCents: 185000,
+              cashTenderedCents: 185000,
+              snapshot: {
+                paymentMethod: 'MPESA',
+                paymentChannel: 'AIRTEL_MONEY',
+                reference: 'AT772019',
+                phoneNumber: '254733111222',
+                lines: [
+                  {
+                    itemId: 'item-1',
+                    name: 'Barcode Printer',
+                    quantity: 1,
+                    unitPriceCents: 185000,
+                    variantAttributes: [{ optionCode: 'COLOR', valueName: 'Matte Black' }],
+                    selectedAddons: [{ addonOptionId: 'add-1', name: 'Extra Ribbon', extraPriceCents: 1500 }],
+                  },
+                ],
+              },
+              payment: {
+                method: 'MPESA',
+                reference: 'AT772019',
+                status: 'VOIDED',
+              },
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const created = await scaceBridge.createCustomer({
+      name: 'Safari Traders',
+      email: '   ',
+      type: 'Corporate',
+      customerSegment: 'Corporate',
+      creditLimit: 5000,
+    });
+    expect(created.accountType).toBe('Corporate');
+    const createBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body ?? '{}'));
+    expect(createBody.type).toBe('BUSINESS');
+    expect(createBody.email).toBeUndefined();
+    expect(createBody.metadata).toEqual({ creditLimitCents: 500000 });
+
+    const checkoutRes = await scaceBridge.checkoutCash({
+      orderNumber: 'POS-20261214-AIR1',
+      locationId: 'loc-nbo',
+      items: [
+        {
+          productId: 'item-1',
+          sku: 'PRT-1',
+          name: 'Barcode Printer',
+          unitPrice: 1850,
+          quantity: 1,
+          lineTotal: 1850,
+        },
+      ],
+      cashTendered: 1850,
+      paymentChannel: 'AIRTEL_MONEY',
+      manualPayment: true,
+      reference: 'AT772019',
+      mpesaPhone: '254733111222',
+      branchName: 'Nairobi Branch',
+      cashierName: 'Amina',
+    });
+    const checkoutBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body ?? '{}'));
+    expect(checkoutBody).toMatchObject({
+      paymentMethod: 'MPESA',
+      paymentChannel: 'AIRTEL_MONEY',
+      manualPayment: true,
+      reference: 'AT772019',
+      mpesaPhoneNumber: '254733111222',
+    });
+    expect(checkoutRes.receipt.tenderMethod).toBe('Airtel Money');
+    expect(checkoutRes.receipt.paymentCode).toBe('AT772019');
+    expect(checkoutRes.receipt.mpesaPhone).toBe('254733111222');
+    expect(checkoutRes.receipt.status).toBe('Refunded');
+    expect(checkoutRes.receipt.items[0].variantLabel).toBe('Matte Black');
+    expect(checkoutRes.receipt.items[0].addons?.[0]).toMatchObject({
+      addonId: 'add-1',
+      name: 'Extra Ribbon',
+      price: 15,
+    });
+
+    const mappedReceipt = mapScaceReceipt(
+      {
+        id: 'rec-mp',
+        receiptNumber: 'RCP-7702',
+        totalCents: 45000,
+        payment: { method: 'MPESA', reference: 'UBK4455' },
+        lines: [],
+      },
+      'Nairobi',
+      'Amina',
+    );
+    expect(mappedReceipt.tenderMethod).toBe('M-Pesa STK');
+    expect(mappedReceipt.paymentCode).toBe('UBK4455');
+  });
+
+  it('attaches GPS coordinates on shift clockInShift and renders Walk-In selector, geofence badge, CustomersView filter, and Z-Report native print', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    persistWebOAuthSession({
+      authKind: 'bearer',
+      accessToken: 'sess_tok_geo',
+      apiBaseUrl: 'https://api.scace.io',
+      organizationId: 'org-1',
+    });
+
+    const originalGeolocation = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (success: (pos: GeolocationPosition) => void) =>
+          success({
+            coords: { latitude: -1.2921, longitude: 36.8219 },
+          } as GeolocationPosition),
+      },
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ attendance: { id: 'att-geo-1', status: 'CLOCKED_IN' } }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            activeAttendance: {
+              id: 'att-geo-1',
+              status: 'CLOCKED_IN',
+              geofenceStatus: 'OUTSIDE_GEOFENCE',
+              approvalStatus: 'PENDING_APPROVAL',
+              checkInDistanceMeters: 312,
+            },
+            checkInReadiness: {
+              geofenceEnforcementMode: 'WARN',
+              effectiveGeofenceRadiusMeters: 150,
+              geofenceConfigured: true,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    try {
+      const wsAfterClockIn = await scaceBridge.clockInShift({
+        locationId: 'loc-nbo',
+        allowUnscheduledOverride: true,
+      });
+      const body = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body ?? '{}'));
+      expect(body).toMatchObject({
+        locationId: 'loc-nbo',
+        allowUnscheduledOverride: true,
+        latitude: -1.2921,
+        longitude: 36.8219,
+      });
+      expect(wsAfterClockIn).toMatchObject({
+        activeAttendanceGeofenceStatus: 'OUTSIDE_GEOFENCE',
+        activeAttendanceApprovalStatus: 'PENDING_APPROVAL',
+        activeAttendanceDistanceMeters: 312,
+        geofenceEnforcementMode: 'WARN',
+        effectiveGeofenceRadiusMeters: 150,
+      });
+    } finally {
+      Object.defineProperty(navigator, 'geolocation', {
+        configurable: true,
+        value: originalGeolocation,
+      });
+    }
+
+    // CustomersView case-insensitive BUSINESS filter
+    const onAttachToCart = vi.fn().mockResolvedValue(undefined);
+    const { unmount: unmountCust } = render(
+      <CustomersView
+        shift={SEED_SHIFT}
+        customers={[
+          ...SEED_CUSTOMERS,
+          {
+            id: 'cust-bus-1',
+            accountId: 'BUS-1',
+            name: 'Savannah Builders Ltd',
+            phone: '+254722111000',
+            email: 'accounts@savannah.co.ke',
+            accountType: 'BUSINESS' as Customer['accountType'],
+            priceTier: 'Corporate',
+            creditLimit: 50000,
+            balanceDue: 0,
+            lifetimeSpend: 12000,
+            taxId: 'P0511',
+          },
+        ]}
+        onBackToRegister={vi.fn()}
+        onAttachToCart={onAttachToCart}
+        onAddCustomer={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /corporate/i }));
+    expect(screen.getByText('Savannah Builders Ltd')).toBeInTheDocument();
+    unmountCust();
+
+    // SalesRegisterView unscheduled override & Walk-In Customer always present + hasAddons item sheet
+    const onClockInShift = vi.fn().mockResolvedValue(undefined);
+    const onLoadItemAddons = vi.fn().mockResolvedValue({
+      addonGroups: [
+        {
+          addonGroupId: 'grp-milk',
+          name: 'Milk Choice',
+          required: false,
+          minSelections: 0,
+          maxSelections: 1,
+          options: [{ addonOptionId: 'opt-oat', name: 'Oat Milk', price: 80, sku: 'OAT' }],
+        },
+      ],
+      addons: [{ id: 'opt-oat', addonGroupId: 'grp-milk', name: 'Oat Milk', price: 80, sku: 'OAT' }],
+    });
+
+    const { unmount: unmountRegister } = render(
+      <SalesRegisterView
+        shift={SEED_SHIFT}
+        settings={SEED_SETTINGS}
+        products={[
+          {
+            id: 'prod-addon-only',
+            sku: 'LATTE-1',
+            barcode: '111222333',
+            name: 'Flat White',
+            category: 'Beverages',
+            unitPrice: 350,
+            stockCount: 25,
+            hqStock: 25,
+            whStock: 0,
+            isService: false,
+            hasAddons: true,
+          },
+        ]}
+        customers={SEED_CUSTOMERS}
+        cart={{
+          orderNumber: 'POS-20261214-W1',
+          customerName: 'Meridian Logistics',
+          items: [],
+          itemCount: 0,
+          subtotal: 0,
+          discountRate: 0,
+          discountAmount: 0,
+          taxRate: 0,
+          taxAmount: 0,
+          totalDue: 0,
+        }}
+        heldCount={0}
+        selectedTender="Cash"
+        onSelectTender={vi.fn()}
+        onAddToCart={vi.fn().mockResolvedValue(undefined)}
+        onScanBarcode={vi.fn().mockResolvedValue(undefined)}
+        onUpdateQty={vi.fn().mockResolvedValue(undefined)}
+        onSelectCustomer={vi.fn().mockResolvedValue(undefined)}
+        onCharge={vi.fn()}
+        onHoldSale={vi.fn().mockResolvedValue(undefined)}
+        onClearCart={vi.fn().mockResolvedValue(undefined)}
+        onOpenDrawer={vi.fn().mockResolvedValue(undefined)}
+        onOpenHeldOrders={vi.fn()}
+        onOpenCameraScanner={vi.fn()}
+        cloudOnline
+        onLoadItemAddons={onLoadItemAddons}
+        shiftWorkspace={{
+          status: 'OFF_SHIFT',
+          hasStaffProfile: true,
+          hasAvailableShift: false,
+          requireScheduledShiftForClockIn: true,
+          geofenceConfigured: true,
+          geofenceEnforcementMode: 'WARN',
+          effectiveGeofenceRadiusMeters: 200,
+        }}
+        onClockInShift={onClockInShift}
+      />,
+    );
+
+    expect(screen.getByText(/geofence 200m \(WARN\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /override shift/i }));
+    await waitFor(() =>
+      expect(onClockInShift).toHaveBeenCalledWith({ allowUnscheduledOverride: true }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /flat white/i }));
+    await waitFor(() => expect(onLoadItemAddons).toHaveBeenCalledWith('prod-addon-only'));
+    unmountRegister();
+
+    // ThermalReceiptDialog Z-Report + Send ESC/POS native button
+    const onNativePrint = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ThermalReceiptDialog
+        open
+        onOpenChange={vi.fn()}
+        receipt={null}
+        zReport={{
+          shiftId: 'SHIFT-Z1',
+          branchName: 'Nairobi Branch',
+          registerName: 'Reg #01',
+          cashierName: 'Amina',
+          openedAt: '08:00',
+          generatedAt: '17:00',
+          totalSalesCount: 8,
+          refundedCount: 1,
+          grossSales: 9500,
+          cardTotal: 0,
+          mpesaTotal: 5500,
+          cashTotal: 4000,
+          openingFloat: 1000,
+          expectedDrawerBalance: 5000,
+        }}
+        settings={SEED_SETTINGS}
+        onNativePrint={onNativePrint}
+      />,
+    );
+    expect(screen.getByText(/shift z-report slip/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /send esc\/pos/i }));
+    await waitFor(() => expect(onNativePrint).toHaveBeenCalledTimes(1));
   });
 });

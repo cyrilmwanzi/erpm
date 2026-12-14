@@ -65,6 +65,10 @@ const posCheckoutSchema = z.object({
   taxCents: z.number().int().min(0).max(1_000_000_000).optional(),
   cashTenderedCents: z.number().int().min(0).max(1_000_000_000).optional(),
   paymentMethod: z.enum(["CASH", "MPESA"]).optional(),
+  manualPayment: z.boolean().optional(),
+  paymentChannel: z
+    .enum(["CASH", "MPESA_STK", "MPESA_MANUAL", "AIRTEL_MONEY", "CARD"])
+    .optional(),
   mpesaPhoneNumber: z.string().trim().min(9).max(20).nullable().optional(),
   mpesaAccountReference: z.string().trim().max(32).nullable().optional(),
   mpesaTransactionDesc: z.string().trim().max(64).nullable().optional(),

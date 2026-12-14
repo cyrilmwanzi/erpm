@@ -35,7 +35,6 @@ import {
   onScaceSessionExpired,
 } from '@/src/services/scaceSdk';
 import { SEED_SETTINGS } from '@/src/services/seedData';
-import { buildReceiptEscposBytes, writeEscposToWebSerial } from '@/src/services/webHardware';
 import type {
   AddToCartSelection,
   CartItem,
@@ -345,10 +344,7 @@ export default function App() {
         setCart((prev) =>
           prev.items.length > 0
             ? prev
-            : createEmptyCart(
-                buildDeterministicOrderNumber(),
-                cloudCustomers[0]?.name ?? 'Walk-In Customer',
-              ),
+            : createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'),
         );
         return workspace;
       } finally {
@@ -1244,6 +1240,18 @@ export default function App() {
   };
 
   const handleSelectCustomer = async (customerName: string) => {
+    if (customerName === 'Walk-In Customer') {
+      await recalculateCloudCart(
+        cart.items,
+        {
+          id: null,
+          name: 'Walk-In Customer',
+          segment: null,
+        },
+        cart.promoCodes ?? [],
+      );
+      return;
+    }
     const cust = customers.find((c) => c.name === customerName);
     await recalculateCloudCart(
       cart.items,
@@ -1267,8 +1275,9 @@ export default function App() {
       name: req.name,
       phone: req.phone || undefined,
       email: req.email || undefined,
-      type: req.accountType?.toUpperCase(),
-      customerSegment: req.priceTier,
+      type: req.accountType === 'Corporate' ? 'BUSINESS' : 'INDIVIDUAL',
+      customerSegment: req.priceTier || 'Standard',
+      creditLimit: req.creditLimit,
       taxId: req.taxId || undefined,
       code: req.accountId || undefined,
     });
@@ -1281,8 +1290,8 @@ export default function App() {
     const created = await scaceBridge.createCustomer({
       name: input.name,
       phone: input.phone,
-      type: 'RETAIL',
-      customerSegment: 'RETAIL',
+      type: 'INDIVIDUAL',
+      customerSegment: 'Standard',
     });
     setCustomers((prev) => [created, ...prev]);
     await recalculateCloudCart(
@@ -1467,12 +1476,7 @@ export default function App() {
   );
 
   const handleClearCart = async () => {
-    setCart(
-      createEmptyCart(
-        buildDeterministicOrderNumber(),
-        customers[0]?.name ?? 'Walk-In Customer',
-      ),
-    );
+    setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
     toast.info('Cart cleared');
   };
 
@@ -1494,12 +1498,7 @@ export default function App() {
       });
       const updatedHeld = await scaceBridge.listHeldOrders(activeLocationId);
       setHeldOrders(updatedHeld);
-      setCart(
-        createEmptyCart(
-          buildDeterministicOrderNumber(),
-          customers[0]?.name ?? 'Walk-In Customer',
-        ),
-      );
+      setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
       toast.success(`Sale ${parked.orderNumber} parked in Held Orders`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to hold sale');
@@ -1543,33 +1542,41 @@ export default function App() {
 
   const dispatchReceiptThermalOutput = useCallback(
     async (receipt: Receipt) => {
+      const isCash = receipt.tenderMethod === 'Cash';
       if (!settings.autoPrintReceipt) {
+        if (isCash && settings.autoOpenDrawer) {
+          const drawerRes = await posBackend.openCashDrawer().catch(() => null);
+          if (drawerRes?.ok && (inTauri || drawerRes.message.includes('ESC/POS'))) {
+            toast.success(drawerRes.message);
+          }
+        }
         return;
       }
-      if (!inTauri && settings.printerType === 'serial') {
-        const bytes = buildReceiptEscposBytes(receipt, settings);
-        const hwRes = await writeEscposToWebSerial(bytes);
-        if (hwRes.ok) {
-          toast.success(hwRes.message);
-          return;
-        }
-        setPreviewFallbackReason(hwRes.message);
-      } else {
-        setPreviewFallbackReason(null);
+
+      const hwRes = await posBackend.printReceiptPayload(
+        receipt,
+        settings,
+        isCash && settings.autoOpenDrawer,
+      );
+      await refreshPrintJobs();
+
+      if (hwRes.ok && !hwRes.fallbackToBrowser) {
+        toast.success(hwRes.message);
+        return;
       }
+
+      setPreviewFallbackReason(hwRes.ok ? null : hwRes.message);
       setPreviewZReport(null);
       setPreviewSettingsOverride(null);
       setPreviewReceipt(receipt);
     },
-    [inTauri, settings],
+    [inTauri, refreshPrintJobs, settings],
   );
 
   const finalizeCloudReceipt = useCallback(
     async (receipt: Receipt) => {
       setReceipts((prev) => [receipt, ...prev.filter((r) => r.id !== receipt.id)]);
-      setCart(
-        createEmptyCart(buildDeterministicOrderNumber(), customers[0]?.name ?? 'Walk-In Customer'),
-      );
+      setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
       toast.success(`Sale ${receipt.receiptNumber} completed`);
 
       if (activeLocationId) {
@@ -1577,7 +1584,7 @@ export default function App() {
       }
       await dispatchReceiptThermalOutput(receipt);
     },
-    [activeLocationId, customers, dispatchReceiptThermalOutput, refreshActiveWorkspace],
+    [activeLocationId, dispatchReceiptThermalOutput, refreshActiveWorkspace],
   );
 
   const finalizeSale = async (
@@ -1611,6 +1618,8 @@ export default function App() {
         return;
       }
 
+      const paymentChannel =
+        tenderMethod === 'Airtel Money' ? 'AIRTEL_MONEY' : 'MPESA_MANUAL';
       const { receipt } = await scaceBridge.checkoutCash({
         orderNumber,
         heldOrderId: cart.heldOrderId,
@@ -1621,12 +1630,17 @@ export default function App() {
         cashTendered: cart.totalDue,
         branchName: shift.branchName,
         cashierName: shift.cashierName,
+        paymentChannel,
+        manualPayment: true,
+        reference: paymentCode ?? null,
+        mpesaPhone: mpesaPhone ?? null,
+        notes: `${tenderMethod} confirmation ${paymentCode ?? ''}`.trim(),
       });
       await finalizeCloudReceipt({
         ...receipt,
         tenderMethod,
-        mpesaPhone: mpesaPhone ?? null,
-        paymentCode: paymentCode ?? null,
+        mpesaPhone: mpesaPhone ?? receipt.mpesaPhone ?? null,
+        paymentCode: paymentCode ?? receipt.paymentCode ?? null,
       });
     } catch (err) {
       capturePosException(err, { area: 'checkout', screen: 'sales', extra: { tenderMethod } });
@@ -1784,9 +1798,19 @@ export default function App() {
       return;
     }
     const report = await scaceBridge.getZReportSummary(effectiveDeviceContext, receipts);
+    let fallbackReason: string | null = null;
+    if (settings.printerType !== 'browser') {
+      const hwRes = await posBackend.printZReportPayload(report, settings);
+      await refreshPrintJobs();
+      if (hwRes.ok && !hwRes.fallbackToBrowser) {
+        toast.success(hwRes.message);
+      } else if (!hwRes.ok) {
+        fallbackReason = hwRes.message;
+      }
+    }
     setPreviewReceipt(null);
     setPreviewSettingsOverride(null);
-    setPreviewFallbackReason(null);
+    setPreviewFallbackReason(fallbackReason);
     setPreviewZReport(report);
   };
 
@@ -1796,7 +1820,7 @@ export default function App() {
     toast.success('Terminal settings saved');
   };
 
-  const handleClockInShift = async () => {
+  const handleClockInShift = async (options?: { allowUnscheduledOverride?: boolean }) => {
     if (!activeLocationId) return;
     try {
       const checkInMethodRaw = String(deviceContext?.checkInSession?.checkInMethod ?? '').toUpperCase();
@@ -1811,13 +1835,24 @@ export default function App() {
         deviceCheckInSessionId: deviceContext?.checkInSession?.id,
         locationId: activeLocationId,
         verificationMethod,
+        allowUnscheduledOverride: options?.allowUnscheduledOverride,
       });
       setShiftWorkspace(nextWs);
-      toast.success(
-        nextWs.shiftName
-          ? `Clocked in to ${nextWs.shiftName}`
-          : 'Clocked in for shift',
-      );
+      if (nextWs.activeAttendanceGeofenceStatus === 'OUTSIDE_GEOFENCE') {
+        toast.warning(
+          nextWs.activeAttendanceApprovalStatus === 'PENDING_APPROVAL'
+            ? 'Clocked in outside branch geofence — awaiting manager verification.'
+            : 'Clocked in outside branch geofence.',
+        );
+      } else if (nextWs.activeAttendanceApprovalStatus === 'PENDING_APPROVAL') {
+        toast.info('Clocked in — exception queued for manager verification.');
+      } else {
+        toast.success(
+          nextWs.shiftName
+            ? `Clocked in to ${nextWs.shiftName}`
+            : 'Clocked in for shift',
+        );
+      }
     } catch (err) {
       toast.error(scaceBridge.formatError(err).message);
     }
@@ -2324,19 +2359,30 @@ export default function App() {
         fallbackReason={previewFallbackReason}
         onLoadCloudReceiptHtml={scaceBridge.getReceiptHtml}
         onDownloadCloudReceiptPdf={handleDownloadCloudReceiptPdf}
-        onNativePrint={
-          previewReceipt && !inTauri
-            ? async () => {
-                const bytes = buildReceiptEscposBytes(
-                  previewReceipt,
-                  previewSettingsOverride ?? settings,
+        onNativePrint={(() => {
+          const activeSettings = previewSettingsOverride ?? settings;
+          const canNative = inTauri
+            ? activeSettings.printerType !== 'browser'
+            : activeSettings.printerType === 'serial' || activeSettings.printerType === 'tcp';
+          if (!canNative || (!previewReceipt && !previewZReport)) return undefined;
+          return async () => {
+            const res = previewZReport
+              ? await posBackend.printZReportPayload(previewZReport, activeSettings)
+              : await posBackend.printReceiptPayload(
+                  previewReceipt!,
+                  activeSettings,
+                  previewReceipt!.tenderMethod === 'Cash' && activeSettings.autoOpenDrawer,
                 );
-                const res = await writeEscposToWebSerial(bytes);
-                if (res.ok) toast.success(res.message);
-                else toast.error(res.message);
-              }
-            : undefined
-        }
+            await refreshPrintJobs();
+            if (res.ok && !res.fallbackToBrowser) {
+              setPreviewFallbackReason(null);
+              toast.success(res.message);
+            } else {
+              setPreviewFallbackReason(res.message);
+              toast.error(res.message);
+            }
+          };
+        })()}
       />
     </>
   );

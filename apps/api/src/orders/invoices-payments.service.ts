@@ -1371,6 +1371,8 @@ export class InvoicesPaymentsService {
             method: true,
             status: true,
             amountAppliedCents: true,
+            reference: true,
+            notes: true,
             voidedAt: true,
             voidReason: true,
           },
@@ -1425,6 +1427,11 @@ export class InvoicesPaymentsService {
       invoiceNumber: receipt.salesInvoice?.invoiceNumber ?? null,
       channel: receipt.channel,
       paymentMethod: receipt.payment.method,
+      reference: receipt.payment.reference ?? null,
+      mpesaReceiptNumber:
+        receipt.payment.method === PaymentMethod.MPESA
+          ? receipt.payment.reference ?? null
+          : null,
       currency: receipt.currency,
       issuedAt: receipt.issuedAt.toISOString(),
       subtotalCents: receipt.totalCents,
