@@ -312,7 +312,7 @@ jobs:
             exit 1
           fi
 
-          curl -sSf http://127.0.0.1:3004/healthz | grep -q 'OK'
+          curl -sSf http://127.0.0.1:3004/healthz | grep -qE 'OK|"status":"ok"'
           curl -sSf http://127.0.0.1:3004/runtime-config.json | grep -q 'api.scace.test'
           curl -sSf http://127.0.0.1:3004/runtime-config.json | grep -q 'auth.scace.test'
           curl -sSf http://127.0.0.1:3004/ | grep -q '__SCACE_RUNTIME_CONFIG__'

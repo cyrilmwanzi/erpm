@@ -382,6 +382,7 @@ const server = http.createServer(async (req, res) => {
       res.end(
         JSON.stringify({
           status: 'ok',
+          message: 'OK',
           service: 'scace-app',
           apiTarget: cfg.apiUrl,
           publicApiUrl: cfg.publicApiUrl,
