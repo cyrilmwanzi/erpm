@@ -1,6 +1,18 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { Archive, ArrowLeft, Clock, Copy, Edit3, Plus, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  Archive,
+  ArrowLeft,
+  Clock,
+  Copy,
+  Edit3,
+  Loader2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,8 +27,17 @@ import {
 } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
+import {
+  addCatalogPricingTier,
+  duplicateCatalogEntry,
+  fetchCatalogItemDetail,
+  getApiErrorMessage,
+  updateCatalogEntry,
+} from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
+import type { Branch, CatalogItem, ItemStatus } from '@/types/erp';
 
 export const Route = createFileRoute('/services/$serviceId')({
   component: ServiceDetailPage,
@@ -24,23 +45,66 @@ export const Route = createFileRoute('/services/$serviceId')({
 
 function ServiceDetailPage() {
   const { serviceId } = Route.useParams();
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
   const navigate = useNavigate();
-  const service = state.items.find((i) => i.id === serviceId);
+
+  const [service, setService] = React.useState<CatalogItem | null>(null);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [relatedItems, setRelatedItems] = React.useState<CatalogItem[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [notFound, setNotFound] = React.useState(false);
+  const [mutating, setMutating] = React.useState(false);
 
   const [editOpen, setEditOpen] = React.useState(false);
   const [tierOpen, setTierOpen] = React.useState(false);
-  const [editName, setEditName] = React.useState(service?.name ?? '');
-  const [editRate, setEditRate] = React.useState(String(service?.unitPrice ?? 35));
-  const [editCost, setEditCost] = React.useState(String(service?.costBasis ?? 8));
-  const [editSla, setEditSla] = React.useState(service?.slaTier ?? 'Same-Day Flagship SLA');
-  const [editDuration, setEditDuration] = React.useState(
-    String(service?.serviceDurationMins ?? 45),
-  );
-  const [editDesc, setEditDesc] = React.useState(service?.description ?? '');
+  const [editName, setEditName] = React.useState('');
+  const [editRate, setEditRate] = React.useState('35');
+  const [editCost, setEditCost] = React.useState('8');
+  const [editSla, setEditSla] = React.useState('Same-Day Flagship SLA');
+  const [editDuration, setEditDuration] = React.useState('45');
+  const [editDesc, setEditDesc] = React.useState('');
 
   const [tierName, setTierName] = React.useState('');
   const [tierPrice, setTierPrice] = React.useState('65');
+
+  const applyDetail = React.useCallback(
+    (detail: { item: CatalogItem; branches: Branch[]; relatedItems: CatalogItem[] }) => {
+      setService(detail.item);
+      setBranches(detail.branches);
+      setRelatedItems(detail.relatedItems);
+    },
+    [],
+  );
+
+  const loadDetail = React.useCallback(async () => {
+    if (!session || !organization?.id) {
+      setLoading(false);
+      setLoadError('No active organization context selected.');
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    setNotFound(false);
+    try {
+      const detail = await fetchCatalogItemDetail(session, serviceId);
+      if (!detail) {
+        setService(null);
+        setNotFound(true);
+      } else {
+        applyDetail(detail);
+      }
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, 'Failed to load service configuration.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, serviceId, applyDetail]);
+
+  React.useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
 
   React.useEffect(() => {
     if (!service) return;
@@ -52,7 +116,34 @@ function ServiceDetailPage() {
     setEditDesc(service.description);
   }, [service]);
 
-  if (!service) {
+  if (loading && !service) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="size-4 animate-spin text-primary" />
+        <span>Loading service {serviceId}...</span>
+      </div>
+    );
+  }
+
+  if (loadError && !service) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-8 text-center space-y-3">
+        <AlertCircle className="size-6 text-status-error mx-auto" />
+        <p className="text-sm font-semibold">Unable to load service</p>
+        <p className="text-xs text-muted-foreground max-w-md mx-auto">{loadError}</p>
+        <div className="flex justify-center gap-2 pt-1">
+          <Button variant="outline" size="sm" onClick={() => void loadDetail()}>
+            Retry
+          </Button>
+          <Button variant="outline" size="sm" render={<Link to="/items" />}>
+            Back to Catalog
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (notFound || !service) {
     return (
       <div className="bg-card border border-border rounded-[6px] p-8 text-center">
         <p className="text-sm font-semibold">Service {serviceId} not found</p>
@@ -63,6 +154,7 @@ function ServiceDetailPage() {
     );
   }
 
+  const currency = (service.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency;
   const margin = calculateItemMarginPct(service.costBasis, service.unitPrice);
   const flags = service.channelFlags ?? {
     posCheckout: true,
@@ -78,61 +170,106 @@ function ServiceDetailPage() {
     lowStockPoAlert: false,
   };
 
-  const linkedCatalogItems = state.items.filter((i) => i.type === 'physical').slice(0, 3);
+  const hubBranch = branches.find((b) => b.id === service.serviceConfig?.hubBranchId);
+  const linkedCatalogItems = relatedItems.filter((i) => i.type === 'physical').slice(0, 3);
 
-  const handleDuplicate = () => {
-    const newId = `SRV-${Math.floor(4200 + Math.random() * 5000)}`;
-    dispatch({
-      type: 'CREATE_ITEM',
-      item: {
-        ...service,
-        id: newId,
-        sku: `${service.sku}-COPY`,
-        name: `${service.name} (Copy)`,
-        status: 'Draft',
-      },
-    });
-    void navigate({ to: '/services/$serviceId', params: { serviceId: newId } });
+  const handleDuplicate = async () => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const created = await duplicateCatalogEntry(session, service);
+      toast.success(`Duplicated service as ${created.sku} (Draft).`);
+      void navigate({ to: '/services/$serviceId', params: { serviceId: created.id } });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to duplicate service.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleToggleArchive = async () => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const targetStatus: ItemStatus = service.status === 'Archived' ? 'Active' : 'Archived';
+      const updated = await updateCatalogEntry(session, service, {
+        status: targetStatus,
+        reason: targetStatus === 'Archived' ? 'Archived service' : 'Restored service',
+      });
+      setService(updated);
+      toast.success(
+        targetStatus === 'Archived' ? `Archived ${service.sku}.` : `Restored ${service.sku}.`,
+      );
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update service status.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: service.id,
-      patch: {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const updated = await updateCatalogEntry(session, service, {
         name: editName.trim() || service.name,
-        unitPrice: Number.parseFloat(editRate) || service.unitPrice,
-        costBasis: Number.parseFloat(editCost) || service.costBasis,
+        unitPrice: Number.parseFloat(editRate) || 0,
+        costBasis: Number.parseFloat(editCost) || 0,
         slaTier: editSla,
         serviceDurationMins: Number.parseInt(editDuration, 10) || 45,
         description: editDesc,
-      },
-    });
-    setEditOpen(false);
+      });
+      setService(updated);
+      setEditOpen(false);
+      toast.success(`Updated service ${updated.sku}.`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to save service configuration.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddTier = (e: React.FormEvent) => {
+  const handleAddTier = async (e: React.FormEvent) => {
     e.preventDefault();
-    const rate = Number.parseFloat(tierPrice) || service.unitPrice;
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: service.id,
-      patch: {
-        pricingTiers: [
-          ...service.pricingTiers,
-          {
-            id: `PT-${Date.now()}`,
-            tierName: tierName.trim() || 'Expedited Rush SLA',
-            minQty: 1,
-            unitPrice: rate,
-            marginPct: calculateItemMarginPct(service.costBasis, rate),
-          },
-        ],
-      },
-    });
-    setTierOpen(false);
-    setTierName('');
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const rate = Number.parseFloat(tierPrice) || service.unitPrice;
+      const detail = await addCatalogPricingTier(session, service, {
+        tierName: tierName.trim() || 'Expedited Rush SLA',
+        minQty: 1,
+        unitPrice: rate,
+      });
+      applyDetail(detail);
+      setTierOpen(false);
+      setTierName('');
+      toast.success(`Added rate tier to ${service.sku}.`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to create service rate tier.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleUpdateControls = async (patch: {
+    channelFlags?: typeof flags;
+    fulfillmentRules?: typeof rules;
+  }) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const updated = await updateCatalogEntry(session, service, {
+        ...patch,
+        reason: 'Updated service channel/order controls',
+      });
+      setService(updated);
+      toast.success('Updated service controls.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update service controls.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
   return (
@@ -156,7 +293,18 @@ function ServiceDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={handleDuplicate}
+            disabled={loading || mutating}
+            onClick={() => void loadDetail()}
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={mutating}
+            onClick={() => void handleDuplicate()}
           >
             <Copy className="size-3.5" /> Duplicate
           </Button>
@@ -164,13 +312,8 @@ function ServiceDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() =>
-              dispatch({
-                type: 'UPDATE_ITEM',
-                itemId: service.id,
-                patch: { status: service.status === 'Archived' ? 'Active' : 'Archived' },
-              })
-            }
+            disabled={mutating}
+            onClick={() => void handleToggleArchive()}
           >
             <Archive className="size-3.5" />
             <span>{service.status === 'Archived' ? 'Restore' : 'Archive'}</span>
@@ -178,6 +321,7 @@ function ServiceDetailPage() {
           <Button
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={mutating}
             onClick={() => setEditOpen(true)}
           >
             <Edit3 className="size-3.5" /> Edit Service
@@ -190,14 +334,14 @@ function ServiceDetailPage() {
         <article className="bg-card border border-border rounded-[6px] p-4">
           <span className="text-xs text-muted-foreground">Standard Service Rate</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {formatCurrency(service.unitPrice, state.settings.currency)}
+            {formatCurrency(service.unitPrice, currency)}
           </p>
           <span className="text-[11px] text-status-success-fg">{margin}% service margin</span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4">
           <span className="text-xs text-muted-foreground">Est. Labor Cost</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {formatCurrency(service.costBasis, state.settings.currency)}
+            {formatCurrency(service.costBasis, currency)}
           </p>
           <span className="text-[11px] text-muted-foreground">
             Internal branch labor allocation
@@ -215,9 +359,13 @@ function ServiceDetailPage() {
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4">
-          <span className="text-xs text-muted-foreground">30-Day Service Volume</span>
-          <p className="font-headline text-2xl font-bold tabular-nums mt-1">84 jobs</p>
-          <span className="text-[11px] text-status-success-fg">99.1% SLA on-time</span>
+          <span className="text-xs text-muted-foreground">Catalog Revision</span>
+          <p className="font-headline text-2xl font-bold tabular-nums mt-1">
+            v{service.version ?? 1}
+          </p>
+          <span className="text-[11px] text-muted-foreground">
+            {service.pricingTiers.length} configured rate tiers
+          </span>
         </article>
       </section>
 
@@ -225,7 +373,9 @@ function ServiceDetailPage() {
         <div className="lg:col-span-8 flex flex-col gap-5">
           <section className="bg-card border border-border rounded-[6px] p-5 space-y-4">
             <h3 className="text-sm font-semibold">Service Specifications & Scope</h3>
-            <p className="text-xs text-muted-foreground leading-relaxed">{service.description}</p>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {service.description || 'No service scope description provided.'}
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                 <span className="text-muted-foreground block text-[11px]">Billing Model</span>
@@ -240,7 +390,9 @@ function ServiceDetailPage() {
               <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                 <span className="text-muted-foreground block text-[11px]">Primary Hub</span>
                 <span className="font-mono font-medium">
-                  {service.serviceConfig?.hubBranchId ?? 'BR-NYC-01'}
+                  {hubBranch
+                    ? `${hubBranch.code ?? hubBranch.id} · ${hubBranch.name}`
+                    : service.serviceConfig?.hubBranchId || 'All Branches'}
                 </span>
               </div>
             </div>
@@ -249,7 +401,12 @@ function ServiceDetailPage() {
           <section className="bg-card border border-border rounded-[6px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">Service Rate Tiers & Surcharges</h3>
-              <Button size="xs" className="rounded-[4px] gap-1" onClick={() => setTierOpen(true)}>
+              <Button
+                size="xs"
+                className="rounded-[4px] gap-1"
+                disabled={mutating}
+                onClick={() => setTierOpen(true)}
+              >
                 <Plus className="size-3" /> Add Rate Tier
               </Button>
             </div>
@@ -264,7 +421,7 @@ function ServiceDetailPage() {
                     <p className="text-[11px] text-muted-foreground">Margin {tier.marginPct}%</p>
                   </div>
                   <span className="font-mono text-sm font-bold tabular-nums">
-                    {formatCurrency(tier.unitPrice, state.settings.currency)}
+                    {formatCurrency(tier.unitPrice, currency)}
                   </span>
                 </div>
               ))}
@@ -282,7 +439,9 @@ function ServiceDetailPage() {
               </div>
               <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                 <span className="text-muted-foreground block text-[11px]">Labor Cost GL</span>
-                <span className="font-mono font-medium">5120 · Branch Service Labor</span>
+                <span className="font-mono font-medium">
+                  {service.glCogsAccount ?? '5120 · Branch Service Labor'}
+                </span>
               </div>
               <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                 <span className="text-muted-foreground block text-[11px]">Tax Class</span>
@@ -299,12 +458,9 @@ function ServiceDetailPage() {
               <span>Available on Retail POS</span>
               <Switch
                 checked={flags.posCheckout}
+                disabled={mutating}
                 onCheckedChange={(v) =>
-                  dispatch({
-                    type: 'UPDATE_ITEM',
-                    itemId: service.id,
-                    patch: { channelFlags: { ...flags, posCheckout: v } },
-                  })
+                  void handleUpdateControls({ channelFlags: { ...flags, posCheckout: v } })
                 }
               />
             </div>
@@ -312,12 +468,9 @@ function ServiceDetailPage() {
               <span>Available on B2B Portal</span>
               <Switch
                 checked={flags.b2bPortal}
+                disabled={mutating}
                 onCheckedChange={(v) =>
-                  dispatch({
-                    type: 'UPDATE_ITEM',
-                    itemId: service.id,
-                    patch: { channelFlags: { ...flags, b2bPortal: v } },
-                  })
+                  void handleUpdateControls({ channelFlags: { ...flags, b2bPortal: v } })
                 }
               />
             </div>
@@ -325,11 +478,10 @@ function ServiceDetailPage() {
               <span>Require Work-Order Notes</span>
               <Switch
                 checked={rules.requireWorkOrderNotes}
+                disabled={mutating}
                 onCheckedChange={(v) =>
-                  dispatch({
-                    type: 'UPDATE_ITEM',
-                    itemId: service.id,
-                    patch: { fulfillmentRules: { ...rules, requireWorkOrderNotes: v } },
+                  void handleUpdateControls({
+                    fulfillmentRules: { ...rules, requireWorkOrderNotes: v },
                   })
                 }
               />
@@ -338,11 +490,10 @@ function ServiceDetailPage() {
               <span>Allow Bundle Inclusion</span>
               <Switch
                 checked={rules.allowBundleInclusion}
+                disabled={mutating}
                 onCheckedChange={(v) =>
-                  dispatch({
-                    type: 'UPDATE_ITEM',
-                    itemId: service.id,
-                    patch: { fulfillmentRules: { ...rules, allowBundleInclusion: v } },
+                  void handleUpdateControls({
+                    fulfillmentRules: { ...rules, allowBundleInclusion: v },
                   })
                 }
               />
@@ -351,22 +502,28 @@ function ServiceDetailPage() {
 
           <section className="bg-card border border-border rounded-[6px] p-5 space-y-2.5 text-xs">
             <h3 className="text-sm font-semibold">Linked Catalog Entries</h3>
-            {linkedCatalogItems.map((item) => (
-              <Link
-                key={item.id}
-                to="/items/$itemId"
-                params={{ itemId: item.id }}
-                className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold text-primary truncate">{item.name}</p>
-                  <p className="font-mono text-[10px] text-muted-foreground">{item.sku}</p>
-                </div>
-                <span className="font-mono font-semibold shrink-0 ml-2">
-                  {formatCurrency(item.unitPrice, state.settings.currency)}
-                </span>
-              </Link>
-            ))}
+            {linkedCatalogItems.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                No physical catalog items registered yet.
+              </p>
+            ) : (
+              linkedCatalogItems.map((item) => (
+                <Link
+                  key={item.id}
+                  to="/items/$itemId"
+                  params={{ itemId: item.id }}
+                  className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-primary truncate">{item.name}</p>
+                    <p className="font-mono text-[10px] text-muted-foreground">{item.sku}</p>
+                  </div>
+                  <span className="font-mono font-semibold shrink-0 ml-2">
+                    {formatCurrency(item.unitPrice, currency)}
+                  </span>
+                </Link>
+              ))
+            )}
           </section>
         </aside>
       </div>
@@ -438,10 +595,18 @@ function ServiceDetailPage() {
               />
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setEditOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Save Service</Button>
+              <Button type="submit" disabled={mutating} className="gap-1.5">
+                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>Save Service</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -475,10 +640,18 @@ function ServiceDetailPage() {
               />
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setTierOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setTierOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Add Rate</Button>
+              <Button type="submit" disabled={mutating} className="gap-1.5">
+                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>Add Rate</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

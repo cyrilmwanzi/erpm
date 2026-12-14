@@ -30,7 +30,12 @@ function OAuthCallbackPage() {
 
         setTimeout(() => {
           if (active) {
-            navigate({ to: returnPath || '/' });
+            const target = returnPath || '/';
+            if (target.includes('?')) {
+              navigate({ href: target });
+            } else {
+              navigate({ to: target });
+            }
           }
         }, 400);
       } catch (err) {

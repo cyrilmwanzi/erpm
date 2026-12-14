@@ -1,15 +1,18 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
+  AlertCircle,
   ArrowLeft,
   Box,
   CheckCircle2,
   Layers,
+  Loader2,
   PackagePlus,
   Plus,
   Trash2,
   Wrench,
 } from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -23,26 +26,40 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
+import {
+  createCatalogEntry,
+  fetchCatalogReferenceData,
+  getApiErrorMessage,
+} from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
-import type { CatalogItem, ItemStatus, ItemType } from '@/types/erp';
+import type { Branch, CatalogItem, ItemType, Supplier } from '@/types/erp';
 
 export const Route = createFileRoute('/items/new')({
   component: CreateItemPage,
 });
 
 function CreateItemPage() {
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
+  const [existingItems, setExistingItems] = React.useState<CatalogItem[]>([]);
+  const [refLoading, setRefLoading] = React.useState(true);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
 
   const [itemType, setItemType] = React.useState<ItemType>('physical');
   const [physicalUsage, setPhysicalUsage] = React.useState<'sellable' | 'raw-material'>('sellable');
 
   const [name, setName] = React.useState('');
   const [sku, setSku] = React.useState('');
-  const [barcode, setBarcode] = React.useState('840192004812');
-  const brand = 'Scace Atelier';
+  const [barcode, setBarcode] = React.useState('');
+  const brand = organization?.name || 'Scace Atelier';
   const [category, setCategory] = React.useState('Apparel');
   const [unit, setUnit] = React.useState('unit');
   const [costBasis, setCostBasis] = React.useState('48');
@@ -53,8 +70,8 @@ function CreateItemPage() {
   const [billingModel, setBillingModel] = React.useState('Per Unit');
   const [reorderPoint, setReorderPoint] = React.useState('30');
   const [leadTimeDays, setLeadTimeDays] = React.useState('10');
-  const [supplierId, setSupplierId] = React.useState(state.suppliers[0]?.id ?? 'SUP-014');
-  const [initialBranch, setInitialBranch] = React.useState('BR-EWR-01');
+  const [supplierId, setSupplierId] = React.useState('');
+  const [initialBranch, setInitialBranch] = React.useState('');
   const [initialQty, setInitialQty] = React.useState('100');
   const [description, setDescription] = React.useState('');
 
@@ -76,11 +93,47 @@ function CreateItemPage() {
 
   // Bundle builder
   const [bundleAssembly, setBundleAssembly] = React.useState<'virtual' | 'physical'>('virtual');
-  const [bundleRows, setBundleRows] = React.useState<{ itemId: string; quantity: number }[]>([
-    { itemId: state.items[0]?.id ?? 'ITM-4082', quantity: 1 },
-    { itemId: state.items[2]?.id ?? 'ITM-4110', quantity: 1 },
-  ]);
-  const [addCompId, setAddCompId] = React.useState(state.items[3]?.id ?? 'ITM-4138');
+  const [bundleRows, setBundleRows] = React.useState<{ itemId: string; quantity: number }[]>([]);
+  const [addCompId, setAddCompId] = React.useState('');
+
+  React.useEffect(() => {
+    let active = true;
+    async function loadRefs() {
+      if (!session || !organization?.id) {
+        if (active) setRefLoading(false);
+        return;
+      }
+      setRefLoading(true);
+      try {
+        const refData = await fetchCatalogReferenceData(session);
+        if (!active) return;
+        setBranches(refData.branches);
+        setSuppliers(refData.suppliers);
+        setExistingItems(refData.items);
+
+        setInitialBranch((prev) => prev || refData.branches[0]?.id || '');
+        setSupplierId((prev) => prev || refData.suppliers[0]?.id || '');
+
+        const eligibleComponents = refData.items.filter((i) => i.type !== 'bundle');
+        if (eligibleComponents.length > 0) {
+          setAddCompId((prev) => prev || eligibleComponents[0]?.id || '');
+        }
+      } catch (err) {
+        if (active) {
+          toast.error(
+            getApiErrorMessage(err, 'Failed to load organization locations and suppliers.'),
+          );
+        }
+      } finally {
+        if (active) setRefLoading(false);
+      }
+    }
+
+    void loadRefs();
+    return () => {
+      active = false;
+    };
+  }, [session, organization?.id]);
 
   const effectiveType: ItemType =
     itemType === 'physical' && physicalUsage === 'raw-material' ? 'raw_material' : itemType;
@@ -90,7 +143,7 @@ function CreateItemPage() {
     let combinedCost = 0;
     let limitingStock = Number.POSITIVE_INFINITY;
     for (const row of bundleRows) {
-      const ref = state.items.find((i) => i.id === row.itemId);
+      const ref = existingItems.find((i) => i.id === row.itemId);
       if (!ref) continue;
       standaloneTotal += ref.unitPrice * row.quantity;
       combinedCost += ref.costBasis * row.quantity;
@@ -104,7 +157,7 @@ function CreateItemPage() {
       combinedCost,
       limitingStock: Number.isFinite(limitingStock) ? limitingStock : 0,
     };
-  }, [bundleRows, state.items]);
+  }, [bundleRows, existingItems]);
 
   const costNum =
     effectiveType === 'bundle' ? bundleComputed.combinedCost : Number.parseFloat(costBasis) || 0;
@@ -127,7 +180,9 @@ function CreateItemPage() {
     } else if (next === 'bundle') {
       setCategory('Bundles & Kits');
       setUnit('kit');
-      setUnitPrice(String(Math.max(100, Math.round(bundleComputed.standaloneTotal * 0.85))));
+      if (bundleComputed.standaloneTotal > 0) {
+        setUnitPrice(String(Math.max(100, Math.round(bundleComputed.standaloneTotal * 0.85))));
+      }
     } else {
       setPhysicalUsage('sellable');
       setUnit('unit');
@@ -135,110 +190,79 @@ function CreateItemPage() {
     }
   };
 
-  const commitItem = (status: ItemStatus) => {
-    if (!name.trim()) return;
-    const prefix =
-      effectiveType === 'service'
-        ? 'SRV'
-        : effectiveType === 'bundle'
-          ? 'BND'
-          : effectiveType === 'raw_material'
-            ? 'RAW'
-            : 'ITM';
-    const id = `${prefix}-${Math.floor(4200 + Math.random() * 5000)}`;
-    const resolvedSku = sku.trim() || `${prefix}-${Date.now().toString().slice(-4)}`;
-
-    const newItem: CatalogItem = {
-      id,
-      sku: resolvedSku,
-      barcode: barcode.trim() || undefined,
-      brand: brand.trim() || undefined,
-      name: name.trim(),
-      type: effectiveType,
-      itemUsage:
-        effectiveType === 'service'
-          ? 'non-stocked'
-          : effectiveType === 'raw_material'
-            ? 'raw-material'
-            : 'sellable',
-      category,
-      unit: effectiveType === 'service' ? 'service' : unit,
-      costBasis: costNum,
-      unitPrice: priceNum,
-      wholesalePrice: wholesaleNum,
-      reorderPoint: effectiveType === 'service' ? 0 : Number.parseInt(reorderPoint, 10) || 20,
-      leadTimeDays: Number.parseInt(leadTimeDays, 10) || 10,
-      supplierId,
-      status,
-      taxClass,
-      glRevenueAccount: glAccount,
-      billingModel,
-      description: description.trim() || 'Standard Scace catalog entry.',
-      stockByBranch: {
-        [initialBranch]:
-          effectiveType === 'service'
-            ? 999
-            : effectiveType === 'bundle'
-              ? bundleComputed.limitingStock
-              : Number.parseInt(initialQty, 10) || 0,
-      },
-      variants: [],
-      pricingTiers: [
-        {
-          id: `PT-${Date.now()}-1`,
-          tierName: 'Retail Standard',
-          minQty: 1,
-          unitPrice: priceNum,
-          marginPct: liveMargin,
+  const commitItem = async (status: 'Active' | 'Draft') => {
+    if (!name.trim() || submitting) return;
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      const created = await createCatalogEntry(session, {
+        name: name.trim(),
+        sku: sku.trim() || undefined,
+        barcode: barcode.trim() || undefined,
+        brand: brand.trim() || undefined,
+        type: effectiveType,
+        category,
+        unit: effectiveType === 'service' ? 'service' : unit,
+        costBasis: costNum,
+        unitPrice: priceNum,
+        wholesalePrice: wholesaleNum > 0 ? wholesaleNum : undefined,
+        reorderPoint: effectiveType === 'service' ? 0 : Number.parseInt(reorderPoint, 10) || 20,
+        leadTimeDays: Number.parseInt(leadTimeDays, 10) || 10,
+        supplierId: supplierId || undefined,
+        status,
+        taxClass,
+        glRevenueAccount: glAccount,
+        billingModel,
+        description: description.trim() || undefined,
+        initialBranchId: initialBranch || undefined,
+        initialQty:
+          effectiveType === 'service' || effectiveType === 'bundle'
+            ? 0
+            : Number.parseInt(initialQty, 10) || 0,
+        channelFlags: {
+          posCheckout,
+          b2bPortal,
+          trackSerialLot,
+          allowBackorder,
         },
-        ...(wholesaleNum > 0
-          ? [
-              {
-                id: `PT-${Date.now()}-2`,
-                tierName: 'Wholesale B2B',
-                minQty: 20,
-                unitPrice: wholesaleNum,
-                marginPct: calculateItemMarginPct(costNum, wholesaleNum),
-              },
-            ]
-          : []),
-      ],
-      channelFlags: {
-        posCheckout,
-        b2bPortal,
-        trackSerialLot,
-        allowBackorder,
-      },
-      fulfillmentRules: {
-        requireWorkOrderNotes,
-        allowBundleInclusion,
-        autoDeductBom,
-        hideFromPos,
-        lowStockPoAlert,
-      },
-      ...(effectiveType === 'service'
-        ? {
-            serviceDurationMins: Number.parseInt(durationMins, 10) || 30,
-            slaTier,
-            serviceConfig: {
-              requiredRole,
-              hubBranchId: initialBranch,
-            },
-          }
-        : {}),
-      ...(effectiveType === 'bundle'
-        ? {
-            bundleComponents: bundleRows,
-            bundleAssembly,
-          }
-        : {}),
-    };
+        fulfillmentRules: {
+          requireWorkOrderNotes,
+          allowBundleInclusion,
+          autoDeductBom,
+          hideFromPos,
+          lowStockPoAlert,
+        },
+        serviceDurationMins:
+          effectiveType === 'service' ? Number.parseInt(durationMins, 10) || 30 : undefined,
+        slaTier: effectiveType === 'service' ? slaTier : undefined,
+        serviceConfig:
+          effectiveType === 'service'
+            ? {
+                requiredRole,
+                hubBranchId: initialBranch,
+              }
+            : undefined,
+        bundleComponents: effectiveType === 'bundle' ? bundleRows : undefined,
+        bundleAssembly: effectiveType === 'bundle' ? bundleAssembly : undefined,
+        currency: state.settings.currency,
+      });
 
-    dispatch({ type: 'CREATE_ITEM', item: newItem });
-    void navigate({
-      to: effectiveType === 'service' ? '/services/$serviceId' : '/items/$itemId',
-      params: effectiveType === 'service' ? { serviceId: id } : { itemId: id },
-    });
+      toast.success(
+        status === 'Draft'
+          ? `Saved ${created.sku} as draft.`
+          : `Published ${created.sku} to ${organization?.name ?? 'organization'} catalog.`,
+      );
+      void navigate({
+        to: effectiveType === 'service' ? '/services/$serviceId' : '/items/$itemId',
+        params: effectiveType === 'service' ? { serviceId: created.id } : { itemId: created.id },
+      });
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to save catalog entry.');
+      setSubmitError(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const publishLabel =
@@ -275,23 +299,32 @@ function CreateItemPage() {
             type="button"
             variant="outline"
             size="sm"
-            className="rounded-[4px] h-8 text-xs"
-            disabled={!name.trim()}
-            onClick={() => commitItem('Draft')}
+            className="rounded-[4px] h-8 text-xs gap-1.5"
+            disabled={!name.trim() || submitting}
+            onClick={() => void commitItem('Draft')}
           >
-            Save Draft
+            {submitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            <span>Save Draft</span>
           </Button>
           <Button
             type="button"
             size="sm"
-            className="rounded-[4px] h-8 text-xs"
-            disabled={!name.trim()}
-            onClick={() => commitItem('Active')}
+            className="rounded-[4px] h-8 text-xs gap-1.5"
+            disabled={!name.trim() || submitting}
+            onClick={() => void commitItem('Active')}
           >
-            {publishLabel}
+            {submitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            <span>{publishLabel}</span>
           </Button>
         </div>
       </div>
+
+      {submitError ? (
+        <div className="px-4 py-3 rounded-[6px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs flex items-center gap-2">
+          <AlertCircle className="size-4 shrink-0" />
+          <span>{submitError}</span>
+        </div>
+      ) : null}
 
       {/* Entry Type Switcher */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -365,7 +398,7 @@ function CreateItemPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            commitItem('Active');
+            void commitItem('Active');
           }}
           className="lg:col-span-8 flex flex-col gap-5"
         >
@@ -446,14 +479,26 @@ function CreateItemPage() {
                     ? 'Primary Mill / Supplier'
                     : 'Brand / Primary Supplier'}
                 </Label>
-                <Select value={supplierId} onValueChange={(v) => v && setSupplierId(v)}>
+                <Select
+                  value={supplierId}
+                  onValueChange={(v) => v && setSupplierId(v)}
+                  disabled={refLoading || suppliers.length === 0}
+                >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue
+                      placeholder={
+                        refLoading
+                          ? 'Loading suppliers...'
+                          : suppliers.length === 0
+                            ? 'No suppliers available'
+                            : 'Select supplier'
+                      }
+                    />
                   </SelectTrigger>
                   <SelectContent>
-                    {state.suppliers.map((sup) => (
+                    {suppliers.map((sup) => (
                       <SelectItem key={sup.id} value={sup.id}>
-                        {sup.id} — {sup.name}
+                        {sup.code ? `${sup.code} — ${sup.name}` : sup.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -483,12 +528,16 @@ function CreateItemPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Select value={addCompId} onValueChange={(v) => v && setAddCompId(v)}>
+                  <Select
+                    value={addCompId}
+                    onValueChange={(v) => v && setAddCompId(v)}
+                    disabled={existingItems.filter((i) => i.type !== 'bundle').length === 0}
+                  >
                     <SelectTrigger className="h-8 w-52 rounded-[4px] text-xs">
-                      <SelectValue />
+                      <SelectValue placeholder="Select component SKU..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {state.items
+                      {existingItems
                         .filter((i) => i.type !== 'bundle')
                         .map((i) => (
                           <SelectItem key={i.id} value={i.id}>
@@ -501,8 +550,10 @@ function CreateItemPage() {
                     type="button"
                     size="sm"
                     variant="outline"
+                    disabled={!addCompId}
                     className="h-8 rounded-[4px] text-xs gap-1"
                     onClick={() => {
+                      if (!addCompId) return;
                       if (bundleRows.some((r) => r.itemId === addCompId)) {
                         setBundleRows((prev) =>
                           prev.map((r) =>
@@ -520,8 +571,13 @@ function CreateItemPage() {
               </div>
 
               <div className="space-y-2">
+                {bundleRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-2">
+                    Select one or more catalog SKUs above to compose this bundle.
+                  </p>
+                ) : null}
                 {bundleRows.map((row) => {
-                  const comp = state.items.find((i) => i.id === row.itemId);
+                  const comp = existingItems.find((i) => i.id === row.itemId);
                   if (!comp) return null;
                   return (
                     <div
@@ -709,14 +765,20 @@ function CreateItemPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Primary Service Hub</Label>
-                  <Select value={initialBranch} onValueChange={(v) => v && setInitialBranch(v)}>
+                  <Select
+                    value={initialBranch}
+                    onValueChange={(v) => v && setInitialBranch(v)}
+                    disabled={refLoading || branches.length === 0}
+                  >
                     <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                      <SelectValue />
+                      <SelectValue
+                        placeholder={refLoading ? 'Loading locations...' : 'Select branch'}
+                      />
                     </SelectTrigger>
                     <SelectContent>
-                      {state.branches.map((b) => (
+                      {branches.map((b) => (
                         <SelectItem key={b.id} value={b.id}>
-                          {b.id} — {b.name}
+                          {b.code ? `${b.code} — ${b.name}` : b.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -744,14 +806,20 @@ function CreateItemPage() {
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Primary Branch</Label>
-                  <Select value={initialBranch} onValueChange={(v) => v && setInitialBranch(v)}>
+                  <Select
+                    value={initialBranch}
+                    onValueChange={(v) => v && setInitialBranch(v)}
+                    disabled={refLoading || branches.length === 0}
+                  >
                     <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                      <SelectValue />
+                      <SelectValue
+                        placeholder={refLoading ? 'Loading locations...' : 'Select branch'}
+                      />
                     </SelectTrigger>
                     <SelectContent>
-                      {state.branches.map((b) => (
+                      {branches.map((b) => (
                         <SelectItem key={b.id} value={b.id}>
-                          {b.id} — {b.name}
+                          {b.code ? `${b.code} — ${b.name}` : b.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -974,19 +1042,20 @@ function CreateItemPage() {
             <Button
               type="button"
               size="sm"
-              className="w-full rounded-[4px]"
-              disabled={!name.trim()}
-              onClick={() => commitItem('Active')}
+              className="w-full rounded-[4px] gap-1.5"
+              disabled={!name.trim() || submitting}
+              onClick={() => void commitItem('Active')}
             >
-              {publishLabel}
+              {submitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              <span>{publishLabel}</span>
             </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
               className="w-full rounded-[4px]"
-              disabled={!name.trim()}
-              onClick={() => commitItem('Draft')}
+              disabled={!name.trim() || submitting}
+              onClick={() => void commitItem('Draft')}
             >
               Save as Draft
             </Button>

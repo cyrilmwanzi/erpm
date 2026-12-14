@@ -6,6 +6,7 @@ import {
   type OAuthTokenResponse,
   refreshOAuthAccessToken,
   revokeOAuthToken,
+  type ScaceAuthConfig,
   type ScaceSdk,
 } from '@scace/sdk';
 
@@ -157,6 +158,26 @@ export function getOAuthRedirectUri(): string {
   return `${window.location.origin}/callback`;
 }
 
+type AuthSessionListener = (session: AuthSession | null) => void;
+const sessionListeners = new Set<AuthSessionListener>();
+
+function notifySessionListeners(session: AuthSession | null): void {
+  for (const listener of sessionListeners) {
+    try {
+      listener(session);
+    } catch (err) {
+      console.error('Auth session listener error:', err);
+    }
+  }
+}
+
+export function subscribeAuthSessionChanges(listener: AuthSessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
 export function getStoredSession(): AuthSession | null {
   if (typeof localStorage === 'undefined') return null;
   try {
@@ -176,7 +197,10 @@ export function saveStoredSession(session: AuthSession): void {
     localStorage.setItem(AUTH_STORAGE_KEYS.session, JSON.stringify(session));
     if (session.organization?.id) {
       localStorage.setItem(AUTH_STORAGE_KEYS.activeOrgId, session.organization.id);
+    } else {
+      localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
     }
+    notifySessionListeners(session);
   } catch (err) {
     console.error('Failed to save Scace ERP auth session to localStorage:', err);
   }
@@ -187,12 +211,100 @@ export function clearStoredSession(): void {
   try {
     localStorage.removeItem(AUTH_STORAGE_KEYS.session);
     localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
+    notifySessionListeners(null);
   } catch {}
 }
 
 export function isSessionExpired(session: AuthSession, bufferMs = 60000): boolean {
   if (!session?.tokens?.expiresAt) return true;
   return Date.now() + bufferMs >= session.tokens.expiresAt;
+}
+
+interface RawMeResponse {
+  user?: {
+    id?: string;
+    name?: string;
+    email?: string;
+    image?: string | null;
+    role?: string;
+    platformRole?: string;
+  };
+  activeOrganizationId?: string | null;
+  authContext?: {
+    organizationId?: string | null;
+  } | null;
+  session?: {
+    activeOrganizationId?: string | null;
+  } | null;
+  organizations?: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    logo?: string | null;
+    role?: string;
+  }>;
+}
+
+function hydrateIdentityFromMe(
+  meRes: RawMeResponse | null | undefined,
+  fallback?: {
+    user?: AuthUser;
+    organization?: AuthOrganization | null;
+    organizations?: AuthOrganization[];
+  },
+): {
+  user: AuthUser;
+  organization: AuthOrganization | null;
+  organizations: AuthOrganization[];
+} {
+  const rawOrgs = Array.isArray(meRes?.organizations) ? meRes.organizations : [];
+  const orgList: AuthOrganization[] =
+    rawOrgs.length > 0
+      ? rawOrgs.map((o) => ({
+          id: o.id,
+          name: o.name,
+          slug: o.slug,
+          logoUrl: o.logo ?? null,
+        }))
+      : (fallback?.organizations ?? []);
+
+  const activeId =
+    meRes?.authContext?.organizationId ??
+    meRes?.activeOrganizationId ??
+    meRes?.session?.activeOrganizationId ??
+    fallback?.organization?.id ??
+    null;
+
+  const activeOrg =
+    (activeId ? orgList.find((o) => o.id === activeId) : null) ?? orgList[0] ?? null;
+  const matchingRawOrg = activeOrg ? rawOrgs.find((o) => o.id === activeOrg.id) : undefined;
+
+  const resolvedRole =
+    matchingRawOrg?.role ||
+    meRes?.user?.role ||
+    meRes?.user?.platformRole ||
+    fallback?.user?.role ||
+    'Member';
+
+  const userProfile: AuthUser = meRes?.user?.id
+    ? {
+        id: meRes.user.id,
+        name: meRes.user.name || meRes.user.email || 'Scace User',
+        email: meRes.user.email || '',
+        avatarUrl: meRes.user.image ?? fallback?.user?.avatarUrl ?? null,
+        role: resolvedRole,
+      }
+    : (fallback?.user ?? {
+        id: 'user_unknown',
+        name: 'Authenticated User',
+        email: '',
+      });
+
+  return {
+    user: userProfile,
+    organization: activeOrg,
+    organizations: orgList,
+  };
 }
 
 export async function initiateOAuthSignIn(options?: {
@@ -295,48 +407,29 @@ export async function handleOAuthCallback(
     fetch: fetchFn,
   });
 
-  let userProfile: AuthUser = {
-    id: 'user_unknown',
-    name: 'Authenticated User',
-    email: '',
+  let identity: {
+    user: AuthUser;
+    organization: AuthOrganization | null;
+    organizations: AuthOrganization[];
+  } = {
+    user: {
+      id: 'user_unknown',
+      name: 'Authenticated User',
+      email: '',
+    },
+    organization: null,
+    organizations: [],
   };
-  let orgList: AuthOrganization[] = [];
-  let activeOrg: AuthOrganization | null = null;
 
   try {
-    const meRes = (await client.auth.me()) as {
-      user?: { id?: string; name?: string; email?: string; image?: string; role?: string };
-      session?: { activeOrganizationId?: string };
-      organizations?: Array<{ id: string; name: string; slug: string; logo?: string }>;
-    };
-
-    if (meRes?.user?.id) {
-      userProfile = {
-        id: meRes.user.id,
-        name: meRes.user.name || meRes.user.email || 'Scace User',
-        email: meRes.user.email || '',
-        avatarUrl: meRes.user.image || null,
-        role: meRes.user.role || 'Member',
-      };
-    }
-
-    if (Array.isArray(meRes?.organizations)) {
-      orgList = meRes.organizations.map((o) => ({
-        id: o.id,
-        name: o.name,
-        slug: o.slug,
-        logoUrl: o.logo || null,
-      }));
-    }
-
-    const activeId = meRes?.session?.activeOrganizationId;
-    activeOrg = orgList.find((o) => o.id === activeId) || orgList[0] || null;
+    const meRes = (await client.auth.me()) as RawMeResponse;
+    identity = hydrateIdentityFromMe(meRes);
   } catch (err) {
-    console.warn('Could not fetch /auth/me after token exchange, using token identity:', err);
+    console.warn('Could not fetch /api/v1/me after token exchange, using token identity:', err);
   }
 
   const session: AuthSession = {
-    user: userProfile,
+    user: identity.user,
     tokens: {
       accessToken: tokenResponse.access_token,
       refreshToken: tokenResponse.refresh_token,
@@ -344,14 +437,37 @@ export async function handleOAuthCallback(
       tokenType: tokenResponse.token_type || 'Bearer',
       scope: tokenResponse.scope || '',
     },
-    organization: activeOrg,
-    organizations: orgList,
+    organization: identity.organization,
+    organizations: identity.organizations,
     apiBaseUrl: pending.apiBaseUrl,
     authPortalUrl: pending.authPortalUrl,
   };
 
   saveStoredSession(session);
   return { session, returnPath: pending.returnPath || '/' };
+}
+
+export async function syncSessionProfile(
+  session: AuthSession,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<AuthSession> {
+  const client = createAuthenticatedScaceClient(session, fetchFn);
+  const meRes = (await client.auth.me()) as RawMeResponse;
+  const latestSession = getStoredSession() ?? session;
+  const identity = hydrateIdentityFromMe(meRes, {
+    user: latestSession.user,
+    organization: latestSession.organization,
+    organizations: latestSession.organizations,
+  });
+
+  const updated: AuthSession = {
+    ...latestSession,
+    user: identity.user,
+    organization: identity.organization,
+    organizations: identity.organizations,
+  };
+  saveStoredSession(updated);
+  return updated;
 }
 
 export async function refreshSession(
@@ -413,12 +529,38 @@ export function createAuthenticatedScaceClient(
   session: AuthSession,
   fetchFn?: typeof globalThis.fetch,
 ): ScaceSdk {
+  const authConfig: ScaceAuthConfig = session.tokens.refreshToken
+    ? {
+        type: 'oauth2Bearer',
+        accessToken: session.tokens.accessToken,
+        refreshToken: session.tokens.refreshToken,
+        clientId: getOAuthClientId(),
+        onTokenRefreshed: (tokens) => {
+          const latest = getStoredSession() ?? session;
+          const next: AuthSession = {
+            ...latest,
+            tokens: {
+              accessToken: tokens.accessToken,
+              refreshToken: tokens.refreshToken || latest.tokens.refreshToken,
+              expiresAt: Date.now() + Math.max(60, tokens.expiresIn ?? 3600) * 1000,
+              tokenType: tokens.tokenType || latest.tokens.tokenType || 'Bearer',
+              scope: tokens.scope || latest.tokens.scope || '',
+            },
+          };
+          saveStoredSession(next);
+        },
+        onAuthInvalid: () => {
+          clearStoredSession();
+        },
+      }
+    : {
+        type: 'bearer',
+        token: session.tokens.accessToken,
+      };
+
   return createScaceClient({
     baseUrl: session.apiBaseUrl,
-    auth: {
-      type: 'bearer',
-      token: session.tokens.accessToken,
-    },
+    auth: authConfig,
     organizationId: session.organization?.id,
     fetch: fetchFn,
   });

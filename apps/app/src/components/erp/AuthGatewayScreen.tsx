@@ -7,14 +7,17 @@ import { useAuth } from '@/lib/auth-context';
 export function AuthGatewayScreen() {
   const { signIn } = useAuth();
   const [submitting, setSubmitting] = React.useState(false);
+  const [authError, setAuthError] = React.useState<string | null>(null);
   const authPortalUrl = getAuthPortalUrl();
 
   const handleSignIn = async () => {
+    setAuthError(null);
     setSubmitting(true);
     try {
       await signIn();
     } catch (err) {
       console.error('Failed to initiate Scace Auth OAuth sign-in:', err);
+      setAuthError(err instanceof Error ? err.message : 'Unable to initiate Scace Auth sign-in.');
       setSubmitting(false);
     }
   };
@@ -103,6 +106,12 @@ export function AuthGatewayScreen() {
                 )}
               </Button>
             </div>
+
+            {authError ? (
+              <div className="p-3 rounded-[4px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs">
+                {authError}
+              </div>
+            ) : null}
 
             <p className="text-[11px] text-muted-foreground font-mono">
               Redirects to <span className="underline">{authPortalUrl}</span> for secure

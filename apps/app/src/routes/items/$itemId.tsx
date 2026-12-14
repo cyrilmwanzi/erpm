@@ -1,16 +1,22 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
+  AlertCircle,
+  Archive,
   ArrowLeft,
   ArrowLeftRight,
   BadgeDollarSign,
   Copy,
   Edit3,
+  History,
   Info,
+  Loader2,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Warehouse,
 } from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,6 +47,16 @@ import {
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
+import {
+  addCatalogPricingTier,
+  addCatalogVariant,
+  adjustCatalogBranchStock,
+  duplicateCatalogEntry,
+  fetchCatalogItemDetail,
+  getApiErrorMessage,
+  updateCatalogEntry,
+} from '@/lib/catalog-api';
 import {
   calculateItemMarginPct,
   formatCurrency,
@@ -48,7 +64,7 @@ import {
   getStockHealth,
 } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
-import type { ItemStatus } from '@/types/erp';
+import type { Branch, CatalogItem, ItemStatus, Supplier } from '@/types/erp';
 
 export const Route = createFileRoute('/items/$itemId')({
   component: ItemDetailPage,
@@ -56,20 +72,33 @@ export const Route = createFileRoute('/items/$itemId')({
 
 function ItemDetailPage() {
   const { itemId } = Route.useParams();
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
   const navigate = useNavigate();
-  const item = state.items.find((i) => i.id === itemId);
+
+  const [item, setItem] = React.useState<CatalogItem | null>(null);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
+  const [relatedItems, setRelatedItems] = React.useState<CatalogItem[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [notFound, setNotFound] = React.useState(false);
+
+  const [mutating, setMutating] = React.useState(false);
+  const [adjustingBranchId, setAdjustingBranchId] = React.useState<string | null>(null);
 
   const [editOpen, setEditOpen] = React.useState(false);
   const [tierOpen, setTierOpen] = React.useState(false);
   const [variantOpen, setVariantOpen] = React.useState(false);
 
-  const [editName, setEditName] = React.useState(item?.name ?? '');
-  const [editPrice, setEditPrice] = React.useState(String(item?.unitPrice ?? 0));
-  const [editCost, setEditCost] = React.useState(String(item?.costBasis ?? 0));
-  const [editReorder, setEditReorder] = React.useState(String(item?.reorderPoint ?? 20));
-  const [editStatus, setEditStatus] = React.useState<ItemStatus>(item?.status ?? 'Active');
-  const [editDesc, setEditDesc] = React.useState(item?.description ?? '');
+  const [editName, setEditName] = React.useState('');
+  const [editCategory, setEditCategory] = React.useState('');
+  const [editBarcode, setEditBarcode] = React.useState('');
+  const [editPrice, setEditPrice] = React.useState('0');
+  const [editCost, setEditCost] = React.useState('0');
+  const [editReorder, setEditReorder] = React.useState('20');
+  const [editStatus, setEditStatus] = React.useState<ItemStatus>('Active');
+  const [editDesc, setEditDesc] = React.useState('');
 
   const [tierName, setTierName] = React.useState('');
   const [tierMinQty, setTierMinQty] = React.useState('50');
@@ -81,18 +110,90 @@ function ItemDetailPage() {
   const [varColor, setVarColor] = React.useState('Slate');
   const [varQty, setVarQty] = React.useState('40');
 
+  const applyDetail = React.useCallback(
+    (detail: {
+      item: CatalogItem;
+      branches: Branch[];
+      suppliers: Supplier[];
+      relatedItems: CatalogItem[];
+    }) => {
+      setItem(detail.item);
+      setBranches(detail.branches);
+      setSuppliers(detail.suppliers);
+      setRelatedItems(detail.relatedItems);
+    },
+    [],
+  );
+
+  const loadDetail = React.useCallback(async () => {
+    if (!session || !organization?.id) {
+      setLoading(false);
+      setLoadError('No active organization context selected.');
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    setNotFound(false);
+    try {
+      const detail = await fetchCatalogItemDetail(session, itemId);
+      if (!detail) {
+        setItem(null);
+        setNotFound(true);
+      } else {
+        applyDetail(detail);
+      }
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, 'Failed to load catalog item.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, itemId, applyDetail]);
+
+  React.useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
   React.useEffect(() => {
     if (!item) return;
     setEditName(item.name);
+    setEditCategory(item.category);
+    setEditBarcode(item.barcode ?? '');
     setEditPrice(String(item.unitPrice));
     setEditCost(String(item.costBasis));
     setEditReorder(String(item.reorderPoint));
     setEditStatus(item.status);
     setEditDesc(item.description);
-    setTierPrice(String(Math.round(item.unitPrice * 0.85)));
+    setTierPrice(String(Math.round(item.unitPrice * 0.85 * 100) / 100));
   }, [item]);
 
-  if (!item) {
+  if (loading && !item) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="size-4 animate-spin text-primary" />
+        <span>Loading item {itemId}...</span>
+      </div>
+    );
+  }
+
+  if (loadError && !item) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-8 text-center space-y-3">
+        <AlertCircle className="size-6 text-status-error mx-auto" />
+        <p className="text-sm font-semibold">Unable to load item</p>
+        <p className="text-xs text-muted-foreground max-w-md mx-auto">{loadError}</p>
+        <div className="flex justify-center gap-2 pt-1">
+          <Button variant="outline" size="sm" onClick={() => void loadDetail()}>
+            Retry
+          </Button>
+          <Button variant="outline" size="sm" render={<Link to="/items" />}>
+            Back to Catalog
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (notFound || !item) {
     return (
       <div className="bg-card border border-border rounded-[6px] p-8 text-center">
         <p className="text-sm font-semibold">Item {itemId} not found</p>
@@ -103,15 +204,14 @@ function ItemDetailPage() {
     );
   }
 
-  const supplier = state.suppliers.find((s) => s.id === item.supplierId);
+  const currency = (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency;
+  const supplier = suppliers.find((s) => s.id === item.supplierId);
   const totalStock = getItemStock(item, 'ALL');
   const margin = calculateItemMarginPct(item.costBasis, item.unitPrice);
-  const activeBranchCount = state.branches.filter(
-    (b) => (item.stockByBranch[b.id] ?? 0) > 0,
-  ).length;
+  const activeBranchCount = branches.filter((b) => (item.stockByBranch[b.id] ?? 0) > 0).length;
   const wholesalePrice =
     item.wholesalePrice ?? item.pricingTiers[1]?.unitPrice ?? Math.round(item.unitPrice * 0.78);
-  const services = state.items.filter((i) => i.type === 'service');
+  const services = relatedItems.filter((i) => i.type === 'service');
   const flags = item.channelFlags ?? {
     posCheckout: true,
     b2bPortal: true,
@@ -119,99 +219,151 @@ function ItemDetailPage() {
     allowBackorder: false,
   };
 
-  const handleDuplicate = () => {
-    const newId = `ITM-${Math.floor(4300 + Math.random() * 5000)}`;
-    dispatch({
-      type: 'CREATE_ITEM',
-      item: {
-        ...item,
-        id: newId,
-        sku: `${item.sku}-COPY`,
-        name: `${item.name} (Copy)`,
-        status: 'Draft',
-      },
-    });
-    void navigate({ to: '/items/$itemId', params: { itemId: newId } });
+  const handleDuplicate = async () => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const created = await duplicateCatalogEntry(session, item);
+      toast.success(`Duplicated item as ${created.sku} (Draft).`);
+      void navigate({ to: '/items/$itemId', params: { itemId: created.id } });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to duplicate catalog item.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleEditSave = (e: React.FormEvent) => {
+  const handleToggleArchive = async () => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const targetStatus: ItemStatus = item.status === 'Archived' ? 'Active' : 'Archived';
+      const updated = await updateCatalogEntry(session, item, {
+        status: targetStatus,
+        reason:
+          targetStatus === 'Archived' ? 'Archived from item detail' : 'Restored from item detail',
+      });
+      setItem(updated);
+      toast.success(
+        targetStatus === 'Archived' ? `Archived ${item.sku}.` : `Restored ${item.sku}.`,
+      );
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update archive status.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleEditSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: item.id,
-      patch: {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const updated = await updateCatalogEntry(session, item, {
         name: editName.trim() || item.name,
-        unitPrice: Number.parseFloat(editPrice) || item.unitPrice,
-        costBasis: Number.parseFloat(editCost) || item.costBasis,
-        reorderPoint: Number.parseInt(editReorder, 10) || item.reorderPoint,
+        category: editCategory.trim() || item.category,
+        barcode: editBarcode.trim() || undefined,
+        unitPrice: Number.parseFloat(editPrice) || 0,
+        costBasis: Number.parseFloat(editCost) || 0,
+        reorderPoint: Number.parseInt(editReorder, 10) || 0,
         status: editStatus,
         description: editDesc,
-      },
-    });
-    setEditOpen(false);
+      });
+      setItem(updated);
+      setEditOpen(false);
+      toast.success(`Saved changes to ${updated.sku}.`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update catalog item.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddTier = (e: React.FormEvent) => {
+  const handleAddTier = async (e: React.FormEvent) => {
     e.preventDefault();
-    const unitPrice = Number.parseFloat(tierPrice) || item.unitPrice;
-    const minQty = Number.parseInt(tierMinQty, 10) || 10;
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: item.id,
-      patch: {
-        pricingTiers: [
-          ...item.pricingTiers,
-          {
-            id: `PT-${Date.now()}`,
-            tierName: tierName.trim() || `Volume ${minQty}+`,
-            minQty,
-            unitPrice,
-            marginPct: calculateItemMarginPct(item.costBasis, unitPrice),
-          },
-        ],
-      },
-    });
-    setTierOpen(false);
-    setTierName('');
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const unitPrice = Number.parseFloat(tierPrice) || item.unitPrice;
+      const minQty = Math.max(1, Number.parseInt(tierMinQty, 10) || 10);
+      const detail = await addCatalogPricingTier(session, item, {
+        tierName: tierName.trim() || `Volume ${minQty}+`,
+        minQty,
+        unitPrice,
+      });
+      applyDetail(detail);
+      setTierOpen(false);
+      setTierName('');
+      toast.success(`Added pricing tier for ${item.sku}.`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to add pricing tier.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddVariant = (e: React.FormEvent) => {
+  const handleAddVariant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!varName.trim()) return;
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: item.id,
-      patch: {
-        variants: [
-          ...item.variants,
-          {
-            id: `VAR-${Date.now()}`,
-            skuSuffix: (varSuffix.trim() || `${varColor.slice(0, 3)}-${varSize}`).toUpperCase(),
-            name: varName.trim(),
-            size: varSize,
-            color: varColor,
-            stockQty: Number.parseInt(varQty, 10) || 0,
-            priceDelta: 0,
-          },
-        ],
-      },
-    });
-    setVariantOpen(false);
-    setVarName('');
-    setVarSuffix('');
+    if (!varName.trim() || mutating) return;
+    setMutating(true);
+    try {
+      const detail = await addCatalogVariant(session, item, {
+        name: varName.trim(),
+        size: varSize.trim() || 'M',
+        color: varColor.trim() || 'Slate',
+        skuSuffix: varSuffix.trim() || undefined,
+        initialQty: Number.parseInt(varQty, 10) || 0,
+        locationId: branches[0]?.id,
+      });
+      applyDetail(detail);
+      setVariantOpen(false);
+      setVarName('');
+      setVarSuffix('');
+      toast.success(`Added SKU variant to ${item.sku}.`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to add SKU variant.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const toggleFlag = (key: keyof typeof flags, value: boolean) => {
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: item.id,
-      patch: {
+  const toggleFlag = async (key: keyof typeof flags, value: boolean) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const updated = await updateCatalogEntry(session, item, {
         channelFlags: {
           ...flags,
           [key]: value,
         },
-      },
-    });
+        reason: `Toggled ${key} channel rule`,
+      });
+      setItem(updated);
+      toast.success('Updated channel rules.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update channel rules.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleQuickAdjustStock = async (branchId: string, delta: number, reason: string) => {
+    if (adjustingBranchId) return;
+    setAdjustingBranchId(branchId);
+    try {
+      await adjustCatalogBranchStock(session, {
+        itemId: item.id,
+        locationId: branchId,
+        quantityDelta: delta,
+        reason,
+      });
+      toast.success(`Adjusted stock (${delta > 0 ? `+${delta}` : delta}) for ${item.sku}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to adjust branch stock.'));
+    } finally {
+      setAdjustingBranchId(null);
+    }
   };
 
   return (
@@ -235,7 +387,18 @@ function ItemDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={handleDuplicate}
+            disabled={loading || mutating}
+            onClick={() => void loadDetail()}
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={mutating}
+            onClick={() => void handleDuplicate()}
           >
             <Copy className="size-3.5" />
             <span>Duplicate</span>
@@ -244,6 +407,17 @@ function ItemDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={mutating}
+            onClick={() => void handleToggleArchive()}
+          >
+            <Archive className="size-3.5" />
+            <span>{item.status === 'Archived' ? 'Restore' : 'Archive'}</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={mutating}
             onClick={() => setEditOpen(true)}
           >
             <Edit3 className="size-3.5" />
@@ -265,16 +439,16 @@ function ItemDetailPage() {
         <article className="bg-card border border-border rounded-[6px] p-4">
           <span className="text-xs text-muted-foreground">Base Retail Price</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {formatCurrency(item.unitPrice, state.settings.currency)}
+            {formatCurrency(item.unitPrice, currency)}
           </p>
           <span className="text-[11px] text-muted-foreground font-mono">
-            Wholesale {formatCurrency(wholesalePrice, state.settings.currency)}
+            Wholesale {formatCurrency(wholesalePrice, currency)}
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4">
           <span className="text-xs text-muted-foreground">Landed Unit Cost</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {formatCurrency(item.costBasis, state.settings.currency)}
+            {formatCurrency(item.costBasis, currency)}
           </p>
           <span className="text-[11px] text-status-success-fg font-mono">
             {margin}% gross margin
@@ -290,9 +464,11 @@ function ItemDetailPage() {
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4">
-          <span className="text-xs text-muted-foreground">30-Day Velocity</span>
-          <p className="font-headline text-2xl font-bold tabular-nums mt-1">142 {item.unit}s</p>
-          <span className="text-[11px] text-status-success-fg">+12.4% vs prior 30d</span>
+          <span className="text-xs text-muted-foreground">Catalog Revision</span>
+          <p className="font-headline text-2xl font-bold tabular-nums mt-1">v{item.version ?? 1}</p>
+          <span className="text-[11px] text-muted-foreground">
+            {item.variantKind ?? 'STANDARD'} · {item.type.replace('_', ' ')}
+          </span>
         </article>
       </section>
 
@@ -316,7 +492,7 @@ function ItemDetailPage() {
             <TabsTrigger value="stock">
               <Warehouse />
               <span>Stock & Suppliers</span>
-              <TabBadge>{state.branches.length}</TabBadge>
+              <TabBadge>{branches.length}</TabBadge>
             </TabsTrigger>
           </TabsList>
         </div>
@@ -326,7 +502,9 @@ function ItemDetailPage() {
             <div className="lg:col-span-8 flex flex-col gap-5">
               <div className="bg-card border border-border rounded-[6px] p-5 space-y-4">
                 <h3 className="text-sm font-semibold">Technical Specifications</h3>
-                <p className="text-xs text-muted-foreground leading-relaxed">{item.description}</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {item.description || 'No catalog specification provided.'}
+                </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs pt-1">
                   <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                     <span className="text-muted-foreground block text-[11px]">Category</span>
@@ -334,7 +512,7 @@ function ItemDetailPage() {
                   </div>
                   <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                     <span className="text-muted-foreground block text-[11px]">Barcode / UPC</span>
-                    <span className="font-mono font-medium">{item.barcode ?? '840192004812'}</span>
+                    <span className="font-mono font-medium">{item.barcode || 'Not assigned'}</span>
                   </div>
                   <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                     <span className="text-muted-foreground block text-[11px]">Safety Buffer</span>
@@ -348,7 +526,7 @@ function ItemDetailPage() {
                   <h3 className="text-sm font-semibold">Included Bundle Components</h3>
                   <div className="divide-y divide-border">
                     {item.bundleComponents.map((c) => {
-                      const comp = state.items.find((x) => x.id === c.itemId);
+                      const comp = relatedItems.find((x) => x.id === c.itemId);
                       if (!comp) return null;
                       return (
                         <div
@@ -396,6 +574,28 @@ function ItemDetailPage() {
                   </div>
                 </div>
               </div>
+
+              {item.recentUpdates && item.recentUpdates.length > 0 ? (
+                <div className="bg-card border border-border rounded-[6px] p-5 space-y-3">
+                  <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                    <History className="size-4 text-muted-foreground" />
+                    <span>Revision History</span>
+                  </h3>
+                  <div className="divide-y divide-border">
+                    {item.recentUpdates.slice(0, 5).map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="py-2 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <span className="text-foreground">{rev.summary}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground shrink-0">
+                          {new Date(rev.timestamp).toLocaleDateString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             <div className="lg:col-span-4 flex flex-col gap-5">
@@ -434,9 +634,13 @@ function ItemDetailPage() {
                     <p className="text-muted-foreground">
                       Lead Time: {supplier.leadTimeDays}d · On-time: {supplier.onTimeRate}%
                     </p>
-                    <p className="text-muted-foreground">{supplier.email}</p>
+                    <p className="text-muted-foreground">{supplier.email || 'No vendor email'}</p>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No primary supplier assigned to this item.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -448,19 +652,19 @@ function ItemDetailPage() {
               <div className="bg-card border border-border rounded-[6px] p-4">
                 <span className="text-[11px] text-muted-foreground">Retail Channel</span>
                 <p className="font-mono text-lg font-bold tabular-nums mt-1">
-                  {formatCurrency(item.unitPrice, state.settings.currency)}
+                  {formatCurrency(item.unitPrice, currency)}
                 </p>
               </div>
               <div className="bg-card border border-border rounded-[6px] p-4">
                 <span className="text-[11px] text-muted-foreground">Wholesale B2B</span>
                 <p className="font-mono text-lg font-bold tabular-nums mt-1">
-                  {formatCurrency(wholesalePrice, state.settings.currency)}
+                  {formatCurrency(wholesalePrice, currency)}
                 </p>
               </div>
               <div className="bg-card border border-border rounded-[6px] p-4">
-                <span className="text-[11px] text-muted-foreground">Min Margin Floor</span>
+                <span className="text-[11px] text-muted-foreground">Gross Margin</span>
                 <p className="font-mono text-lg font-bold tabular-nums mt-1 text-status-success-fg">
-                  35.0%
+                  {margin}%
                 </p>
               </div>
               <div className="bg-card border border-border rounded-[6px] p-4">
@@ -472,7 +676,12 @@ function ItemDetailPage() {
             <div className="bg-card border border-border rounded-[6px] overflow-hidden">
               <div className="p-3.5 border-b border-border flex items-center justify-between">
                 <h3 className="text-sm font-semibold">B2B Volume Break Tiers</h3>
-                <Button size="xs" className="rounded-[4px] gap-1" onClick={() => setTierOpen(true)}>
+                <Button
+                  size="xs"
+                  className="rounded-[4px] gap-1"
+                  disabled={mutating}
+                  onClick={() => setTierOpen(true)}
+                >
                   <Plus className="size-3" /> Add Tier
                 </Button>
               </div>
@@ -495,7 +704,7 @@ function ItemDetailPage() {
                         {tier.minQty}+
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                        {formatCurrency(tier.unitPrice, state.settings.currency)}
+                        {formatCurrency(tier.unitPrice, currency)}
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
                         {tier.marginPct}%
@@ -516,6 +725,7 @@ function ItemDetailPage() {
                 <Button
                   size="xs"
                   className="rounded-[4px] gap-1"
+                  disabled={mutating}
                   onClick={() => setVariantOpen(true)}
                 >
                   <Plus className="size-3" /> Add Variant
@@ -567,50 +777,60 @@ function ItemDetailPage() {
                   <span>Retail POS Checkout</span>
                   <Switch
                     checked={flags.posCheckout}
-                    onCheckedChange={(v) => toggleFlag('posCheckout', v)}
+                    disabled={mutating}
+                    onCheckedChange={(v) => void toggleFlag('posCheckout', v)}
                   />
                 </div>
                 <div className="flex items-center justify-between">
                   <span>B2B Portal Ordering</span>
                   <Switch
                     checked={flags.b2bPortal}
-                    onCheckedChange={(v) => toggleFlag('b2bPortal', v)}
+                    disabled={mutating}
+                    onCheckedChange={(v) => void toggleFlag('b2bPortal', v)}
                   />
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Serial / Dye-Lot Tracking</span>
                   <Switch
                     checked={flags.trackSerialLot}
-                    onCheckedChange={(v) => toggleFlag('trackSerialLot', v)}
+                    disabled={mutating}
+                    onCheckedChange={(v) => void toggleFlag('trackSerialLot', v)}
                   />
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Allow Backorder Reservations</span>
                   <Switch
                     checked={flags.allowBackorder}
-                    onCheckedChange={(v) => toggleFlag('allowBackorder', v)}
+                    disabled={mutating}
+                    onCheckedChange={(v) => void toggleFlag('allowBackorder', v)}
                   />
                 </div>
               </div>
 
               <div className="bg-card border border-border rounded-[6px] p-5 space-y-2.5 text-xs">
                 <h3 className="text-sm font-semibold">Linked Add-On Services</h3>
-                {services.map((srv) => (
-                  <Link
-                    key={srv.id}
-                    to="/services/$serviceId"
-                    params={{ serviceId: srv.id }}
-                    className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
-                  >
-                    <div>
-                      <p className="font-semibold text-primary">{srv.name}</p>
-                      <p className="font-mono text-[10px] text-muted-foreground">{srv.sku}</p>
-                    </div>
-                    <span className="font-mono font-semibold">
-                      {formatCurrency(srv.unitPrice, state.settings.currency)}
-                    </span>
-                  </Link>
-                ))}
+                {services.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No active add-on services registered in this organization yet.
+                  </p>
+                ) : (
+                  services.map((srv) => (
+                    <Link
+                      key={srv.id}
+                      to="/services/$serviceId"
+                      params={{ serviceId: srv.id }}
+                      className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
+                    >
+                      <div>
+                        <p className="font-semibold text-primary">{srv.name}</p>
+                        <p className="font-mono text-[10px] text-muted-foreground">{srv.sku}</p>
+                      </div>
+                      <span className="font-mono font-semibold">
+                        {formatCurrency(srv.unitPrice, currency)}
+                      </span>
+                    </Link>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -631,71 +851,73 @@ function ItemDetailPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {state.branches.map((b) => {
-                  const qty = item.stockByBranch[b.id] ?? 0;
-                  return (
-                    <TableRow key={b.id}>
-                      <TableCell className="font-mono text-xs">
-                        <Link
-                          to="/branches/$branchId"
-                          params={{ branchId: b.id }}
-                          className="text-primary hover:underline"
-                        >
-                          {b.id}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="text-xs">{b.name}</TableCell>
-                      <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                        {qty}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-                        {item.reorderPoint}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatCurrency(qty * item.costBasis, state.settings.currency)}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge label={getStockHealth(qty, item.reorderPoint)} />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            className="h-6 px-2 font-mono text-[11px]"
-                            onClick={() =>
-                              dispatch({
-                                type: 'ADJUST_STOCK',
-                                itemId: item.id,
-                                branchId: b.id,
-                                delta: -5,
-                                reason: 'Branch quick deduction',
-                              })
-                            }
+                {branches.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={7}
+                      className="py-8 text-center text-xs text-muted-foreground"
+                    >
+                      No active branch locations configured for this organization.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  branches.map((b) => {
+                    const qty = item.stockByBranch[b.id] ?? 0;
+                    const busy = adjustingBranchId === b.id;
+                    return (
+                      <TableRow key={b.id}>
+                        <TableCell className="font-mono text-xs">
+                          <Link
+                            to="/branches/$branchId"
+                            params={{ branchId: b.id }}
+                            className="text-primary hover:underline"
                           >
-                            -5
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            className="h-6 px-2 font-mono text-[11px]"
-                            onClick={() =>
-                              dispatch({
-                                type: 'ADJUST_STOCK',
-                                itemId: item.id,
-                                branchId: b.id,
-                                delta: 25,
-                                reason: 'Branch quick restock',
-                              })
-                            }
-                          >
-                            +25
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                            {b.code ?? b.id}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="text-xs">{b.name}</TableCell>
+                        <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                          {qty}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                          {item.reorderPoint}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums">
+                          {formatCurrency(qty * item.costBasis, currency)}
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge label={getStockHealth(qty, item.reorderPoint)} />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={busy || mutating}
+                              className="h-6 px-2 font-mono text-[11px]"
+                              onClick={() =>
+                                void handleQuickAdjustStock(b.id, -5, 'Branch quick deduction')
+                              }
+                            >
+                              -5
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={busy || mutating}
+                              className="h-6 px-2 font-mono text-[11px]"
+                              onClick={() =>
+                                void handleQuickAdjustStock(b.id, 25, 'Branch quick restock')
+                              }
+                            >
+                              +25
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
               </TableBody>
             </Table>
           </div>
@@ -719,6 +941,24 @@ function ItemDetailPage() {
                 onChange={(e) => setEditName(e.target.value)}
                 className="h-9 rounded-[4px] text-xs"
               />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Category</Label>
+                <Input
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Barcode / UPC</Label>
+                <Input
+                  value={editBarcode}
+                  onChange={(e) => setEditBarcode(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -779,10 +1019,18 @@ function ItemDetailPage() {
               />
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setEditOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Save Changes</Button>
+              <Button type="submit" disabled={mutating} className="gap-1.5">
+                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>Save Changes</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -828,10 +1076,18 @@ function ItemDetailPage() {
               </div>
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setTierOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setTierOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Add Tier</Button>
+              <Button type="submit" disabled={mutating} className="gap-1.5">
+                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>Add Tier</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -892,10 +1148,18 @@ function ItemDetailPage() {
               />
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setVariantOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setVariantOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Add Variant</Button>
+              <Button type="submit" disabled={mutating} className="gap-1.5">
+                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>Add Variant</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

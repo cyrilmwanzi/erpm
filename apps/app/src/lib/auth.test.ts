@@ -14,6 +14,8 @@ import {
   refreshSession,
   saveStoredSession,
   signOut,
+  subscribeAuthSessionChanges,
+  syncSessionProfile,
 } from './auth';
 
 describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
@@ -50,7 +52,10 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     }
   });
 
-  it('correctly saves, retrieves, and clears stored sessions', () => {
+  it('correctly saves, retrieves, and clears stored sessions and notifies subscribers', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAuthSessionChanges(listener);
+
     const dummySession: AuthSession = {
       user: {
         id: 'user_123',
@@ -87,10 +92,13 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(retrieved?.user.id).toBe('user_123');
     expect(retrieved?.tokens.accessToken).toBe('access_tok_xyz');
     expect(localStorage.getItem(AUTH_STORAGE_KEYS.activeOrgId)).toBe('org_abc');
+    expect(listener).toHaveBeenCalledWith(dummySession);
 
     clearStoredSession();
     expect(getStoredSession()).toBeNull();
     expect(localStorage.getItem(AUTH_STORAGE_KEYS.activeOrgId)).toBeNull();
+    expect(listener).toHaveBeenCalledWith(null);
+    unsubscribe();
   });
 
   it('evaluates session expiration with buffer window', () => {
@@ -140,15 +148,15 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(pending.state).toBeDefined();
   });
 
-  it('handles OAuth callback, exchanges code, and hydrates user and organizations', async () => {
-    const mockState = 'test_state_123456';
+  it('handles OAuth callback, exchanges code, and hydrates live /api/v1/me user, role, and organizations', async () => {
+    const mockState = 'test_state_live_me';
     sessionStorage.setItem(
       AUTH_STORAGE_KEYS.pkcePending,
       JSON.stringify({
         codeVerifier: 'test_verifier_abcdef',
         state: mockState,
         redirectUri: 'http://localhost:3000/callback',
-        returnPath: '/inventory',
+        returnPath: '/items',
         apiBaseUrl: 'https://api.scace.io',
         authPortalUrl: 'https://auth.scace.io',
         createdAt: Date.now(),
@@ -160,32 +168,41 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
         return new Response(
           JSON.stringify({
             token_type: 'Bearer',
-            access_token: 'new_access_token_123',
-            refresh_token: 'new_refresh_token_456',
+            access_token: 'live_access_token_123',
+            refresh_token: 'live_refresh_token_456',
             expires_in: 3600,
             scope: 'openid profile email offline_access',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('/api/v1/auth/me') || url.includes('/me')) {
+      if (url.includes('/api/v1/me')) {
         return new Response(
           JSON.stringify({
             user: {
               id: 'user_live_999',
               name: 'Sarah Connor',
               email: 'sarah@skynet-resistance.org',
-              image: 'https://avatar.test/sarah.png',
-              role: 'Director',
+              platformRole: 'user',
             },
-            session: {
-              activeOrganizationId: 'org_resistance',
+            activeOrganizationId: 'org_resistance',
+            authContext: {
+              organizationId: 'org_resistance',
             },
             organizations: [
+              {
+                id: 'org_other',
+                name: 'Other Org',
+                slug: 'other-org',
+                logo: null,
+                role: 'member',
+              },
               {
                 id: 'org_resistance',
                 name: 'Tech Resistance',
                 slug: 'tech-resistance',
+                logo: 'https://cdn.test/org.png',
+                role: 'owner',
               },
             ],
           }),
@@ -201,17 +218,18 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     });
 
     const result = await handleOAuthCallback(params, mockFetch);
-    expect(result.returnPath).toBe('/inventory');
-    expect(result.session.tokens.accessToken).toBe('new_access_token_123');
-    expect(result.session.tokens.refreshToken).toBe('new_refresh_token_456');
+    expect(result.returnPath).toBe('/items');
+    expect(result.session.tokens.accessToken).toBe('live_access_token_123');
+    expect(result.session.tokens.refreshToken).toBe('live_refresh_token_456');
     expect(result.session.user.id).toBe('user_live_999');
-    expect(result.session.user.name).toBe('Sarah Connor');
+    expect(result.session.user.role).toBe('owner');
+    expect(result.session.organization?.id).toBe('org_resistance');
     expect(result.session.organization?.name).toBe('Tech Resistance');
+    expect(result.session.organization?.logoUrl).toBe('https://cdn.test/org.png');
+    expect(result.session.organizations).toHaveLength(2);
 
-    // Verifies pending state was cleaned up
     expect(sessionStorage.getItem(AUTH_STORAGE_KEYS.pkcePending)).toBeNull();
-    // Verifies session was saved to localStorage
-    expect(getStoredSession()?.user.id).toBe('user_live_999');
+    expect(getStoredSession()?.organization?.id).toBe('org_resistance');
   });
 
   it('rejects callback with invalid or mismatched state parameter', async () => {
@@ -271,6 +289,41 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(getStoredSession()?.tokens.accessToken).toBe('rotated_access_token');
   });
 
+  it('syncs updated profile and organization metadata via syncSessionProfile', async () => {
+    const initialSession: AuthSession = {
+      user: { id: 'u1', name: 'Old Name', email: 'u@test.com', role: 'member' },
+      tokens: {
+        accessToken: 'valid_tok',
+        expiresAt: Date.now() + 3600000,
+        tokenType: 'Bearer',
+        scope: 'openid',
+      },
+      organization: { id: 'org_1', name: 'Old Org Name', slug: 'old-org' },
+      organizations: [{ id: 'org_1', name: 'Old Org Name', slug: 'old-org' }],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { id: 'u1', name: 'Updated Name', email: 'u@test.com' },
+          activeOrganizationId: 'org_1',
+          organizations: [
+            { id: 'org_1', name: 'Updated Flagship Org', slug: 'flagship', role: 'admin' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const synced = await syncSessionProfile(initialSession, mockFetch);
+    expect(synced.user.name).toBe('Updated Name');
+    expect(synced.user.role).toBe('admin');
+    expect(synced.organization?.name).toBe('Updated Flagship Org');
+    expect(getStoredSession()?.organization?.name).toBe('Updated Flagship Org');
+  });
+
   it('revokes tokens and clears localStorage during signOut', async () => {
     const session: AuthSession = {
       user: { id: 'u1', name: 'User', email: 'u@test.com' },
@@ -299,27 +352,70 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     );
   });
 
-  it('creates an authenticated ScaceSdk client instance bound to session and organization', () => {
+  it('auto-refreshes expired OAuth tokens via SDK oauth2Bearer and persists rotated session', async () => {
     const session: AuthSession = {
       user: { id: 'u1', name: 'User', email: 'u@test.com' },
       tokens: {
-        accessToken: 'bearer_token_xyz',
+        accessToken: 'stale_access_token',
+        refreshToken: 'valid_refresh_token',
         expiresAt: Date.now() + 3600000,
         tokenType: 'Bearer',
-        scope: 'openid',
+        scope: 'openid offline_access',
       },
       organization: {
         id: 'org_123',
         name: 'Test Org',
         slug: 'test-org',
       },
-      organizations: [],
+      organizations: [{ id: 'org_123', name: 'Test Org', slug: 'test-org' }],
       apiBaseUrl: 'https://api.scace.io',
       authPortalUrl: 'https://auth.scace.io',
     };
+    saveStoredSession(session);
 
-    const client = createAuthenticatedScaceClient(session);
-    expect(client).toBeDefined();
-    expect(typeof client.auth.me).toBe('function');
+    let meAttempts = 0;
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/v1/me')) {
+        meAttempts += 1;
+        if (meAttempts === 1) {
+          return new Response(JSON.stringify({ message: 'Expired token' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        const headers = new Headers(init?.headers);
+        expect(headers.get('Authorization')).toBe('Bearer fresh_access_token');
+        expect(headers.get('X-Organization-Id')).toBe('org_123');
+        return new Response(
+          JSON.stringify({
+            user: { id: 'u1', name: 'User', email: 'u@test.com' },
+            activeOrganizationId: 'org_123',
+            organizations: [{ id: 'org_123', name: 'Test Org', slug: 'test-org', role: 'admin' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/api/v1/oauth/token')) {
+        return new Response(
+          JSON.stringify({
+            token_type: 'Bearer',
+            access_token: 'fresh_access_token',
+            refresh_token: 'fresh_refresh_token',
+            expires_in: 3600,
+            scope: 'openid offline_access',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const client = createAuthenticatedScaceClient(session, mockFetch);
+    const me = await client.auth.me();
+    expect(me.user.id).toBe('u1');
+    expect(getStoredSession()?.tokens.accessToken).toBe('fresh_access_token');
+    expect(getStoredSession()?.tokens.refreshToken).toBe('fresh_refresh_token');
   });
 });

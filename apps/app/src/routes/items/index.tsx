@@ -1,6 +1,17 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { Box, Layers, Plus, Search, Upload, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  Box,
+  Layers,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Upload,
+  Wrench,
+} from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,9 +41,15 @@ import {
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
+import {
+  batchImportCatalogEntries,
+  fetchCatalogListData,
+  getApiErrorMessage,
+} from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
-import type { CatalogItem, ItemType } from '@/types/erp';
+import type { Branch, CatalogItem, ItemType, Supplier } from '@/types/erp';
 
 export const Route = createFileRoute('/items/')({
   component: ItemsServicesPage,
@@ -54,8 +71,16 @@ LTH-BLT-TAN,Bridle Leather Garrison Belt,physical,Footwear,44,125
 SRV-EXP-ALT,Express Garment Tailoring,service,Fulfillment Services,12,45`;
 
 function ItemsServicesPage() {
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const [items, setItems] = React.useState<CatalogItem[]>([]);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+
   const [tabFilter, setTabFilter] = React.useState<
     'all' | 'physical' | 'service' | 'bundle' | 'raw_material' | 'archived'
   >('all');
@@ -68,16 +93,48 @@ function ItemsServicesPage() {
 
   const [importOpen, setImportOpen] = React.useState(false);
   const [csvText, setCsvText] = React.useState(SAMPLE_IMPORT_CSV);
+  const [importing, setImporting] = React.useState(false);
   const [importMessage, setImportMessage] = React.useState<string | null>(null);
 
+  const loadCatalog = React.useCallback(async () => {
+    if (!session || !organization?.id) {
+      setLoading(false);
+      setLoadError('No active organization context selected.');
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await fetchCatalogListData(session);
+      setItems(data.items);
+      setBranches(data.branches);
+      setSuppliers(data.suppliers);
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, 'Failed to load catalog from Scace API.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id]);
+
+  React.useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const effectiveBranchId = React.useMemo(() => {
+    if (state.activeBranchId !== 'ALL' && branches.some((b) => b.id === state.activeBranchId)) {
+      return state.activeBranchId;
+    }
+    return 'ALL';
+  }, [branches, state.activeBranchId]);
+
   const categories = React.useMemo(
-    () => ['All', ...Array.from(new Set(state.items.map((i) => i.category)))],
-    [state.items],
+    () => ['All', ...Array.from(new Set(items.map((i) => i.category)))],
+    [items],
   );
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    return state.items.filter((item) => {
+    return items.filter((item) => {
       if (tabFilter === 'archived') {
         if (item.status !== 'Archived') return false;
       } else if (tabFilter !== 'all' && item.type !== tabFilter) {
@@ -98,30 +155,35 @@ function ItemsServicesPage() {
         .toLowerCase()
         .includes(q);
     });
-  }, [state.items, tabFilter, usageFilter, categoryFilter, taxFilter, query]);
+  }, [items, tabFilter, usageFilter, categoryFilter, taxFilter, query]);
 
-  const physicalCount = state.items.filter(
-    (i) => i.type === 'physical' || i.type === 'bundle',
-  ).length;
-  const bundleCount = state.items.filter((i) => i.type === 'bundle').length;
-  const serviceCount = state.items.filter((i) => i.type === 'service').length;
+  const physicalCount = items.filter((i) => i.type === 'physical' || i.type === 'bundle').length;
+  const bundleCount = items.filter((i) => i.type === 'bundle').length;
+  const serviceCount = items.filter((i) => i.type === 'service').length;
   const avgMargin = React.useMemo(() => {
-    if (state.items.length === 0) return 0;
-    const sum = state.items.reduce(
-      (acc, i) => acc + calculateItemMarginPct(i.costBasis, i.unitPrice),
-      0,
-    );
-    return Number((sum / state.items.length).toFixed(1));
-  }, [state.items]);
+    if (items.length === 0) return 0;
+    const sum = items.reduce((acc, i) => acc + calculateItemMarginPct(i.costBasis, i.unitPrice), 0);
+    return Number((sum / items.length).toFixed(1));
+  }, [items]);
 
-  const handleImportSubmit = (e: React.FormEvent) => {
+  const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (importing) return;
+
     const lines = csvText
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
     const dataLines = lines[0]?.toLowerCase().startsWith('sku,') ? lines.slice(1) : lines;
-    const parsed: CatalogItem[] = [];
+    const parsedRows: Array<{
+      sku: string;
+      name: string;
+      type: ItemType;
+      category: string;
+      costBasis: number;
+      unitPrice: number;
+    }> = [];
+
     for (const line of dataLines) {
       const [skuRaw, nameRaw, typeRaw, catRaw, costRaw, priceRaw] = line
         .split(',')
@@ -131,39 +193,46 @@ function ItemsServicesPage() {
         typeRaw === 'service' || typeRaw === 'bundle' || typeRaw === 'raw_material'
           ? typeRaw
           : 'physical';
-      const cost = Number.parseFloat(costRaw ?? '25') || 25;
-      const price = Number.parseFloat(priceRaw ?? '75') || 75;
-      const prefix = validType === 'service' ? 'SRV' : validType === 'bundle' ? 'BND' : 'ITM';
-      parsed.push({
-        id: `${prefix}-${Math.floor(4300 + Math.random() * 5000)}`,
+      const costBasis = Number.parseFloat(costRaw ?? '25') || 25;
+      const unitPrice = Number.parseFloat(priceRaw ?? '75') || 75;
+      parsedRows.push({
         sku: skuRaw.toUpperCase(),
         name: nameRaw,
         type: validType,
         category: catRaw || 'Apparel',
-        unit: validType === 'service' ? 'service' : 'unit',
-        costBasis: cost,
-        unitPrice: price,
-        reorderPoint: validType === 'service' ? 0 : 20,
-        supplierId: state.suppliers[0]?.id ?? 'SUP-014',
-        status: 'Active',
-        description: `Imported catalog entry (${skuRaw.toUpperCase()}).`,
-        stockByBranch: validType === 'service' ? { 'BR-EWR-01': 999 } : { 'BR-EWR-01': 40 },
-        variants: [],
-        pricingTiers: [
-          {
-            id: `PT-${Date.now()}-${parsed.length}`,
-            tierName: 'Retail Standard',
-            minQty: 1,
-            unitPrice: price,
-            marginPct: calculateItemMarginPct(cost, price),
-          },
-        ],
+        costBasis,
+        unitPrice,
       });
     }
-    if (parsed.length > 0) {
-      dispatch({ type: 'IMPORT_CATALOG_ITEMS', items: parsed });
-      setImportMessage(`Imported ${parsed.length} entries to catalog.`);
-      setImportOpen(false);
+
+    if (parsedRows.length === 0) {
+      toast.error('No valid CSV rows found to import.');
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const result = await batchImportCatalogEntries(session, parsedRows, {
+        supplierId: suppliers[0]?.id,
+        initialBranchId: branches[0]?.id,
+      });
+
+      if (result.created.length > 0) {
+        toast.success(`Imported ${result.created.length} catalog entries.`);
+        setImportMessage(
+          result.errors.length > 0
+            ? `Imported ${result.created.length} entries (${result.errors.length} failed: ${result.errors[0]?.sku} — ${result.errors[0]?.message}).`
+            : `Imported ${result.created.length} entries to ${organization?.name ?? 'organization'} catalog.`,
+        );
+        setImportOpen(false);
+        await loadCatalog();
+      } else if (result.errors.length > 0) {
+        toast.error(result.errors[0]?.message ?? 'CSV import failed.');
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to import catalog entries.'));
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -176,9 +245,20 @@ function ItemsServicesPage() {
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
             Physical SKUs, billable fulfillment services, bundled kits, and raw materials
+            {organization?.name ? ` · ${organization.name}` : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={loading}
+            onClick={() => void loadCatalog()}
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -199,6 +279,18 @@ function ItemsServicesPage() {
         </div>
       </div>
 
+      {loadError ? (
+        <div className="px-4 py-3 rounded-[6px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="xs" onClick={() => void loadCatalog()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
       {importMessage ? (
         <div className="px-3.5 py-2 rounded-[4px] bg-status-success-bg border border-status-success/30 text-status-success-fg text-xs font-medium flex items-center justify-between">
           <span>{importMessage}</span>
@@ -216,11 +308,9 @@ function ItemsServicesPage() {
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Total Catalog Entries</span>
-          <span className="font-headline text-2xl font-bold tabular-nums">
-            {state.items.length}
-          </span>
+          <span className="font-headline text-2xl font-bold tabular-nums">{items.length}</span>
           <span className="text-[11px] text-muted-foreground">
-            {state.items.filter((i) => i.status === 'Active').length} active across workspace
+            {items.filter((i) => i.status === 'Active').length} active across workspace
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
@@ -257,31 +347,31 @@ function ItemsServicesPage() {
           <TabsList variant="line" className="px-4 bg-card">
             {(
               [
-                { id: 'all', label: 'All Catalog', count: state.items.length },
+                { id: 'all', label: 'All Catalog', count: items.length },
                 {
                   id: 'physical',
                   label: 'Physical Items',
-                  count: state.items.filter((i) => i.type === 'physical').length,
+                  count: items.filter((i) => i.type === 'physical').length,
                 },
                 {
                   id: 'service',
                   label: 'Services',
-                  count: state.items.filter((i) => i.type === 'service').length,
+                  count: items.filter((i) => i.type === 'service').length,
                 },
                 {
                   id: 'bundle',
                   label: 'Bundles & Kits',
-                  count: state.items.filter((i) => i.type === 'bundle').length,
+                  count: items.filter((i) => i.type === 'bundle').length,
                 },
                 {
                   id: 'raw_material',
                   label: 'Raw Materials',
-                  count: state.items.filter((i) => i.type === 'raw_material').length,
+                  count: items.filter((i) => i.type === 'raw_material').length,
                 },
                 {
                   id: 'archived',
                   label: 'Archived',
-                  count: state.items.filter((i) => i.status === 'Archived').length,
+                  count: items.filter((i) => i.status === 'Archived').length,
                 },
               ] as const
             ).map((tab) => (
@@ -377,7 +467,16 @@ function ItemsServicesPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.length === 0 ? (
+            {loading && items.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={10} className="py-12 text-center text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="size-4 animate-spin text-primary" />
+                    Loading organization catalog...
+                  </span>
+                </TableCell>
+              </TableRow>
+            ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={10} className="py-10 text-center text-xs text-muted-foreground">
                   No catalog entries match the active filters.
@@ -387,7 +486,7 @@ function ItemsServicesPage() {
               filtered.map((item) => {
                 const meta = TYPE_META[item.type];
                 const Icon = meta.icon;
-                const stock = getItemStock(item, state.activeBranchId);
+                const stock = getItemStock(item, effectiveBranchId);
                 const margin = calculateItemMarginPct(item.costBasis, item.unitPrice);
                 const targetTo =
                   item.type === 'service' ? `/services/${item.id}` : `/items/${item.id}`;
@@ -399,7 +498,9 @@ function ItemsServicesPage() {
                   >
                     <TableCell className="font-mono text-xs">
                       <span className="text-primary font-semibold">{item.sku}</span>
-                      <div className="text-[10px] text-muted-foreground">{item.id}</div>
+                      <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                        {item.id}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <span className="text-xs font-semibold text-foreground hover:text-primary">
@@ -418,10 +519,16 @@ function ItemsServicesPage() {
                     <TableCell className="text-xs text-muted-foreground">{meta.usage}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{item.category}</TableCell>
                     <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                      {formatCurrency(item.unitPrice, state.settings.currency)}
+                      {formatCurrency(
+                        item.unitPrice,
+                        (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency,
+                      )}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {formatCurrency(item.costBasis, state.settings.currency)}
+                      {formatCurrency(
+                        item.costBasis,
+                        (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency,
+                      )}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
                       {margin}%
@@ -448,7 +555,7 @@ function ItemsServicesPage() {
             <SheetTitle className="font-headline">Import Catalog CSV</SheetTitle>
             <SheetDescription>
               Paste comma-separated catalog entries (`SKU,Name,Type,Category,Cost,Price`) to batch
-              publish into Scace.
+              publish into {organization?.name ?? 'Scace'}.
             </SheetDescription>
           </SheetHeader>
           <form onSubmit={handleImportSubmit} className="flex flex-col gap-4 px-4 py-2">
@@ -465,10 +572,18 @@ function ItemsServicesPage() {
               />
             </div>
             <SheetFooter className="px-0">
-              <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={importing}
+                onClick={() => setImportOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Import Entries</Button>
+              <Button type="submit" disabled={importing} className="gap-1.5">
+                {importing ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>{importing ? 'Importing...' : 'Import Entries'}</span>
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

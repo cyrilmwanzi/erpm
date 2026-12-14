@@ -1,3 +1,4 @@
+import { isScaceApiError } from '@scace/sdk';
 import * as React from 'react';
 import {
   type AuthOrganization,
@@ -10,6 +11,8 @@ import {
   signOut as performSignOut,
   refreshSession,
   saveStoredSession,
+  subscribeAuthSessionChanges,
+  syncSessionProfile,
 } from '@/lib/auth';
 
 export interface AuthContextValue {
@@ -41,6 +44,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   React.useEffect(() => {
+    return subscribeAuthSessionChanges((updated) => {
+      setSessionState(updated);
+    });
+  }, []);
+
+  React.useEffect(() => {
     let isMounted = true;
 
     async function hydrateAndVerifySession() {
@@ -50,15 +59,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      let activeSession = stored;
+
       if (isSessionExpired(stored)) {
         if (stored.tokens.refreshToken) {
           try {
-            const refreshed = await refreshSession(stored);
-            if (isMounted) {
-              setSessionState(refreshed);
-              setIsLoading(false);
-            }
-            return;
+            activeSession = await refreshSession(stored);
           } catch (err) {
             console.warn('Session refresh failed on startup:', err);
             clearStoredSession();
@@ -78,8 +84,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      try {
+        activeSession = await syncSessionProfile(activeSession);
+      } catch (err) {
+        const isAuthFailure =
+          isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403);
+        if (isAuthFailure) {
+          clearStoredSession();
+          if (isMounted) {
+            setSessionState(null);
+            setIsLoading(false);
+          }
+          return;
+        }
+        console.warn('Could not sync /api/v1/me on startup, continuing with stored session:', err);
+      }
+
       if (isMounted) {
-        setSessionState(stored);
+        setSessionState(activeSession);
         setIsLoading(false);
       }
     }
@@ -113,16 +135,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchOrganization = React.useCallback(
     async (orgId: string) => {
-      if (!session) return;
+      if (!session || session.organization?.id === orgId) return;
       const targetOrg = session.organizations.find((o) => o.id === orgId);
       if (!targetOrg) return;
-      const updated: AuthSession = {
-        ...session,
-        organization: targetOrg,
-      };
-      setSession(updated);
+
+      const destinationPath =
+        typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+
+      await signIn({
+        organizationId: targetOrg.id,
+        destinationPath,
+      });
     },
-    [session, setSession],
+    [session, signIn],
   );
 
   const value = React.useMemo<AuthContextValue>(() => {

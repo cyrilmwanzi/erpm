@@ -17,6 +17,7 @@ export interface BranchZone {
 
 export interface Branch {
   id: string;
+  code?: string;
   name: string;
   type: BranchType;
   city: string;
@@ -115,6 +116,9 @@ export interface PricingTier {
   minQty: number;
   unitPrice: number;
   marginPct: number;
+  ruleId?: string;
+  priceBookId?: string;
+  source?: 'base' | 'rule' | 'plan' | 'wholesale';
 }
 
 export interface ItemChannelFlags {
@@ -140,6 +144,11 @@ export interface CatalogItem {
   name: string;
   type: ItemType;
   itemUsage?: ItemUsage;
+  variantKind?: 'STANDARD' | 'TEMPLATE' | 'VARIANT';
+  parentItemId?: string | null;
+  currency?: string;
+  version?: number;
+  metadata?: Record<string, unknown> | null;
   category: string;
   unit: string;
   costBasis: number;
