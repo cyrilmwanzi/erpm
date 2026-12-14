@@ -1417,15 +1417,19 @@ class ScaceViewModelTest {
         // Verify reviewWorkItem sends APPROVE and REJECT with targetStatus IN_PROGRESS
         val task = TaskEntity(
             id = "wi_norm_1",
-            itemNumber = "WI-801",
             title = "Shelf Audit",
-            instructions = "Check seals",
+            description = "Check seals",
             priority = "Medium",
-            status = "In Review",
-            assignee = "Test Lead",
             dueTime = "17:00",
+            dueDate = "2026-12-08",
             stationArea = "Line A",
-            linkedShiftId = "shf_self"
+            assignedBy = "Manager",
+            assignee = "Test Lead",
+            linkedShiftId = "shf_self",
+            supervisorNote = "",
+            status = "In Review",
+            isDueToday = true,
+            itemNumber = "WI-801"
         )
         database.scaceDao().insertTasks(listOf(task))
 
