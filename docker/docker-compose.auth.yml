@@ -3,9 +3,11 @@ name: scace-auth
 services:
   auth:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-auth:${SCACE_VERSION:-latest}
-    container_name: scace-auth
+    container_name: ${CONTAINER_NAME:-scace-auth}
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     environment:
@@ -27,6 +29,8 @@ services:
       - AUTH_ALLOWED_REDIRECT_ORIGINS
       - APP_URL
       - BETTER_AUTH_URL
+    expose:
+      - "3001"
     networks:
       - scace-network
     healthcheck:
@@ -38,4 +42,5 @@ services:
 
 networks:
   scace-network:
-    external: true
+    name: ${SCACE_NETWORK:-scace-network}
+    driver: bridge

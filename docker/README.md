@@ -85,13 +85,33 @@ Attach your reverse proxy container to `scace-network` (or run it on the host wi
 
 ### Traefik Multi-Tenant Wildcard Routing (`[slug].app.scace.io`)
 
-Both `docker-compose.app.yml` and `docker-compose.full.yml` include Traefik labels on `scace-app` so both the apex domain (`app.scace.io`) and tenant subdomains (`*.app.scace.io`) route to `scace-app:3000` with a single wildcard TLS certificate (`tls.domains[0].sans=*.app.scace.io`). You can customize the defaults via root `.env`:
+Both `docker-compose.app.yml`, `apps/app/docker-compose.yml`, and `docker-compose.full.yml` include Traefik labels on `scace-app` so both the apex domain (`app.scace.io`) and tenant subdomains (`*.app.scace.io`) route to `scace-app:3000` with a single wildcard TLS certificate (`tls.domains[0].sans=*.app.scace.io`). You can customize the defaults via root `.env`:
 
 - `TENANT_APP_DOMAIN` (default: `app.scace.io`)
 - `TRAEFIK_ENABLE` (default: `true`)
-- `TRAEFIK_NETWORK` (default: `scace-network`)
+- `TRAEFIK_NETWORK` (default: `dokploy-network`)
 - `TRAEFIK_ENTRYPOINT` (default: `websecure`)
 - `TRAEFIK_CERTRESOLVER` (default: `letsencrypt`; set empty if using a static wildcard TLS certificate)
+- `DOKPLOY_NETWORK` (default: `dokploy-network`)
+- `SCACE_NETWORK` (default: `scace-network`)
+
+### Deploying to Dokploy (Latest v0.7.0+)
+
+The Scace compose manifests (`docker/docker-compose.app.yml`, `apps/app/docker-compose.yml`, and `docker/docker-compose.full.yml`) deploy cleanly on the latest Dokploy:
+
+1. **Automatic Traefik Integration**:
+   - The app service connects to both `scace-network` (for internal communication with `api`) and `dokploy-network` (where Dokploy's Traefik reverse proxy listens).
+   - Traefik routing defaults to `dokploy-network` (`TRAEFIK_NETWORK=dokploy-network`).
+2. **Wildcard & Tenant Subdomain Routing (`[slug].app.scace.io`)**:
+   - The Traefik v3 router rule `Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)` routes both apex (`app.scace.io`) and all tenant subdomains (`*.app.scace.io`) cleanly with no manual router reconfigurations required.
+   - Let's Encrypt certificates automatically cover both apex and wildcard SAN (`*.app.scace.io`) using Dokploy's `letsencrypt` certresolver.
+3. **Flexible Compose Path**:
+   - In Dokploy, create a new service under **Compose** -> **Docker Compose**.
+   - Point your **Compose Path** to `docker/docker-compose.app.yml` (for standalone ERP app) or `docker/docker-compose.full.yml` (for the full platform stack).
+   - Enter your variables in Dokploy's **Environment** tab; Docker Compose loads them automatically from both `.env` (Dokploy working dir) and repository root.
+4. **Clean Health Checks**:
+   - Containers expose internal port `3000` (`expose: - "3000"`) without requiring host port bindings.
+   - The lightweight `/healthz` endpoint responds immediately with `status: "ok"`, ensuring Dokploy's Traefik marks the container healthy on startup without 502/404 timeouts.
 
 ## Runtime Customization on Pre-built GHCR Images
 

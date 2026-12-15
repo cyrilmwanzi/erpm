@@ -84,8 +84,21 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
   ```bash
   docker compose -f docker/docker-compose.docs.yml up -d
   ```
+- **ERP Web Application**:
+  ```bash
+  docker compose -f docker/docker-compose.app.yml up -d
+  ```
+- **POS Web Terminal**:
+  ```bash
+  docker compose -f docker/docker-compose.pos.yml up -d
+  ```
 
----
+### Dokploy (v0.7.0+) Deployment
+
+In Dokploy, create a service under **Compose** -> **Docker Compose**:
+- Set **Compose Path** to `docker/docker-compose.app.yml` (for ERP only) or `docker/docker-compose.full.yml` (for the full platform stack).
+- Scace services link to `dokploy-network` and include Traefik v3 wildcard labels out of the box (`Host("${TENANT_APP_DOMAIN}") || HostRegexp("^[a-z0-9-]+\\.${TENANT_APP_DOMAIN}$$")`), routing both apex (`app.scace.io`) and tenant subdomains (`[slug].app.scace.io`) seamlessly.
+- Internal port 3000 is exposed to Traefik with fast container `/healthz` checks.
 
 ## 5. Automated Database Migrations
 

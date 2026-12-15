@@ -3,9 +3,11 @@ name: scace-pos
 services:
   pos:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-pos:${SCACE_VERSION:-latest}
-    container_name: scace-pos
+    container_name: ${CONTAINER_NAME:-scace-pos}
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     environment:
@@ -19,6 +21,8 @@ services:
       - AUTH_PORTAL_URL
       - SCACE_AUTH_PORTAL_URL
       - VITE_SCACE_AUTH_URL
+    expose:
+      - "3000"
     networks:
       - scace-network
     healthcheck:
@@ -30,4 +34,5 @@ services:
 
 networks:
   scace-network:
-    external: true
+    name: ${SCACE_NETWORK:-scace-network}
+    driver: bridge

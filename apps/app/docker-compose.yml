@@ -13,9 +13,16 @@ services:
         VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
         VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-app:${SCACE_VERSION:-latest}
-    container_name: scace-app
+    container_name: ${CONTAINER_NAME:-scace-app}
     ports:
       - "${PORT:-3000}:3000"
+    expose:
+      - "3000"
+    env_file:
+      - path: .env
+        required: false
+      - path: ../../.env
+        required: false
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -40,6 +47,20 @@ services:
       VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE:-1.0}
       VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
       VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
+    networks:
+      - default
+      - dokploy-network
+    labels:
+      - "traefik.enable=${TRAEFIK_ENABLE:-true}"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-dokploy-network}"
+      - "traefik.http.routers.scace-app.rule=Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
+      - "traefik.http.routers.scace-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.scace-app.tls=true"
+      - "traefik.http.routers.scace-app.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.scace-app.tls.domains[0].main=${TENANT_APP_DOMAIN:-app.scace.io}"
+      - "traefik.http.routers.scace-app.tls.domains[0].sans=*.${TENANT_APP_DOMAIN:-app.scace.io}"
+      - "traefik.http.routers.scace-app.service=scace-app"
+      - "traefik.http.services.scace-app.loadbalancer.server.port=3000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
@@ -64,6 +85,12 @@ services:
       VITE_SENTRY_ENVIRONMENT: development
       VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
       VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
+
+networks:
+  default:
+    name: ${SCACE_NETWORK:-scace-network}
+  dokploy-network:
+    name: ${DOKPLOY_NETWORK:-dokploy-network}
 
 volumes:
   scace_node_modules:

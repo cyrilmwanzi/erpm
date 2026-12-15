@@ -3,9 +3,11 @@ name: scace-api
 services:
   api:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-api:${SCACE_VERSION:-latest}
-    container_name: scace-api
+    container_name: ${CONTAINER_NAME:-scace-api}
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     environment:
@@ -66,6 +68,8 @@ services:
     profiles: ["worker"]
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     depends_on:
@@ -94,4 +98,5 @@ services:
 
 networks:
   scace-network:
-    external: true
+    name: ${SCACE_NETWORK:-scace-network}
+    driver: bridge

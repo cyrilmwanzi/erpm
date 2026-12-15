@@ -107,5 +107,5 @@ volumes:
 
 networks:
   scace-network:
-    name: scace-network
+    name: ${SCACE_NETWORK:-scace-network}
     driver: bridge

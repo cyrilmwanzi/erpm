@@ -297,9 +297,11 @@ services:
 
   app:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-app:${SCACE_VERSION:-latest}
-    container_name: scace-app
+    container_name: ${CONTAINER_NAME:-scace-app}
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     depends_on:
@@ -340,11 +342,14 @@ services:
       - VITE_SENTRY_TRACES_SAMPLE_RATE
       - VITE_POSTHOG_KEY
       - VITE_POSTHOG_HOST
+    expose:
+      - "3000"
     networks:
       - scace-network
+      - dokploy-network
     labels:
       - "traefik.enable=${TRAEFIK_ENABLE:-true}"
-      - "traefik.docker.network=${TRAEFIK_NETWORK:-scace-network}"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-dokploy-network}"
       # Routes apex (app.scace.io) and tenant subdomains ([slug].app.scace.io).
       # For Traefik v2 rule syntax, replace HostRegexp with: HostRegexp(`{subdomain:[a-z0-9-]+}.${TENANT_APP_DOMAIN:-app.scace.io}`)
       - "traefik.http.routers.scace-app.rule=Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
@@ -389,5 +394,8 @@ volumes:
 
 networks:
   scace-network:
-    name: scace-network
+    name: ${SCACE_NETWORK:-scace-network}
+    driver: bridge
+  dokploy-network:
+    name: ${DOKPLOY_NETWORK:-dokploy-network}
     driver: bridge

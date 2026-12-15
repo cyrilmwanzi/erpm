@@ -3,9 +3,11 @@ name: scace-docs
 services:
   docs:
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-docs:${SCACE_VERSION:-latest}
-    container_name: scace-docs
+    container_name: ${CONTAINER_NAME:-scace-docs}
     restart: unless-stopped
     env_file:
+      - path: .env
+        required: false
       - path: ../.env
         required: false
     environment:
@@ -13,6 +15,8 @@ services:
       HOST: ${HOST:-0.0.0.0}
       PORT: 3000
       SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+    expose:
+      - "3000"
     networks:
       - scace-network
     healthcheck:
@@ -24,5 +28,5 @@ services:
 
 networks:
   scace-network:
-    name: scace-network
+    name: ${SCACE_NETWORK:-scace-network}
     driver: bridge
