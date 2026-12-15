@@ -33,6 +33,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Label Printed':
     case 'Settled':
     case 'Verified':
+    case 'Approved':
       return 'success';
     case 'Low Stock':
     case 'Pending':
@@ -48,6 +49,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Awaiting Scan':
     case 'Open':
     case 'Expiring Soon':
+    case 'On Leave':
       return 'warning';
     case 'Out of Stock':
     case 'Overdue':
@@ -55,6 +57,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Blocked':
     case 'On Hold':
     case 'Cancelled':
+    case 'Rejected':
     case 'High':
     case 'Urgent':
     case 'Suspended':
@@ -66,6 +69,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Draft':
     case 'To Do':
     case 'Invited':
+    case 'Preboarding':
     case 'Receiving':
     case 'Picked':
     case 'Awaiting Due Date':
