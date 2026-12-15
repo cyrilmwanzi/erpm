@@ -342,6 +342,19 @@ services:
       - VITE_POSTHOG_HOST
     networks:
       - scace-network
+    labels:
+      - "traefik.enable=${TRAEFIK_ENABLE:-true}"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-scace-network}"
+      # Routes apex (app.scace.io) and tenant subdomains ([slug].app.scace.io).
+      # For Traefik v2 rule syntax, replace HostRegexp with: HostRegexp(`{subdomain:[a-z0-9-]+}.${TENANT_APP_DOMAIN:-app.scace.io}`)
+      - "traefik.http.routers.scace-app.rule=Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
+      - "traefik.http.routers.scace-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.scace-app.tls=true"
+      - "traefik.http.routers.scace-app.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.scace-app.tls.domains[0].main=${TENANT_APP_DOMAIN:-app.scace.io}"
+      - "traefik.http.routers.scace-app.tls.domains[0].sans=*.${TENANT_APP_DOMAIN:-app.scace.io}"
+      - "traefik.http.routers.scace-app.service=scace-app"
+      - "traefik.http.services.scace-app.loadbalancer.server.port=3000"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 15s

@@ -83,6 +83,16 @@ All Compose manifests have host port bindings (`ports:`) omitted to prevent dire
 
 Attach your reverse proxy container to `scace-network` (or run it on the host with container IP routing) to route domain names to these services without binding host ports.
 
+### Traefik Multi-Tenant Wildcard Routing (`[slug].app.scace.io`)
+
+Both `docker-compose.app.yml` and `docker-compose.full.yml` include Traefik labels on `scace-app` so both the apex domain (`app.scace.io`) and tenant subdomains (`*.app.scace.io`) route to `scace-app:3000` with a single wildcard TLS certificate (`tls.domains[0].sans=*.app.scace.io`). You can customize the defaults via root `.env`:
+
+- `TENANT_APP_DOMAIN` (default: `app.scace.io`)
+- `TRAEFIK_ENABLE` (default: `true`)
+- `TRAEFIK_NETWORK` (default: `scace-network`)
+- `TRAEFIK_ENTRYPOINT` (default: `websecure`)
+- `TRAEFIK_CERTRESOLVER` (default: `letsencrypt`; set empty if using a static wildcard TLS certificate)
+
 ## Runtime Customization on Pre-built GHCR Images
 
 All pre-built images (`scace-api`, `scace-app`, `scace-auth`, `scace-docs`, `scace-pos`) load environment variables at container startup rather than baking them at build time:
