@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -50,7 +51,10 @@ fun NotificationDetailScreen(
     onOpenShiftSwap: (String) -> Unit,
     onOpenTaskDetail: (String) -> Unit,
     onAcceptInvitation: (invitationId: String, notificationId: String) -> Unit = { _, _ -> },
-    onDeclineInvitation: (invitationId: String, notificationId: String) -> Unit = { _, _ -> }
+    onDeclineInvitation: (invitationId: String, notificationId: String) -> Unit = { _, _ -> },
+    onOpenSchedule: () -> Unit = {},
+    onOpenShifts: () -> Unit = {},
+    onAcknowledgeHandover: (handoverId: String, notificationId: String) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScaceExtended.current
 
@@ -113,10 +117,15 @@ fun NotificationDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val isInformational = notification.targetType == "NONE" || notification.targetType == "SHIFT"
                             StatusPill(text = notification.category, tone = StatusTone.INFO)
                             StatusPill(
-                                text = if (notification.targetType == "NONE") "Logged" else "Action Required",
-                                tone = if (notification.targetType == "NONE") StatusTone.NEUTRAL else StatusTone.WARNING
+                                text = when (notification.targetType) {
+                                    "NONE" -> "Logged"
+                                    "SHIFT" -> "Shift"
+                                    else -> "Action Required"
+                                },
+                                tone = if (isInformational) StatusTone.NEUTRAL else StatusTone.WARNING
                             )
                         }
 
@@ -178,15 +187,22 @@ fun NotificationDetailScreen(
                                     Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Text("  Review in Approvals", style = MaterialTheme.typography.labelLarge)
                                 }
-                                OutlinedButton(
-                                    onClick = { onOpenShiftSwap(notification.referenceId) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text("  Open Shift Swap", style = MaterialTheme.typography.labelLarge)
+                                val isSwapRelated = notification.referenceId.isNotBlank() && (
+                                    notification.title.contains("Swap", ignoreCase = true) ||
+                                        notification.title.contains("Claim", ignoreCase = true)
+                                    )
+                                if (isSwapRelated) {
+                                    OutlinedButton(
+                                        onClick = { onOpenShiftSwap(notification.referenceId) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("notif_open_swap_button")
+                                    ) {
+                                        Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text("  Open Shift Swap", style = MaterialTheme.typography.labelLarge)
+                                    }
                                 }
                             }
                             "TASK" -> {
@@ -196,21 +212,74 @@ fun NotificationDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
+                                        .testTag("notif_open_task_button")
                                 ) {
                                     Icon(Icons.Default.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Text("  Open Task Detail", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                             "SWAP" -> {
+                                if (notification.id.startsWith("SWP-")) {
+                                    Button(
+                                        onClick = onOpenSchedule,
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("notif_respond_schedule_button")
+                                    ) {
+                                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text("  Respond in Schedule", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onOpenShiftSwap(notification.referenceId) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("notif_open_swap_button")
+                                    ) {
+                                        Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text("  Open Shift Swap", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                            "HANDOVER" -> {
                                 Button(
-                                    onClick = { onOpenShiftSwap(notification.referenceId) },
+                                    onClick = { onAcknowledgeHandover(notification.referenceId, notification.id) },
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
+                                        .testTag("notif_acknowledge_handover_button")
                                 ) {
-                                    Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text("  Open Shift Swap", style = MaterialTheme.typography.labelLarge)
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("  Acknowledge Handover", style = MaterialTheme.typography.labelLarge)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenShifts,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("notif_view_shifts_button")
+                                ) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("  View Shifts", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            "SHIFT" -> {
+                                OutlinedButton(
+                                    onClick = onOpenShifts,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("notif_open_shifts_button")
+                                ) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("  Open Shifts", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                             "INVITATION" -> {

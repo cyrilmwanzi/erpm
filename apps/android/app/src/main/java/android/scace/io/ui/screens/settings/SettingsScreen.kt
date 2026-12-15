@@ -1,5 +1,9 @@
 package android.scace.io.ui.screens.settings
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,13 +35,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.scace.io.data.local.BranchEntity
 import android.scace.io.data.preferences.UserPreferences
+import android.scace.io.platform.NotificationHelper
 import android.scace.io.ui.components.ScaceSectionHeader
 import android.scace.io.ui.components.StaffAvatar
 import android.scace.io.ui.components.StatusPill
@@ -61,7 +71,22 @@ fun SettingsScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val ext = LocalScaceExtended.current
+    var hasOsNotificationPermission by remember {
+        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasOsNotificationPermission = granted
+    }
+    val requestNotificationPermissionIfNeeded: (Boolean) -> Unit = { enabling ->
+        hasOsNotificationPermission = NotificationHelper.hasNotificationPermission(context)
+        if (enabling && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasOsNotificationPermission) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val branchName = branches.firstOrNull { it.code == preferences.defaultBranchCode }?.name
         ?: branches.firstOrNull()?.name
         ?: preferences.activeOrganizationName.ifBlank { "No branch selected" }
@@ -221,12 +246,37 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasOsNotificationPermission) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                            .padding(14.dp)
+                                            .testTag("settings_enable_os_notifications_row"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Device Notifications Blocked", style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = "Tap to allow Android status-bar alerts",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        StatusPill(text = "Enable", tone = StatusTone.WARNING)
+                                    }
+                                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                }
                                 SettingsToggleRow(
                                     title = "Shift Reminders",
                                     subtitle = "Alert 30 mins before shift start",
                                     checked = preferences.shiftReminders,
-                                    onCheckedChange = {
-                                        onUpdateNotificationToggles(it, preferences.taskAssignments, preferences.swapLeaveUpdates)
+                                    onCheckedChange = { enabled ->
+                                        requestNotificationPermissionIfNeeded(enabled)
+                                        onUpdateNotificationToggles(enabled, preferences.taskAssignments, preferences.swapLeaveUpdates)
                                     }
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -234,8 +284,9 @@ fun SettingsScreen(
                                     title = "Task Assignments",
                                     subtitle = "Push alert for high-priority tasks",
                                     checked = preferences.taskAssignments,
-                                    onCheckedChange = {
-                                        onUpdateNotificationToggles(preferences.shiftReminders, it, preferences.swapLeaveUpdates)
+                                    onCheckedChange = { enabled ->
+                                        requestNotificationPermissionIfNeeded(enabled)
+                                        onUpdateNotificationToggles(preferences.shiftReminders, enabled, preferences.swapLeaveUpdates)
                                     }
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -243,8 +294,9 @@ fun SettingsScreen(
                                     title = "Swap & Leave Updates",
                                     subtitle = "Notify when supervisor approves",
                                     checked = preferences.swapLeaveUpdates,
-                                    onCheckedChange = {
-                                        onUpdateNotificationToggles(preferences.shiftReminders, preferences.taskAssignments, it)
+                                    onCheckedChange = { enabled ->
+                                        requestNotificationPermissionIfNeeded(enabled)
+                                        onUpdateNotificationToggles(preferences.shiftReminders, preferences.taskAssignments, enabled)
                                     }
                                 )
                             }

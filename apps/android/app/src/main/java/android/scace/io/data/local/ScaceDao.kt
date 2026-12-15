@@ -52,6 +52,9 @@ interface ScaceDao {
     @Query("SELECT * FROM tasks ORDER BY CASE WHEN status = 'Completed' THEN 1 ELSE 0 END, id DESC")
     fun observeTasks(): Flow<List<TaskEntity>>
 
+    @Query("SELECT * FROM tasks")
+    suspend fun getAllTasks(): List<TaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTasks(tasks: List<TaskEntity>)
 
@@ -174,6 +177,9 @@ interface ScaceDao {
     @Query("SELECT * FROM leave_requests ORDER BY id DESC")
     fun observeLeaveRequests(): Flow<List<LeaveRequestEntity>>
 
+    @Query("SELECT * FROM leave_requests")
+    suspend fun getAllLeaveRequests(): List<LeaveRequestEntity>
+
     @Query("SELECT * FROM leave_requests WHERE id = :id LIMIT 1")
     suspend fun getLeaveRequestById(id: String): LeaveRequestEntity?
 
@@ -213,6 +219,12 @@ interface ScaceDao {
     @Query("SELECT * FROM notifications ORDER BY isToday DESC, id DESC")
     suspend fun getAllNotifications(): List<NotificationEntity>
 
+    @Query("SELECT * FROM notifications WHERE id = :id LIMIT 1")
+    suspend fun getNotificationById(id: String): NotificationEntity?
+
+    @Query("UPDATE notifications SET isUnread = 0 WHERE id = :id")
+    suspend fun markNotificationReadById(id: String)
+
     @Query("DELETE FROM notifications WHERE id = :id")
     suspend fun deleteNotificationById(id: String)
 
@@ -251,6 +263,9 @@ interface ScaceDao {
 
     @Query("SELECT * FROM shift_swap_requests ORDER BY createdAt DESC")
     fun observeShiftSwaps(): Flow<List<ShiftSwapRequestEntity>>
+
+    @Query("SELECT * FROM shift_swap_requests")
+    suspend fun getAllShiftSwaps(): List<ShiftSwapRequestEntity>
 
     @Query("UPDATE shift_swap_requests SET status = :status WHERE approvalId = :approvalId OR serverId = :approvalId")
     suspend fun updateShiftSwapStatusByApprovalId(approvalId: String, status: String)

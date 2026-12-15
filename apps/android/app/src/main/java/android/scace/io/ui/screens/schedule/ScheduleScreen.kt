@@ -493,7 +493,8 @@ fun ScheduleScreen(
                                         val isRequester = currentStaffId.isNotBlank() &&
                                             swap.requesterStaffId.equals(currentStaffId, ignoreCase = true)
                                         val canRespond = swap.serverId.isNotBlank() &&
-                                            swap.status.equals("Pending", ignoreCase = true) &&
+                                            (swap.status.equals("Pending", ignoreCase = true) ||
+                                                swap.status.equals("Pending Peer", ignoreCase = true)) &&
                                             !isRequester
                                         Column(
                                             modifier = Modifier

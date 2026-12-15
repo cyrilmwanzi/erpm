@@ -326,11 +326,12 @@ class ScaceRepository(
             }
 
             val noteSummary = cleanNote?.let { " Note: $it" }.orEmpty()
+            val isWorkItem = current.category == "Work Item" || current.entityType == "WORK_ITEM"
             auditNotifications.add(
                 NotificationEntity(
                     id = "NTF-${System.currentTimeMillis() % 100000}-${idx}",
                     category = "Approval",
-                    filterBucket = if (current.category == "Leave") "Tasks" else "Shifts",
+                    filterBucket = if (isWorkItem) "Tasks" else "Shifts",
                     title = "${current.category} Request $decision",
                     body = "${current.title} was $decision by $reviewedBy.$noteSummary",
                     fullMessage = "${current.title} (${current.subtitle}) was $decision by $reviewedBy on $reviewedAtLabel.$noteSummary",
@@ -342,7 +343,7 @@ class ScaceRepository(
                     coveringStaff = reviewedBy,
                     isUnread = true,
                     isToday = true,
-                    targetType = "APPROVALS"
+                    targetType = if (isWorkItem) "TASK" else "APPROVALS"
                 )
             )
         }
@@ -613,7 +614,8 @@ class ScaceRepository(
     suspend fun reconcileWorkItems(
         workItems: List<WorkItemDto>,
         shiftWorkItems: List<WorkItemDto>
-    ) {
+    ): List<TaskEntity> {
+        val existingTaskIds = dao.getAllTasks().map { it.id }.toSet()
         val merged = LinkedHashMap<String, WorkItemDto>()
         shiftWorkItems.forEach { merged[it.id] = it }
         workItems.forEach { merged.putIfAbsent(it.id, it) }
@@ -682,6 +684,7 @@ class ScaceRepository(
         }
 
         dao.replaceWorkItems(tasksList, checklistList)
+        return tasksList.filter { it.id !in existingTaskIds && it.status != "Completed" }
     }
 
     suspend fun reconcileOrdersAndReceipts(
@@ -783,7 +786,8 @@ class ScaceRepository(
         dao.upsertSaleWithLines(saleEntity, lineEntities)
     }
 
-    suspend fun reconcileTimeOffRequests(requests: List<TimeOffDto>) {
+    suspend fun reconcileTimeOffRequests(requests: List<TimeOffDto>): List<LeaveRequestEntity> {
+        val previousById = dao.getAllLeaveRequests().associateBy { it.id }
         val entities = requests.map { r ->
             val mappedStatus = when (r.status.uppercase(Locale.US)) {
                 "APPROVED" -> "Approved"
@@ -815,6 +819,10 @@ class ScaceRepository(
             )
         }
         dao.replaceLeaveRequests(entities)
+        return entities.filter { req ->
+            val prev = previousById[req.id]?.status
+            prev == "Pending" && (req.status == "Approved" || req.status == "Declined")
+        }
     }
 
     suspend fun toggleBranchRegister(branch: BranchEntity) {
@@ -841,6 +849,20 @@ class ScaceRepository(
         }
     }
 
+    suspend fun markNotificationReadById(id: String): NotificationEntity? {
+        val existing = dao.getNotificationById(id) ?: return null
+        if (existing.isUnread) {
+            dao.markNotificationReadById(id)
+        }
+        return existing
+    }
+
+    suspend fun insertNotificationIfAbsent(notification: NotificationEntity): Boolean {
+        if (dao.getNotificationById(notification.id) != null) return false
+        dao.insertNotification(notification)
+        return true
+    }
+
     suspend fun markAllNotificationsRead() {
         dao.markAllNotificationsRead()
     }
@@ -850,27 +872,29 @@ class ScaceRepository(
         body: String,
         shiftId: String = "",
         station: String = "",
-        staffName: String = ""
-    ) {
-        dao.insertNotification(
-            NotificationEntity(
-                id = "NTF-${(3000..9999).random()}",
-                category = "Shift Clock",
-                filterBucket = "Shifts",
-                title = title,
-                body = body,
-                fullMessage = body,
-                timeAgo = "Just now",
-                timestampFull = "Today · Just now",
-                referenceId = shiftId,
-                referenceStation = station,
-                requestedBy = staffName,
-                coveringStaff = staffName,
-                isUnread = true,
-                isToday = true,
-                targetType = "NONE"
-            )
+        staffName: String = "",
+        category: String = "Shift Clock",
+        targetType: String = "SHIFT"
+    ): NotificationEntity {
+        val entity = NotificationEntity(
+            id = "NTF-${System.currentTimeMillis() % 100000}-${(100..999).random()}",
+            category = category,
+            filterBucket = "Shifts",
+            title = title,
+            body = body,
+            fullMessage = body,
+            timeAgo = "Just now",
+            timestampFull = "Today · Just now",
+            referenceId = shiftId,
+            referenceStation = station,
+            requestedBy = staffName,
+            coveringStaff = staffName,
+            isUnread = true,
+            isToday = true,
+            targetType = targetType
         )
+        dao.insertNotification(entity)
+        return entity
     }
 
     suspend fun deleteNotificationById(id: String) {
@@ -896,7 +920,10 @@ class ScaceRepository(
         dao.replaceSessions(entities)
     }
 
-    suspend fun reconcileShiftSwaps(swaps: List<ShiftSwapDto>) {
+    suspend fun reconcileShiftSwaps(swaps: List<ShiftSwapDto>): List<ShiftSwapRequestEntity> {
+        val previousByKey = dao.getAllShiftSwaps().associateBy {
+            it.serverId.ifBlank { it.approvalId.ifBlank { it.shiftId } }
+        }
         val entities = swaps.map { s ->
             val mappedStatus = when (s.status.uppercase(Locale.US)) {
                 "APPROVED" -> "Approved"
@@ -922,6 +949,12 @@ class ScaceRepository(
             )
         }
         dao.replaceShiftSwaps(entities)
+        return entities.filter { swap ->
+            val key = swap.serverId.ifBlank { swap.approvalId.ifBlank { swap.shiftId } }
+            val prev = previousByKey[key]?.status
+            (prev == "Pending" || prev == "Pending Peer") &&
+                (swap.status == "Approved" || swap.status == "Declined")
+        }
     }
 
     suspend fun reconcileNotificationsFromServer(
@@ -930,8 +963,12 @@ class ScaceRepository(
         handovers: List<ShiftHandoverDto>,
         swaps: List<ShiftSwapDto>,
         myStaffId: String?
-    ) {
-        val existingById = dao.getAllNotifications().associateBy { it.id }
+    ): List<NotificationEntity> {
+        val existingAll = dao.getAllNotifications()
+        val existingById = existingAll.associateBy { it.id }
+        val preservedLocal = existingAll
+            .filter { !isServerNotificationId(it.id) }
+            .take(40)
         val built = mutableListOf<NotificationEntity>()
 
         invitations.filter { it.status.equals("pending", ignoreCase = true) }.forEach { inv ->
@@ -1003,13 +1040,13 @@ class ScaceRepository(
                     fullMessage = h.notes?.ifBlank { null } ?: "$who submitted shift handover for $shiftRef with ${h.openWorkItemsCount} open work item(s).",
                     timeAgo = "Recent",
                     timestampFull = ts,
-                    referenceId = h.shiftId,
+                    referenceId = h.id,
                     referenceStation = shiftRef,
                     requestedBy = who,
-                    coveringStaff = "",
+                    coveringStaff = shiftRef,
                     isUnread = existingById[id]?.isUnread ?: true,
                     isToday = true,
-                    targetType = "NONE"
+                    targetType = "HANDOVER"
                 )
             )
         }
@@ -1018,11 +1055,12 @@ class ScaceRepository(
             val id = "OUT-${ev.id}"
             val ts = parseIsoDate(ev.createdAt)?.let { SALE_LABEL_FMT.format(it) } ?: "Today"
             val unread = ev.acknowledgedAt == null && (existingById[id]?.isUnread ?: true)
+            val bucket = if (isShiftRelatedOutboxEvent(ev.eventType)) "Shifts" else "Tasks"
             built.add(
                 NotificationEntity(
                     id = id,
                     category = ev.severity,
-                    filterBucket = "Tasks",
+                    filterBucket = bucket,
                     title = ev.title,
                     body = ev.message,
                     fullMessage = "${ev.message}\nChannel: ${ev.channel} · Status: ${ev.deliveryStatus}",
@@ -1039,7 +1077,27 @@ class ScaceRepository(
             )
         }
 
-        dao.replaceNotifications(built)
+        val newlyArrivedUnread = built.filter { it.isUnread && it.id !in existingById }
+        dao.replaceNotifications(built + preservedLocal)
+        return newlyArrivedUnread
+    }
+
+    private fun isServerNotificationId(id: String): Boolean {
+        return id.startsWith("INV-") ||
+            id.startsWith("SWP-") ||
+            id.startsWith("HND-") ||
+            id.startsWith("OUT-")
+    }
+
+    private fun isShiftRelatedOutboxEvent(eventType: String): Boolean {
+        val upper = eventType.uppercase(Locale.US)
+        return upper.contains("SHIFT") ||
+            upper.contains("ATTENDANCE") ||
+            upper.contains("CLOCK") ||
+            upper.contains("HANDOVER") ||
+            upper.contains("SWAP") ||
+            upper.contains("TIME_OFF") ||
+            upper.contains("LEAVE")
     }
 
     suspend fun revokeSession(session: ActiveSessionEntity) {

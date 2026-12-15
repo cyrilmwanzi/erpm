@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -34,6 +38,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import android.scace.io.auth.OAuthCallbackBus
+import android.scace.io.platform.NotificationDeepLinkBus
+import android.scace.io.platform.NotificationHelper
 import android.scace.io.telemetry.ScaceAnalytics
 import android.scace.io.ui.components.ScaceBottomBar
 import android.scace.io.ui.components.ScaceNavRail
@@ -91,6 +97,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         forwardOAuthIntent(intent)
+        forwardNotificationIntent(intent)
         setContent {
             val viewModel: ScaceViewModel = viewModel(
                 factory = ScaceViewModel.Factory(application)
@@ -103,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         forwardOAuthIntent(intent)
+        forwardNotificationIntent(intent)
     }
 
     private fun forwardOAuthIntent(intent: Intent?) {
@@ -113,6 +121,11 @@ class MainActivity : ComponentActivity() {
         if (isCustomScheme || isAppLink) {
             OAuthCallbackBus.emit(data)
         }
+    }
+
+    private fun forwardNotificationIntent(intent: Intent?) {
+        val target = NotificationHelper.parseDeepLinkIntent(intent) ?: return
+        NotificationDeepLinkBus.emit(target)
     }
 }
 
@@ -148,6 +161,24 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val isSalesSummaryLoading by viewModel.isSalesSummaryLoading.collectAsStateWithLifecycle()
     val attendancePolicy by viewModel.attendancePolicy.collectAsStateWithLifecycle()
     val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
+    val pendingNotificationTarget by NotificationDeepLinkBus.pendingTarget.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setAppForegroundState(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_STOP -> viewModel.setAppForegroundState(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            viewModel.setAppForegroundState(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     ScaceTheme(
         themeMode = preferences.themeMode,
@@ -231,6 +262,56 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                 popUpTo<ShiftsRoute> { saveState = true }
                 launchSingleTop = true
                 restoreState = true
+            }
+        }
+
+        LaunchedEffect(pendingNotificationTarget, preferences.isLoggedIn, destination) {
+            val target = pendingNotificationTarget ?: return@LaunchedEffect
+            if (!preferences.isLoggedIn ||
+                destination == null ||
+                destination.hasRoute<SplashRoute>() == true ||
+                destination.hasRoute<SignInRoute>() == true
+            ) {
+                return@LaunchedEffect
+            }
+            NotificationDeepLinkBus.consume(target) ?: return@LaunchedEffect
+            val notifId = target.notificationId?.takeIf { it.isNotBlank() }
+            if (notifId != null) {
+                viewModel.markNotificationReadById(notifId)
+            }
+            val refId = target.referenceId?.takeIf { it.isNotBlank() }
+            when {
+                notifId != null && notifications.any { it.id == notifId } -> {
+                    navController.navigate(NotificationDetailRoute(notifId)) {
+                        launchSingleTop = true
+                    }
+                }
+                target.targetType == "TASK" && refId != null -> {
+                    navController.navigate(TaskDetailRoute(refId)) {
+                        launchSingleTop = true
+                    }
+                }
+                target.targetType == "TASK" -> navigateTab(TasksRoute)
+                target.targetType == "APPROVALS" -> {
+                    navController.navigate(ApprovalsRoute) {
+                        launchSingleTop = true
+                    }
+                }
+                target.targetType == "SWAP" -> {
+                    if (notifId?.startsWith("SWP-") == true || refId == null) {
+                        navigateTab(ScheduleRoute)
+                    } else {
+                        navController.navigate(ShiftSwapRoute(refId)) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                target.targetType == "SHIFT" || target.targetType == "HANDOVER" -> navigateTab(ShiftsRoute)
+                else -> {
+                    navController.navigate(NotificationsRoute) {
+                        launchSingleTop = true
+                    }
+                }
             }
         }
 
@@ -485,6 +566,15 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 },
                                 onDeclineInvitation = { invitationId, notificationId ->
                                     viewModel.declineOrganizationInvitation(invitationId, notificationId)
+                                    navController.popBackStack()
+                                },
+                                onOpenSchedule = { navigateTab(ScheduleRoute) },
+                                onOpenShifts = { navigateTab(ShiftsRoute) },
+                                onAcknowledgeHandover = { handoverId, notificationId ->
+                                    viewModel.acknowledgeHandover(
+                                        handoverId = handoverId,
+                                        notificationId = notificationId
+                                    )
                                     navController.popBackStack()
                                 }
                             )

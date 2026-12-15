@@ -59,8 +59,10 @@ import android.scace.io.ui.theme.ThemeMode
 import io.sentry.SentryLevel
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -68,8 +70,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Collections
 
 data class ClockOutHandoverState(
     val shift: ShiftEntity,
@@ -190,6 +194,11 @@ class ScaceViewModel(
     private val _isSessionRestored = MutableStateFlow(false)
     val isSessionRestored: StateFlow<Boolean> = _isSessionRestored.asStateFlow()
 
+    private val deliveredOsNotificationIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private var hasSyncedWorkItemsOnce = false
+    private var lastWorkspaceSyncTimeMs = 0L
+    private var foregroundPollingJob: Job? = null
+
     private val telemetryExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         ScaceTelemetry.captureException(throwable, "viewmodel_coroutine")
         _bannerMessage.value = throwable.message ?: "Unexpected error occurred."
@@ -264,6 +273,38 @@ class ScaceViewModel(
     fun refreshWorkspace() {
         viewModelScope.launch(telemetryExceptionHandler) {
             syncWorkspaceFromServer(showBannerOnSuccess = true)
+        }
+    }
+
+    fun onAppForegrounded() {
+        if (!_isSessionRestored.value) return
+        val now = System.currentTimeMillis()
+        if (now - lastWorkspaceSyncTimeMs < 15_000L) return
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() != null) {
+                syncWorkspaceFromServer(showBannerOnSuccess = false)
+            }
+        }
+    }
+
+    fun setAppForegroundState(isForeground: Boolean) {
+        if (isForeground) {
+            if (foregroundPollingJob?.isActive == true) return
+            foregroundPollingJob = viewModelScope.launch(telemetryExceptionHandler) {
+                while (isActive) {
+                    delay(45_000L)
+                    if (_isSessionRestored.value &&
+                        preferences.value.isLoggedIn &&
+                        authCoordinator.getValidBearerSession() != null &&
+                        !_isWorkspaceSyncing.value
+                    ) {
+                        syncWorkspaceFromServer(showBannerOnSuccess = false)
+                    }
+                }
+            }
+        } else {
+            foregroundPollingJob?.cancel()
+            foregroundPollingJob = null
         }
     }
 
@@ -368,6 +409,11 @@ class ScaceViewModel(
 
     fun signOut(revokeAllDevices: Boolean = false) {
         viewModelScope.launch(telemetryExceptionHandler) {
+            foregroundPollingJob?.cancel()
+            foregroundPollingJob = null
+            deliveredOsNotificationIds.clear()
+            hasSyncedWorkItemsOnce = false
+            lastWorkspaceSyncTimeMs = 0L
             val res = authCoordinator.signOut(revokeAllDevices = revokeAllDevices)
             repository.clearWorkspaceCache()
             prefsRepository.clearAuthenticatedUser()
@@ -392,6 +438,9 @@ class ScaceViewModel(
         viewModelScope.launch(telemetryExceptionHandler) {
             val result = authCoordinator.switchActiveOrganization(organizationId)
             result.onSuccess { me ->
+                deliveredOsNotificationIds.clear()
+                hasSyncedWorkItemsOnce = false
+                lastWorkspaceSyncTimeMs = 0L
                 repository.clearWorkspaceCache()
                 _shiftWorkspace.value = null
                 _availableDevices.value = emptyList()
@@ -508,12 +557,26 @@ class ScaceViewModel(
                 "shift_break_toggled",
                 mapOf("shift_id" to shift.id, "station" to shift.station, "new_status" to newStatus)
             )
+            val breakTitle = if (isBreaking) "Break Ended" else "Break Started"
+            val breakBody = "${shift.title} · ${shift.station} is now $newStatus."
+            val breakNotif = repository.addClockNotification(
+                title = breakTitle,
+                body = breakBody,
+                shiftId = shift.id,
+                station = shift.station,
+                staffName = preferences.value.fullName,
+                category = "Shift Clock",
+                targetType = "SHIFT"
+            )
             if (preferences.value.shiftReminders) {
-                NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_SHIFTS,
-                    if (isBreaking) "Break Ended" else "Break Started",
-                    "${shift.title} · ${shift.station} is now $newStatus."
+                dispatchOsNotification(
+                    dedupeKey = breakNotif.id,
+                    channelId = NotificationHelper.CHANNEL_SHIFTS,
+                    title = breakTitle,
+                    body = breakBody,
+                    targetNotificationId = breakNotif.id,
+                    targetType = breakNotif.targetType,
+                    referenceId = breakNotif.referenceId
                 )
             }
         }
@@ -680,12 +743,25 @@ class ScaceViewModel(
                 "qr_verified" to qrVerified
             )
         )
+        val clockTitle = if (isClockedIn) "Clocked Out" else "Clocked In"
+        val clockNotif = repository.addClockNotification(
+            title = clockTitle,
+            body = msg,
+            shiftId = shift.id,
+            station = shift.station,
+            staffName = preferences.value.fullName,
+            category = "Shift Clock",
+            targetType = "SHIFT"
+        )
         if (preferences.value.shiftReminders) {
-            NotificationHelper.showNotification(
-                getApplication(),
-                NotificationHelper.CHANNEL_SHIFTS,
-                if (isClockedIn) "Clocked Out" else "Clocked In",
-                msg
+            dispatchOsNotification(
+                dedupeKey = clockNotif.id,
+                channelId = NotificationHelper.CHANNEL_SHIFTS,
+                title = clockTitle,
+                body = msg,
+                targetNotificationId = clockNotif.id,
+                targetType = clockNotif.targetType,
+                referenceId = clockNotif.referenceId
             )
         }
         _bannerMessage.value = msg
@@ -705,11 +781,13 @@ class ScaceViewModel(
         }
     }
 
-    fun acknowledgeHandover(handoverId: String, note: String? = null) {
+    fun acknowledgeHandover(handoverId: String, note: String? = null, notificationId: String? = null) {
         viewModelScope.launch(telemetryExceptionHandler) {
             when (val res = authCoordinator.acknowledgeHandover(handoverId, "ACKNOWLEDGED", note)) {
                 is ApiCallResult.Success -> {
-                    refreshWorkspaceAndShiftsOnly()
+                    val resolvedNotifId = notificationId ?: "HND-$handoverId"
+                    repository.markNotificationReadById(resolvedNotifId)
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
                     _bannerMessage.value = "Shift handover acknowledged."
                 }
                 is ApiCallResult.Error -> _bannerMessage.value = res.message
@@ -830,11 +908,15 @@ class ScaceViewModel(
                 )
             )
             if (completed && preferences.value.taskAssignments) {
-                NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_TASKS,
-                    "Task Updated",
-                    "${task.id}: ${task.title}"
+                val taskLabel = task.itemNumber.ifBlank { task.id }
+                dispatchOsNotification(
+                    dedupeKey = "NTF-TSK-DONE-${task.id}",
+                    channelId = NotificationHelper.CHANNEL_TASKS,
+                    title = "Task Updated",
+                    body = "$taskLabel: ${task.title}",
+                    targetNotificationId = null,
+                    targetType = "TASK",
+                    referenceId = task.id
                 )
             }
         }
@@ -1011,7 +1093,7 @@ class ScaceViewModel(
             val cleanDueTime = dueTime.trim().takeIf { it.matches(Regex("\\d{2}:\\d{2}")) } ?: "17:00"
             val dueAtIso = cleanDueDate?.let { "${it}T${cleanDueTime}:00Z" }
 
-            when (val res = authCoordinator.createWorkItem(
+            val createdWorkItem = when (val res = authCoordinator.createWorkItem(
                 title = title,
                 description = instructions.ifBlank { null },
                 priority = wirePriority,
@@ -1022,7 +1104,7 @@ class ScaceViewModel(
                 checklist = checklistDtos
             )) {
                 is ApiCallResult.Success -> {
-                    refreshWorkItemsOnly()
+                    res.data
                 }
                 is ApiCallResult.Error -> {
                     _bannerMessage.value = res.message
@@ -1033,6 +1115,28 @@ class ScaceViewModel(
                     return@launch
                 }
             }
+            val createdTaskNotifId = "NTF-TSK-${createdWorkItem.id}"
+            deliveredOsNotificationIds.add(createdTaskNotifId)
+            repository.insertNotificationIfAbsent(
+                NotificationEntity(
+                    id = createdTaskNotifId,
+                    category = if (priority.contains("High", ignoreCase = true)) "High Priority" else "Task",
+                    filterBucket = "Tasks",
+                    title = "New Task: $title",
+                    body = "Assigned to $assignee${if (dueTime.isNotBlank()) " · Due $dueTime" else ""}",
+                    fullMessage = "New task ${createdWorkItem.itemNumber.ifBlank { createdWorkItem.id }} ($title) assigned to $assignee at $stationArea.",
+                    timeAgo = "Just now",
+                    timestampFull = "Today · Just now",
+                    referenceId = createdWorkItem.id,
+                    referenceStation = stationArea,
+                    requestedBy = prefs.fullName.ifBlank { "Supervisor" },
+                    coveringStaff = assignee,
+                    isUnread = true,
+                    isToday = true,
+                    targetType = "TASK"
+                )
+            )
+            refreshWorkItemsOnly()
             ScaceAnalytics.trackFeature(
                 eventName = "task_created",
                 properties = mapOf(
@@ -1043,10 +1147,14 @@ class ScaceViewModel(
             )
             if (prefs.taskAssignments) {
                 NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_TASKS,
-                    "New Task Assigned",
-                    "$title assigned to $assignee ($dueTime)"
+                    context = getApplication(),
+                    channelId = NotificationHelper.CHANNEL_TASKS,
+                    title = "New Task Assigned",
+                    body = "$title assigned to $assignee ($dueTime)",
+                    notificationId = NotificationHelper.stableNotificationId(createdTaskNotifId),
+                    targetNotificationId = createdTaskNotifId,
+                    targetType = "TASK",
+                    referenceId = createdWorkItem.id
                 )
             }
             _bannerMessage.value = "Task \"$title\" created."
@@ -1117,11 +1225,12 @@ class ScaceViewModel(
                 properties = mapOf("leave_type" to leaveType)
             )
             if (prefs.swapLeaveUpdates) {
-                NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_APPROVALS,
-                    "Leave Request Submitted",
-                    "$leaveType ($startDate – $endDate) sent for supervisor approval."
+                dispatchOsNotification(
+                    dedupeKey = "NTF-LV-SUB-${startDate}_${endDate}",
+                    channelId = NotificationHelper.CHANNEL_APPROVALS,
+                    title = "Leave Request Submitted",
+                    body = "$leaveType ($startDate – $endDate) sent for supervisor approval.",
+                    targetType = "NONE"
                 )
             }
             _bannerMessage.value = "Leave request submitted."
@@ -1164,11 +1273,13 @@ class ScaceViewModel(
                 properties = mapOf("shift_id" to shiftId, "mode" to mode)
             )
             if (prefs.swapLeaveUpdates) {
-                NotificationHelper.showNotification(
-                    getApplication(),
-                    NotificationHelper.CHANNEL_APPROVALS,
-                    "Shift Swap Sent",
-                    "$shiftId swap request submitted."
+                dispatchOsNotification(
+                    dedupeKey = "NTF-SWP-SUB-$shiftId",
+                    channelId = NotificationHelper.CHANNEL_APPROVALS,
+                    title = "Shift Swap Sent",
+                    body = "$shiftId swap request submitted.",
+                    targetType = "SWAP",
+                    referenceId = shiftId
                 )
             }
             _bannerMessage.value = "Swap request sent."
@@ -1314,11 +1425,15 @@ class ScaceViewModel(
                     } else {
                         "${updated.size} pending team requests were $decision."
                     }
+                    val firstUpdated = updated.first()
                     NotificationHelper.showNotification(
-                        getApplication(),
-                        NotificationHelper.CHANNEL_APPROVALS,
-                        notifTitle,
-                        notifBody
+                        context = getApplication(),
+                        channelId = NotificationHelper.CHANNEL_APPROVALS,
+                        title = notifTitle,
+                        body = notifBody,
+                        notificationId = NotificationHelper.stableNotificationId("APR-${firstUpdated.id}-$decision"),
+                        targetType = if (firstUpdated.category == "Work Item" || firstUpdated.entityType == "WORK_ITEM") "TASK" else "APPROVALS",
+                        referenceId = firstUpdated.linkedEntityId.ifBlank { firstUpdated.id }
                     )
                 }
 
@@ -1590,6 +1705,21 @@ class ScaceViewModel(
         }
     }
 
+    fun markNotificationReadById(notificationId: String) {
+        viewModelScope.launch {
+            val existing = repository.markNotificationReadById(notificationId)
+            if (existing != null && existing.isUnread && existing.id.startsWith("OUT-") && authCoordinator.getValidBearerSession() != null) {
+                authCoordinator.acknowledgeCommunicationOutbox(existing.referenceId)
+            }
+            if (existing != null) {
+                ScaceAnalytics.trackFeature(
+                    eventName = "notification_opened",
+                    properties = mapOf("notification_id" to existing.id, "category" to existing.category)
+                )
+            }
+        }
+    }
+
     fun markAllNotificationsRead() {
         viewModelScope.launch {
             val outboxIds = notifications.value.ifEmpty { repository.notifications.first() }
@@ -1841,11 +1971,12 @@ class ScaceViewModel(
                     repository.savePasskey(result.passkey)
                     ScaceAnalytics.trackFeature("passkey_registered", mapOf("rp_id" to result.passkey.rpId))
                     if (p.shiftReminders) {
-                        NotificationHelper.showNotification(
-                            getApplication(),
-                            NotificationHelper.CHANNEL_SHIFTS,
-                            "Passkey Registered",
-                            "Passkey saved for ${result.passkey.rpId}."
+                        dispatchOsNotification(
+                            dedupeKey = "NTF-PK-${result.passkey.credentialId}",
+                            channelId = NotificationHelper.CHANNEL_SHIFTS,
+                            title = "Passkey Registered",
+                            body = "Passkey saved for ${result.passkey.rpId}.",
+                            targetType = "NONE"
                         )
                     }
                     _bannerMessage.value = "Passkey created for ${result.passkey.rpId}."
@@ -2131,15 +2262,21 @@ class ScaceViewModel(
                     repository.reconcileWorkspaceAndShifts(workspace, shiftsList)
                 }
                 val swapsList = (swapsRes as? ApiCallResult.Success)?.data.orEmpty()
-                if (swapsRes is ApiCallResult.Success) {
+                val updatedSwaps = if (swapsRes is ApiCallResult.Success) {
                     repository.reconcileShiftSwaps(swapsList)
+                } else {
+                    emptyList()
                 }
-                if (workItemsRes is ApiCallResult.Success || workspace != null) {
+                val newTasks = if (workItemsRes is ApiCallResult.Success || workspace != null) {
                     val workItemsList = (workItemsRes as? ApiCallResult.Success)?.data.orEmpty()
                     repository.reconcileWorkItems(workItemsList, workspace?.shiftWorkItems.orEmpty())
+                } else {
+                    emptyList()
                 }
-                if (myTimeOffRes is ApiCallResult.Success) {
+                val updatedLeaves = if (myTimeOffRes is ApiCallResult.Success) {
                     repository.reconcileTimeOffRequests(myTimeOffRes.data)
+                } else {
+                    emptyList()
                 }
                 if (ordersRes is ApiCallResult.Success || receiptsRes is ApiCallResult.Success) {
                     val ordersList = (ordersRes as? ApiCallResult.Success)?.data.orEmpty()
@@ -2173,21 +2310,242 @@ class ScaceViewModel(
                 val handoversList = (handoversRes as? ApiCallResult.Success)?.data ?: workspace?.incomingHandovers.orEmpty()
                 val invitationsList = (invitationsRes as? ApiCallResult.Success)?.data.orEmpty()
                 val outboxList = (outboxRes as? ApiCallResult.Success)?.data.orEmpty()
-                repository.reconcileNotificationsFromServer(
+                val newlyArrivedServerNotifs = repository.reconcileNotificationsFromServer(
                     invitations = invitationsList,
                     outboxEvents = outboxList,
                     handovers = handoversList,
                     swaps = swapsList,
                     myStaffId = staffProfile?.id
                 )
+
+                val latestPrefs = prefsRepository.preferencesFlow.first()
+                dispatchSyncedNotifications(
+                    prefs = latestPrefs,
+                    myStaffId = staffProfile?.id,
+                    newlyArrivedServerNotifs = newlyArrivedServerNotifs,
+                    newTasks = newTasks,
+                    updatedLeaves = updatedLeaves,
+                    updatedSwaps = updatedSwaps
+                )
+                hasSyncedWorkItemsOnce = true
             }
             syncApprovalsInternal(showBannerOnSuccess = false)
+            lastWorkspaceSyncTimeMs = System.currentTimeMillis()
             if (showBannerOnSuccess) {
                 _bannerMessage.value = "Workspace synced with Scace."
             }
         } finally {
             _isWorkspaceSyncing.value = false
         }
+    }
+
+    private suspend fun dispatchSyncedNotifications(
+        prefs: UserPreferences,
+        myStaffId: String?,
+        newlyArrivedServerNotifs: List<NotificationEntity>,
+        newTasks: List<TaskEntity>,
+        updatedLeaves: List<LeaveRequestEntity>,
+        updatedSwaps: List<ShiftSwapRequestEntity>
+    ) {
+        // 1. Server inbox alerts (invitations, incoming swaps, handovers, outbox events)
+        newlyArrivedServerNotifs.take(6).forEach { notif ->
+            val (channel, enabled) = when {
+                notif.id.startsWith("INV-") -> NotificationHelper.CHANNEL_APPROVALS to (prefs.swapLeaveUpdates || prefs.shiftReminders)
+                notif.id.startsWith("SWP-") -> NotificationHelper.CHANNEL_APPROVALS to prefs.swapLeaveUpdates
+                notif.id.startsWith("HND-") -> NotificationHelper.CHANNEL_SHIFTS to prefs.shiftReminders
+                notif.filterBucket == "Shifts" -> NotificationHelper.CHANNEL_SHIFTS to prefs.shiftReminders
+                else -> NotificationHelper.CHANNEL_TASKS to prefs.taskAssignments
+            }
+            if (enabled) {
+                dispatchOsNotification(
+                    dedupeKey = notif.id,
+                    channelId = channel,
+                    title = notif.title,
+                    body = notif.body,
+                    targetNotificationId = notif.id,
+                    targetType = notif.targetType,
+                    referenceId = notif.referenceId
+                )
+            }
+        }
+
+        // 2. Newly assigned work items / high-priority tasks
+        val relevantTasks = newTasks.filter { task ->
+            val assignedToMe = myStaffId.isNullOrBlank() ||
+                task.assignedStaffId.isNullOrBlank() ||
+                task.assignedStaffId == myStaffId
+            assignedToMe && (hasSyncedWorkItemsOnce || task.priority == "High Priority" || task.isDueToday)
+        }
+        relevantTasks.take(5).forEach { task ->
+            val notifId = "NTF-TSK-${task.id}"
+            val notif = NotificationEntity(
+                id = notifId,
+                category = if (task.priority == "High Priority") "High Priority" else "Task",
+                filterBucket = "Tasks",
+                title = "Task Assigned: ${task.title}",
+                body = "${task.stationArea}${if (task.dueTime.isNotBlank()) " · Due ${task.dueTime}" else ""}",
+                fullMessage = task.description.ifBlank { "Assigned task ${task.itemNumber.ifBlank { task.id }} (${task.priority})." },
+                timeAgo = "Just now",
+                timestampFull = "Today · Just now",
+                referenceId = task.id,
+                referenceStation = task.stationArea,
+                requestedBy = task.assignedBy.ifBlank { "Supervisor" },
+                coveringStaff = task.assignee,
+                isUnread = true,
+                isToday = true,
+                targetType = "TASK"
+            )
+            val inserted = repository.insertNotificationIfAbsent(notif)
+            if (inserted && prefs.taskAssignments) {
+                dispatchOsNotification(
+                    dedupeKey = notifId,
+                    channelId = NotificationHelper.CHANNEL_TASKS,
+                    title = notif.title,
+                    body = notif.body,
+                    targetNotificationId = notifId,
+                    targetType = "TASK",
+                    referenceId = task.id
+                )
+            }
+        }
+
+        // 3. Remote Leave & Swap approval decisions
+        updatedLeaves.forEach { leave ->
+            val notifId = "NTF-LV-${leave.id}-${leave.status}"
+            val notif = NotificationEntity(
+                id = notifId,
+                category = "Approval",
+                filterBucket = "Shifts",
+                title = "${leave.leaveType} ${leave.status}",
+                body = "${leave.dateRange} (${leave.daysCount}d) was ${leave.status.lowercase()}.",
+                fullMessage = "${leave.leaveType} (${leave.dateRange}) status updated to ${leave.status}.${leave.decisionNote?.let { " Note: $it" }.orEmpty()}",
+                timeAgo = "Just now",
+                timestampFull = "Today · Just now",
+                referenceId = leave.id,
+                referenceStation = "Leave Request",
+                requestedBy = "Supervisor",
+                coveringStaff = prefs.fullName,
+                isUnread = true,
+                isToday = true,
+                targetType = "NONE"
+            )
+            val inserted = repository.insertNotificationIfAbsent(notif)
+            if (inserted && prefs.swapLeaveUpdates) {
+                dispatchOsNotification(
+                    dedupeKey = notifId,
+                    channelId = NotificationHelper.CHANNEL_APPROVALS,
+                    title = notif.title,
+                    body = notif.body,
+                    targetNotificationId = notifId,
+                    targetType = "NONE",
+                    referenceId = leave.id
+                )
+            }
+        }
+
+        updatedSwaps.forEach { swap ->
+            val key = swap.serverId.ifBlank { swap.shiftId }
+            val notifId = "NTF-SWP-${key}-${swap.status}"
+            val notif = NotificationEntity(
+                id = notifId,
+                category = "Shift Swap",
+                filterBucket = "Shifts",
+                title = "Shift Swap ${swap.status}",
+                body = "${swap.shiftNumber.ifBlank { swap.shiftId }} swap with ${swap.targetTeammate} was ${swap.status.lowercase()}.",
+                fullMessage = "Shift swap for ${swap.shiftNumber.ifBlank { swap.shiftId }} was ${swap.status.lowercase()}.",
+                timeAgo = "Just now",
+                timestampFull = "Today · Just now",
+                referenceId = swap.shiftId,
+                referenceStation = swap.shiftNumber.ifBlank { swap.shiftId },
+                requestedBy = swap.requesterName.ifBlank { "Supervisor" },
+                coveringStaff = swap.targetTeammate,
+                isUnread = true,
+                isToday = true,
+                targetType = "SHIFT"
+            )
+            val inserted = repository.insertNotificationIfAbsent(notif)
+            if (inserted && prefs.swapLeaveUpdates) {
+                dispatchOsNotification(
+                    dedupeKey = notifId,
+                    channelId = NotificationHelper.CHANNEL_APPROVALS,
+                    title = notif.title,
+                    body = notif.body,
+                    targetNotificationId = notifId,
+                    targetType = "SHIFT",
+                    referenceId = swap.shiftId
+                )
+            }
+        }
+
+        // 4. Upcoming shift reminders (within 30 mins before shift start)
+        checkUpcomingShiftReminders(prefs)
+    }
+
+    private suspend fun checkUpcomingShiftReminders(prefs: UserPreferences) {
+        val nowMs = System.currentTimeMillis()
+        val thirtyMinutesMs = 30 * 60_000L
+        val currentShifts = repository.shifts.first()
+        currentShifts.forEach { shift ->
+            if (!shift.isCurrentActive && shift.status in setOf("Confirmed", "Scheduled")) {
+                val startMs = ScaceRepository.parseIsoDate(shift.startAtIso)?.time ?: return@forEach
+                val diffMs = startMs - nowMs
+                if (diffMs in 1..thirtyMinutesMs) {
+                    val minsUntil = ((diffMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+                    val notifId = "NTF-REM-${shift.id}"
+                    val notif = NotificationEntity(
+                        id = notifId,
+                        category = "Shift Reminder",
+                        filterBucket = "Shifts",
+                        title = "Shift Starting Soon",
+                        body = "${shift.title} · ${shift.station} starts in $minsUntil min.",
+                        fullMessage = "Your scheduled shift ${shift.title} (${shift.timeRange}) at ${shift.station} starts in approximately $minsUntil minute(s).",
+                        timeAgo = "In ${minsUntil}m",
+                        timestampFull = "Today · ${shift.timeRange}",
+                        referenceId = shift.id,
+                        referenceStation = shift.station,
+                        requestedBy = shift.supervisor.ifBlank { "Schedule" },
+                        coveringStaff = prefs.fullName,
+                        isUnread = true,
+                        isToday = true,
+                        targetType = "SHIFT"
+                    )
+                    val inserted = repository.insertNotificationIfAbsent(notif)
+                    if (inserted && prefs.shiftReminders) {
+                        dispatchOsNotification(
+                            dedupeKey = notifId,
+                            channelId = NotificationHelper.CHANNEL_SHIFTS,
+                            title = notif.title,
+                            body = notif.body,
+                            targetNotificationId = notifId,
+                            targetType = "SHIFT",
+                            referenceId = shift.id
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dispatchOsNotification(
+        dedupeKey: String,
+        channelId: String,
+        title: String,
+        body: String,
+        targetNotificationId: String? = null,
+        targetType: String? = null,
+        referenceId: String? = null
+    ) {
+        if (!deliveredOsNotificationIds.add(dedupeKey)) return
+        NotificationHelper.showNotification(
+            context = getApplication(),
+            channelId = channelId,
+            title = title,
+            body = body,
+            notificationId = NotificationHelper.stableNotificationId(dedupeKey),
+            targetNotificationId = targetNotificationId,
+            targetType = targetType,
+            referenceId = referenceId
+        )
     }
 
     class Factory(private val application: Application) : ViewModelProvider.Factory {
