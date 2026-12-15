@@ -12,7 +12,7 @@
     "worker": "node dist/temporal/worker.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "pretest": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');const run=(dir)=>cp.execFileSync('npm',['--prefix',dir,'run','build'],{stdio:'inherit',shell:process.platform==='win32'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('../../packages/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('../auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('../docs');\"",
+    "pretest": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');const run=(pkg)=>cp.execFileSync(process.platform==='win32'?'pnpm.cmd':'pnpm',['--filter',pkg,'run','build'],{cwd:'../..',stdio:'inherit',shell:process.platform==='win32'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('@scace/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('@scace/auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('@scace/docs');\"",
     "test": "tsc -p tsconfig.json && node scripts/run-tests.mjs",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
@@ -28,7 +28,7 @@
     "@nestjs/core": "^12.6.0",
     "@nestjs/platform-fastify": "^12.6.0",
     "@posthog/mcp": "^1.14.1",
-    "@scace/db": "*",
+    "@scace/db": "workspace:*",
     "@sentry/nestjs": "^11.17.0",
     "@simplewebauthn/server": "^13.3.3",
     "@temporalio/activity": "^1.27.0",
@@ -48,7 +48,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@scace/typescript-config": "*",
+    "@scace/typescript-config": "workspace:*",
     "@types/node": "^22.14.0",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

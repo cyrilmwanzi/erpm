@@ -3,29 +3,30 @@
   "private": true,
   "version": "1.2.3",
   "type": "module",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "npm run dev --workspace=apps/app",
-    "dev:docs": "npm run dev --workspace=apps/docs",
-    "dev:auth": "npm run dev --workspace=apps/auth",
-    "dev:api": "npm run dev --workspace=apps/api",
-    "worker:dev": "npm run worker:dev --workspace=apps/api",
-    "worker:start": "npm run worker --workspace=apps/api",
-    "build": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run build --workspace=apps/app",
-    "build:all": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run build --workspace=apps/api && npm run build --workspace=apps/docs && npm run build --workspace=apps/auth && npm run build --workspace=apps/app",
-    "build:auth": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run build --workspace=apps/auth",
-    "start:auth": "npm run start --workspace=apps/auth",
-    "lint": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run lint --workspace=apps/app",
-    "typecheck": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run typecheck --workspace=apps/app",
-    "test": "npm run build --workspace=packages/db && npm run build --workspace=packages/sdk && npm run test --workspace=apps/app",
-    "start": "npm run start --workspace=apps/app",
-    "db:generate": "npm run db:generate --workspace=packages/db",
-    "db:push": "npm run db:push --workspace=packages/db",
-    "db:migrate": "npm run db:migrate --workspace=packages/db",
-    "db:migrate:deploy": "npm run db:migrate:deploy --workspace=packages/db",
-    "db:migrate:status": "npm run db:migrate:status --workspace=packages/db",
+    "dev": "pnpm --filter app dev",
+    "dev:docs": "pnpm --filter @scace/docs dev",
+    "dev:auth": "pnpm --filter @scace/auth dev",
+    "dev:api": "pnpm --filter @scace/api dev",
+    "worker:dev": "pnpm --filter @scace/api worker:dev",
+    "worker:start": "pnpm --filter @scace/api worker",
+    "build": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter app build",
+    "build:all": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter @scace/api build && pnpm --filter @scace/docs build && pnpm --filter @scace/auth build && pnpm --filter app build",
+    "build:auth": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter @scace/auth build",
+    "start:auth": "pnpm --filter @scace/auth start",
+    "lint": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter app lint",
+    "typecheck": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter app typecheck",
+    "test": "pnpm --filter @scace/db build && pnpm --filter @scace/sdk build && pnpm --filter app test",
+    "start": "pnpm --filter app start",
+    "db:generate": "pnpm --filter @scace/db db:generate",
+    "db:push": "pnpm --filter @scace/db db:push",
+    "db:migrate": "pnpm --filter @scace/db db:migrate",
+    "db:migrate:deploy": "pnpm --filter @scace/db db:migrate:deploy",
+    "db:migrate:status": "pnpm --filter @scace/db db:migrate:status",
     "changeset": "changeset",
     "changeset:status": "changeset status",
     "release:check": "node scripts/release.mjs check",
@@ -33,15 +34,11 @@
     "release": "node scripts/release.mjs run",
     "release:publish-sdk": "node scripts/release.mjs publish-sdk",
     "release:publish-ci": "node scripts/release.mjs publish-ci",
-    "clean": "npm run clean --workspace=packages/db && npm run clean --workspace=apps/api && npm run clean --workspace=apps/docs && npm run clean --workspace=apps/auth && npm run clean --workspace=apps/app && rm -rf dist .turbo"
+    "clean": "pnpm --filter @scace/db clean && pnpm --filter @scace/api clean && pnpm --filter @scace/docs clean && pnpm --filter @scace/auth clean && pnpm --filter app clean && rm -rf dist .turbo"
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
     "turbo": "^2.11.13",
     "typescript": "^7.0.2"
-  },
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ]
+  }
 }

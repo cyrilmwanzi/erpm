@@ -30,15 +30,6 @@ const WORKSPACES = {
   },
 };
 
-function hasPnpmOnPath() {
-  const res = spawnSync(
-    process.platform === "win32" ? "pnpm.cmd" : "pnpm",
-    ["--version"],
-    { stdio: "ignore" },
-  );
-  return !res.error && res.status === 0;
-}
-
 function removeStaleTsBuildInfo(wsMeta) {
   const pkgDir = path.join(rootDir, wsMeta.dir);
   if (!fs.existsSync(pkgDir)) return;
@@ -63,7 +54,6 @@ function runWorkspaceScript(
   pkgName,
   scriptName,
   extraArgs = [],
-  usePnpm = false,
   ifMissing = false,
 ) {
   const wsMeta = WORKSPACES[pkgName];
@@ -80,13 +70,16 @@ function runWorkspaceScript(
     removeStaleTsBuildInfo(wsMeta);
   }
 
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
   const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 
-  const cmd = usePnpm ? pnpmBin : npmBin;
-  const cmdArgs = usePnpm
-    ? ["--filter", pkgName, scriptName, ...(extraArgs.length ? ["--", ...extraArgs] : [])]
-    : ["--prefix", wsMeta.dir, "run", scriptName, ...(extraArgs.length ? ["--", ...extraArgs] : [])];
+  const cmd = pnpmBin;
+  const cmdArgs = [
+    "--filter",
+    pkgName,
+    "run",
+    scriptName,
+    ...(extraArgs.length ? ["--", ...extraArgs] : []),
+  ];
 
   const res = spawnSync(cmd, cmdArgs, {
     cwd: rootDir,
@@ -114,8 +107,6 @@ if (args.length === 0) {
   process.exit(1);
 }
 
-const usePnpm = hasPnpmOnPath();
-
 if (args[0] === "--seq") {
   for (const token of args.slice(1)) {
     const colonIdx = token.indexOf(":");
@@ -125,7 +116,7 @@ if (args[0] === "--seq") {
     }
     const pkgName = token.slice(0, colonIdx);
     const scriptName = token.slice(colonIdx + 1);
-    runWorkspaceScript(pkgName, scriptName, [], usePnpm, ifMissing);
+    runWorkspaceScript(pkgName, scriptName, [], ifMissing);
   }
 } else {
   const [pkgName, scriptName, ...rest] = args;
@@ -137,5 +128,5 @@ if (args[0] === "--seq") {
   }
   const ddIdx = rest.indexOf("--");
   const extraArgs = ddIdx >= 0 ? rest.slice(ddIdx + 1) : rest;
-  runWorkspaceScript(pkgName, scriptName, extraArgs, usePnpm, ifMissing);
+  runWorkspaceScript(pkgName, scriptName, extraArgs, ifMissing);
 }
