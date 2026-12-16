@@ -70,10 +70,26 @@ function runWorkspaceScript(
     removeStaleTsBuildInfo(wsMeta);
   }
 
-  const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  let cmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  let baseArgs = [];
 
-  const cmd = pnpmBin;
+  try {
+    const probe = spawnSync(cmd, ["--version"], { stdio: "ignore" });
+    if (probe.error || probe.status !== 0) {
+      spawnSync("corepack", ["enable"], { stdio: "ignore" });
+      const probe2 = spawnSync(cmd, ["--version"], { stdio: "ignore" });
+      if (probe2.error || probe2.status !== 0) {
+        cmd = "corepack";
+        baseArgs = ["pnpm"];
+      }
+    }
+  } catch {
+    cmd = "corepack";
+    baseArgs = ["pnpm"];
+  }
+
   const cmdArgs = [
+    ...baseArgs,
     "--filter",
     pkgName,
     "run",

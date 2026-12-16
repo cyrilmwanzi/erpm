@@ -30,6 +30,7 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "Team",
   "TeamMember",
   "CalendarFeed",
+  "CalendarEvent",
   "CrmConnection",
   "CrmStaffMapping",
   "CrmDealItemLink",

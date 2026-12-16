@@ -1,6 +1,8 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import {
+  CalendarEventCategory,
   CalendarFeedScope,
+  type Prisma,
   StaffShiftStatus,
   StaffStatus,
   TimeOffStatus,
@@ -35,9 +37,39 @@ export interface QueryCalendarEventsInput {
   scope?: CalendarFeedScope;
   staffId?: string;
   teamId?: string;
+  locationId?: string;
   includeTimeOff?: boolean;
   includeHolidays?: boolean;
   includeShifts?: boolean;
+  includeCustomEvents?: boolean;
+}
+
+export interface CreateCalendarEventInput {
+  title: string;
+  category?: CalendarEventCategory;
+  date: string;
+  timeRange?: string;
+  locationId?: string | null;
+  ownerStaffId?: string | null;
+  ownerName?: string | null;
+  linkedRoute?: string | null;
+  linkedLabel?: string | null;
+  notes?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateCalendarEventInput {
+  title?: string;
+  category?: CalendarEventCategory;
+  date?: string;
+  timeRange?: string;
+  locationId?: string | null;
+  ownerStaffId?: string | null;
+  ownerName?: string | null;
+  linkedRoute?: string | null;
+  linkedLabel?: string | null;
+  notes?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface DailyCapacitySlot {
@@ -52,7 +84,7 @@ export interface DailyCapacitySlot {
 
 export interface CalendarEventDto {
   id: string;
-  kind: "HOLIDAY" | "TIME_OFF" | "WORK_SHIFT";
+  kind: "HOLIDAY" | "TIME_OFF" | "WORK_SHIFT" | "CUSTOM_EVENT";
   title: string;
   start: string;
   end: string;
@@ -60,6 +92,7 @@ export interface CalendarEventDto {
   timezone: string;
   staffId?: string | null;
   staffName?: string | null;
+  locationId?: string | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -386,6 +419,7 @@ export class AvailabilityService {
     const includeHolidays = input.includeHolidays ?? true;
     const includeTimeOff = input.includeTimeOff ?? true;
     const includeShifts = input.includeShifts ?? false;
+    const includeCustomEvents = input.includeCustomEvents ?? true;
 
     const events: CalendarEventDto[] = [];
 
@@ -614,6 +648,64 @@ export class AvailabilityService {
       }
     }
 
+    if (includeCustomEvents && this.prismaService.raw.calendarEvent) {
+      const rangeEndExclusive = new Date(toDate.getTime() + 24 * 60 * 60 * 1000);
+      const customEvents = await this.prismaService.raw.calendarEvent.findMany({
+        where: {
+          organizationId,
+          eventDate: { gte: fromDate, lt: rangeEndExclusive },
+          ...(input.locationId ? { locationId: input.locationId } : {}),
+          ...(input.scope === CalendarFeedScope.STAFF && input.staffId
+            ? { ownerStaffId: input.staffId }
+            : {}),
+        },
+        include: {
+          location: { select: { id: true, name: true, code: true } },
+          ownerStaff: { select: { id: true, displayName: true, timezone: true } },
+        },
+        orderBy: [{ eventDate: "asc" }, { createdAt: "asc" }],
+      });
+
+      for (const ev of customEvents) {
+        const dayStr = formatUtcDateString(ev.eventDate);
+        const nextDay = new Date(
+          normalizeUtcDate(ev.eventDate).getTime() + 24 * 60 * 60 * 1000,
+        );
+        const extraMeta =
+          ev.metadata &&
+          typeof ev.metadata === "object" &&
+          !Array.isArray(ev.metadata)
+            ? (ev.metadata as Record<string, unknown>)
+            : {};
+
+        events.push({
+          id: `custom-${ev.id}`,
+          kind: "CUSTOM_EVENT",
+          title: ev.title,
+          start: dayStr,
+          end: formatUtcDateString(nextDay),
+          allDay: true,
+          timezone: ev.ownerStaff?.timezone ?? "UTC",
+          staffId: ev.ownerStaffId,
+          staffName: ev.ownerName ?? ev.ownerStaff?.displayName ?? null,
+          locationId: ev.locationId,
+          metadata: {
+            ...extraMeta,
+            eventId: ev.id,
+            category: ev.category,
+            timeRange: ev.timeRange,
+            locationId: ev.locationId,
+            locationName: ev.location?.name ?? null,
+            ownerStaffId: ev.ownerStaffId,
+            ownerName: ev.ownerName ?? ev.ownerStaff?.displayName ?? null,
+            linkedRoute: ev.linkedRoute,
+            linkedLabel: ev.linkedLabel,
+            notes: ev.notes,
+          },
+        });
+      }
+    }
+
     return events;
   }
 
@@ -632,6 +724,262 @@ export class AvailabilityService {
       to: input.to,
       count: events.length,
       events,
+    };
+  }
+
+  private serializeCustomCalendarEvent(ev: {
+    id: string;
+    organizationId: string;
+    title: string;
+    category: CalendarEventCategory;
+    eventDate: Date;
+    timeRange: string;
+    locationId: string | null;
+    ownerStaffId: string | null;
+    ownerName: string | null;
+    linkedRoute: string | null;
+    linkedLabel: string | null;
+    notes: string | null;
+    metadata: unknown;
+    createdAt: Date;
+    updatedAt: Date;
+    location?: { id: string; name: string; code: string } | null;
+    ownerStaff?: { id: string; displayName: string; timezone: string } | null;
+  }) {
+    return {
+      id: ev.id,
+      organizationId: ev.organizationId,
+      title: ev.title,
+      category: ev.category,
+      date: formatUtcDateString(ev.eventDate),
+      timeRange: ev.timeRange,
+      locationId: ev.locationId,
+      locationName: ev.location?.name ?? null,
+      ownerStaffId: ev.ownerStaffId,
+      ownerName: ev.ownerName ?? ev.ownerStaff?.displayName ?? null,
+      linkedRoute: ev.linkedRoute,
+      linkedLabel: ev.linkedLabel,
+      notes: ev.notes,
+      metadata: ev.metadata ?? null,
+      createdAt: ev.createdAt,
+      updatedAt: ev.updatedAt,
+    };
+  }
+
+  async createCalendarEvent(
+    tenant: AuthenticatedOrganization,
+    input: CreateCalendarEventInput,
+    ipAddress?: string,
+  ) {
+    const eventDate = normalizeUtcDate(input.date);
+
+    const created = await this.prismaService.raw.$transaction(async (tx) => {
+      if (input.locationId) {
+        const loc = await tx.location.findFirst({
+          where: { id: input.locationId, organizationId: tenant.organizationId },
+          select: { id: true },
+        });
+        if (!loc) {
+          throw new NotFoundException("Location not found.");
+        }
+      }
+
+      let resolvedOwnerName = input.ownerName?.trim() || null;
+      if (input.ownerStaffId) {
+        const staff = await tx.staffProfile.findFirst({
+          where: { id: input.ownerStaffId, organizationId: tenant.organizationId },
+          select: { id: true, displayName: true },
+        });
+        if (!staff) {
+          throw new NotFoundException("Staff profile not found.");
+        }
+        if (!resolvedOwnerName) {
+          resolvedOwnerName = staff.displayName;
+        }
+      }
+
+      const ev = await tx.calendarEvent.create({
+        data: {
+          organizationId: tenant.organizationId,
+          title: input.title.trim(),
+          category: input.category ?? CalendarEventCategory.AUDIT,
+          eventDate,
+          timeRange: (input.timeRange ?? "09:00 – 17:00").trim(),
+          locationId: input.locationId ?? null,
+          ownerStaffId: input.ownerStaffId ?? null,
+          ownerName: resolvedOwnerName,
+          linkedRoute: input.linkedRoute?.trim() || null,
+          linkedLabel: input.linkedLabel?.trim() || null,
+          notes: input.notes?.trim() || null,
+          metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+          createdByUserId: tenant.userId,
+          updatedByUserId: tenant.userId,
+        },
+        include: {
+          location: { select: { id: true, name: true, code: true } },
+          ownerStaff: { select: { id: true, displayName: true, timezone: true } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: tenant.organizationId,
+          actorUserId: tenant.userId,
+          action: "calendar.event.created",
+          resourceType: "CalendarEvent",
+          resourceId: ev.id,
+          metadata: {
+            title: ev.title,
+            category: ev.category,
+            date: formatUtcDateString(ev.eventDate),
+            locationId: ev.locationId,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return ev;
+    });
+
+    return this.serializeCustomCalendarEvent(created);
+  }
+
+  async updateCalendarEvent(
+    tenant: AuthenticatedOrganization,
+    eventId: string,
+    input: UpdateCalendarEventInput,
+    ipAddress?: string,
+  ) {
+    const updated = await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.calendarEvent.findFirst({
+        where: { id: eventId, organizationId: tenant.organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Calendar event not found.");
+      }
+
+      if (input.locationId !== undefined && input.locationId !== null) {
+        const loc = await tx.location.findFirst({
+          where: { id: input.locationId, organizationId: tenant.organizationId },
+          select: { id: true },
+        });
+        if (!loc) {
+          throw new NotFoundException("Location not found.");
+        }
+      }
+
+      let resolvedOwnerName =
+        input.ownerName !== undefined ? input.ownerName?.trim() || null : undefined;
+      if (input.ownerStaffId !== undefined && input.ownerStaffId !== null) {
+        const staff = await tx.staffProfile.findFirst({
+          where: { id: input.ownerStaffId, organizationId: tenant.organizationId },
+          select: { id: true, displayName: true },
+        });
+        if (!staff) {
+          throw new NotFoundException("Staff profile not found.");
+        }
+        if (resolvedOwnerName === undefined || resolvedOwnerName === null) {
+          resolvedOwnerName = staff.displayName;
+        }
+      }
+
+      const ev = await tx.calendarEvent.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.date !== undefined
+            ? { eventDate: normalizeUtcDate(input.date) }
+            : {}),
+          ...(input.timeRange !== undefined
+            ? { timeRange: input.timeRange.trim() }
+            : {}),
+          ...(input.locationId !== undefined
+            ? { locationId: input.locationId }
+            : {}),
+          ...(input.ownerStaffId !== undefined
+            ? { ownerStaffId: input.ownerStaffId }
+            : {}),
+          ...(resolvedOwnerName !== undefined
+            ? { ownerName: resolvedOwnerName }
+            : {}),
+          ...(input.linkedRoute !== undefined
+            ? { linkedRoute: input.linkedRoute?.trim() || null }
+            : {}),
+          ...(input.linkedLabel !== undefined
+            ? { linkedLabel: input.linkedLabel?.trim() || null }
+            : {}),
+          ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+          ...(input.metadata !== undefined
+            ? { metadata: input.metadata as Prisma.InputJsonValue }
+            : {}),
+          updatedByUserId: tenant.userId,
+        },
+        include: {
+          location: { select: { id: true, name: true, code: true } },
+          ownerStaff: { select: { id: true, displayName: true, timezone: true } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: tenant.organizationId,
+          actorUserId: tenant.userId,
+          action: "calendar.event.updated",
+          resourceType: "CalendarEvent",
+          resourceId: ev.id,
+          metadata: {
+            title: ev.title,
+            category: ev.category,
+            date: formatUtcDateString(ev.eventDate),
+            locationId: ev.locationId,
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return ev;
+    });
+
+    return this.serializeCustomCalendarEvent(updated);
+  }
+
+  async deleteCalendarEvent(
+    tenant: AuthenticatedOrganization,
+    eventId: string,
+    ipAddress?: string,
+  ) {
+    await this.prismaService.raw.$transaction(async (tx) => {
+      const existing = await tx.calendarEvent.findFirst({
+        where: { id: eventId, organizationId: tenant.organizationId },
+      });
+      if (!existing) {
+        throw new NotFoundException("Calendar event not found.");
+      }
+
+      await tx.calendarEvent.delete({
+        where: { id: existing.id },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId: tenant.organizationId,
+          actorUserId: tenant.userId,
+          action: "calendar.event.deleted",
+          resourceType: "CalendarEvent",
+          resourceId: existing.id,
+          metadata: {
+            title: existing.title,
+            date: formatUtcDateString(existing.eventDate),
+          } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    });
+
+    return {
+      deleted: true,
+      id: eventId,
     };
   }
 }

@@ -347,6 +347,7 @@ export class CalendarFeedService {
         includeTimeOff: feed.includeTimeOff,
         includeHolidays: feed.includeHolidays,
         includeShifts: feed.includeShifts,
+        includeCustomEvents: true,
       },
     );
 
@@ -378,6 +379,15 @@ export class CalendarFeedService {
       }
 
       lines.push(foldIcalLine(`SUMMARY:${escapeIcalText(ev.title)}`));
+      const description =
+        typeof ev.metadata?.notes === "string" && ev.metadata.notes.trim()
+          ? ev.metadata.notes.trim()
+          : typeof ev.metadata?.timeRange === "string" && ev.metadata.timeRange.trim()
+            ? `Window: ${ev.metadata.timeRange.trim()}`
+            : null;
+      if (description) {
+        lines.push(foldIcalLine(`DESCRIPTION:${escapeIcalText(description)}`));
+      }
       lines.push(foldIcalLine(`CATEGORIES:${escapeIcalText(ev.kind)}`));
       lines.push("END:VEVENT");
     }

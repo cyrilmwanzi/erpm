@@ -142,6 +142,7 @@ model Organization {
   teams              Team[]
   teamMembers        TeamMember[]
   calendarFeeds      CalendarFeed[]
+  calendarEvents     CalendarEvent[]
   crmConnection         CrmConnection?
   crmStaffMappings      CrmStaffMapping[]
   crmDealItemLinks      CrmDealItemLink[]
@@ -575,6 +576,7 @@ model Location {
   goodsReceipts     GoodsReceipt[]
   staffProfiles     StaffProfile[]
   holidays          Holiday[]
+  calendarEvents    CalendarEvent[]
   stockLots         StockLot[]
   quarantineHolds   QuarantineHold[]
   orders            Order[]
@@ -1498,6 +1500,7 @@ model StaffProfile {
   timeOffRequests       TimeOffRequest[] @relation("StaffTimeOff")
   reviewedTimeOff       TimeOffRequest[] @relation("TimeOffReviewer")
   calendarFeeds         CalendarFeed[]
+  ownedCalendarEvents   CalendarEvent[]  @relation("CalendarEventOwner")
   crmStaffMapping       CrmStaffMapping?
   courierFulfillments   OrderFulfillment[] @relation("FulfillmentCourier")
   assignedStaffJobs     StaffJob[]               @relation("StaffJobAssignee")
@@ -1654,6 +1657,41 @@ model CalendarFeed {
   @@index([organizationId, staffId])
   @@index([organizationId, teamId])
   @@map("calendar_feed")
+}
+
+enum CalendarEventCategory {
+  RECEPTION
+  TRANSFER
+  SHIFT
+  AUDIT
+  OTHER
+}
+
+model CalendarEvent {
+  id              String                @id @default(cuid())
+  organizationId  String
+  organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title           String
+  category        CalendarEventCategory @default(AUDIT)
+  eventDate       DateTime
+  timeRange       String                @default("09:00 – 17:00")
+  locationId      String?
+  location        Location?             @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  ownerStaffId    String?
+  ownerStaff      StaffProfile?         @relation("CalendarEventOwner", fields: [ownerStaffId], references: [id], onDelete: SetNull)
+  ownerName       String?
+  linkedRoute     String?
+  linkedLabel     String?
+  notes           String?
+  metadata        Json?
+  createdByUserId String?
+  updatedByUserId String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([organizationId, eventDate])
+  @@index([organizationId, locationId])
+  @@map("calendar_event")
 }
 
 // ==========================================

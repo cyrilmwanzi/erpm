@@ -6,12 +6,13 @@ import {
   Get,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Req,
   Res,
 } from "@nestjs/common";
-import { CalendarFeedScope } from "@scace/db";
+import { CalendarEventCategory, CalendarFeedScope } from "@scace/db";
 import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -60,6 +61,7 @@ const calendarEventsQuerySchema = z.object({
   scope: feedScopeEnum.optional(),
   staffId: z.string().trim().min(1).optional(),
   teamId: z.string().trim().min(1).optional(),
+  locationId: z.string().trim().min(1).optional(),
   includeTimeOff: z
     .enum(["true", "false"])
     .transform((v) => v === "true")
@@ -72,7 +74,35 @@ const calendarEventsQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+  includeCustomEvents: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
 });
+
+const calendarEventCategoryEnum = z.enum([
+  CalendarEventCategory.RECEPTION,
+  CalendarEventCategory.TRANSFER,
+  CalendarEventCategory.SHIFT,
+  CalendarEventCategory.AUDIT,
+  CalendarEventCategory.OTHER,
+]);
+
+const createCalendarEventSchema = z.object({
+  title: z.string().trim().min(1).max(180),
+  category: calendarEventCategoryEnum.default(CalendarEventCategory.AUDIT),
+  date: z.string().trim().min(1),
+  timeRange: z.string().trim().min(1).max(80).default("09:00 – 17:00"),
+  locationId: z.string().trim().min(1).nullable().optional(),
+  ownerStaffId: z.string().trim().min(1).nullable().optional(),
+  ownerName: z.string().trim().max(120).nullable().optional(),
+  linkedRoute: z.string().trim().max(240).nullable().optional(),
+  linkedLabel: z.string().trim().max(120).nullable().optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
+
+const updateCalendarEventSchema = createCalendarEventSchema.partial();
 
 const createCalendarFeedSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -154,6 +184,67 @@ export class AvailabilityCalendarController {
       });
     }
     return this.availabilityService.getCalendarEvents(tenant, parsed.data);
+  }
+
+  @Post("calendar/events")
+  @RequireActiveOrganization()
+  @RequiredOrgPermissions({ calendar: ["manage"] })
+  async createCalendarEvent(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = createCalendarEventSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid calendar event payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.availabilityService.createCalendarEvent(
+      tenant,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Patch("calendar/events/:eventId")
+  @RequireActiveOrganization()
+  @RequiredOrgPermissions({ calendar: ["manage"] })
+  async updateCalendarEvent(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("eventId") eventId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = updateCalendarEventSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid calendar event update payload.",
+        issues: parsed.error.issues,
+      });
+    }
+    return this.availabilityService.updateCalendarEvent(
+      tenant,
+      eventId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Delete("calendar/events/:eventId")
+  @RequireActiveOrganization()
+  @RequiredOrgPermissions({ calendar: ["manage"] })
+  async deleteCalendarEvent(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("eventId") eventId: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.availabilityService.deleteCalendarEvent(
+      tenant,
+      eventId,
+      req.ip,
+    );
   }
 
   @Post("calendar/feeds")

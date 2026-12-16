@@ -4,7 +4,7 @@
   "version": "0.1.1",
   "type": "module",
   "scripts": {
-    "predev": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
+    "predev": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build && node scripts/generate-routes.mjs",
     "dev": "vite --port=3000 --host=0.0.0.0",
     "generate:routes": "node scripts/generate-routes.mjs",
     "prebuild": "node scripts/generate-routes.mjs",
