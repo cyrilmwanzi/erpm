@@ -99,7 +99,7 @@ const createCalendarEventSchema = z.object({
   linkedRoute: z.string().trim().max(240).nullable().optional(),
   linkedLabel: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const updateCalendarEventSchema = createCalendarEventSchema.partial();
