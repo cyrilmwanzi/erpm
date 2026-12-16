@@ -1,1 +1,48 @@
-{"name":"scace-monorepo","private":true,"version":"1.2.3","type":"module","engines":{"node":">=22.0.0"},"scripts":{"dev":"node scripts/pnpm.mjs --filter app dev","dev:docs":"node scripts/pnpm.mjs --filter @scace/docs dev","dev:auth":"node scripts/pnpm.mjs --filter @scace/auth dev","dev:api":"node scripts/pnpm.mjs --filter @scace/api dev","worker:dev":"node scripts/pnpm.mjs --filter @scace/api worker:dev","worker:start":"node scripts/pnpm.mjs --filter @scace/api worker","build":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app build","build:all":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter @scace/api build && node scripts/pnpm.mjs --filter @scace/docs build && node scripts/pnpm.mjs --filter @scace/auth build && node scripts/pnpm.mjs --filter app build","build:auth":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter @scace/auth build","start:auth":"node scripts/pnpm.mjs --filter @scace/auth start","lint":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app lint","typecheck":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app typecheck","test":"node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app test","start":"node scripts/pnpm.mjs --filter app start","db:generate":"node scripts/pnpm.mjs --filter @scace/db db:generate","db:push":"node scripts/pnpm.mjs --filter @scace/db db:push","db:migrate":"node scripts/pnpm.mjs --filter @scace/db db:migrate","db:migrate:deploy":"node scripts/pnpm.mjs --filter @scace/db db:migrate:deploy","db:migrate:status":"node scripts/pnpm.mjs --filter @scace/db db:migrate:status","changeset":"changeset","changeset:status":"changeset status","release:check":"node scripts/release.mjs check","release:version":"node scripts/release.mjs version","release":"node scripts/release.mjs run","release:publish-sdk":"node scripts/release.mjs publish-sdk","release:publish-ci":"node scripts/release.mjs publish-ci","clean":"node scripts/pnpm.mjs --filter @scace/db clean && node scripts/pnpm.mjs --filter @scace/api clean && node scripts/pnpm.mjs --filter @scace/docs clean && node scripts/pnpm.mjs --filter @scace/auth clean && node scripts/pnpm.mjs --filter app clean && rm -rf dist .turbo"},"devDependencies":{"@changesets/cli":"^3.0.3","turbo":"^2.11.13","typescript":"^7.0.2"},"workspaces":["apps/*","packages/*"]}
+{
+  "name": "scace-monorepo",
+  "private": true,
+  "version": "1.2.3",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/pnpm.mjs --filter app dev",
+    "dev:docs": "node scripts/pnpm.mjs --filter @scace/docs dev",
+    "dev:auth": "node scripts/pnpm.mjs --filter @scace/auth dev",
+    "dev:api": "node scripts/pnpm.mjs --filter @scace/api dev",
+    "worker:dev": "node scripts/pnpm.mjs --filter @scace/api worker:dev",
+    "worker:start": "node scripts/pnpm.mjs --filter @scace/api worker",
+    "build": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app build",
+    "build:all": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter @scace/api build && node scripts/pnpm.mjs --filter @scace/docs build && node scripts/pnpm.mjs --filter @scace/auth build && node scripts/pnpm.mjs --filter app build",
+    "build:auth": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter @scace/auth build",
+    "start:auth": "node scripts/pnpm.mjs --filter @scace/auth start",
+    "lint": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app lint",
+    "typecheck": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app typecheck",
+    "test": "node scripts/pnpm.mjs --filter @scace/db build && node scripts/pnpm.mjs --filter @scace/sdk build && node scripts/pnpm.mjs --filter app test",
+    "start": "node scripts/pnpm.mjs --filter app start",
+    "db:generate": "node scripts/pnpm.mjs --filter @scace/db db:generate",
+    "db:push": "node scripts/pnpm.mjs --filter @scace/db db:push",
+    "db:migrate": "node scripts/pnpm.mjs --filter @scace/db db:migrate",
+    "db:migrate:deploy": "node scripts/pnpm.mjs --filter @scace/db db:migrate:deploy",
+    "db:migrate:status": "node scripts/pnpm.mjs --filter @scace/db db:migrate:status",
+    "changeset": "changeset",
+    "changeset:status": "changeset status",
+    "release:check": "node scripts/release.mjs check",
+    "release:version": "node scripts/release.mjs version",
+    "release": "node scripts/release.mjs run",
+    "release:publish-sdk": "node scripts/release.mjs publish-sdk",
+    "release:publish-ci": "node scripts/release.mjs publish-ci",
+    "clean": "node scripts/pnpm.mjs --filter @scace/db clean && node scripts/pnpm.mjs --filter @scace/api clean && node scripts/pnpm.mjs --filter @scace/docs clean && node scripts/pnpm.mjs --filter @scace/auth clean && node scripts/pnpm.mjs --filter app clean && rm -rf dist .turbo"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.0.3",
+    "turbo": "^2.11.13",
+    "typescript": "^7.0.2"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
