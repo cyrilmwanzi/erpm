@@ -12,6 +12,13 @@ import { Reflector } from "@nestjs/core";
 import { AuthService } from "@thallesp/nestjs-better-auth";
 import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
+import { getEnv } from "../config/env.js";
+import {
+  extractTenantAppSlugFromHost,
+  isAllowedCustomerAuthOrigin,
+  isAllowedTenantAppOrigin,
+  isValidTenantSlug,
+} from "../customer-auth/customer-auth.utils.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { DevicesService } from "../devices/devices.service.js";
 import { CUSTOMER_ROUTE_KEY } from "../customer-auth/customer-auth.decorators.js";
@@ -19,6 +26,7 @@ import type { OrganizationScopedRequest } from "../organizations/organization.de
 import { auth, closeAuthConnections } from "./auth.config.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { PatService } from "./pat.service.js";
+import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
 
 export type AuthMethodType =
   | "COOKIE_SESSION"
@@ -53,6 +61,77 @@ function extractRequestedOrganizationId(req: FastifyRequest): string | null {
     return first && first.length > 0 ? first : null;
   }
   return null;
+}
+
+function extractRequestedOrganizationSlug(req: FastifyRequest): string | null {
+  const raw = req.headers["x-organization-slug"];
+  const headerVal = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof headerVal === "string" && headerVal.trim().length > 0) {
+    const clean = headerVal.trim().toLowerCase();
+    if (!isValidTenantSlug(clean)) {
+      throw new ForbiddenException("Invalid or reserved organization slug.");
+    }
+    return clean;
+  }
+
+  return (
+    extractTenantAppSlugFromHost(req.headers["x-forwarded-host"] ?? req.headers.host) ??
+    extractTenantAppSlugFromHost(req.headers.origin)
+  );
+}
+
+function isCookieStateChangingMethod(method: string | undefined): boolean {
+  const upper = (method ?? "GET").toUpperCase();
+  return upper === "POST" || upper === "PUT" || upper === "PATCH" || upper === "DELETE";
+}
+
+function assertTrustedCookieRequestOrigin(req: FastifyRequest): void {
+  if (!isCookieStateChangingMethod(req.method)) {
+    return;
+  }
+  const rawOrigin = Array.isArray(req.headers.origin)
+    ? req.headers.origin[0]
+    : req.headers.origin;
+  const secFetchSite = Array.isArray(req.headers["sec-fetch-site"])
+    ? req.headers["sec-fetch-site"][0]
+    : req.headers["sec-fetch-site"];
+  const requestedWith = Array.isArray(req.headers["x-requested-with"])
+    ? req.headers["x-requested-with"][0]
+    : req.headers["x-requested-with"];
+
+  if (secFetchSite === "cross-site" && !requestedWith) {
+    throw new ForbiddenException("Cross-site cookie mutation requires explicit CSRF verification.");
+  }
+
+  if (!rawOrigin || rawOrigin.trim().length === 0) {
+    return;
+  }
+
+  const origin = rawOrigin.trim();
+  const forwardedHostRaw = req.headers["x-forwarded-host"] ?? req.headers.host;
+  const forwardedHost = Array.isArray(forwardedHostRaw)
+    ? forwardedHostRaw[0]?.split(",")[0]?.trim().toLowerCase()
+    : forwardedHostRaw?.split(",")[0]?.trim().toLowerCase();
+
+  try {
+    const parsedOrigin = new URL(origin);
+    if (forwardedHost && parsedOrigin.host.toLowerCase() === forwardedHost) {
+      return;
+    }
+  } catch {
+    throw new ForbiddenException("Invalid Origin header on cookie-authenticated request.");
+  }
+
+  const env = getEnv();
+  if (
+    isOriginAllowedByTrustedEnv(origin, env) ||
+    isAllowedTenantAppOrigin(origin) ||
+    isAllowedCustomerAuthOrigin(origin)
+  ) {
+    return;
+  }
+
+  throw new ForbiddenException("Untrusted Origin for cookie-authenticated request.");
 }
 
 function extractDeviceCheckInToken(req: FastifyRequest): string | null {
@@ -90,6 +169,27 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
     private readonly authService?: AuthService<typeof auth>,
   ) {}
 
+  private async findOrganizationIdBySlug(slug: string): Promise<string | null> {
+    const orgDelegate = (
+      this.prismaService.raw as unknown as {
+        organization?: {
+          findUnique?: (args: {
+            where: { slug: string };
+            select: { id: true };
+          }) => Promise<{ id: string } | null>;
+        };
+      }
+    )?.organization;
+    if (typeof orgDelegate?.findUnique !== "function") {
+      return null;
+    }
+    const org = await orgDelegate.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    return org?.id ?? null;
+  }
+
   async onModuleDestroy(): Promise<void> {
     await closeAuthConnections();
   }
@@ -115,7 +215,12 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
 
     const bearer = extractBearerOrApiKey(request);
     const requestedOrgId = extractRequestedOrganizationId(request);
+    const requestedOrgSlug = extractRequestedOrganizationSlug(request);
     const checkInToken = extractDeviceCheckInToken(request);
+
+    const resolvedSlugOrgId = requestedOrgSlug
+      ? await this.findOrganizationIdBySlug(requestedOrgSlug)
+      : null;
 
     if (bearer) {
       if (bearer.startsWith("scace_dev_")) {
@@ -126,6 +231,11 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
           if (requestedOrgId && requestedOrgId !== device.organizationId) {
             throw new ForbiddenException(
               "Device credential is not authorized for the requested organization.",
+            );
+          }
+          if (requestedOrgSlug && resolvedSlugOrgId !== device.organizationId) {
+            throw new ForbiddenException(
+              "Device credential is not authorized for the requested organization slug.",
             );
           }
 
@@ -213,6 +323,11 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
               "Personal Access Token is not authorized for the requested organization.",
             );
           }
+          if (requestedOrgSlug && resolvedSlugOrgId !== pat.organizationId) {
+            throw new ForbiddenException(
+              "Personal Access Token is not authorized for the requested organization slug.",
+            );
+          }
           request.session = {
             user: {
               id: pat.userId,
@@ -250,6 +365,11 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
           if (requestedOrgId && requestedOrgId !== oauthToken.organizationId) {
             throw new ForbiddenException(
               "OAuth2 access token is not authorized for the requested organization.",
+            );
+          }
+          if (requestedOrgSlug && resolvedSlugOrgId !== oauthToken.organizationId) {
+            throw new ForbiddenException(
+              "OAuth2 access token is not authorized for the requested organization slug.",
             );
           }
           if (oauthToken.deviceId && checkInToken && this.devicesService) {
@@ -353,10 +473,29 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
         const sessionOrgId =
           (bearerSession.session as { activeOrganizationId?: string | null })
             ?.activeOrganizationId ?? null;
+        if (
+          requestedOrgSlug &&
+          resolvedSlugOrgId &&
+          requestedOrgId &&
+          requestedOrgId !== resolvedSlugOrgId
+        ) {
+          throw new ForbiddenException(
+            "Requested organization ID does not match the tenant organization slug.",
+          );
+        }
+        const effectiveOrgId = requestedOrgSlug
+          ? resolvedSlugOrgId
+          : (requestedOrgId ?? sessionOrgId);
         request.session = bearerSession as OrganizationScopedRequest["session"];
         request.authContext = {
           authMethod: "BEARER_SESSION",
-          organizationId: requestedOrgId ?? sessionOrgId,
+          organizationId: effectiveOrgId,
+          ...(requestedOrgSlug
+            ? {
+                requestedOrganizationSlug: requestedOrgSlug,
+                slugResolutionStatus: resolvedSlugOrgId ? "resolved" : "not_found",
+              }
+            : {}),
           isServicePrincipal: false,
         };
         (request as unknown as { user?: unknown }).user = bearerSession.user;
@@ -370,6 +509,7 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
     }
 
     // Cookie-based Better Auth session when no explicit Bearer/API-Key header was provided
+    assertTrustedCookieRequestOrigin(request);
     const authApi = this.authService?.api ?? auth.api;
     const session = await authApi.getSession({
       headers: fromNodeHeaders(request.headers),
@@ -379,10 +519,29 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
       const sessionOrgId =
         (session.session as { activeOrganizationId?: string | null })
           ?.activeOrganizationId ?? null;
+      if (
+        requestedOrgSlug &&
+        resolvedSlugOrgId &&
+        requestedOrgId &&
+        requestedOrgId !== resolvedSlugOrgId
+      ) {
+        throw new ForbiddenException(
+          "Requested organization ID does not match the tenant organization slug.",
+        );
+      }
+      const effectiveOrgId = requestedOrgSlug
+        ? resolvedSlugOrgId
+        : (requestedOrgId ?? sessionOrgId);
       request.session = session as OrganizationScopedRequest["session"];
       request.authContext = {
         authMethod: "COOKIE_SESSION",
-        organizationId: requestedOrgId ?? sessionOrgId,
+        organizationId: effectiveOrgId,
+        ...(requestedOrgSlug
+          ? {
+              requestedOrganizationSlug: requestedOrgSlug,
+              slugResolutionStatus: resolvedSlugOrgId ? "resolved" : "not_found",
+            }
+          : {}),
         isServicePrincipal: false,
       };
       (request as unknown as { user?: unknown }).user = session.user;

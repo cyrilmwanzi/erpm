@@ -201,6 +201,36 @@ export class MeController {
         ? PlatformRole.SYSTEM_ADMIN
         : PlatformRole.USER;
 
+    const requestedSlug = authContext?.requestedOrganizationSlug ?? null;
+    const requestedMembership = requestedSlug
+      ? memberships.find((m) => m.organization.slug === requestedSlug) ?? null
+      : null;
+    const requestedOrganization = requestedSlug
+      ? requestedMembership
+        ? {
+            slug: requestedSlug,
+            organizationId: requestedMembership.organization.id,
+            name: requestedMembership.organization.name,
+            status: "authorized" as const,
+          }
+        : {
+            slug: requestedSlug,
+            organizationId: null,
+            status:
+              authContext?.slugResolutionStatus === "not_found"
+                ? ("not_found" as const)
+                : ("forbidden" as const),
+          }
+      : null;
+
+    const effectiveActiveOrganizationId = requestedSlug
+      ? requestedMembership?.organization.id ??
+        userSession.session?.activeOrganizationId ??
+        null
+      : (authContext?.organizationId ??
+          userSession.session?.activeOrganizationId ??
+          null);
+
     return {
       user: {
         ...userSession.user,
@@ -210,10 +240,8 @@ export class MeController {
           effectivePlatformRole === PlatformRole.SYSTEM_ADMIN &&
           (dbUser?.emailVerified ?? userSession.user.emailVerified ?? false),
       },
-      activeOrganizationId:
-        authContext?.organizationId ??
-        userSession.session?.activeOrganizationId ??
-        null,
+      activeOrganizationId: effectiveActiveOrganizationId,
+      ...(requestedOrganization ? { requestedOrganization } : {}),
       authContext: authContext ?? null,
       crmPlatformConfigured,
       organizations: memberships.map((m) => {

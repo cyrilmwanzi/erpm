@@ -101,6 +101,7 @@ export class ScaceHttpClient {
   private readonly onError?: ScaceClientConfig["onError"];
   private authConfig: ScaceAuthConfig;
   private organizationId?: string;
+  private organizationSlug?: string;
   private locationId?: string;
   private deviceCheckInToken?: string;
 
@@ -123,6 +124,7 @@ export class ScaceHttpClient {
       : ((...args: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...args));
     this.authConfig = config.auth ?? { type: "cookie", credentials: "include" };
     this.organizationId = config.organizationId;
+    this.organizationSlug = config.organizationSlug;
     this.locationId = config.locationId;
     if (this.authConfig.type === "deviceCredential" && this.authConfig.checkInToken) {
       this.deviceCheckInToken = this.authConfig.checkInToken;
@@ -231,6 +233,14 @@ export class ScaceHttpClient {
 
   setOrganizationId(organizationId: string | undefined): void {
     this.organizationId = organizationId;
+  }
+
+  getOrganizationSlug(): string | undefined {
+    return this.organizationSlug;
+  }
+
+  setOrganizationSlug(organizationSlug: string | undefined): void {
+    this.organizationSlug = organizationSlug;
   }
 
   getLocationId(): string | undefined {
@@ -640,9 +650,20 @@ export class ScaceHttpClient {
     if (orgId) {
       headers.set("X-Organization-Id", orgId);
     }
+    const orgSlug = spec.options?.organizationSlug ?? this.organizationSlug;
+    if (orgSlug) {
+      headers.set("X-Organization-Slug", orgSlug);
+    }
     const locId = spec.options?.locationId ?? this.locationId;
     if (locId) {
       headers.set("X-Location-Id", locId);
+    }
+    if (
+      this.authConfig.type === "cookie" &&
+      spec.method !== "GET" &&
+      !headers.has("X-Requested-With")
+    ) {
+      headers.set("X-Requested-With", "ScaceSdk");
     }
     headers.set("X-Request-Id", requestId);
 

@@ -19,6 +19,7 @@ import { ac, organizationRoles } from "./permissions.js";
 import {
   deriveSiblingScacePortalOrigins,
   isOriginAllowedByTrustedEnv,
+  resolveAuthCookieDomain,
   resolveBetterAuthTrustedOrigins,
   sanitizeAuthRedirectTarget,
   type BetterAuthTrustedOriginEnv,
@@ -167,6 +168,7 @@ export function buildPortalPasswordResetUrl(params: {
 }
 
 const env = getEnv();
+const authCookieDomain = resolveAuthCookieDomain(env);
 const passkeyRpId = resolvePasskeyRpId(env);
 const passkeyOrigins = resolvePasskeyOrigins(env);
 
@@ -620,6 +622,14 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
         disableOriginCheck: false,
         disableCSRFCheck: false,
         useSecureCookies: true,
+        ...(authCookieDomain
+          ? {
+              crossSubDomainCookies: {
+                enabled: true,
+                domain: authCookieDomain,
+              },
+            }
+          : {}),
         defaultCookieAttributes: {
           sameSite: "none",
           secure: true,
@@ -630,6 +640,14 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
         trustedProxyHeaders: true,
         disableOriginCheck: false,
         disableCSRFCheck: false,
+        ...(authCookieDomain
+          ? {
+              crossSubDomainCookies: {
+                enabled: true,
+                domain: authCookieDomain,
+              },
+            }
+          : {}),
       },
   ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
   database: prismaAdapter(prisma, {

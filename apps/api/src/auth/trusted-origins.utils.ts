@@ -81,6 +81,7 @@ export interface BetterAuthTrustedOriginEnv {
   PASSKEY_ALLOWED_ORIGINS?: string[];
   TENANT_APP_DOMAIN: string;
   CUSTOMER_AUTH_DOMAIN: string;
+  AUTH_COOKIE_DOMAIN?: string | null;
   ANDROID_APP_PACKAGE_NAME?: string;
   ANDROID_APP_SHA256_FINGERPRINTS?: string[];
   ANDROID_ADDITIONAL_ASSET_LINKS?: Array<{
@@ -140,6 +141,95 @@ function isPublicOrSharedSuffix(hostname: string): boolean {
     }
   }
   return false;
+}
+
+function extractHostname(rawUrlOrDomain: string | undefined | null): string | null {
+  if (!rawUrlOrDomain) {
+    return null;
+  }
+  const cleaned = rawUrlOrDomain
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (!cleaned || CONTROL_CHAR_REGEX.test(cleaned)) {
+    return null;
+  }
+  try {
+    const parsed = /^https?:\/\//i.test(cleaned)
+      ? new URL(cleaned)
+      : new URL(`https://${cleaned.split(/[/?#]/)[0] ?? ""}`);
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\.+/, "");
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
+function extractRegistrableParentDomain(hostname: string): string | null {
+  const clean = hostname.trim().toLowerCase().replace(/^\.+/, "");
+  if (!clean || isPublicOrSharedSuffix(clean)) {
+    return null;
+  }
+  const labels = clean.split(".").filter(Boolean);
+  if (labels.length < 2) {
+    return null;
+  }
+  if (labels.length >= 3) {
+    const lastTwo = labels.slice(-2).join(".");
+    if (SECOND_LEVEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+      if (labels.length < 3) {
+        return null;
+      }
+      return labels.slice(-3).join(".");
+    }
+  }
+  return labels.slice(-2).join(".");
+}
+
+export function resolveAuthCookieDomain(
+  env: Pick<
+    BetterAuthTrustedOriginEnv,
+    "APP_URL" | "AUTH_PORTAL_URL" | "BETTER_AUTH_URL" | "TENANT_APP_DOMAIN" | "AUTH_COOKIE_DOMAIN"
+  >,
+): string | null {
+  const explicit = extractHostname(env.AUTH_COOKIE_DOMAIN);
+  if (explicit) {
+    if (isPublicOrSharedSuffix(explicit)) {
+      return null;
+    }
+    return `.${explicit}`;
+  }
+
+  const deploymentHosts = [
+    extractHostname(env.BETTER_AUTH_URL),
+    extractHostname(env.APP_URL),
+  ].filter((h): h is string => Boolean(h));
+
+  // Only emit cross-subdomain cookies when the active API/App deployment runs on a real custom domain
+  // (e.g. api.scace.io / auth.scace.io / app.scace.io), not on localhost or shared PaaS preview domains.
+  const activeCustomHost = deploymentHosts.find((h) => !isPublicOrSharedSuffix(h));
+  if (!activeCustomHost) {
+    return null;
+  }
+
+  const activeParent = extractRegistrableParentDomain(activeCustomHost);
+  if (!activeParent) {
+    return null;
+  }
+
+  const tenantHost = extractHostname(env.TENANT_APP_DOMAIN);
+  const authPortalHost = extractHostname(env.AUTH_PORTAL_URL);
+  const sharesParentDomain =
+    (tenantHost !== null &&
+      (tenantHost === activeParent || tenantHost.endsWith(`.${activeParent}`))) ||
+    (authPortalHost !== null &&
+      (authPortalHost === activeParent || authPortalHost.endsWith(`.${activeParent}`)));
+
+  if (sharesParentDomain) {
+    return `.${activeParent}`;
+  }
+
+  return null;
 }
 
 export function deriveSiblingScacePortalOrigins(

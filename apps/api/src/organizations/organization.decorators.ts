@@ -25,6 +25,8 @@ export interface AuthContextMetadata {
     | "OAUTH2_ACCESS_TOKEN"
     | "DEVICE_CREDENTIAL";
   organizationId: string | null;
+  requestedOrganizationSlug?: string | null;
+  slugResolutionStatus?: "resolved" | "not_found";
   grantedScopes?: string[];
   patId?: string;
   oauthClientId?: string;

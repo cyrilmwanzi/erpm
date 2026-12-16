@@ -76,8 +76,20 @@ export class OrganizationGuard implements CanActivate {
       );
     }
 
+    if (
+      authContext?.requestedOrganizationSlug &&
+      authContext.slugResolutionStatus === "not_found"
+    ) {
+      throw new ForbiddenException(
+        `Workspace "${authContext.requestedOrganizationSlug}" was not found.`,
+      );
+    }
+
     const organizationId =
-      authContext?.organizationId ?? userSession.session?.activeOrganizationId;
+      authContext?.organizationId ??
+      (authContext?.requestedOrganizationSlug
+        ? null
+        : userSession.session?.activeOrganizationId);
     if (!organizationId) {
       throw new ForbiddenException(
         "No active organization selected. Call /api/auth/organization/set-active before accessing organization resources.",

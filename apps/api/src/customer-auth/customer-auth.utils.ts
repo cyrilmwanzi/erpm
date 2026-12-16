@@ -94,6 +94,39 @@ export function extractCustomerPortalSlugFromHost(
   return isValidTenantSlug(label) ? label : null;
 }
 
+export function extractTenantAppSlugFromHost(
+  rawHostOrUrl: string | string[] | undefined,
+): string | null {
+  const raw = Array.isArray(rawHostOrUrl) ? rawHostOrUrl[0] : rawHostOrUrl;
+  if (!raw || typeof raw !== "string") {
+    return null;
+  }
+  const firstSegment = raw.split(",")[0]?.trim();
+  if (!firstSegment || firstSegment === "null") {
+    return null;
+  }
+  let hostname = firstSegment;
+  if (/^https?:\/\//i.test(firstSegment)) {
+    try {
+      hostname = new URL(firstSegment).hostname;
+    } catch {
+      return null;
+    }
+  } else {
+    hostname = firstSegment.split(":")[0] ?? "";
+  }
+  const lower = hostname.trim().toLowerCase();
+  const suffix = `.${getTenantAppDomain()}`;
+  if (!lower.endsWith(suffix)) {
+    return null;
+  }
+  const label = lower.slice(0, -suffix.length);
+  if (!label || label.includes(".")) {
+    return null;
+  }
+  return isValidTenantSlug(label) ? label : null;
+}
+
 export function isAllowedCustomerAuthOrigin(origin: string): boolean {
   try {
     const parsed = new URL(origin);

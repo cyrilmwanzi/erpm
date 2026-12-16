@@ -22,6 +22,7 @@ export interface SdkRequestOptions {
   signal?: AbortSignal;
   requestId?: string;
   organizationId?: string;
+  organizationSlug?: string;
   locationId?: string;
   timeoutMs?: number;
   credentials?: RequestCredentials;
@@ -87,6 +88,7 @@ export interface ScaceClientConfig {
   baseUrl: string;
   auth?: ScaceAuthConfig;
   organizationId?: string;
+  organizationSlug?: string;
   locationId?: string;
   headers?: Record<string, string>;
   fetch?: typeof globalThis.fetch;

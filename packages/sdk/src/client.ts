@@ -63,6 +63,8 @@ export type ScaceSdk = Omit<GeneratedSdkNamespaces, "auth"> & {
   clearAuth(): void;
   /** Set or clear the default `X-Organization-Id` header for organization-scoped requests. */
   setOrganizationId(organizationId: string | undefined): void;
+  /** Set or clear the default `X-Organization-Slug` header for organization-scoped requests. */
+  setOrganizationSlug(organizationSlug: string | undefined): void;
   /** Set or clear the default `X-Location-Id` header for branch-scoped requests. */
   setLocationId(locationId: string | undefined): void;
 };
@@ -95,6 +97,7 @@ export function createScaceClient(config: ScaceClientConfig): ScaceSdk {
     setDeviceCheckInToken: (token) => http.setDeviceCheckInToken(token),
     clearAuth: () => http.clearAuth(),
     setOrganizationId: (organizationId) => http.setOrganizationId(organizationId),
+    setOrganizationSlug: (organizationSlug) => http.setOrganizationSlug(organizationSlug),
     setLocationId: (locationId) => http.setLocationId(locationId),
   };
 }

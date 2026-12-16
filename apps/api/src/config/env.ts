@@ -160,6 +160,7 @@ const envSchema = z.object({
     .trim()
     .min(1)
     .default("customers.auth.scace.io"),
+  AUTH_COOKIE_DOMAIN: z.string().optional(),
   AUTH_TOKEN_ENCRYPTION_KEY: z.string().optional(),
   OAUTH_ISSUER_URL: z.string().url().optional(),
   OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce
@@ -338,6 +339,7 @@ export type AppEnv = Omit<
   | "APP_URL"
   | "AUTH_PORTAL_URL"
   | "POS_APP_URL"
+  | "AUTH_COOKIE_DOMAIN"
   | "AUTH_TOKEN_ENCRYPTION_KEY"
   | "OAUTH_ISSUER_URL"
   | "GOOGLE_OAUTH_CLIENT_ID"
@@ -403,6 +405,7 @@ export type AppEnv = Omit<
   APP_URL: string;
   AUTH_PORTAL_URL: string;
   POS_APP_URL: string;
+  AUTH_COOKIE_DOMAIN: string | null;
   AUTH_TOKEN_ENCRYPTION_KEY: string | null;
   OAUTH_ISSUER_URL: string;
   GOOGLE_OAUTH_CLIENT_ID: string | null;
@@ -470,6 +473,7 @@ const UNQUOTE_ENV_KEYS = new Set<string>([
   "OAUTH_ISSUER_URL",
   "TENANT_APP_DOMAIN",
   "CUSTOMER_AUTH_DOMAIN",
+  "AUTH_COOKIE_DOMAIN",
   "CORS_ALLOWED_ORIGINS",
   "BETTER_AUTH_CORS",
   "BETTER_AUTH_TRUSTED_ORIGINS",
@@ -614,6 +618,7 @@ export function getEnv(): AppEnv {
     POS_APP_URL: (
       trimOptional(parsed.POS_APP_URL) ?? "http://localhost:5173"
     ).replace(/\/+$/, ""),
+    AUTH_COOKIE_DOMAIN: trimOptional(parsed.AUTH_COOKIE_DOMAIN),
     AUTH_TOKEN_ENCRYPTION_KEY: trimOptional(parsed.AUTH_TOKEN_ENCRYPTION_KEY),
     OAUTH_ISSUER_URL: oauthIssuerUrl,
     GOOGLE_OAUTH_CLIENT_ID: trimOptional(parsed.GOOGLE_OAUTH_CLIENT_ID),
