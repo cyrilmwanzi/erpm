@@ -3,6 +3,7 @@ import {
   createPkceChallenge,
   createScaceClient,
   exchangeOAuthAuthorizationCode,
+  isScaceApiError,
   type OAuthTokenResponse,
   refreshOAuthAccessToken,
   revokeOAuthToken,
@@ -14,6 +15,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
+  emailVerified?: boolean;
   avatarUrl?: string | null;
   role?: string;
 }
@@ -33,11 +35,22 @@ export interface AuthTokens {
   scope: string;
 }
 
+export type AuthSessionMethod = 'oauth2' | 'cookie';
+
+export interface TenantAccessError {
+  slug: string;
+  status: 'not_found' | 'forbidden';
+  message: string;
+}
+
 export interface AuthSession {
+  authMethod?: AuthSessionMethod;
   user: AuthUser;
-  tokens: AuthTokens;
+  tokens?: AuthTokens;
   organization?: AuthOrganization | null;
   organizations: AuthOrganization[];
+  tenantAccessError?: TenantAccessError | null;
+  emailVerificationRequired?: boolean;
   apiBaseUrl: string;
   authPortalUrl: string;
 }
@@ -62,6 +75,40 @@ export const DEFAULT_API_URL = 'https://api.scace.io';
 export const DEFAULT_AUTH_PORTAL_URL = 'https://auth.scace.io';
 export const TENANT_APP_DOMAIN = 'app.scace.io';
 export const CUSTOMER_AUTH_DOMAIN = 'customers.auth.scace.io';
+
+export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
+export const RESERVED_TENANT_SLUGS = new Set<string>([
+  'www',
+  'api',
+  'auth',
+  'app',
+  'docs',
+  'admin',
+  'mcp',
+  'oauth',
+  'mail',
+  'cdn',
+  'status',
+  'support',
+  'billing',
+  'help',
+  'assets',
+  'static',
+  'staging',
+  'dev',
+  'test',
+  'localhost',
+  'scace',
+  'root',
+  'system',
+  'customers',
+]);
+
+export function isValidTenantSlug(rawSlug: string | null | undefined): boolean {
+  if (!rawSlug) return false;
+  const clean = rawSlug.trim().toLowerCase();
+  return TENANT_SLUG_REGEX.test(clean) && !RESERVED_TENANT_SLUGS.has(clean);
+}
 
 export interface ErpRuntimeConfig {
   apiUrl: string;
@@ -332,6 +379,122 @@ export function getOAuthClientId(): string {
   return getRuntimeConfig().oauthClientId;
 }
 
+export function extractTenantSlugFromHostname(
+  rawHostOrUrl?: string | null,
+  tenantAppDomain = getTenantAppDomain(),
+): string | null {
+  if (!rawHostOrUrl || typeof rawHostOrUrl !== 'string') {
+    return null;
+  }
+  const firstSegment = rawHostOrUrl.split(',')[0]?.trim();
+  if (!firstSegment || firstSegment === 'null') {
+    return null;
+  }
+
+  let hostname = firstSegment;
+  if (/^https?:\/\//i.test(firstSegment)) {
+    try {
+      hostname = new URL(firstSegment).hostname;
+    } catch {
+      return null;
+    }
+  } else {
+    hostname = firstSegment.split('/')[0]?.split(':')[0] ?? '';
+  }
+
+  const normalizedDomain = normalizeDomainHost(tenantAppDomain, TENANT_APP_DOMAIN).split(':')[0];
+  if (!normalizedDomain) {
+    return null;
+  }
+
+  const lowerHost = hostname.trim().toLowerCase();
+  const suffix = `.${normalizedDomain}`;
+  if (!lowerHost.endsWith(suffix)) {
+    return null;
+  }
+
+  const label = lowerHost.slice(0, -suffix.length);
+  if (!label || label.includes('.')) {
+    return null;
+  }
+  return isValidTenantSlug(label) ? label : null;
+}
+
+export function getCurrentTenantSlug(tenantAppDomain = getTenantAppDomain()): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return extractTenantSlugFromHostname(
+    window.location?.hostname || window.location?.host || '',
+    tenantAppDomain,
+  );
+}
+
+export function buildTenantAppOrigin(
+  slug: string,
+  tenantAppDomain = getTenantAppDomain(),
+): string {
+  const cleanSlug = slug.trim().toLowerCase();
+  if (!isValidTenantSlug(cleanSlug)) {
+    throw new Error(`Invalid or reserved tenant organization slug: "${slug}".`);
+  }
+  const cleanDomain = normalizeDomainHost(tenantAppDomain, TENANT_APP_DOMAIN);
+  const hostWithoutPort = cleanDomain.split(':')[0] ?? cleanDomain;
+  const isLoopback = hostWithoutPort === 'localhost' || hostWithoutPort === '127.0.0.1';
+  const currentProto =
+    typeof window !== 'undefined' && window.location?.protocol === 'http:' ? 'http:' : 'https:';
+  const protocol = isLoopback ? currentProto : 'https:';
+  return `${protocol}//${cleanSlug}.${cleanDomain}`;
+}
+
+export function buildTenantAppUrl(
+  slug: string,
+  destinationPath = '/',
+  tenantAppDomain = getTenantAppDomain(),
+): string {
+  const origin = buildTenantAppOrigin(slug, tenantAppDomain);
+  const safePath =
+    destinationPath.startsWith('/') &&
+    !destinationPath.startsWith('//') &&
+    !destinationPath.startsWith('/\\')
+      ? destinationPath
+      : '/';
+  return `${origin}${safePath}`;
+}
+
+export function buildSafeAuthPortalUrl(path = '/', redirectTo?: string | null): string {
+  const portalBase = getAuthPortalUrl();
+  const safePath =
+    path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/\\') ? path : '/';
+  const target = new URL(safePath, portalBase);
+
+  if (redirectTo) {
+    const trimmed = redirectTo.trim();
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+      target.searchParams.set('redirectTo', trimmed);
+    } else {
+      try {
+        const parsedRedirect = new URL(trimmed);
+        const tenantDomain = getTenantAppDomain().split(':')[0] ?? TENANT_APP_DOMAIN;
+        const isAllowedHttpLocal =
+          parsedRedirect.protocol === 'http:' &&
+          (parsedRedirect.hostname === 'localhost' || parsedRedirect.hostname === '127.0.0.1');
+        const isAllowedTenantHttps =
+          parsedRedirect.protocol === 'https:' &&
+          (parsedRedirect.hostname === tenantDomain ||
+            extractTenantSlugFromHostname(parsedRedirect.hostname, tenantDomain) !== null);
+        if (isAllowedHttpLocal || isAllowedTenantHttps) {
+          target.searchParams.set('redirectTo', parsedRedirect.toString());
+        }
+      } catch {
+        // Ignore unsafe redirect targets
+      }
+    }
+  }
+
+  return target.toString();
+}
+
 export function getOAuthRedirectUri(): string {
   if (typeof window === 'undefined') {
     return 'http://localhost:3000/callback';
@@ -359,6 +522,13 @@ export function subscribeAuthSessionChanges(listener: AuthSessionListener): () =
   };
 }
 
+export function isSessionAuthenticated(session: AuthSession | null | undefined): boolean {
+  if (!session?.user?.id) return false;
+  if (session.tenantAccessError || session.emailVerificationRequired) return false;
+  if (session.authMethod === 'cookie') return true;
+  return Boolean(session.tokens?.accessToken);
+}
+
 export function getStoredSession(): AuthSession | null {
   if (typeof localStorage === 'undefined') return null;
   try {
@@ -373,30 +543,38 @@ export function getStoredSession(): AuthSession | null {
 }
 
 export function saveStoredSession(session: AuthSession): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(AUTH_STORAGE_KEYS.session, JSON.stringify(session));
-    if (session.organization?.id) {
-      localStorage.setItem(AUTH_STORAGE_KEYS.activeOrgId, session.organization.id);
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (session.authMethod === 'cookie' || !session.tokens?.accessToken) {
+        // Cookie sessions use the HttpOnly .scace.io session cookie as source of truth
+        localStorage.removeItem(AUTH_STORAGE_KEYS.session);
+      } else {
+        localStorage.setItem(AUTH_STORAGE_KEYS.session, JSON.stringify(session));
+      }
+      if (session.organization?.id) {
+        localStorage.setItem(AUTH_STORAGE_KEYS.activeOrgId, session.organization.id);
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
+      }
+    } catch (err) {
+      console.error('Failed to save Scace ERP auth session to localStorage:', err);
     }
-    notifySessionListeners(session);
-  } catch (err) {
-    console.error('Failed to save Scace ERP auth session to localStorage:', err);
   }
+  notifySessionListeners(session);
 }
 
 export function clearStoredSession(): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(AUTH_STORAGE_KEYS.session);
-    localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
-    notifySessionListeners(null);
-  } catch {}
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(AUTH_STORAGE_KEYS.session);
+      localStorage.removeItem(AUTH_STORAGE_KEYS.activeOrgId);
+    } catch {}
+  }
+  notifySessionListeners(null);
 }
 
 export function isSessionExpired(session: AuthSession, bufferMs = 60000): boolean {
+  if (session?.authMethod === 'cookie') return false;
   if (!session?.tokens?.expiresAt) return true;
   return Date.now() + bufferMs >= session.tokens.expiresAt;
 }
@@ -406,13 +584,22 @@ interface RawMeResponse {
     id?: string;
     name?: string;
     email?: string;
+    emailVerified?: boolean;
     image?: string | null;
     role?: string;
     platformRole?: string;
   };
   activeOrganizationId?: string | null;
+  requestedOrganization?: {
+    slug: string;
+    organizationId: string | null;
+    name?: string;
+    status: 'authorized' | 'not_found' | 'forbidden';
+  } | null;
   authContext?: {
     organizationId?: string | null;
+    requestedOrganizationSlug?: string | null;
+    slugResolutionStatus?: 'resolved' | 'not_found' | null;
   } | null;
   session?: {
     activeOrganizationId?: string | null;
@@ -428,16 +615,22 @@ interface RawMeResponse {
 
 function hydrateIdentityFromMe(
   meRes: RawMeResponse | null | undefined,
-  fallback?: {
-    user?: AuthUser;
-    organization?: AuthOrganization | null;
-    organizations?: AuthOrganization[];
+  options?: {
+    tenantSlug?: string | null;
+    fallback?: {
+      user?: AuthUser;
+      organization?: AuthOrganization | null;
+      organizations?: AuthOrganization[];
+    };
   },
 ): {
   user: AuthUser;
   organization: AuthOrganization | null;
   organizations: AuthOrganization[];
+  tenantAccessError: TenantAccessError | null;
+  emailVerificationRequired: boolean;
 } {
+  const fallback = options?.fallback;
   const rawOrgs = Array.isArray(meRes?.organizations) ? meRes.organizations : [];
   const orgList: AuthOrganization[] =
     rawOrgs.length > 0
@@ -449,15 +642,66 @@ function hydrateIdentityFromMe(
         }))
       : (fallback?.organizations ?? []);
 
-  const activeId =
-    meRes?.authContext?.organizationId ??
-    meRes?.activeOrganizationId ??
-    meRes?.session?.activeOrganizationId ??
-    fallback?.organization?.id ??
-    null;
+  const tenantSlug = options?.tenantSlug ?? getCurrentTenantSlug();
+  const requestedOrg = meRes?.requestedOrganization ?? null;
 
-  const activeOrg =
-    (activeId ? orgList.find((o) => o.id === activeId) : null) ?? orgList[0] ?? null;
+  let activeOrg: AuthOrganization | null = null;
+  let tenantAccessError: TenantAccessError | null = null;
+
+  if (requestedOrg) {
+    if (requestedOrg.status === 'authorized') {
+      activeOrg =
+        orgList.find(
+          (o) =>
+            (requestedOrg.organizationId && o.id === requestedOrg.organizationId) ||
+            o.slug.toLowerCase() === requestedOrg.slug.toLowerCase(),
+        ) ??
+        (requestedOrg.organizationId
+          ? {
+              id: requestedOrg.organizationId,
+              name: requestedOrg.name || requestedOrg.slug,
+              slug: requestedOrg.slug,
+              logoUrl: null,
+            }
+          : null);
+    } else if (requestedOrg.status === 'not_found') {
+      tenantAccessError = {
+        slug: requestedOrg.slug,
+        status: 'not_found',
+        message: `Workspace "${requestedOrg.slug}" was not found.`,
+      };
+    } else {
+      tenantAccessError = {
+        slug: requestedOrg.slug,
+        status: 'forbidden',
+        message: `Your account does not have access to workspace "${requestedOrg.slug}".`,
+      };
+    }
+  } else if (tenantSlug) {
+    const matched = orgList.find((o) => o.slug.toLowerCase() === tenantSlug.toLowerCase()) ?? null;
+    if (matched) {
+      activeOrg = matched;
+    } else if (meRes) {
+      const slugNotFound = meRes.authContext?.slugResolutionStatus === 'not_found';
+      tenantAccessError = {
+        slug: tenantSlug,
+        status: slugNotFound ? 'not_found' : 'forbidden',
+        message: slugNotFound
+          ? `Workspace "${tenantSlug}" was not found.`
+          : `Your account does not have access to workspace "${tenantSlug}".`,
+      };
+    }
+  } else {
+    const activeId =
+      meRes?.authContext?.organizationId ??
+      meRes?.activeOrganizationId ??
+      meRes?.session?.activeOrganizationId ??
+      fallback?.organization?.id ??
+      null;
+
+    activeOrg = (activeId ? orgList.find((o) => o.id === activeId) : null) ?? orgList[0] ?? null;
+  }
+
   const matchingRawOrg = activeOrg ? rawOrgs.find((o) => o.id === activeOrg.id) : undefined;
 
   const resolvedRole =
@@ -467,11 +711,16 @@ function hydrateIdentityFromMe(
     fallback?.user?.role ||
     'Member';
 
+  const emailVerificationRequired = meRes?.user?.emailVerified === false;
+
   const userProfile: AuthUser = meRes?.user?.id
     ? {
         id: meRes.user.id,
         name: meRes.user.name || meRes.user.email || 'Scace User',
         email: meRes.user.email || '',
+        ...(typeof meRes.user.emailVerified === 'boolean'
+          ? { emailVerified: meRes.user.emailVerified }
+          : {}),
         avatarUrl: meRes.user.image ?? fallback?.user?.avatarUrl ?? null,
         role: resolvedRole,
       }
@@ -485,7 +734,77 @@ function hydrateIdentityFromMe(
     user: userProfile,
     organization: activeOrg,
     organizations: orgList,
+    tenantAccessError,
+    emailVerificationRequired,
   };
+}
+
+export async function probeCookieSession(options?: {
+  fetchFn?: typeof globalThis.fetch;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  tenantSlug?: string | null;
+}): Promise<AuthSession | null> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options?.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const authPortalUrl = options?.authPortalUrl || runtimeCfg.authPortalUrl;
+  const tenantSlug =
+    options?.tenantSlug !== undefined ? options.tenantSlug : getCurrentTenantSlug();
+
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    auth: {
+      type: 'cookie',
+      credentials: 'include',
+    },
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options?.fetchFn,
+  });
+
+  try {
+    const meRes = (await client.auth.me()) as RawMeResponse;
+    if (!meRes?.user?.id) {
+      return null;
+    }
+
+    const identity = hydrateIdentityFromMe(meRes, { tenantSlug });
+    const session: AuthSession = {
+      authMethod: 'cookie',
+      user: identity.user,
+      organization: identity.organization,
+      organizations: identity.organizations,
+      tenantAccessError: identity.tenantAccessError,
+      emailVerificationRequired: identity.emailVerificationRequired,
+      apiBaseUrl,
+      authPortalUrl,
+    };
+
+    saveStoredSession(session);
+    return session;
+  } catch (err) {
+    if (isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403)) {
+      return null;
+    }
+    console.warn('Cookie SSO session probe did not establish a session:', err);
+    return null;
+  }
+}
+
+export async function switchCookieOrganization(
+  session: AuthSession,
+  organizationId: string,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<AuthSession> {
+  const client = createAuthenticatedScaceClient(session, fetchFn);
+  await client.auth.setActiveOrganization({ organizationId });
+  const targetOrg = session.organizations.find((o) => o.id === organizationId) ?? null;
+  const nextSession: AuthSession = {
+    ...session,
+    authMethod: 'cookie',
+    organization: targetOrg ?? session.organization,
+    tenantAccessError: null,
+  };
+  return syncSessionProfile(nextSession, fetchFn);
 }
 
 export async function initiateOAuthSignIn(options?: {
@@ -579,12 +898,16 @@ export async function handleOAuthCallback(
     sessionStorage.removeItem(AUTH_STORAGE_KEYS.pkcePending);
   }
 
+  const tenantSlug =
+    extractTenantSlugFromHostname(pending.redirectUri) ?? getCurrentTenantSlug();
+
   const client = createScaceClient({
     baseUrl: pending.apiBaseUrl,
     auth: {
       type: 'bearer',
       token: tokenResponse.access_token,
     },
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
     fetch: fetchFn,
   });
 
@@ -592,6 +915,8 @@ export async function handleOAuthCallback(
     user: AuthUser;
     organization: AuthOrganization | null;
     organizations: AuthOrganization[];
+    tenantAccessError: TenantAccessError | null;
+    emailVerificationRequired: boolean;
   } = {
     user: {
       id: 'user_unknown',
@@ -600,16 +925,19 @@ export async function handleOAuthCallback(
     },
     organization: null,
     organizations: [],
+    tenantAccessError: null,
+    emailVerificationRequired: false,
   };
 
   try {
     const meRes = (await client.auth.me()) as RawMeResponse;
-    identity = hydrateIdentityFromMe(meRes);
+    identity = hydrateIdentityFromMe(meRes, { tenantSlug });
   } catch (err) {
     console.warn('Could not fetch /api/v1/me after token exchange, using token identity:', err);
   }
 
   const session: AuthSession = {
+    authMethod: 'oauth2',
     user: identity.user,
     tokens: {
       accessToken: tokenResponse.access_token,
@@ -620,6 +948,8 @@ export async function handleOAuthCallback(
     },
     organization: identity.organization,
     organizations: identity.organizations,
+    tenantAccessError: identity.tenantAccessError,
+    emailVerificationRequired: identity.emailVerificationRequired,
     apiBaseUrl: pending.apiBaseUrl,
     authPortalUrl: pending.authPortalUrl,
   };
@@ -632,13 +962,17 @@ export async function syncSessionProfile(
   session: AuthSession,
   fetchFn?: typeof globalThis.fetch,
 ): Promise<AuthSession> {
+  const tenantSlug = getCurrentTenantSlug();
   const client = createAuthenticatedScaceClient(session, fetchFn);
   const meRes = (await client.auth.me()) as RawMeResponse;
-  const latestSession = getStoredSession() ?? session;
+  const latestSession = session.authMethod === 'cookie' ? session : (getStoredSession() ?? session);
   const identity = hydrateIdentityFromMe(meRes, {
-    user: latestSession.user,
-    organization: latestSession.organization,
-    organizations: latestSession.organizations,
+    tenantSlug,
+    fallback: {
+      user: latestSession.user,
+      organization: latestSession.organization,
+      organizations: latestSession.organizations,
+    },
   });
 
   const updated: AuthSession = {
@@ -646,6 +980,8 @@ export async function syncSessionProfile(
     user: identity.user,
     organization: identity.organization,
     organizations: identity.organizations,
+    tenantAccessError: identity.tenantAccessError,
+    emailVerificationRequired: identity.emailVerificationRequired,
   };
   saveStoredSession(updated);
   return updated;
@@ -655,7 +991,19 @@ export async function refreshSession(
   session: AuthSession,
   fetchFn?: typeof globalThis.fetch,
 ): Promise<AuthSession> {
-  if (!session.tokens.refreshToken) {
+  if (session.authMethod === 'cookie') {
+    const cookieSession = await probeCookieSession({
+      fetchFn,
+      apiBaseUrl: session.apiBaseUrl,
+      authPortalUrl: session.authPortalUrl,
+    });
+    if (!cookieSession) {
+      throw new Error('Cookie session is no longer active.');
+    }
+    return cookieSession;
+  }
+
+  if (!session.tokens?.refreshToken) {
     throw new Error('Cannot refresh token: no refresh token available in session.');
   }
 
@@ -669,6 +1017,7 @@ export async function refreshSession(
 
   const updatedSession: AuthSession = {
     ...session,
+    authMethod: 'oauth2',
     tokens: {
       accessToken: tokenResponse.access_token,
       refreshToken: tokenResponse.refresh_token || session.tokens.refreshToken,
@@ -687,12 +1036,14 @@ export async function signOut(
   fetchFn?: typeof globalThis.fetch,
 ): Promise<void> {
   const current = session || getStoredSession();
+  const apiBaseUrl = current?.apiBaseUrl || getApiBaseUrl();
+
   if (current?.tokens?.refreshToken || current?.tokens?.accessToken) {
     const tokenToRevoke = current.tokens.refreshToken || current.tokens.accessToken;
     const clientId = getOAuthClientId();
     try {
       await revokeOAuthToken({
-        apiBaseUrl: current.apiBaseUrl,
+        apiBaseUrl,
         clientId,
         token: tokenToRevoke,
         tokenTypeHint: current.tokens.refreshToken ? 'refresh_token' : 'access_token',
@@ -703,6 +1054,22 @@ export async function signOut(
     }
   }
 
+  try {
+    const cookieClient = createScaceClient({
+      baseUrl: apiBaseUrl,
+      auth: {
+        type: 'cookie',
+        credentials: 'include',
+      },
+      fetch: fetchFn,
+    });
+    await cookieClient.auth.signOut();
+  } catch (err) {
+    if (current?.authMethod === 'cookie') {
+      console.warn('Better Auth cookie sign-out request failed:', err);
+    }
+  }
+
   clearStoredSession();
 }
 
@@ -710,39 +1077,49 @@ export function createAuthenticatedScaceClient(
   session: AuthSession,
   fetchFn?: typeof globalThis.fetch,
 ): ScaceSdk {
-  const authConfig: ScaceAuthConfig = session.tokens.refreshToken
-    ? {
-        type: 'oauth2Bearer',
-        accessToken: session.tokens.accessToken,
-        refreshToken: session.tokens.refreshToken,
-        clientId: getOAuthClientId(),
-        onTokenRefreshed: (tokens) => {
-          const latest = getStoredSession() ?? session;
-          const next: AuthSession = {
-            ...latest,
-            tokens: {
-              accessToken: tokens.accessToken,
-              refreshToken: tokens.refreshToken || latest.tokens.refreshToken,
-              expiresAt: Date.now() + Math.max(60, tokens.expiresIn ?? 3600) * 1000,
-              tokenType: tokens.tokenType || latest.tokens.tokenType || 'Bearer',
-              scope: tokens.scope || latest.tokens.scope || '',
+  const tenantSlug = getCurrentTenantSlug() ?? session.organization?.slug ?? undefined;
+
+  const authConfig: ScaceAuthConfig =
+    session.authMethod === 'cookie' || !session.tokens?.accessToken
+      ? {
+          type: 'cookie',
+          credentials: 'include',
+        }
+      : session.tokens.refreshToken
+        ? {
+            type: 'oauth2Bearer',
+            accessToken: session.tokens.accessToken,
+            refreshToken: session.tokens.refreshToken,
+            clientId: getOAuthClientId(),
+            onTokenRefreshed: (tokens) => {
+              const latest = getStoredSession() ?? session;
+              const next: AuthSession = {
+                ...latest,
+                authMethod: 'oauth2',
+                tokens: {
+                  accessToken: tokens.accessToken,
+                  refreshToken: tokens.refreshToken || latest.tokens?.refreshToken,
+                  expiresAt: Date.now() + Math.max(60, tokens.expiresIn ?? 3600) * 1000,
+                  tokenType: tokens.tokenType || latest.tokens?.tokenType || 'Bearer',
+                  scope: tokens.scope || latest.tokens?.scope || '',
+                },
+              };
+              saveStoredSession(next);
             },
+            onAuthInvalid: () => {
+              clearStoredSession();
+            },
+          }
+        : {
+            type: 'bearer',
+            token: session.tokens.accessToken,
           };
-          saveStoredSession(next);
-        },
-        onAuthInvalid: () => {
-          clearStoredSession();
-        },
-      }
-    : {
-        type: 'bearer',
-        token: session.tokens.accessToken,
-      };
 
   return createScaceClient({
     baseUrl: session.apiBaseUrl,
     auth: authConfig,
     organizationId: session.organization?.id,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
     fetch: fetchFn,
   });
 }

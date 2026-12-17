@@ -3,25 +3,39 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthGatewayScreen } from './AuthGatewayScreen';
 
 const mockSignIn = vi.fn();
+const mockSignOut = vi.fn();
+const mockRetryCookieSession = vi.fn();
+
+const mockAuthState: Record<string, unknown> = {
+  signIn: mockSignIn,
+  session: null,
+  user: null,
+  organization: null,
+  organizations: [],
+  tenantSlug: null,
+  isLoading: false,
+  isAuthenticated: false,
+  signOut: mockSignOut,
+  setSession: vi.fn(),
+  switchOrganization: vi.fn(),
+  retryCookieSession: mockRetryCookieSession,
+};
 
 vi.mock('@/lib/auth-context', () => ({
-  useAuth: () => ({
-    signIn: mockSignIn,
-    session: null,
-    user: null,
-    organization: null,
-    organizations: [],
-    isLoading: false,
-    isAuthenticated: false,
-    signOut: vi.fn(),
-    setSession: vi.fn(),
-    switchOrganization: vi.fn(),
-  }),
+  useAuth: () => mockAuthState,
 }));
 
 describe('AuthGatewayScreen Component', () => {
   beforeEach(() => {
     mockSignIn.mockClear();
+    mockSignOut.mockClear();
+    mockRetryCookieSession.mockClear();
+    mockAuthState.session = null;
+    mockAuthState.user = null;
+    mockAuthState.organization = null;
+    mockAuthState.organizations = [];
+    mockAuthState.tenantSlug = null;
+    mockAuthState.isAuthenticated = false;
   });
 
   it('renders branding, value propositions, and sign-in button', () => {
@@ -33,6 +47,7 @@ describe('AuthGatewayScreen Component', () => {
       screen.getByText(/Mission-critical inventory, procurement, and workforce operations/i),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Sign in with Scace Auth/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use Portal Session/i })).toBeInTheDocument();
     expect(screen.getByText(/OAuth 2.0 PKCE Protected/i)).toBeInTheDocument();
   });
 
@@ -44,5 +59,45 @@ describe('AuthGatewayScreen Component', () => {
     fireEvent.click(button);
 
     expect(mockSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays tenant subdomain context and checks portal cookie session on click', async () => {
+    mockAuthState.tenantSlug = 'acme-retail';
+    mockRetryCookieSession.mockResolvedValueOnce(null);
+
+    render(<AuthGatewayScreen />);
+
+    expect(screen.getByText('acme-retail.app.scace.io')).toBeInTheDocument();
+    expect(screen.getByText(/Tenant Workspace · acme-retail\.app\.scace\.io/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Use Portal Session/i }));
+    expect(mockRetryCookieSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders authorized workspace switch links when signed-in user lacks access to a tenant subdomain', () => {
+    mockAuthState.tenantSlug = 'restricted-org';
+    mockAuthState.organizations = [
+      { id: 'org_1', name: 'Acme Retail', slug: 'acme-retail' },
+    ];
+    mockAuthState.session = {
+      authMethod: 'cookie',
+      user: { id: 'u1', name: 'Morgan', email: 'morgan@scace.io' },
+      organization: null,
+      organizations: mockAuthState.organizations,
+      tenantAccessError: {
+        slug: 'restricted-org',
+        status: 'forbidden',
+        message: 'Your account does not have access to workspace "restricted-org".',
+      },
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    render(<AuthGatewayScreen />);
+
+    expect(screen.getByText('Workspace Access Denied')).toBeInTheDocument();
+    const orgLink = screen.getByRole('link', { name: /Acme Retail/i });
+    expect(orgLink).toHaveAttribute('href', 'https://acme-retail.app.scace.io/');
+    expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
   });
 });

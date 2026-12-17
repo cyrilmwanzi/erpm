@@ -33,6 +33,7 @@ import {
   normalizeScopesInput,
 } from "./permissions.js";
 import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
+import { extractTenantAppSlugFromHost } from "../customer-auth/customer-auth.utils.js";
 
 const FIRST_PARTY_POS_WEB_CLIENT_ID = "scace_pos_web";
 const FIRST_PARTY_POS_DESKTOP_CLIENT_ID = "scace_pos_desktop";
@@ -1109,8 +1110,25 @@ export class OAuthProviderService {
         );
       }
 
+      const redirectTenantSlug =
+        isErpFirstParty && !input.organizationId
+          ? extractTenantAppSlugFromHost(input.redirectUri)
+          : null;
+      const redirectSlugMembership = redirectTenantSlug
+        ? memberships.find(
+            (m) => m.organization.slug.toLowerCase() === redirectTenantSlug.toLowerCase(),
+          )
+        : undefined;
+      if (redirectTenantSlug && !redirectSlugMembership) {
+        this.oauthError(
+          "access_denied",
+          "You are not a member of the requested organization.",
+        );
+      }
+
       const activeMembership =
         requestedMembership ??
+        redirectSlugMembership ??
         (activeOrgId
           ? memberships.find((m) => m.organizationId === activeOrgId)
           : undefined) ??

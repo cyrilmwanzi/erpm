@@ -4,14 +4,19 @@ import {
   type AuthOrganization,
   type AuthSession,
   type AuthUser,
+  buildTenantAppUrl,
   clearStoredSession,
+  getCurrentTenantSlug,
   getStoredSession,
   initiateOAuthSignIn,
+  isSessionAuthenticated,
   isSessionExpired,
   signOut as performSignOut,
+  probeCookieSession,
   refreshSession,
   saveStoredSession,
   subscribeAuthSessionChanges,
+  switchCookieOrganization,
   syncSessionProfile,
 } from '@/lib/auth';
 
@@ -22,10 +27,12 @@ export interface AuthContextValue {
   organizations: AuthOrganization[];
   isLoading: boolean;
   isAuthenticated: boolean;
+  tenantSlug: string | null;
   signIn: (options?: { destinationPath?: string; organizationId?: string }) => Promise<void>;
   signOut: () => Promise<void>;
   setSession: (session: AuthSession | null) => void;
   switchOrganization: (orgId: string) => Promise<void>;
+  retryCookieSession?: () => Promise<AuthSession | null>;
 }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
@@ -33,6 +40,7 @@ const AuthContext = React.createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSessionState] = React.useState<AuthSession | null>(() => getStoredSession());
   const [isLoading, setIsLoading] = React.useState(true);
+  const tenantSlug = getCurrentTenantSlug();
 
   const setSession = React.useCallback((next: AuthSession | null) => {
     setSessionState(next);
@@ -55,14 +63,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async function hydrateAndVerifySession() {
       const stored = getStoredSession();
       if (!stored) {
-        if (isMounted) setIsLoading(false);
+        const cookieSession = await probeCookieSession();
+        if (isMounted) {
+          setSessionState(cookieSession);
+          setIsLoading(false);
+        }
         return;
       }
 
       let activeSession = stored;
 
       if (isSessionExpired(stored)) {
-        if (stored.tokens.refreshToken) {
+        if (stored.tokens?.refreshToken) {
           try {
             activeSession = await refreshSession(stored);
           } catch (err) {
@@ -113,6 +125,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const retryCookieSession = React.useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const cookieSession = await probeCookieSession();
+      setSessionState(cookieSession);
+      return cookieSession;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const signIn = React.useCallback(
     async (options?: { destinationPath?: string; organizationId?: string }) => {
       const authorizeUrl = await initiateOAuthSignIn(options);
@@ -142,6 +165,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const destinationPath =
         typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
 
+      const currentTenantSlug = getCurrentTenantSlug();
+      if (currentTenantSlug && targetOrg.slug && targetOrg.slug !== currentTenantSlug) {
+        if (typeof window !== 'undefined') {
+          window.location.assign(buildTenantAppUrl(targetOrg.slug, destinationPath));
+        }
+        return;
+      }
+
+      if (session.authMethod === 'cookie') {
+        setIsLoading(true);
+        try {
+          const updated = await switchCookieOrganization(session, targetOrg.id);
+          setSessionState(updated);
+        } finally {
+          setIsLoading(false);
+        }
+        return;
+      }
+
       await signIn({
         organizationId: targetOrg.id,
         destinationPath,
@@ -151,7 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = React.useMemo<AuthContextValue>(() => {
-    const isAuthenticated = Boolean(session?.tokens?.accessToken && session?.user?.id);
+    const isAuthenticated = isSessionAuthenticated(session);
     return {
       session,
       user: session?.user ?? null,
@@ -159,12 +201,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       organizations: session?.organizations ?? [],
       isLoading,
       isAuthenticated,
+      tenantSlug,
       signIn,
       signOut,
       setSession,
       switchOrganization,
+      retryCookieSession,
     };
-  }, [session, isLoading, signIn, signOut, setSession, switchOrganization]);
+  }, [session, isLoading, tenantSlug, signIn, signOut, setSession, switchOrganization, retryCookieSession]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

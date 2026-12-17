@@ -127,4 +127,99 @@ describe('AuthProvider session verification and org switching', () => {
     });
     expect(authLib.getStoredSession()).toBeNull();
   });
+
+  it('auto-authenticates using Better Auth cookie session when localStorage has no OAuth session', async () => {
+    const cookieSession: authLib.AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_sso', name: 'SSO User', email: 'sso@scace.io', role: 'owner' },
+      organization: { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      organizations: [
+        { id: 'org_1', name: 'Org One', slug: 'org-1' },
+        { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      ],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const probeSpy = vi.spyOn(authLib, 'probeCookieSession').mockResolvedValueOnce(cookieSession);
+    const switchCookieSpy = vi
+      .spyOn(authLib, 'switchCookieOrganization')
+      .mockResolvedValueOnce({
+        ...cookieSession,
+        organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+    expect(probeSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('active-org')).toHaveTextContent('org_1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Org 2' }));
+
+    await waitFor(() => {
+      expect(switchCookieSpy).toHaveBeenCalledWith(cookieSession, 'org_2');
+      expect(screen.getByTestId('active-org')).toHaveTextContent('org_2');
+    });
+  });
+
+  it('navigates directly to [target-slug].app.scace.io when switching organizations on a tenant subdomain', async () => {
+    const cookieSession: authLib.AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_sso', name: 'SSO User', email: 'sso@scace.io', role: 'owner' },
+      organization: { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      organizations: [
+        { id: 'org_1', name: 'Org One', slug: 'org-1' },
+        { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      ],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const prevLocation = window.location;
+    const assignMock = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...prevLocation,
+        hostname: 'org-1.app.scace.io',
+        host: 'org-1.app.scace.io',
+        origin: 'https://org-1.app.scace.io',
+        pathname: '/items',
+        search: '?tab=variants',
+        assign: assignMock,
+      },
+    });
+
+    try {
+      vi.spyOn(authLib, 'probeCookieSession').mockResolvedValueOnce(cookieSession);
+
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to Org 2' }));
+
+      await waitFor(() => {
+        expect(assignMock).toHaveBeenCalledWith('https://org-2.app.scace.io/items?tab=variants');
+      });
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: prevLocation,
+      });
+    }
+  });
 });

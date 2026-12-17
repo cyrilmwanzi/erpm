@@ -1,5 +1,9 @@
 import type { ScaceSdk } from '@scace/sdk';
-import { type AuthSession, createAuthenticatedScaceClient } from '@/lib/auth';
+import {
+  type AuthSession,
+  createAuthenticatedScaceClient,
+  isSessionAuthenticated,
+} from '@/lib/auth';
 import { getApiErrorMessage } from '@/lib/catalog-api';
 import type { StaffBranchAssignment } from '@/types/erp';
 
@@ -307,7 +311,7 @@ function requireClientForOrganization(session: AuthSession | null): {
   sdk: ScaceSdk;
   organizationId: string;
 } {
-  if (!session?.tokens?.accessToken) {
+  if (!isSessionAuthenticated(session) || !session) {
     throw new Error('Authentication required. Please sign in to Scace ERP.');
   }
   const organizationId = session.organization?.id;

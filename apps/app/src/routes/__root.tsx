@@ -34,7 +34,7 @@ function TelemetryRouteObserver() {
 
 function AuthenticatedAppRoot() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated, session, organizations } = useAuth();
 
   if (pathname === '/callback') {
     return <Outlet />;
@@ -51,7 +51,11 @@ function AuthenticatedAppRoot() {
     );
   }
 
-  if (!isAuthenticated) {
+  const missingOrganization = Boolean(
+    session && !session.organization && organizations.length === 0,
+  );
+
+  if (!isAuthenticated || missingOrganization) {
     return <AuthGatewayScreen />;
   }
 

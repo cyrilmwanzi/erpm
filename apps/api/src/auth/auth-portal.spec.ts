@@ -338,6 +338,23 @@ function createOAuthServiceWithMocks(records: {
       oAuthClient: {
         findUnique: async ({ where }: { where: { clientId: string } }) =>
           clients.get(where.clientId) ?? null,
+        update: async ({
+          where,
+          data,
+        }: {
+          where: { id: string };
+          data: Record<string, unknown>;
+        }) => {
+          const entry = [...clients.values()].find((c) => c.id === where.id);
+          if (!entry) return null;
+          Object.assign(entry, data);
+          return entry;
+        },
+        create: async ({ data }: { data: Record<string, unknown> }) => {
+          const created = { id: `client_${clients.size + 1}`, ...data };
+          clients.set(String(created.clientId), created);
+          return created;
+        },
       },
       organization: {
         findUnique: async ({ where }: { where: { id: string } }) =>
@@ -354,6 +371,21 @@ function createOAuthServiceWithMocks(records: {
               m.organizationId === where.organizationId &&
               m.userId === where.userId,
           ) ?? null,
+        findMany: async ({
+          where,
+        }: {
+          where: { userId: string };
+        }) =>
+          members
+            .filter((m) => m.userId === where.userId)
+            .map((m) => ({
+              ...m,
+              organization: organizations.get(m.organizationId) ?? {
+                id: m.organizationId,
+                name: m.organizationId,
+                slug: m.organizationId,
+              },
+            })),
       },
       authSigningKey: {
         findMany: async () => [],
@@ -675,6 +707,47 @@ describe("Auth Portal API & SSR End-to-End", () => {
     assert.ok(
       redirectLocation.includes("/oauth/consent?client_id=mcp-agent-client"),
       `Expected /oauth/consent redirect, got: ${redirectLocation}`,
+    );
+
+    const erpTenantService = createOAuthServiceWithMocks({
+      organizations: [
+        { id: "org_1", name: "Alpha HQ", slug: "alpha-hq" },
+        { id: "org_2", name: "Beta Hub", slug: "beta-hub" },
+      ],
+      members: [
+        { id: "mem_1", organizationId: "org_1", userId: "user_1", role: "owner" },
+        { id: "mem_2", organizationId: "org_2", userId: "user_1", role: "admin" },
+      ],
+      clients: [],
+    });
+
+    const erpPreview = await erpTenantService.previewAuthorizationRequest(
+      { userId: "user_1", organizationId: "org_1" },
+      {
+        clientId: "scace_erp",
+        redirectUri: "https://beta-hub.app.scace.io/callback",
+        scope: "openid profile",
+        codeChallenge: "c".repeat(43),
+        codeChallengeMethod: "S256",
+      },
+    );
+    assert.equal(erpPreview.organization.id, "org_2");
+    assert.equal(erpPreview.organization.slug, "beta-hub");
+    assert.equal(erpPreview.requiresOrganizationSwitch, true);
+
+    await assert.rejects(
+      () =>
+        erpTenantService.previewAuthorizationRequest(
+          { userId: "user_1", organizationId: "org_1" },
+          {
+            clientId: "scace_erp",
+            redirectUri: "https://unauthorized-org.app.scace.io/callback",
+            scope: "openid profile",
+            codeChallenge: "c".repeat(43),
+            codeChallengeMethod: "S256",
+          },
+        ),
+      (err: unknown) => err instanceof BadRequestException,
     );
   });
 

@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTH_STORAGE_KEYS,
   type AuthSession,
+  buildSafeAuthPortalUrl,
+  buildTenantAppOrigin,
+  buildTenantAppUrl,
   clearStoredSession,
   createAuthenticatedScaceClient,
+  extractTenantSlugFromHostname,
   getApiBaseUrl,
   getAppUrl,
   getAuthPortalUrl,
+  getCurrentTenantSlug,
   getCustomerAuthDomain,
   getOAuthClientId,
   getPublicApiBaseUrl,
@@ -15,7 +20,9 @@ import {
   getTenantAppDomain,
   handleOAuthCallback,
   initiateOAuthSignIn,
+  isSessionAuthenticated,
   isSessionExpired,
+  probeCookieSession,
   refreshSession,
   saveStoredSession,
   signOut,
@@ -143,7 +150,7 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const retrieved = getStoredSession();
     expect(retrieved).not.toBeNull();
     expect(retrieved?.user.id).toBe('user_123');
-    expect(retrieved?.tokens.accessToken).toBe('access_tok_xyz');
+    expect(retrieved?.tokens?.accessToken).toBe('access_tok_xyz');
     expect(localStorage.getItem(AUTH_STORAGE_KEYS.activeOrgId)).toBe('org_abc');
     expect(listener).toHaveBeenCalledWith(dummySession);
 
@@ -173,11 +180,16 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const expiringSoonSession: AuthSession = {
       ...validSession,
       tokens: {
-        ...validSession.tokens,
+        accessToken: 'tok',
+        tokenType: 'Bearer',
+        scope: 'openid',
         expiresAt: Date.now() + 30000, // 30 seconds in future (within 60s buffer)
       },
     };
     expect(isSessionExpired(expiringSoonSession, 60000)).toBe(true);
+    expect(isSessionExpired({ ...validSession, authMethod: 'cookie', tokens: undefined })).toBe(
+      false,
+    );
   });
 
   it('generates valid PKCE challenge and authorization consent URL in initiateOAuthSignIn', async () => {
@@ -272,8 +284,8 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
 
     const result = await handleOAuthCallback(params, mockFetch);
     expect(result.returnPath).toBe('/items');
-    expect(result.session.tokens.accessToken).toBe('live_access_token_123');
-    expect(result.session.tokens.refreshToken).toBe('live_refresh_token_456');
+    expect(result.session.tokens?.accessToken).toBe('live_access_token_123');
+    expect(result.session.tokens?.refreshToken).toBe('live_refresh_token_456');
     expect(result.session.user.id).toBe('user_live_999');
     expect(result.session.user.role).toBe('owner');
     expect(result.session.organization?.id).toBe('org_resistance');
@@ -337,9 +349,9 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     );
 
     const refreshed = await refreshSession(sessionToRefresh, mockFetch);
-    expect(refreshed.tokens.accessToken).toBe('rotated_access_token');
-    expect(refreshed.tokens.refreshToken).toBe('rotated_refresh_token');
-    expect(getStoredSession()?.tokens.accessToken).toBe('rotated_access_token');
+    expect(refreshed.tokens?.accessToken).toBe('rotated_access_token');
+    expect(refreshed.tokens?.refreshToken).toBe('rotated_refresh_token');
+    expect(getStoredSession()?.tokens?.accessToken).toBe('rotated_access_token');
   });
 
   it('syncs updated profile and organization metadata via syncSessionProfile', async () => {
@@ -468,7 +480,185 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const client = createAuthenticatedScaceClient(session, mockFetch);
     const me = await client.auth.me();
     expect(me.user.id).toBe('u1');
-    expect(getStoredSession()?.tokens.accessToken).toBe('fresh_access_token');
-    expect(getStoredSession()?.tokens.refreshToken).toBe('fresh_refresh_token');
+    expect(getStoredSession()?.tokens?.accessToken).toBe('fresh_access_token');
+    expect(getStoredSession()?.tokens?.refreshToken).toBe('fresh_refresh_token');
+  });
+
+  it('extracts valid tenant slugs from [slug].app.scace.io and rejects apex, nested, and reserved hosts', () => {
+    expect(extractTenantSlugFromHostname('acme-retail.app.scace.io', 'app.scace.io')).toBe(
+      'acme-retail',
+    );
+    expect(extractTenantSlugFromHostname('https://Acme.app.scace.io/items', 'app.scace.io')).toBe(
+      'acme',
+    );
+    expect(extractTenantSlugFromHostname('app.scace.io', 'app.scace.io')).toBeNull();
+    expect(extractTenantSlugFromHostname('auth.app.scace.io', 'app.scace.io')).toBeNull();
+    expect(extractTenantSlugFromHostname('www.app.scace.io', 'app.scace.io')).toBeNull();
+    expect(extractTenantSlugFromHostname('a.b.app.scace.io', 'app.scace.io')).toBeNull();
+    expect(extractTenantSlugFromHostname('evil.example.com', 'app.scace.io')).toBeNull();
+
+    expect(buildTenantAppOrigin('acme-retail', 'app.scace.io')).toBe(
+      'https://acme-retail.app.scace.io',
+    );
+    expect(buildTenantAppUrl('acme-retail', '/items?tab=variants', 'app.scace.io')).toBe(
+      'https://acme-retail.app.scace.io/items?tab=variants',
+    );
+    expect(buildTenantAppUrl('acme-retail', '//evil.com', 'app.scace.io')).toBe(
+      'https://acme-retail.app.scace.io/',
+    );
+    expect(() => buildTenantAppOrigin('auth', 'app.scace.io')).toThrow(/Invalid or reserved/i);
+
+    const safeRedirect = buildSafeAuthPortalUrl(
+      '/sign-in',
+      'https://acme-retail.app.scace.io/orders',
+    );
+    expect(safeRedirect).toBe(
+      'https://auth.scace.io/sign-in?redirectTo=https%3A%2F%2Facme-retail.app.scace.io%2Forders',
+    );
+
+    const blockedRedirect = buildSafeAuthPortalUrl('/sign-in', 'https://evil.example.com/steal');
+    expect(blockedRedirect).toBe('https://auth.scace.io/sign-in');
+  });
+
+  it('probes Better Auth cookie session across [slug].app.scace.io and resolves requested tenant organization', async () => {
+    const prevLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...prevLocation,
+        hostname: 'beta-hub.app.scace.io',
+        host: 'beta-hub.app.scace.io',
+        origin: 'https://beta-hub.app.scace.io',
+      },
+    });
+
+    try {
+      expect(getCurrentTenantSlug()).toBe('beta-hub');
+
+      const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        expect(url).toBe('https://api.scace.io/api/v1/me');
+        expect(init?.credentials).toBe('include');
+        const headers = new Headers(init?.headers);
+        expect(headers.get('X-Organization-Slug')).toBe('beta-hub');
+        expect(headers.get('Authorization')).toBeNull();
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_cookie_1',
+              name: 'Morgan Lee',
+              email: 'morgan@scace.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: 'org_alpha',
+            requestedOrganization: {
+              slug: 'beta-hub',
+              organizationId: 'org_beta',
+              name: 'Beta Hub Operations',
+              status: 'authorized',
+            },
+            organizations: [
+              { id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'member' },
+              { id: 'org_beta', name: 'Beta Hub Operations', slug: 'beta-hub', role: 'admin' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      });
+
+      const session = await probeCookieSession({ fetchFn: mockFetch });
+      expect(session).not.toBeNull();
+      expect(session?.authMethod).toBe('cookie');
+      expect(session?.organization?.id).toBe('org_beta');
+      expect(session?.organization?.slug).toBe('beta-hub');
+      expect(session?.user.role).toBe('admin');
+      expect(isSessionAuthenticated(session)).toBe(true);
+      expect(getStoredSession()).toBeNull();
+      expect(localStorage.getItem(AUTH_STORAGE_KEYS.activeOrgId)).toBe('org_beta');
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: prevLocation,
+      });
+    }
+  });
+
+  it('gates unauthorized or nonexistent [slug].app.scace.io tenants without falling back to another org', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: {
+            id: 'u_cookie_2',
+            name: 'Samira',
+            email: 'samira@scace.io',
+            emailVerified: true,
+          },
+          activeOrganizationId: 'org_alpha',
+          requestedOrganization: {
+            slug: 'secret-corp',
+            organizationId: null,
+            status: 'forbidden',
+          },
+          organizations: [
+            { id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'owner' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const session = await probeCookieSession({
+      fetchFn: mockFetch,
+      tenantSlug: 'secret-corp',
+    });
+    expect(session).not.toBeNull();
+    expect(session?.organization).toBeNull();
+    expect(session?.tenantAccessError).toEqual({
+      slug: 'secret-corp',
+      status: 'forbidden',
+      message: 'Your account does not have access to workspace "secret-corp".',
+    });
+    expect(isSessionAuthenticated(session)).toBe(false);
+  });
+
+  it('configures cookie SDK client with credentials include, tenant headers, CSRF header on mutations, and cookie sign-out', async () => {
+    const cookieSession: AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_cookie', name: 'Cookie User', email: 'cookie@scace.io' },
+      organization: { id: 'org_beta', name: 'Beta Hub', slug: 'beta-hub' },
+      organizations: [{ id: 'org_beta', name: 'Beta Hub', slug: 'beta-hub' }],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const requests: Array<{ url: string; method: string; credentials?: RequestCredentials; headers: Headers }> = [];
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      requests.push({
+        url,
+        method: (init?.method || 'GET').toUpperCase(),
+        credentials: init?.credentials,
+        headers: new Headers(init?.headers),
+      });
+      return new Response(JSON.stringify({ status: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const sdk = createAuthenticatedScaceClient(cookieSession, mockFetch);
+    await sdk.auth.setActiveOrganization({ organizationId: 'org_beta' });
+    await signOut(cookieSession, mockFetch);
+
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    const setActiveReq = requests[0]!;
+    expect(setActiveReq.credentials).toBe('include');
+    expect(setActiveReq.headers.get('X-Organization-Id')).toBe('org_beta');
+    expect(setActiveReq.headers.get('X-Organization-Slug')).toBe('beta-hub');
+    expect(setActiveReq.headers.get('X-Requested-With')).toBe('ScaceSdk');
+    expect(setActiveReq.headers.get('Authorization')).toBeNull();
+
+    const signOutReq = requests.find((req) => req.url.includes('/api/auth/sign-out'));
+    expect(signOutReq).toBeDefined();
+    expect(signOutReq?.method).toBe('POST');
+    expect(signOutReq?.credentials).toBe('include');
   });
 });

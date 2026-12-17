@@ -285,7 +285,18 @@ function sendStaticFile(req, res, fileInfo, isHashedAsset) {
   stream.pipe(res);
 }
 
-async function sendWebResponse(res, webResponse) {
+function sanitizeSetCookieForLocalProxy(cookieHeader, isHttpsRequest) {
+  if (isHttpsRequest) {
+    return cookieHeader;
+  }
+  return cookieHeader
+    .replace(/;\s*Domain=[^;]+/gi, '')
+    .replace(/;\s*Secure/gi, '')
+    .replace(/;\s*Partitioned/gi, '')
+    .replace(/;\s*SameSite=None/gi, '; SameSite=Lax');
+}
+
+async function sendWebResponse(res, webResponse, isHttpsRequest = true) {
   res.statusCode = webResponse.status;
   if (webResponse.statusText) {
     res.statusMessage = webResponse.statusText;
@@ -302,7 +313,18 @@ async function sendWebResponse(res, webResponse) {
     res.setHeader(key, value);
   }
   if (setCookies.length > 0) {
-    res.setHeader('set-cookie', setCookies);
+    res.setHeader(
+      'set-cookie',
+      setCookies.map((c) => sanitizeSetCookieForLocalProxy(c, isHttpsRequest)),
+    );
+  } else {
+    const fallbackSetCookie = webResponse.headers.get('set-cookie');
+    if (fallbackSetCookie) {
+      res.setHeader(
+        'set-cookie',
+        sanitizeSetCookieForLocalProxy(fallbackSetCookie, isHttpsRequest),
+      );
+    }
   }
 
   if (!webResponse.body) {
@@ -431,7 +453,7 @@ const server = http.createServer(async (req, res) => {
         body,
         redirect: 'manual',
       });
-      await sendWebResponse(res, upstream);
+      await sendWebResponse(res, upstream, proto === 'https');
       return;
     }
 
@@ -465,7 +487,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    await sendWebResponse(res, webResponse);
+    await sendWebResponse(res, webResponse, proto === 'https');
   } catch (error) {
     console.error('SSR server error:', error);
     if (!res.headersSent) {
