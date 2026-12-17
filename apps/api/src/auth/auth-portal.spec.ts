@@ -351,7 +351,10 @@ function createOAuthServiceWithMocks(records: {
           return entry;
         },
         create: async ({ data }: { data: Record<string, unknown> }) => {
-          const created = { id: `client_${clients.size + 1}`, ...data };
+          const created: Record<string, unknown> = {
+            id: `client_${clients.size + 1}`,
+            ...data,
+          };
           clients.set(String(created.clientId), created);
           return created;
         },

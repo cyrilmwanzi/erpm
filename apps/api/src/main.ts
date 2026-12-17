@@ -1,9 +1,10 @@
 import "./instrument.js";
 import "./config/env.js";
 import "reflect-metadata";
-import cors from "@fastify/cors";
-import multipart from "@fastify/multipart";
+import cors, { type FastifyCorsOptions } from "@fastify/cors";
+import multipart, { type FastifyMultipartOptions } from "@fastify/multipart";
 import { Logger } from "@nestjs/common";
+import type { FastifyPluginCallback } from "fastify";
 import { NestFactory } from "@nestjs/core";
 import {
   FastifyAdapter,
@@ -43,8 +44,10 @@ async function bootstrap() {
     },
   );
 
-  await app.register(cors, {
-    origin: (origin, callback) => {
+  await app.register(
+    cors as unknown as FastifyPluginCallback<FastifyCorsOptions>,
+    {
+      origin: (origin, callback) => {
       if (!origin) {
         callback(null, true);
         return;
@@ -90,12 +93,15 @@ async function bootstrap() {
     ],
   });
 
-  await app.register(multipart, {
-    limits: {
-      fileSize: env.STORAGE_MAX_FILE_BYTES,
-      files: 1,
+  await app.register(
+    multipart as unknown as FastifyPluginCallback<FastifyMultipartOptions>,
+    {
+      limits: {
+        fileSize: env.STORAGE_MAX_FILE_BYTES,
+        files: 1,
+      },
     },
-  });
+  );
 
   app.enableShutdownHooks();
 
