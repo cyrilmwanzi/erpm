@@ -1,14 +1,14 @@
 # Build on host architecture ($BUILDPLATFORM) so multi-arch builds never run
-# pnpm, Prisma, TypeScript 7, or Vite/Rolldown under slow QEMU arm64 emulation.
+# Bun, Prisma, TypeScript 7, or Vite/Rolldown under slow QEMU arm64 emulation.
+FROM --platform=$BUILDPLATFORM oven/bun:1-alpine AS bun-bin
+
 FROM --platform=$BUILDPLATFORM node:22-alpine AS builder-base
-ENV PNPM_HOME="/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
-RUN corepack enable
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 
 FROM builder-base AS deps
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
+COPY package.json bun.lock ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/app/package.json ./apps/app/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
@@ -18,8 +18,8 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN --mount=type=cache,id=pnpm-docs,target=/pnpm/store \
-    pnpm install --frozen-lockfile --filter @scace/docs... --filter @scace/api...
+RUN --mount=type=cache,id=bun-docs,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
 
 FROM deps AS builder
 WORKDIR /app
@@ -31,8 +31,8 @@ COPY apps/api ./apps/api
 COPY apps/docs ./apps/docs
 
 RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
-    pnpm --filter @scace/db build && \
-    NODE_ENV=production pnpm --filter @scace/docs build && \
+    bun --filter @scace/db build && \
+    NODE_ENV=production bun --filter @scace/docs build && \
     node apps/docs/scripts/stage-runtime.mjs /app/docs-runtime
 
 FROM node:22-alpine AS runner

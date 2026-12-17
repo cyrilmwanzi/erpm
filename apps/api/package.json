@@ -12,7 +12,7 @@
     "worker": "node dist/temporal/worker.js",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "pretest": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');const run=(pkg)=>cp.execFileSync(process.platform==='win32'?'pnpm.cmd':'pnpm',['--filter',pkg,'run','build'],{cwd:'../..',stdio:'inherit',shell:process.platform==='win32'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('@scace/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('@scace/auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('@scace/docs');\"",
+    "pretest": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');const run=(pkg)=>cp.execFileSync(process.platform==='win32'?'bun.exe':'bun',['--filter',pkg,'build'],{cwd:'../..',stdio:'inherit'});if(!fs.existsSync('dist/main.js')||!fs.existsSync('dist/auth/auth-portal.spec.js')){fs.rmSync('tsconfig.tsbuildinfo',{force:true})}if(!fs.existsSync('../../packages/sdk/dist/esm/index.js'))run('@scace/sdk');if(!fs.existsSync('../auth/dist/server/server.js'))run('@scace/auth');if(!fs.existsSync('../docs/dist/server/server.js'))run('@scace/docs');\"",
     "test": "tsc -p tsconfig.json && node scripts/run-tests.mjs",
     "clean": "rm -rf dist *.tsbuildinfo"
   },

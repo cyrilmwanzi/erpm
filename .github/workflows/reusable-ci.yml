@@ -48,48 +48,49 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Generate Prisma client
-        run: pnpm db:generate
+        run: bun run db:generate
 
       - name: Lint workspace
-        run: pnpm lint
+        run: bun run lint
 
       - name: Typecheck workspace
-        run: pnpm typecheck
+        run: bun run typecheck
 
       - name: Build workspace
-        run: pnpm build
+        run: bun run build
         env:
           APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://scace.io' }}
 
       - name: Lint, test, and build POS frontend
         run: |
-          pnpm --filter pos lint
-          pnpm --filter pos test
-          pnpm --filter pos build
+          bun --filter pos lint
+          bun --filter pos test
+          bun --filter pos build
 
       - name: Lint, test, and build Scace ERP app
         run: |
-          pnpm --filter app lint
-          pnpm --filter app test
-          pnpm --filter app build
+          bun --filter app lint
+          bun --filter app test
+          bun --filter app build
 
       - name: Verify @scace/sdk tests and npm tarball pack
         run: |
-          pnpm --filter @scace/sdk test
-          pnpm --filter @scace/sdk run publish:dry-run
+          bun --filter @scace/sdk test
+          bun --filter @scace/sdk publish:dry-run
 
   pos-rust:
     name: POS Rust & Tauri Backend Checks
@@ -197,17 +198,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Wait for RustFS S3 storage service
         run: |
@@ -222,16 +224,16 @@ jobs:
           exit 1
 
       - name: Generate Prisma client
-        run: pnpm db:generate
+        run: bun run db:generate
 
       - name: Deploy Prisma migrations to PostgreSQL 18
-        run: pnpm db:migrate:deploy && pnpm db:migrate:status
+        run: bun run db:migrate:deploy && bun run db:migrate:status
 
       - name: Run full workspace and API test suites
-        run: pnpm test && pnpm --filter @scace/sdk test
+        run: bun run test && bun --filter @scace/sdk test
 
       - name: Build API server bundle
-        run: pnpm --filter @scace/api build
+        run: bun --filter @scace/api build
         env:
           APP_URL: ${{ inputs.app_url || vars.APP_URL || 'https://scace.io' }}
 

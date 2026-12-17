@@ -342,8 +342,21 @@ test("runChangesetWithTagOutput tags workspace packages cleanly with @changesets
     git(dir, ["config", "user.name", "Test Bot"]);
     git(dir, ["config", "user.email", "test@scace.io"]);
     writeFileSync(
-      join(dir, "pnpm-workspace.yaml"),
-      "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
+      join(dir, "package.json"),
+      JSON.stringify(
+        {
+          name: "test-monorepo",
+          private: true,
+          workspaces: ["apps/*", "packages/*"],
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "bun.lock"),
+      '{\n  "lockfileVersion": 1,\n  "workspaces": {}\n}\n',
       "utf8",
     );
     writeFileSync(
@@ -361,7 +374,7 @@ test("runChangesetWithTagOutput tags workspace packages cleanly with @changesets
       ) + "\n",
       "utf8",
     );
-    git(dir, ["add", "pnpm-workspace.yaml", ".changeset/config.json"]);
+    git(dir, ["add", "package.json", "bun.lock", ".changeset/config.json"]);
     git(dir, ["commit", "-m", "chore: add workspace and changeset config"]);
 
     const changesetBin = resolve(repoRoot, "node_modules/.bin/changeset");

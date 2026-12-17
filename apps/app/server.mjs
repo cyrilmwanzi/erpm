@@ -202,7 +202,7 @@ const MIME_TYPES = {
 };
 
 if (!existsSync(serverEntryPath)) {
-  console.error(`Missing server bundle at ${serverEntryPath}. Run "pnpm run build" first.`);
+  console.error(`Missing server bundle at ${serverEntryPath}. Run "bun run build" first.`);
   process.exit(1);
 }
 

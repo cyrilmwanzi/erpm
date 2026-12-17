@@ -95,7 +95,7 @@ gradle :app:testDebugUnitTest -PversionName=1.2.0 -PversionCode=10200
 
 ## 5. Telemetry, Analytics & CI Secrets
 
-- **Native Android Gradle Toolchain:** Scace is a pure Kotlin/Jetpack Compose Android project using Gradle (`gradle-9.3.1`) and JDK 21. It does **not** use Node.js or `pnpm`, so no `package.json` or `pnpm-lock.yaml` synchronization is required in GitHub Actions.
+- **Native Android Gradle Toolchain:** Scace is a pure Kotlin/Jetpack Compose Android project using Gradle (`gradle-9.3.1`) and JDK 21. It does **not** use Node.js or `bun`, so no `package.json` or `bun.lock` synchronization is required in GitHub Actions.
 - **Sentry & PostHog Configuration:**
   - Set `SENTRY_DSN`, `POSTHOG_API_KEY`, and optionally `POSTHOG_HOST` in the **AI Studio Secrets panel** for local/studio builds (packaged via `BuildConfig`).
   - Optionally add `SENTRY_DSN`, `POSTHOG_API_KEY`, and `POSTHOG_HOST` in **GitHub Repository Settings → Secrets and variables → Actions**; both `ci.yml` and `release.yml` automatically inject them into `.env` when present and fall back safely to `.env.example` otherwise.

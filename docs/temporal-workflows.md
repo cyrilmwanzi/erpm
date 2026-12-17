@@ -11,8 +11,8 @@ A single global Temporal cluster connection (self-hosted gRPC or Temporal Cloud)
 - **`TemporalModule` (`@Global()`)** — Manages the global Temporal gRPC client connection (`TemporalConnectionService`), programmatic workflow triggers/signals/schedules (`TemporalService`), and REST API (`WorkflowsController` under `/api/v1/workflows`).
 - **`TemporalWorkerModule` & Standalone Worker** — Registers `TemporalActivitiesService` (executing domain services inside `OrganizationContext.runWithMetadata`) and runs Temporal Workers either:
   - **Embedded inside `apps/api`** (`TEMPORAL_EMBEDDED_WORKER_ENABLED=true`)
-  - **Dedicated standalone worker process** (`pnpm --filter @scace/api worker` or `pnpm worker:dev`) for horizontal worker scaling with `TEMPORAL_EMBEDDED_WORKER_ENABLED=false` on API replicas.
-- **Deterministic Workflow Bundle** — `apps/api` pre-bundles `src/temporal/workflows/index.ts` into `dist/temporal/workflow-bundle.js` via `bundleWorkflowCode` during `pnpm --filter @scace/api build`.
+  - **Dedicated standalone worker process** (`bun --filter @scace/api worker` or `bun run worker:dev`) for horizontal worker scaling with `TEMPORAL_EMBEDDED_WORKER_ENABLED=false` on API replicas.
+- **Deterministic Workflow Bundle** — `apps/api` pre-bundles `src/temporal/workflows/index.ts` into `dist/temporal/workflow-bundle.js` via `bundleWorkflowCode` during `bun --filter @scace/api build`.
 
 ---
 
@@ -42,13 +42,13 @@ Configure the global Temporal instance on `apps/api` using these server environm
 
 ```bash
 docker compose --profile temporal up -d temporal temporal-ui
-TEMPORAL_ENABLED=true TEMPORAL_ADDRESS=localhost:7233 pnpm --filter @scace/api dev
+TEMPORAL_ENABLED=true TEMPORAL_ADDRESS=localhost:7233 bun --filter @scace/api dev
 ```
 
 Or run a dedicated worker separately:
 
 ```bash
-TEMPORAL_ENABLED=true TEMPORAL_ADDRESS=localhost:7233 pnpm worker:dev
+TEMPORAL_ENABLED=true TEMPORAL_ADDRESS=localhost:7233 bun run worker:dev
 ```
 
 ---

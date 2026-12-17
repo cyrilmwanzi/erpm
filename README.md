@@ -1,6 +1,6 @@
 # Scace Monorepo
 
-Multi-organization backend monorepo powered by **Turborepo**, **pnpm**, **NestJS (Fastify)**, **Prisma 7 + PostgreSQL 18**, **Redis 7**, and **Better Auth Organizations**.
+Multi-organization backend monorepo powered by **Turborepo**, **Bun**, **NestJS (Fastify)**, **Prisma 7 + PostgreSQL 18**, **Redis 7**, and **Better Auth Organizations**.
 
 ## Workspace Architecture
 
@@ -24,16 +24,16 @@ Multi-organization backend monorepo powered by **Turborepo**, **pnpm**, **NestJS
 
 3. **Install dependencies & generate Prisma Client**
    ```bash
-   pnpm install
-   pnpm db:generate
-   pnpm db:push
+   bun install
+   bun run db:generate
+   bun run db:push
    ```
 
 4. **Run the API in development or production**
    ```bash
-   pnpm dev
+   bun run dev
    # or
-   pnpm build && pnpm start
+   bun run build && bun run start
    ```
 
 ## Key API Endpoints

@@ -10,15 +10,15 @@ Releases in this repository are strictly gated on pending changeset files (`.cha
 
 1. Add a changeset for user-facing changes:
    ```bash
-   pnpm changeset
+   bun run changeset
    ```
 2. Check pending changeset files:
    ```bash
-   pnpm release:check
+   bun run release:check
    ```
 3. Run a local version/tag release (no-op unless changeset files exist):
    ```bash
-   pnpm release
+   bun run release
    ```
 4. In GitHub Actions (`.github/workflows/release.yml`):
    - Merging a PR with pending `.changeset/*.md` files to `main` opens or updates the `chore(release): version packages` PR (configure an optional `RELEASE_PR_TOKEN` secret if branch protection requires CI checks to run automatically on the generated PR).

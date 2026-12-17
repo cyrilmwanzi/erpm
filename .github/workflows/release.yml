@@ -124,23 +124,24 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Open or update Changesets Release Pull Request
         id: changesets
         uses: changesets/action@v1
         with:
-          version: pnpm release:version
+          version: bun run release:version
           title: "chore(release): version packages"
           commit: "chore(release): version packages"
         env:
@@ -192,27 +193,28 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Ensure npm >= 11.5.1 for GitHub OIDC Trusted Publishing
         continue-on-error: true
         run: npm install -g npm@^11.5.1 && npm --version
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Generate Prisma client
-        run: pnpm db:generate
+        run: bun run db:generate
 
       - name: Build workspace packages and SDK
-        run: pnpm build && pnpm --filter @scace/sdk test
+        run: bun run build && bun --filter @scace/sdk test
         env:
           APP_URL: ${{ vars.APP_URL || 'https://scace.io' }}
 
@@ -239,7 +241,7 @@ jobs:
           if [ "$FORCE_SDK_PUBLISH" = "true" ]; then
             ARGS+=(--force)
           fi
-          pnpm release:publish-ci -- "${ARGS[@]}"
+          bun run release:publish-ci -- "${ARGS[@]}"
 
       - name: Publish @scace/sdk and push git release tags
         id: sdk_and_tags
@@ -265,7 +267,7 @@ jobs:
           if [ "$FORCE_SDK_PUBLISH" = "true" ]; then
             ARGS+=(--force)
           fi
-          pnpm release:publish-ci -- "${ARGS[@]}"
+          bun run release:publish-ci -- "${ARGS[@]}"
 
       - name: Create or update Unified GitHub Release
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
@@ -373,23 +375,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Generate Prisma client and build workspace SDK
-        run: pnpm db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/sdk build
+        run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
 
       - name: Build POS web bundle
-        run: pnpm --filter pos build
+        run: bun --filter pos build
 
       - name: Package POS web bundle
         run: tar -czf scace-pos-web.tar.gz -C apps/pos dist server.mjs package.json
@@ -427,20 +430,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Generate Prisma client and build workspace SDK
-        run: pnpm db:generate && pnpm --filter @scace/db build && pnpm --filter @scace/sdk build
+        run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
 
       - name: Install Linux Tauri system dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -465,7 +469,7 @@ jobs:
           workspaces: apps/pos/src-tauri -> target
 
       - name: Build POS Tauri installer
-        run: pnpm --filter pos tauri build ${{ matrix.args }}
+        run: bun --filter pos tauri build ${{ matrix.args }}
 
       - name: Stage POS desktop installers
         shell: bash

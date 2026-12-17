@@ -104,10 +104,10 @@ In Dokploy, create a service under **Compose** -> **Docker Compose**:
 
 - The `scace-api` container includes an entrypoint script (`apps/api/docker-entrypoint.sh`) that automatically checks PostgreSQL connectivity and runs `prisma migrate deploy` prior to starting the NestJS process.
 - **Retry Logic**: If the database is starting up concurrently, the entrypoint automatically retries up to 5 times with backoff before failing safely.
-- **Manual Migration Command**: Operators can also execute migrations manually via pnpm:
+- **Manual Migration Command**: Operators can also execute migrations manually via Bun:
   ```bash
-  pnpm db:migrate:deploy
-  pnpm db:migrate:status
+  bun run db:migrate:deploy
+  bun run db:migrate:status
   ```
 
 ---

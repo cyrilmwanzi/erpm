@@ -62,7 +62,7 @@ if (!result.ok) {
 ## Regenerating from API Source
 
 ```bash
-pnpm --filter @scace/sdk sdk:generate
+bun --filter @scace/sdk sdk:generate
 ```
 
 ## Publishing via GitHub OIDC Trusted Publishing
@@ -74,6 +74,6 @@ pnpm --filter @scace/sdk sdk:generate
 3. Verify the packed tarball locally before publishing:
 
 ```bash
-pnpm --filter @scace/sdk publish:dry-run
+bun --filter @scace/sdk publish:dry-run
 ```
 

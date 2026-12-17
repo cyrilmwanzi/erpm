@@ -1,12 +1,12 @@
+FROM oven/bun:1-alpine AS bun-bin
+
 FROM node:22-alpine AS base
-ENV PNPM_HOME="/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
-RUN corepack enable
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 
 FROM base AS deps
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
+COPY package.json bun.lock ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/app/package.json ./apps/app/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
@@ -16,7 +16,7 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN bun install --frozen-lockfile
 
 FROM deps AS builder
 WORKDIR /app
@@ -29,10 +29,10 @@ ENV VITE_SCACE_AUTH_URL=$VITE_SCACE_AUTH_URL
 COPY . .
 
 RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
-    pnpm --filter @scace/db db:generate && \
-    pnpm --filter @scace/db build && \
-    pnpm --filter @scace/sdk build && \
-    pnpm --filter pos build
+    bun --filter @scace/db db:generate && \
+    bun --filter @scace/db build && \
+    bun --filter @scace/sdk build && \
+    bun --filter pos build
 
 FROM base AS runner
 WORKDIR /app
@@ -41,7 +41,7 @@ ENV NODE_ENV=production
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 
-COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
+COPY --from=builder /app/package.json /app/bun.lock ./
 COPY --from=builder /app/apps/pos/package.json ./apps/pos/package.json
 COPY --from=builder /app/apps/pos/dist ./apps/pos/dist
 COPY --from=builder /app/apps/pos/server.mjs ./apps/pos/server.mjs

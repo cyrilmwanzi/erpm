@@ -14,27 +14,37 @@ try {
   Generator = mod.Generator;
   getConfig = mod.getConfig;
 } catch (err) {
-  const pnpmDirs = [
-    path.resolve(process.cwd(), 'node_modules/.pnpm'),
-    path.resolve(process.cwd(), '../../node_modules/.pnpm'),
+  const fallbackCandidates = [
+    path.resolve(process.cwd(), 'node_modules/@tanstack/router-generator/dist/esm/index.js'),
+    path.resolve(process.cwd(), '../../node_modules/@tanstack/router-generator/dist/esm/index.js'),
   ];
   let fallbackFound = false;
-  for (const pnpmDir of pnpmDirs) {
-    if (!existsSync(pnpmDir)) continue;
-    const entries = readdirSync(pnpmDir);
-    const genEntry = entries.find((e) => e.startsWith('@tanstack+router-generator@'));
-    if (genEntry) {
-      const targetPath = path.resolve(
-        pnpmDir,
-        genEntry,
-        'node_modules/@tanstack/router-generator/dist/esm/index.js',
-      );
-      if (existsSync(targetPath)) {
-        const mod = await import(`file://${targetPath}`);
-        Generator = mod.Generator;
-        getConfig = mod.getConfig;
-        fallbackFound = true;
-        break;
+  for (const targetPath of fallbackCandidates) {
+    if (existsSync(targetPath)) {
+      const mod = await import(`file://${targetPath}`);
+      Generator = mod.Generator;
+      getConfig = mod.getConfig;
+      fallbackFound = true;
+      break;
+    }
+  }
+  if (!fallbackFound) {
+    const bunStoreDir = path.resolve(process.cwd(), '../../node_modules/.bun');
+    if (existsSync(bunStoreDir)) {
+      const entries = readdirSync(bunStoreDir);
+      const genEntry = entries.find((e) => e.startsWith('@tanstack+router-generator@'));
+      if (genEntry) {
+        const targetPath = path.resolve(
+          bunStoreDir,
+          genEntry,
+          'node_modules/@tanstack/router-generator/dist/esm/index.js',
+        );
+        if (existsSync(targetPath)) {
+          const mod = await import(`file://${targetPath}`);
+          Generator = mod.Generator;
+          getConfig = mod.getConfig;
+          fallbackFound = true;
+        }
       }
     }
   }

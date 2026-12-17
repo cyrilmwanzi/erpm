@@ -758,7 +758,7 @@ describe("Auth Portal API & SSR End-to-End", () => {
 
     if (!fs.existsSync(builtServerEntry)) {
       throw new Error(
-        `Missing built SSR bundle at ${builtServerEntry}. Run "pnpm --filter @scace/auth build" before running E2E tests.`,
+        `Missing built SSR bundle at ${builtServerEntry}. Run "bun --filter @scace/auth build" before running E2E tests.`,
       );
     }
 

@@ -1,8 +1,7 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { ensurePnpm } from "./ensure-pnpm.mjs";
 
 const rootDir = process.cwd();
 const rootEnvPath = path.join(rootDir, ".env");
@@ -23,21 +22,7 @@ if (fs.existsSync(rootEnvPath)) {
   }
 }
 
-function resolvePnpmCommand() {
-  const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  let check = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
-  if (check.error || check.status !== 0) {
-    ensurePnpm();
-    check = spawnSync(pnpmBin, ["--version"], { stdio: "ignore" });
-  }
-  if (!check.error && check.status === 0) {
-    return { bin: pnpmBin, prefixArgs: [] };
-  }
-  const corepackBin = process.platform === "win32" ? "corepack.cmd" : "corepack";
-  return { bin: corepackBin, prefixArgs: ["pnpm"] };
-}
-
-const pnpmCmd = resolvePnpmCommand();
+const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
 
 function resolveBin(workspaceRelDir, binName) {
   const localBin = path.join(rootDir, workspaceRelDir, "node_modules/.bin", binName);
@@ -128,17 +113,17 @@ function hasWorkspaceDepsReady() {
 if (!hasWorkspaceDepsReady()) {
   try {
     await runSyncCommand(
-      pnpmCmd.bin,
-      [...pnpmCmd.prefixArgs, "install", "--prefer-offline"],
+      bunBin,
+      ["install", "--prefer-offline"],
       rootDir,
-      "pnpm install",
+      "bun install",
     );
   } catch {
     await runSyncCommand(
-      pnpmCmd.bin,
-      [...pnpmCmd.prefixArgs, "install"],
+      bunBin,
+      ["install"],
       rootDir,
-      "pnpm install",
+      "bun install",
     );
   }
 }
@@ -160,8 +145,8 @@ async function ensureBackendPackagesBuilt() {
   if (needsDbBuild) {
     removeStaleTsBuildInfo("packages/db");
     await runSyncCommand(
-      pnpmCmd.bin,
-      [...pnpmCmd.prefixArgs, "--filter", "@scace/db", "build"],
+      bunBin,
+      ["--filter", "@scace/db", "build"],
       rootDir,
       "@scace/db build",
     );
@@ -169,8 +154,8 @@ async function ensureBackendPackagesBuilt() {
   if (needsSdkBuild) {
     removeStaleTsBuildInfo("packages/sdk");
     await runSyncCommand(
-      pnpmCmd.bin,
-      [...pnpmCmd.prefixArgs, "--filter", "@scace/sdk", "build"],
+      bunBin,
+      ["--filter", "@scace/sdk", "build"],
       rootDir,
       "@scace/sdk build",
     );
@@ -309,20 +294,10 @@ function registerChild(proc, label) {
 const docsReadyPromise = ensureDocsCatalogGenerated().then(() => {
   if (shuttingDown) return;
   const docsProc = spawn(
-    docsViteBin ?? pnpmCmd.bin,
+    docsViteBin ?? bunBin,
     docsViteBin
       ? ["dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0"]
-      : [
-          ...pnpmCmd.prefixArgs,
-          "run",
-          "dev",
-          "--",
-          "--port",
-          docsPort,
-          "--strictPort",
-          "--host",
-          "0.0.0.0",
-        ],
+      : ["run", "dev", "--port", docsPort, "--strictPort", "--host", "0.0.0.0"],
     {
       ...spawnOptionsBase,
       cwd: path.join(rootDir, "apps/docs"),
@@ -340,8 +315,8 @@ const docsReadyPromise = ensureDocsCatalogGenerated().then(() => {
 const backendReadyPromise = ensureBackendPackagesBuilt().then(() => {
   if (shuttingDown) return;
   const apiProc = spawn(
-    tsxBin ?? pnpmCmd.bin,
-    tsxBin ? ["watch", "src/main.ts"] : [...pnpmCmd.prefixArgs, "run", "dev"],
+    tsxBin ?? bunBin,
+    tsxBin ? ["watch", "src/main.ts"] : ["run", "dev"],
     {
       ...spawnOptionsBase,
       cwd: path.join(rootDir, "apps/api"),
@@ -357,20 +332,10 @@ const backendReadyPromise = ensureBackendPackagesBuilt().then(() => {
   registerChild(apiProc, "@scace/api");
 
   const authProc = spawn(
-    authViteBin ?? pnpmCmd.bin,
+    authViteBin ?? bunBin,
     authViteBin
       ? ["dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0"]
-      : [
-          ...pnpmCmd.prefixArgs,
-          "run",
-          "dev",
-          "--",
-          "--port",
-          authPort,
-          "--strictPort",
-          "--host",
-          "0.0.0.0",
-        ],
+      : ["run", "dev", "--port", authPort, "--strictPort", "--host", "0.0.0.0"],
     {
       ...spawnOptionsBase,
       cwd: path.join(rootDir, "apps/auth"),

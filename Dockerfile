@@ -1,13 +1,14 @@
+FROM oven/bun:1-slim AS bun-bin
+
 FROM node:22-bookworm-slim AS base
-ENV PNPM_HOME="/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && \
-    rm -rf /var/lib/apt/lists/* && corepack enable
+    rm -rf /var/lib/apt/lists/*
 
 FROM base AS deps
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc ./
+COPY package.json bun.lock ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/app/package.json ./apps/app/package.json
 COPY apps/auth/package.json ./apps/auth/package.json
@@ -17,14 +18,14 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN bun install --frozen-lockfile
 
 FROM deps AS builder
 WORKDIR /app
 
 COPY . .
 
-RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && pnpm --filter @scace/db db:generate && pnpm build
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && bun --filter @scace/db db:generate && bun run build
 
 FROM base AS runner
 WORKDIR /app
@@ -33,7 +34,7 @@ ENV NODE_ENV=production
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 scace
 
-COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
+COPY --from=builder /app/package.json /app/bun.lock ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules

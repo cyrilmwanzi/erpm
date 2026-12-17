@@ -253,7 +253,7 @@ console.log(overview.organization.name, items.items.length);`,
     groupTitle: "Getting Started",
     title: "Monorepo Architecture",
     subtitle: "Workspace packages, runtime boundaries, and Prisma isolation model",
-    lead: "Scace is structured as a pnpm + Turborepo monorepo separating NestJS API services, Prisma database isolation, typed SDK distribution, and this TanStack Start developer portal.",
+    lead: "Scace is structured as a Bun + Turborepo monorepo separating NestJS API services, Prisma database isolation, typed SDK distribution, and this TanStack Start developer portal.",
     sections: [
       {
         id: "workspace-diagram",
@@ -826,7 +826,7 @@ console.log(
         heading: "Global Connection & Worker Topology",
         paragraphs: [
           "Configure TEMPORAL_ENABLED=true, TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE, and TEMPORAL_TASK_QUEUE on apps/api. Authentication supports both self-hosted gRPC (plain or mTLS via TEMPORAL_CLIENT_CERT_* / TEMPORAL_CLIENT_KEY_* / TEMPORAL_ROOT_CA_*) and Temporal Cloud via TEMPORAL_API_KEY.",
-          "Workers run embedded inside apps/api by default (TEMPORAL_EMBEDDED_WORKER_ENABLED=true) or as dedicated horizontal worker processes via pnpm --filter @scace/api worker.",
+          "Workers run embedded inside apps/api by default (TEMPORAL_EMBEDDED_WORKER_ENABLED=true) or as dedicated horizontal worker processes via bun --filter @scace/api worker.",
         ],
       },
       {

@@ -96,8 +96,8 @@ function runNpm(args, extraEnv = {}, cwd = repoRoot) {
   runCommand("npm", args, extraEnv, cwd);
 }
 
-function runPnpm(args, extraEnv = {}, cwd = repoRoot) {
-  runCommand("pnpm", args, extraEnv, cwd);
+function runBun(args, extraEnv = {}, cwd = repoRoot) {
+  runCommand("bun", args, extraEnv, cwd);
 }
 
 function isVersionAtLeast(current, minimum) {
@@ -183,12 +183,12 @@ function listLocalGitTags(cwd = repoRoot) {
 
 export function runChangesetWithTagOutput(
   changesetArgs = ["git-tag"],
-  { cwd = repoRoot, runCmd = runPnpm } = {},
+  { cwd = repoRoot, runCmd = runBun } = {},
 ) {
   const normalizedArgs = changesetArgs.map((arg) => (arg === "tag" ? "git-tag" : arg));
   const beforeTags = listLocalGitTags(cwd);
 
-  runCmd(["exec", "changeset", ...normalizedArgs], {}, cwd);
+  runCmd(["x", "changeset", ...normalizedArgs], {}, cwd);
 
   const afterTags = listLocalGitTags(cwd);
   const createdTags = [];
@@ -689,7 +689,7 @@ export function publishSdkPackage({
         );
       }
 
-      runCmd("pnpm", ["--filter", "@scace/sdk", "build"], {}, repoRoot);
+      runCmd("bun", ["--filter", "@scace/sdk", "build"], {}, repoRoot);
       runCmd("node", ["scripts/verify-sdk.mjs"], {}, sdkDir);
 
       const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
@@ -986,7 +986,7 @@ function main() {
       console.log(
         `[release] Versioning packages from ${pendingFiles.length} changeset file(s): ${pendingFiles.join(", ")}`,
       );
-      runPnpm(["exec", "changeset", "version"]);
+      runBun(["x", "changeset", "version"]);
       const nextVersion = getUnifiedVersion();
       syncUnifiedVersions(nextVersion);
       break;
@@ -1019,16 +1019,16 @@ function main() {
       );
 
       if (!flags.has("--skip-verify")) {
-        runPnpm(["db:generate"]);
-        runPnpm(["lint"]);
-        runPnpm(["typecheck"]);
-        runPnpm(["test"]);
-        runPnpm(["build"]);
-        runPnpm(["--filter", "@scace/sdk", "build"]);
-        runPnpm(["--filter", "@scace/sdk", "test"]);
+        runBun(["run", "db:generate"]);
+        runBun(["run", "lint"]);
+        runBun(["run", "typecheck"]);
+        runBun(["run", "test"]);
+        runBun(["run", "build"]);
+        runBun(["--filter", "@scace/sdk", "build"]);
+        runBun(["--filter", "@scace/sdk", "test"]);
       }
 
-      runPnpm(["exec", "changeset", "version"]);
+      runBun(["x", "changeset", "version"]);
       const nextVersion = getUnifiedVersion();
       syncUnifiedVersions(nextVersion);
 

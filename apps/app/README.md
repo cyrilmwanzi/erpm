@@ -14,7 +14,7 @@ View your app in AI Studio: https://ai.studio/apps/7f1d49ec-7dd3-4bf0-ae3b-bd426
 
 
 1. Install dependencies:
-   `pnpm install`
+   `bun install`
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
-   `pnpm --filter app dev`
+   `bun --filter app dev`

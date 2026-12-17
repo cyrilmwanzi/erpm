@@ -17,32 +17,33 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Generate route tree
-        run: pnpm run generate:routes
+        run: bun run generate:routes
 
       - name: TypeScript typecheck
-        run: pnpm exec tsc --noEmit
+        run: bunx tsc --noEmit
 
       - name: Biome lint and format check
-        run: pnpm run lint:biome
+        run: bun run lint:biome
 
       - name: Run Vitest suite
-        run: pnpm test
+        run: bun run test
 
       - name: Build production bundle
-        run: pnpm run build
+        run: bun run build
 
   docker-build:
     name: Docker Image Build & Smoke Test
