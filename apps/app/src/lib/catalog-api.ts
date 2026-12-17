@@ -271,23 +271,43 @@ export function mapLocationToBranch(loc: ApiLocation): Branch {
 }
 
 export function mapApiSupplierToErp(sup: ApiSupplier): Supplier {
+  const erpRaw =
+    isPlainRecord(sup.metadata) && isPlainRecord(sup.metadata.erp) ? sup.metadata.erp : {};
+  const category =
+    typeof erpRaw.category === 'string' && erpRaw.category.trim()
+      ? erpRaw.category.trim()
+      : 'General Supplier';
+  const contactName =
+    typeof erpRaw.contactName === 'string' && erpRaw.contactName.trim()
+      ? erpRaw.contactName.trim()
+      : sup.name;
+  const rating =
+    typeof erpRaw.rating === 'number' && Number.isFinite(erpRaw.rating) ? erpRaw.rating : 4.8;
+  const onTimeRate =
+    typeof erpRaw.onTimeRate === 'number' && Number.isFinite(erpRaw.onTimeRate)
+      ? erpRaw.onTimeRate
+      : 96;
+
   return {
     id: sup.id,
     code: sup.code,
     name: sup.name,
-    category: 'Catalog Supplier',
-    contactName: sup.name,
+    category,
+    contactName,
     email: sup.email ?? '',
     phone: sup.phone ?? '',
     leadTimeDays: sup.leadTimeDays ?? 7,
-    rating: 4.8,
-    onTimeRate: 96,
+    rating,
+    onTimeRate,
     status:
       sup.status === 'ACTIVE' ? 'Active' : sup.status === 'INACTIVE' ? 'Pending Review' : 'Blocked',
     city: sup.city ?? '',
     address: sup.addressLine1 ?? undefined,
     website: sup.website ?? undefined,
     taxId: sup.taxId ?? undefined,
+    paymentTerms: `Net ${sup.paymentTermsDays ?? 30}`,
+    primaryBranchId:
+      typeof erpRaw.primaryBranchId === 'string' ? erpRaw.primaryBranchId : undefined,
   };
 }
 

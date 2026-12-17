@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   Building2,
   CheckCircle2,
@@ -8,11 +9,14 @@ import {
   Edit3,
   FileCheck2,
   Globe,
+  Loader2,
   Mail,
   MessageSquarePlus,
   PackagePlus,
   Phone,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Star,
@@ -23,6 +27,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -52,24 +57,40 @@ import {
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
 import {
   calculateItemMarginPct,
   downloadCsv,
   formatCurrency,
-  getItemStock,
   getStockHealth,
 } from '@/lib/erp-logic';
-import { useWorkspace } from '@/lib/store';
+import {
+  type ApiPurchaseOrderStatus,
+  archiveSupplierRecord,
+  cancelSupplierPurchaseOrder,
+  createSupplierPurchaseOrder,
+  type ErpSupplierRecord,
+  fetchSupplierDetailData,
+  getApiErrorMessage,
+  removeSupplierItemMapping,
+  restoreSupplierRecord,
+  type SupplierAuditEntry,
+  type SupplierDetailData,
+  type SupplierMappedItemRecord,
+  type SupplierPurchaseOrderSummary,
+  type SupplierVendorBillSummary,
+  submitSupplierPurchaseOrder,
+  updateSupplierRecord,
+  upsertSupplierItemMapping,
+} from '@/lib/suppliers-api';
 import { cn } from '@/lib/utils';
 import type {
+  Branch,
   CatalogItem,
-  POLineItem,
-  POStatus,
   SupplierContact,
   SupplierDocument,
   SupplierDocumentStatus,
   SupplierNote,
-  SupplierStatus,
 } from '@/types/erp';
 
 export const Route = createFileRoute('/suppliers/$supplierId')({
@@ -78,15 +99,24 @@ export const Route = createFileRoute('/suppliers/$supplierId')({
 
 interface QuickPoLineDraft {
   itemId: string;
+  packId: string | null;
   sku: string;
+  supplierSku: string | null;
   name: string;
   quantity: number;
   unitCost: number;
 }
 
-function addDaysIso(baseIso: string, days: number): string {
-  const parts = baseIso.split('-').map(Number);
-  const dt = new Date(parts[0] || 2026, (parts[1] || 12) - 1, parts[2] || 13);
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysFromTodayIso(days: number): string {
+  const dt = new Date();
   dt.setDate(dt.getDate() + Math.max(1, days));
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, '0');
@@ -94,58 +124,97 @@ function addDaysIso(baseIso: string, days: number): string {
   return `${y}-${m}-${d}`;
 }
 
+function formatDateLabel(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatTimestampLabel(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function SupplierDetailPage() {
   const { supplierId } = Route.useParams();
-  const { state, dispatch } = useWorkspace();
-  const supplier = state.suppliers.find((s) => s.id === supplierId);
+  const { session, organization, user } = useAuth();
+
+  const [detail, setDetail] = React.useState<SupplierDetailData | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [notFound, setNotFound] = React.useState(false);
 
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [mutating, setMutating] = React.useState(false);
+  const [poActionId, setPoActionId] = React.useState<string | null>(null);
 
   // Edit Profile Sheet state
   const [editOpen, setEditOpen] = React.useState(false);
+  const [editError, setEditError] = React.useState<string | null>(null);
   const [editName, setEditName] = React.useState('');
   const [editCode, setEditCode] = React.useState('');
   const [editCategory, setEditCategory] = React.useState('');
-  const [editStatus, setEditStatus] = React.useState<SupplierStatus>('Active');
-  const [editPrimaryBranch, setEditPrimaryBranch] = React.useState('BR-EWR-01');
+  const [editStatus, setEditStatus] = React.useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
+  const [editPrimaryBranch, setEditPrimaryBranch] = React.useState('NONE');
   const [editCity, setEditCity] = React.useState('');
+  const [editStateCode, setEditStateCode] = React.useState('');
+  const [editPostalCode, setEditPostalCode] = React.useState('');
+  const [editCountry, setEditCountry] = React.useState('');
   const [editAddress, setEditAddress] = React.useState('');
   const [editWebsite, setEditWebsite] = React.useState('');
   const [editTaxId, setEditTaxId] = React.useState('');
   const [editContactName, setEditContactName] = React.useState('');
   const [editEmail, setEditEmail] = React.useState('');
   const [editPhone, setEditPhone] = React.useState('');
-  const [editLeadTime, setEditLeadTime] = React.useState('10');
-  const [editMinOrder, setEditMinOrder] = React.useState('1500');
-  const [editPaymentTerms, setEditPaymentTerms] = React.useState('Net 30');
+  const [editCurrency, setEditCurrency] = React.useState('USD');
+  const [editLeadTime, setEditLeadTime] = React.useState('7');
+  const [editPaymentTermsDays, setEditPaymentTermsDays] = React.useState('30');
+  const [editMinOrder, setEditMinOrder] = React.useState('0');
   const [editDiscountTerms, setEditDiscountTerms] = React.useState('');
-  const [editIncoterms, setEditIncoterms] = React.useState('DDP — Newark Hub');
-  const [editContractRenewal, setEditContractRenewal] = React.useState('2027-06-30');
-  const [editOnTimeRate, setEditOnTimeRate] = React.useState('95');
-  const [editFillRate, setEditFillRate] = React.useState('97');
-  const [editDefectRate, setEditDefectRate] = React.useState('0.8');
-  const [editRating, setEditRating] = React.useState('4.8');
+  const [editIncoterms, setEditIncoterms] = React.useState('');
+  const [editContractRenewal, setEditContractRenewal] = React.useState('');
+  const [editOnTimeRate, setEditOnTimeRate] = React.useState('100');
+  const [editFillRate, setEditFillRate] = React.useState('100');
+  const [editDefectRate, setEditDefectRate] = React.useState('0');
+  const [editRating, setEditRating] = React.useState('5.0');
+  const [editGeneralNotes, setEditGeneralNotes] = React.useState('');
 
   // Purchase Order tab filters
   const [poQuery, setPoQuery] = React.useState('');
-  const [poStatusFilter, setPoStatusFilter] = React.useState<'All' | POStatus>('All');
+  const [poStatusFilter, setPoStatusFilter] = React.useState<'ALL' | ApiPurchaseOrderStatus>('ALL');
 
-  // SKU tab filters & cost editor
+  // SKU tab filters & link/edit modal
   const [skuQuery, setSkuQuery] = React.useState('');
   const [skuLowOnly, setSkuLowOnly] = React.useState(false);
-  const [editingSku, setEditingSku] = React.useState<CatalogItem | null>(null);
-  const [skuCostInput, setSkuCostInput] = React.useState('');
-  const [skuReorderInput, setSkuReorderInput] = React.useState('');
-  const [skuLeadInput, setSkuLeadInput] = React.useState('');
+  const [skuSheetOpen, setSkuSheetOpen] = React.useState(false);
+  const [skuSheetMode, setSkuSheetMode] = React.useState<'create' | 'edit'>('create');
+  const [skuFormError, setSkuFormError] = React.useState<string | null>(null);
+  const [skuItemId, setSkuItemId] = React.useState('');
+  const [skuSupplierCodeInput, setSkuSupplierCodeInput] = React.useState('');
+  const [skuCostInput, setSkuCostInput] = React.useState('0');
+  const [skuMoqInput, setSkuMoqInput] = React.useState('1');
+  const [skuLeadInput, setSkuLeadInput] = React.useState('7');
+  const [skuPreferredInput, setSkuPreferredInput] = React.useState(true);
+  const [skuNotesInput, setSkuNotesInput] = React.useState('');
 
   // Quick Restock PO Sheet
   const [restockOpen, setRestockOpen] = React.useState(false);
-  const [restockBranchId, setRestockBranchId] = React.useState('BR-EWR-01');
-  const [restockDockBay, setRestockDockBay] = React.useState('Dock A · Bay 1');
-  const [restockExpectedDate, setRestockExpectedDate] = React.useState('2026-12-22');
-  const [restockPoStatus, setRestockPoStatus] = React.useState<'Draft' | 'Ordered'>('Ordered');
+  const [restockError, setRestockError] = React.useState<string | null>(null);
+  const [restockBranchId, setRestockBranchId] = React.useState('');
+  const [restockExpectedDate, setRestockExpectedDate] = React.useState(addDaysFromTodayIso(7));
+  const [restockPoMode, setRestockPoMode] = React.useState<'SUBMITTED' | 'DRAFT'>('SUBMITTED');
   const [restockNotes, setRestockNotes] = React.useState('');
   const [restockLines, setRestockLines] = React.useState<QuickPoLineDraft[]>([]);
+  const [addRestockItemId, setAddRestockItemId] = React.useState('');
 
   // Contacts tab modal
   const [contactOpen, setContactOpen] = React.useState(false);
@@ -161,39 +230,12 @@ export function SupplierDetailPage() {
   const [docCategory, setDocCategory] =
     React.useState<SupplierDocument['category']>('Quality & Compliance');
   const [docCode, setDocCode] = React.useState('');
-  const [docExpiry, setDocExpiry] = React.useState('2027-12-31');
+  const [docExpiry, setDocExpiry] = React.useState(addDaysFromTodayIso(365));
   const [docStatus, setDocStatus] = React.useState<SupplierDocumentStatus>('Verified');
 
   // Notes form
   const [noteCategory, setNoteCategory] = React.useState<SupplierNote['category']>('QBR Review');
   const [noteText, setNoteText] = React.useState('');
-
-  React.useEffect(() => {
-    if (!supplier) return;
-    setEditName(supplier.name);
-    setEditCode(supplier.code ?? '');
-    setEditCategory(supplier.category);
-    setEditStatus(supplier.status);
-    setEditPrimaryBranch(supplier.primaryBranchId ?? state.branches[0]?.id ?? 'BR-EWR-01');
-    setEditCity(supplier.city);
-    setEditAddress(supplier.address ?? '');
-    setEditWebsite(supplier.website ?? '');
-    setEditTaxId(supplier.taxId ?? '');
-    setEditContactName(supplier.contactName);
-    setEditEmail(supplier.email);
-    setEditPhone(supplier.phone);
-    setEditLeadTime(String(supplier.leadTimeDays));
-    setEditMinOrder(String(supplier.minOrderValue ?? 1500));
-    setEditPaymentTerms(supplier.paymentTerms ?? 'Net 30');
-    setEditDiscountTerms(supplier.discountTerms ?? 'Net 30');
-    setEditIncoterms(supplier.incoterms ?? 'DDP — Newark Hub');
-    setEditContractRenewal(supplier.contractRenewal ?? '2027-06-30');
-    setEditOnTimeRate(String(supplier.onTimeRate));
-    setEditFillRate(String(supplier.fillRatePct ?? 97));
-    setEditDefectRate(String(supplier.defectRatePct ?? 0.8));
-    setEditRating(String(supplier.rating));
-    setRestockBranchId(supplier.primaryBranchId ?? state.branches[0]?.id ?? 'BR-EWR-01');
-  }, [supplier, state.branches]);
 
   const showNotice = React.useCallback((msg: string) => {
     setNotice(msg);
@@ -203,58 +245,169 @@ export function SupplierDetailPage() {
     }, 3200);
   }, []);
 
-  if (!supplier) {
+  const loadDetail = React.useCallback(async () => {
+    if (!session || !organization?.id) {
+      setLoading(false);
+      setLoadError('No active organization context selected.');
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    setNotFound(false);
+    try {
+      const data = await fetchSupplierDetailData(session, supplierId);
+      if (!data) {
+        setDetail(null);
+        setNotFound(true);
+      } else {
+        setDetail(data);
+      }
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, 'Failed to load supplier profile from Scace API.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, supplierId]);
+
+  React.useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  const supplier: ErpSupplierRecord | null = detail?.supplier ?? null;
+  const branches: Branch[] = detail?.branches ?? [];
+  const supplierItems: SupplierMappedItemRecord[] = detail?.supplierItems ?? [];
+  const catalogItems: CatalogItem[] = detail?.catalogItems ?? [];
+  const unlinkedSuppliedCatalogItems: CatalogItem[] = detail?.unlinkedSuppliedCatalogItems ?? [];
+  const supplierPOs: SupplierPurchaseOrderSummary[] = detail?.purchaseOrders ?? [];
+  const vendorBills: SupplierVendorBillSummary[] = detail?.vendorBills ?? [];
+  const auditLogs: SupplierAuditEntry[] = detail?.auditLogs ?? [];
+  const displayCurrency = supplier?.currency || detail?.defaultCurrency || 'USD';
+
+  React.useEffect(() => {
+    if (!supplier) return;
+    setEditName(supplier.name);
+    setEditCode(supplier.code);
+    setEditCategory(supplier.category);
+    setEditStatus(supplier.apiStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE');
+    setEditPrimaryBranch(
+      supplier.primaryBranchId && branches.some((b) => b.id === supplier.primaryBranchId)
+        ? supplier.primaryBranchId
+        : 'NONE',
+    );
+    setEditCity(supplier.city);
+    setEditStateCode(supplier.state);
+    setEditPostalCode(supplier.postalCode);
+    setEditCountry(supplier.country);
+    setEditAddress(supplier.addressLine1);
+    setEditWebsite(supplier.website);
+    setEditTaxId(supplier.taxId);
+    setEditContactName(supplier.contactName);
+    setEditEmail(supplier.email);
+    setEditPhone(supplier.phone);
+    setEditCurrency(supplier.currency);
+    setEditLeadTime(String(supplier.leadTimeDays));
+    setEditPaymentTermsDays(String(supplier.paymentTermsDays));
+    setEditMinOrder(String(supplier.minOrderValue));
+    setEditDiscountTerms(supplier.discountTerms);
+    setEditIncoterms(supplier.incoterms);
+    setEditContractRenewal(supplier.contractRenewal);
+    setEditOnTimeRate(String(supplier.onTimeRate));
+    setEditFillRate(String(supplier.fillRatePct));
+    setEditDefectRate(String(supplier.defectRatePct));
+    setEditRating(String(supplier.rating));
+    setEditGeneralNotes(supplier.notes);
+    setRestockBranchId(
+      supplier.primaryBranchId && branches.some((b) => b.id === supplier.primaryBranchId)
+        ? supplier.primaryBranchId
+        : (branches[0]?.id ?? ''),
+    );
+  }, [supplier, branches]);
+
+  if (loading && !supplier) {
     return (
-      <div className="bg-card border border-border rounded-[6px] p-8 text-center">
-        <p className="text-sm font-semibold">Supplier {supplierId} not found</p>
-        <Button
-          variant="outline"
-          size="sm"
-          nativeButton={false}
-          className="mt-3"
-          render={<Link to="/suppliers" />}
-        >
+      <div className="bg-card border border-border rounded-[6px] p-12 flex flex-col items-center justify-center gap-3">
+        <Loader2 className="size-6 animate-spin text-primary" />
+        <p className="text-xs text-muted-foreground">Loading supplier profile from Scace API...</p>
+      </div>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-8 text-center space-y-3">
+        <p className="text-sm font-semibold">Supplier {supplierId} was not found</p>
+        <p className="text-xs text-muted-foreground">
+          It may belong to a different organization or may have been removed.
+        </p>
+        <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/suppliers" />}>
           Back to Suppliers
         </Button>
       </div>
     );
   }
 
-  const suppliedItems = state.items.filter((i) => i.supplierId === supplier.id);
-  const supplierPOs = state.purchaseOrders.filter((p) => p.supplierId === supplier.id);
-
-  const lowStockItems = suppliedItems.filter((item) => {
-    if (item.type === 'service') return false;
-    const totalStock = getItemStock(item, 'ALL');
-    const health = getStockHealth(
-      totalStock,
-      item.reorderPoint * Math.max(1, state.branches.length),
+  if (!supplier) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-8 text-center space-y-3">
+        <p className="text-sm font-semibold text-status-error-fg">Unable to load supplier</p>
+        <p className="text-xs text-muted-foreground">{loadError ?? 'Unknown API error.'}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void loadDetail()}>
+            Retry
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link to="/suppliers" />}
+          >
+            Back to Suppliers
+          </Button>
+        </div>
+      </div>
     );
-    const anyBranchLow = state.branches.some(
+  }
+
+  const isArchived = supplier.apiStatus === 'ARCHIVED';
+  const canCreateOrder = supplier.apiStatus === 'ACTIVE' && branches.length > 0;
+
+  const lowStockItems = supplierItems.filter((item) => {
+    if (item.type === 'SERVICE' || item.reorderPoint <= 0) return false;
+    const totalHealth = getStockHealth(
+      item.totalStock,
+      item.reorderPoint * Math.max(1, branches.length),
+    );
+    const anyBranchLow = branches.some(
       (b) => getStockHealth(item.stockByBranch[b.id] ?? 0, item.reorderPoint) !== 'In Stock',
     );
-    return health !== 'In Stock' || anyBranchLow;
+    return totalHealth !== 'In Stock' || anyBranchLow;
   });
 
-  const openPOs = supplierPOs.filter((p) => p.status !== 'Received');
-  const openPoExposure = openPOs.reduce(
-    (sum, po) =>
-      sum +
-      po.items.reduce((s, l) => s + l.orderedQty * l.unitCost, 0) +
-      (po.freightCost ?? 0) +
-      (po.importDuties ?? 0),
-    0,
+  const openPOs = supplierPOs.filter(
+    (p) =>
+      p.apiStatus === 'DRAFT' ||
+      p.apiStatus === 'SUBMITTED' ||
+      p.apiStatus === 'PARTIALLY_RECEIVED',
   );
+  const openPoExposure = openPOs.reduce((sum, po) => sum + po.total, 0);
 
-  const primaryBranch = state.branches.find((b) => b.id === supplier.primaryBranchId);
+  const nonVoidBills = vendorBills.filter((b) => b.apiStatus !== 'VOID');
+  const billedSpend = nonVoidBills.reduce((sum, b) => sum + b.total, 0);
+  const openApBalance = nonVoidBills.reduce((sum, b) => sum + b.balanceDue, 0);
+  const orderedSpend = supplierPOs
+    .filter((p) => p.apiStatus !== 'CANCELLED')
+    .reduce((sum, po) => sum + po.total, 0);
+  const ytdSpend = billedSpend > 0 ? billedSpend : orderedSpend;
+
+  const primaryBranch = branches.find((b) => b.id === supplier.primaryBranchId);
 
   const contacts: SupplierContact[] =
-    supplier.contacts && supplier.contacts.length > 0
+    supplier.contacts.length > 0
       ? supplier.contacts
       : [
           {
-            id: `CNT-${supplier.id}-1`,
-            name: supplier.contactName,
+            id: `CNT-PRIMARY-${supplier.id}`,
+            name: supplier.contactName || supplier.name,
             role: 'Primary Account Contact',
             department: 'Account Rep',
             email: supplier.email,
@@ -263,184 +416,399 @@ export function SupplierDetailPage() {
           },
         ];
 
-  const documents: SupplierDocument[] = supplier.documents ?? [];
-  const notes: SupplierNote[] = supplier.notes ?? [];
+  const documents: SupplierDocument[] = supplier.documents;
+  const vendorNotes: SupplierNote[] = supplier.vendorNotes;
 
-  const supplierPoIds = new Set(supplierPOs.map((p) => p.id));
-  const relatedAudit = state.auditLog.filter(
-    (entry) =>
-      entry.entityId === supplier.id ||
-      supplierPoIds.has(entry.entityId) ||
-      entry.summary.includes(supplier.id),
-  );
-
-  // Spend breakdown by receiving branch
-  const spendByBranch = state.branches
+  const spendByBranch = branches
     .map((branch) => {
-      const branchPos = supplierPOs.filter((p) => p.branchId === branch.id);
-      const total = branchPos.reduce(
-        (sum, po) =>
-          sum +
-          po.items.reduce((s, l) => s + l.orderedQty * l.unitCost, 0) +
-          (po.freightCost ?? 0) +
-          (po.importDuties ?? 0),
-        0,
+      const branchPos = supplierPOs.filter(
+        (p) => p.locationId === branch.id && p.apiStatus !== 'CANCELLED',
       );
-      return { branchId: branch.id, branchName: branch.name, poCount: branchPos.length, total };
+      const total = branchPos.reduce((sum, po) => sum + po.total, 0);
+      return {
+        branchId: branch.id,
+        branchCode: branch.code || branch.id,
+        branchName: branch.name,
+        poCount: branchPos.length,
+        total,
+      };
     })
     .filter((b) => b.poCount > 0);
   const maxBranchSpend = Math.max(1, ...spendByBranch.map((b) => b.total));
 
   const filteredPOs = supplierPOs.filter((po) => {
-    if (poStatusFilter !== 'All' && po.status !== poStatusFilter) return false;
+    if (poStatusFilter !== 'ALL' && po.apiStatus !== poStatusFilter) return false;
     const q = poQuery.trim().toLowerCase();
     if (!q) return true;
-    return `${po.id} ${po.branchId} ${po.dockBay} ${po.notes}`.toLowerCase().includes(q);
+    return `${po.poNumber} ${po.id} ${po.locationCode} ${po.locationName} ${po.notes}`
+      .toLowerCase()
+      .includes(q);
   });
 
-  const filteredSkus = suppliedItems.filter((item) => {
-    if (skuLowOnly && !lowStockItems.some((l) => l.id === item.id)) return false;
+  const filteredSkus = supplierItems.filter((item) => {
+    if (skuLowOnly && !lowStockItems.some((l) => l.itemId === item.itemId)) return false;
     const q = skuQuery.trim().toLowerCase();
     if (!q) return true;
-    return `${item.id} ${item.sku} ${item.name} ${item.category}`.toLowerCase().includes(q);
+    return `${item.itemId} ${item.sku} ${item.supplierSku} ${item.name} ${item.category}`
+      .toLowerCase()
+      .includes(q);
   });
 
-  const fillRatePct = supplier.fillRatePct ?? 96.5;
-  const defectRatePct = supplier.defectRatePct ?? 0.8;
-  const qaPassPct = Math.max(0, Number((100 - defectRatePct).toFixed(1)));
+  const mappedItemIds = new Set(supplierItems.map((si) => si.itemId));
+  const linkableCatalogItems = catalogItems.filter((item) => !mappedItemIds.has(item.id));
 
-  const handleStatusChange = (nextStatus: SupplierStatus) => {
-    if (nextStatus === supplier.status) return;
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { status: nextStatus },
-      auditSummary: `Changed supplier ${supplier.id} status from ${supplier.status} to ${nextStatus}.`,
-    });
-    showNotice(`Vendor status set to ${nextStatus}.`);
+  const qaPassPct = Math.max(0, Number((100 - supplier.defectRatePct).toFixed(1)));
+  const currentActorName = user?.name?.trim() || user?.email || 'Procurement Team';
+
+  const handleStatusChange = async (nextStatus: 'ACTIVE' | 'INACTIVE') => {
+    if (nextStatus === supplier.apiStatus || isArchived) return;
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, { status: nextStatus });
+      showNotice(`Vendor status set to ${nextStatus === 'ACTIVE' ? 'Active' : 'Inactive'}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update supplier status.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleArchiveSupplier = async () => {
+    setMutating(true);
+    try {
+      await archiveSupplierRecord(session, supplier.id, 'Archived from supplier detail view');
+      showNotice(`Archived ${supplier.name}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to archive supplier.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleRestoreSupplier = async () => {
+    setMutating(true);
+    try {
+      await restoreSupplierRecord(
+        session,
+        supplier.id,
+        'ACTIVE',
+        'Restored from supplier detail view',
+      );
+      showNotice(`Restored ${supplier.name} to Active.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to restore supplier.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clampedOnTime = Math.max(0, Math.min(100, Number.parseFloat(editOnTimeRate) || 95));
-    const clampedFill = Math.max(0, Math.min(100, Number.parseFloat(editFillRate) || 97));
-    const clampedDefect = Math.max(0, Math.min(100, Number.parseFloat(editDefectRate) || 0.8));
-    const clampedRating = Math.max(1, Math.min(5, Number.parseFloat(editRating) || 4.8));
+    setEditError(null);
+    setMutating(true);
+    try {
+      const clampedOnTime = Math.max(0, Math.min(100, Number.parseFloat(editOnTimeRate) || 0));
+      const clampedFill = Math.max(0, Math.min(100, Number.parseFloat(editFillRate) || 0));
+      const clampedDefect = Math.max(0, Math.min(100, Number.parseFloat(editDefectRate) || 0));
+      const clampedRating = Math.max(1, Math.min(5, Number.parseFloat(editRating) || 5));
 
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        code: editCode.trim() || supplier.code,
         name: editName.trim() || supplier.name,
-        code: editCode.trim().toUpperCase() || supplier.code,
-        category: editCategory.trim() || supplier.category,
         status: editStatus,
-        primaryBranchId: editPrimaryBranch,
-        city: editCity.trim() || supplier.city,
-        address: editAddress.trim() || undefined,
-        website: editWebsite.trim() || undefined,
-        taxId: editTaxId.trim() || undefined,
-        contactName: editContactName.trim() || supplier.contactName,
-        email: editEmail.trim() || supplier.email,
-        phone: editPhone.trim() || supplier.phone,
-        leadTimeDays: Math.max(1, Number.parseInt(editLeadTime, 10) || supplier.leadTimeDays),
-        minOrderValue: Math.max(0, Number.parseFloat(editMinOrder) || 0),
-        paymentTerms: editPaymentTerms.trim() || 'Net 30',
-        discountTerms: editDiscountTerms.trim() || undefined,
-        incoterms: editIncoterms.trim() || 'DDP',
-        contractRenewal: editContractRenewal.trim() || '2027-06-30',
-        onTimeRate: clampedOnTime,
-        fillRatePct: clampedFill,
-        defectRatePct: clampedDefect,
-        rating: clampedRating,
-      },
-      auditSummary: `Updated profile, commercial terms, and SLA benchmarks for ${supplier.name}.`,
-    });
-    setEditOpen(false);
-    showNotice('Saved supplier profile & commercial terms.');
+        email: editEmail,
+        phone: editPhone,
+        website: editWebsite,
+        taxId: editTaxId,
+        paymentTermsDays: Number.parseInt(editPaymentTermsDays, 10) || 0,
+        currency: editCurrency.trim().toUpperCase() || supplier.currency,
+        leadTimeDays: Number.parseInt(editLeadTime, 10) || 0,
+        addressLine1: editAddress,
+        city: editCity,
+        state: editStateCode,
+        postalCode: editPostalCode,
+        country: editCountry,
+        notes: editGeneralNotes,
+        erpPatch: {
+          category: editCategory.trim() || 'General Supplier',
+          contactName: editContactName.trim() || editName.trim() || supplier.name,
+          primaryBranchId: editPrimaryBranch !== 'NONE' ? editPrimaryBranch : '',
+          minOrderValue: Math.max(0, Number.parseFloat(editMinOrder) || 0),
+          discountTerms: editDiscountTerms.trim(),
+          incoterms: editIncoterms.trim(),
+          contractRenewal: editContractRenewal.trim(),
+          onTimeRate: clampedOnTime,
+          fillRatePct: clampedFill,
+          defectRatePct: clampedDefect,
+          rating: clampedRating,
+        },
+      });
+
+      setEditOpen(false);
+      showNotice('Saved supplier profile & commercial terms.');
+      await loadDetail();
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to save supplier profile.');
+      setEditError(msg);
+      toast.error(msg);
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const openRestockSheet = (seedItems: CatalogItem[]) => {
-    const baseItems = seedItems.length > 0 ? seedItems : suppliedItems.slice(0, 2);
-    setRestockLines(
-      baseItems.map((item) => {
-        const branchStock = item.stockByBranch[restockBranchId] ?? 0;
-        const suggestedQty = Math.max(25, item.reorderPoint * 2 - branchStock);
-        return {
-          itemId: item.id,
-          sku: item.sku,
-          name: item.name,
-          quantity: suggestedQty,
-          unitCost: item.costBasis,
-        };
-      }),
-    );
-    setRestockExpectedDate(addDaysIso('2026-12-13', supplier.leadTimeDays));
-    setRestockNotes(`Restock order generated from ${supplier.name} (${supplier.id}) vendor hub.`);
+  const openRestockSheet = (seedItems: SupplierMappedItemRecord[]) => {
+    const fallbackCatalog = catalogItems.filter((c) => c.type !== 'service').slice(0, 2);
+    const lines: QuickPoLineDraft[] =
+      seedItems.length > 0
+        ? seedItems.map((item) => {
+            const branchStock = restockBranchId ? (item.stockByBranch[restockBranchId] ?? 0) : 0;
+            const suggestedQty = Math.max(
+              item.minOrderQty,
+              item.reorderPoint > 0 ? Math.max(1, item.reorderPoint * 2 - branchStock) : 10,
+            );
+            return {
+              itemId: item.itemId,
+              packId: item.packId,
+              sku: item.sku,
+              supplierSku: item.supplierSku || null,
+              name: item.name,
+              quantity: suggestedQty,
+              unitCost: item.unitCost,
+            };
+          })
+        : fallbackCatalog.map((item) => ({
+            itemId: item.id,
+            packId: null,
+            sku: item.sku,
+            supplierSku: null,
+            name: item.name,
+            quantity: Math.max(10, item.reorderPoint),
+            unitCost: item.costBasis,
+          }));
+
+    setRestockLines(lines);
+    setRestockExpectedDate(addDaysFromTodayIso(supplier.leadTimeDays || 7));
+    setRestockNotes(`Replenishment PO for ${supplier.name} (${supplier.code}).`);
+    setRestockError(null);
+    setAddRestockItemId('');
     setRestockOpen(true);
   };
 
-  const handleCreateRestockPo = (e: React.FormEvent) => {
-    e.preventDefault();
-    const validLines: POLineItem[] = restockLines
-      .filter((l) => l.quantity > 0)
-      .map((l) => ({
-        itemId: l.itemId,
-        sku: l.sku,
-        name: l.name,
-        orderedQty: Math.max(1, Math.round(l.quantity)),
-        receivedQty: 0,
-        unitCost: Math.max(0, l.unitCost),
-      }));
-    if (validLines.length === 0) return;
+  const handleAddRestockLine = (itemId: string | null) => {
+    if (!itemId || restockLines.some((l) => l.itemId === itemId)) return;
+    const mapped = supplierItems.find((s) => s.itemId === itemId);
+    if (mapped) {
+      setRestockLines((prev) => [
+        ...prev,
+        {
+          itemId: mapped.itemId,
+          packId: mapped.packId,
+          sku: mapped.sku,
+          supplierSku: mapped.supplierSku || null,
+          name: mapped.name,
+          quantity: Math.max(1, mapped.minOrderQty),
+          unitCost: mapped.unitCost,
+        },
+      ]);
+      setAddRestockItemId('');
+      return;
+    }
+    const cat = catalogItems.find((c) => c.id === itemId);
+    if (cat) {
+      setRestockLines((prev) => [
+        ...prev,
+        {
+          itemId: cat.id,
+          packId: null,
+          sku: cat.sku,
+          supplierSku: null,
+          name: cat.name,
+          quantity: Math.max(1, cat.reorderPoint || 10),
+          unitCost: cat.costBasis,
+        },
+      ]);
+      setAddRestockItemId('');
+    }
+  };
 
-    const poPrefix = state.settings.prefixes?.po ?? 'PO-';
-    const poId = `${poPrefix}${Math.floor(8850 + Math.random() * 900)}`;
-    dispatch({
-      type: 'CREATE_PO',
-      po: {
-        id: poId,
+  const handleCreateRestockPo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRestockError(null);
+    if (!restockBranchId) {
+      setRestockError('Select a receiving location first.');
+      return;
+    }
+    const validLines = restockLines.filter((l) => l.quantity > 0);
+    if (validLines.length === 0) {
+      setRestockError('Add at least one SKU line with quantity >= 1.');
+      return;
+    }
+
+    setMutating(true);
+    try {
+      const created = await createSupplierPurchaseOrder(session, {
         supplierId: supplier.id,
-        branchId: restockBranchId,
-        status: restockPoStatus,
-        expectedDate: restockExpectedDate,
-        createdAt: '2026-12-13',
-        dockBay: restockDockBay.trim() || 'Dock A · Bay 1',
-        paymentTerms: supplier.paymentTerms ?? 'Net 30',
-        incoterms: supplier.incoterms ?? 'DDP',
-        freightCost: 140,
-        importDuties: 0,
-        notes: restockNotes.trim() || `Vendor restock PO for ${supplier.name}`,
-        items: validLines,
-      },
-    });
-    setRestockOpen(false);
-    showNotice(`Created ${restockPoStatus} purchase order ${poId}.`);
+        locationId: restockBranchId,
+        currency: supplier.currency,
+        expectedDate: restockExpectedDate || null,
+        notes: restockNotes.trim() || null,
+        submitImmediately: restockPoMode === 'SUBMITTED',
+        lines: validLines.map((l) => ({
+          itemId: l.itemId,
+          packId: l.packId,
+          orderedQty: Math.max(1, Math.round(l.quantity)),
+          unitCost: Math.max(0, l.unitCost),
+          supplierSku: l.supplierSku,
+        })),
+      });
+      setRestockOpen(false);
+      showNotice(
+        `Created ${created.status === 'SUBMITTED' ? 'submitted' : 'draft'} PO ${created.poNumber}.`,
+      );
+      await loadDetail();
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to create purchase order.');
+      setRestockError(msg);
+      toast.error(msg);
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const openSkuCostEditor = (item: CatalogItem) => {
-    setEditingSku(item);
-    setSkuCostInput(String(item.costBasis));
-    setSkuReorderInput(String(item.reorderPoint));
-    setSkuLeadInput(String(item.leadTimeDays ?? supplier.leadTimeDays));
+  const handleSubmitDraftPo = async (po: SupplierPurchaseOrderSummary) => {
+    setPoActionId(po.id);
+    try {
+      const updated = await submitSupplierPurchaseOrder(session, po.id);
+      showNotice(`Submitted PO ${updated.poNumber}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, `Failed to submit ${po.poNumber}.`));
+    } finally {
+      setPoActionId(null);
+    }
   };
 
-  const handleSaveSkuCost = (e: React.FormEvent) => {
+  const handleCancelPo = async (po: SupplierPurchaseOrderSummary) => {
+    setPoActionId(po.id);
+    try {
+      const cancelled = await cancelSupplierPurchaseOrder(
+        session,
+        po.id,
+        'Cancelled from supplier workspace',
+      );
+      showNotice(`Cancelled PO ${cancelled.poNumber}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, `Failed to cancel ${po.poNumber}.`));
+    } finally {
+      setPoActionId(null);
+    }
+  };
+
+  const openCreateSkuMappingSheet = () => {
+    const firstCandidate = unlinkedSuppliedCatalogItems[0] ?? linkableCatalogItems[0];
+    setSkuSheetMode('create');
+    setSkuFormError(null);
+    setSkuItemId(firstCandidate?.id ?? '');
+    setSkuSupplierCodeInput('');
+    setSkuCostInput(firstCandidate ? String(firstCandidate.costBasis) : '0');
+    setSkuMoqInput('1');
+    setSkuLeadInput(String(supplier.leadTimeDays || 7));
+    setSkuPreferredInput(true);
+    setSkuNotesInput('');
+    setSkuSheetOpen(true);
+  };
+
+  const openEditSkuMappingSheet = (mapping: SupplierMappedItemRecord) => {
+    setSkuSheetMode('edit');
+    setSkuFormError(null);
+    setSkuItemId(mapping.itemId);
+    setSkuSupplierCodeInput(mapping.supplierSku);
+    setSkuCostInput(String(mapping.unitCost));
+    setSkuMoqInput(String(mapping.minOrderQty));
+    setSkuLeadInput(String(mapping.leadTimeDays));
+    setSkuPreferredInput(mapping.isPreferred);
+    setSkuNotesInput(mapping.notes);
+    setSkuSheetOpen(true);
+  };
+
+  const handleSaveSkuMapping = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingSku) return;
-    const costBasis = Math.max(0.01, Number.parseFloat(skuCostInput) || editingSku.costBasis);
-    const reorderPoint = Math.max(0, Number.parseInt(skuReorderInput, 10) || 0);
-    const leadTimeDays = Math.max(1, Number.parseInt(skuLeadInput, 10) || supplier.leadTimeDays);
-    dispatch({
-      type: 'UPDATE_ITEM',
-      itemId: editingSku.id,
-      patch: { costBasis, reorderPoint, leadTimeDays },
-    });
-    showNotice(`Updated cost basis and reorder point for ${editingSku.sku}.`);
-    setEditingSku(null);
+    if (!skuItemId) {
+      setSkuFormError('Select a catalog item to bind.');
+      return;
+    }
+    setSkuFormError(null);
+    setMutating(true);
+    try {
+      await upsertSupplierItemMapping(session, supplier.id, {
+        itemId: skuItemId,
+        supplierSku: skuSupplierCodeInput,
+        unitCost: Math.max(0, Number.parseFloat(skuCostInput) || 0),
+        currency: supplier.currency,
+        minOrderQty: Math.max(1, Number.parseInt(skuMoqInput, 10) || 1),
+        leadTimeDays: Math.max(0, Number.parseInt(skuLeadInput, 10) || 0),
+        isPreferred: skuPreferredInput,
+        notes: skuNotesInput,
+      });
+      setSkuSheetOpen(false);
+      showNotice(
+        skuSheetMode === 'create'
+          ? 'Linked catalog SKU to supplier price matrix.'
+          : 'Updated supplier SKU pricing and lead-time terms.',
+      );
+      await loadDetail();
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Failed to save supplier SKU mapping.');
+      setSkuFormError(msg);
+      toast.error(msg);
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddContact = (e: React.FormEvent) => {
+  const handleRemoveSkuMapping = async (mapping: SupplierMappedItemRecord) => {
+    setMutating(true);
+    try {
+      await removeSupplierItemMapping(session, supplier.id, mapping.itemId);
+      showNotice(`Removed ${mapping.sku} from ${supplier.code} matrix.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, `Failed to remove ${mapping.sku}.`));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleSyncCatalogSupplierLinks = async () => {
+    if (unlinkedSuppliedCatalogItems.length === 0) return;
+    setMutating(true);
+    try {
+      for (const item of unlinkedSuppliedCatalogItems) {
+        await upsertSupplierItemMapping(session, supplier.id, {
+          itemId: item.id,
+          unitCost: item.costBasis,
+          currency: supplier.currency,
+          minOrderQty: 1,
+          leadTimeDays: item.leadTimeDays ?? supplier.leadTimeDays,
+          isPreferred: true,
+        });
+      }
+      showNotice(
+        `Linked ${unlinkedSuppliedCatalogItems.length} catalog item(s) to ${supplier.code}.`,
+      );
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to sync catalog items.'));
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cntName.trim() || !cntEmail.trim()) return;
     const nextContact: SupplierContact = {
@@ -449,43 +817,56 @@ export function SupplierDetailPage() {
       role: cntRole.trim() || cntDept,
       department: cntDept,
       email: cntEmail.trim(),
-      phone: cntPhone.trim() || '+1 (800) 555-0100',
+      phone: cntPhone.trim(),
       isPrimary: contacts.length === 0,
     };
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { contacts: [...contacts, nextContact] },
-      auditSummary: `Added vendor contact ${nextContact.name} (${nextContact.department}) to ${supplier.id}.`,
-    });
-    setContactOpen(false);
-    setCntName('');
-    setCntRole('');
-    setCntEmail('');
-    setCntPhone('');
-    showNotice(`Added contact ${nextContact.name}.`);
+    const nextContacts =
+      supplier.contacts.length === 0 ? [contacts[0], nextContact] : [...contacts, nextContact];
+
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { contacts: nextContacts },
+      });
+      setContactOpen(false);
+      setCntName('');
+      setCntRole('');
+      setCntEmail('');
+      setCntPhone('');
+      showNotice(`Added contact ${nextContact.name}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to save contact.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleSetPrimaryContact = (contact: SupplierContact) => {
+  const handleSetPrimaryContact = async (contact: SupplierContact) => {
     const updatedContacts = contacts.map((c) => ({
       ...c,
       isPrimary: c.id === contact.id,
     }));
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: {
-        contacts: updatedContacts,
-        contactName: contact.name,
-        email: contact.email,
-        phone: contact.phone,
-      },
-      auditSummary: `Set ${contact.name} as primary account representative for ${supplier.id}.`,
-    });
-    showNotice(`${contact.name} set as primary contact.`);
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        email: contact.email || undefined,
+        phone: contact.phone || undefined,
+        erpPatch: {
+          contacts: updatedContacts,
+          contactName: contact.name,
+        },
+      });
+      showNotice(`${contact.name} set as primary contact.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to set primary contact.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleDeleteContact = (contactId: string) => {
+  const handleDeleteContact = async (contactId: string) => {
     if (contacts.length <= 1) return;
     const remaining = contacts.filter((c) => c.id !== contactId);
     const primaryStillExists = remaining.some((c) => c.isPrimary);
@@ -493,21 +874,27 @@ export function SupplierDetailPage() {
       ? remaining
       : remaining.map((c, idx) => (idx === 0 ? { ...c, isPrimary: true } : c));
     const primary = normalized.find((c) => c.isPrimary) ?? normalized[0];
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: {
-        contacts: normalized,
-        contactName: primary.name,
-        email: primary.email,
-        phone: primary.phone,
-      },
-      auditSummary: `Removed vendor contact from ${supplier.id}.`,
-    });
-    showNotice('Contact removed.');
+
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        email: primary.email || null,
+        phone: primary.phone || null,
+        erpPatch: {
+          contacts: normalized,
+          contactName: primary.name,
+        },
+      });
+      showNotice('Contact removed.');
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to remove contact.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddDocument = (e: React.FormEvent) => {
+  const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!docTitle.trim()) return;
     const nextDoc: SupplierDocument = {
@@ -515,107 +902,159 @@ export function SupplierDetailPage() {
       title: docTitle.trim(),
       category: docCategory,
       referenceCode:
-        docCode.trim().toUpperCase() || `REF-${Math.floor(1000 + Math.random() * 8999)}`,
+        docCode.trim().toUpperCase() || `REF-${Date.now().toString(36).slice(-4).toUpperCase()}`,
       expiresAt: docExpiry,
       status: docStatus,
     };
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { documents: [nextDoc, ...documents] },
-      auditSummary: `Uploaded compliance record "${nextDoc.title}" (${nextDoc.referenceCode}) for ${supplier.id}.`,
-    });
-    setDocOpen(false);
-    setDocTitle('');
-    setDocCode('');
-    showNotice(`Added compliance document ${nextDoc.referenceCode}.`);
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { documents: [nextDoc, ...documents] },
+      });
+      setDocOpen(false);
+      setDocTitle('');
+      setDocCode('');
+      showNotice(`Added compliance document ${nextDoc.referenceCode}.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to save compliance document.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleDocStatusChange = (docId: string, nextStatus: SupplierDocumentStatus) => {
+  const handleDocStatusChange = async (docId: string, nextStatus: SupplierDocumentStatus) => {
     const updated = documents.map((d) => (d.id === docId ? { ...d, status: nextStatus } : d));
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { documents: updated },
-      auditSummary: `Updated compliance document status to ${nextStatus} for ${supplier.id}.`,
-    });
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { documents: updated },
+      });
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update document status.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleDeleteDocument = (docId: string) => {
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { documents: documents.filter((d) => d.id !== docId) },
-      auditSummary: `Removed compliance document from ${supplier.id}.`,
-    });
+  const handleDeleteDocument = async (docId: string) => {
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { documents: documents.filter((d) => d.id !== docId) },
+      });
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to delete document.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleAddNote = (e: React.FormEvent) => {
+  const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteText.trim()) return;
     const nextNote: SupplierNote = {
       id: `NTE-${Date.now()}`,
-      author: 'Alex Morgan',
+      author: currentActorName,
       category: noteCategory,
-      timestamp: 'Dec 13, 2026',
+      timestamp: formatDateLabel(getTodayIso()),
       text: noteText.trim(),
     };
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { notes: [nextNote, ...notes] },
-      auditSummary: `Logged ${noteCategory} vendor note for ${supplier.id}.`,
-    });
-    setNoteText('');
-    showNotice('Vendor note logged.');
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { vendorNotes: [nextNote, ...vendorNotes] },
+      });
+      setNoteText('');
+      showNotice('Vendor note logged.');
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to save vendor note.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
-  const handleDeleteNote = (noteId: string) => {
-    dispatch({
-      type: 'UPDATE_SUPPLIER',
-      supplierId: supplier.id,
-      patch: { notes: notes.filter((n) => n.id !== noteId) },
-      auditSummary: `Deleted vendor note from ${supplier.id}.`,
-    });
+  const handleDeleteNote = async (noteId: string) => {
+    setMutating(true);
+    try {
+      await updateSupplierRecord(session, supplier.id, supplier, {
+        erpPatch: { vendorNotes: vendorNotes.filter((n) => n.id !== noteId) },
+      });
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to delete note.'));
+    } finally {
+      setMutating(false);
+    }
   };
 
   const handleExportSupplierCsv = () => {
     downloadCsv(
-      `scace-supplier-${supplier.id.toLowerCase()}.csv`,
-      ['Type', 'Reference', 'Branch / SKU', 'Detail', 'Amount / Stock', 'Status / Date'],
+      `scace-supplier-${supplier.code.toLowerCase()}.csv`,
+      ['Type', 'Reference', 'Location / SKU', 'Detail', 'Amount / Stock', 'Status / Date'],
       [
         [
           'Vendor',
-          supplier.id,
-          supplier.primaryBranchId ?? 'ALL',
-          `${supplier.name} (${supplier.paymentTerms ?? 'Net 30'})`,
-          supplier.ytdSpend ?? 0,
+          supplier.code,
+          primaryBranch?.code || supplier.primaryBranchId || 'ALL',
+          `${supplier.name} (${supplier.paymentTerms})`,
+          ytdSpend,
           supplier.status,
         ],
         ...supplierPOs.map((po) => [
           'Purchase Order',
-          po.id,
-          po.branchId,
-          po.dockBay,
-          po.items.reduce((s, l) => s + l.orderedQty * l.unitCost, 0) +
-            (po.freightCost ?? 0) +
-            (po.importDuties ?? 0),
-          `${po.status} (${po.expectedDate})`,
+          po.poNumber,
+          po.locationCode,
+          po.locationName,
+          po.total,
+          `${po.statusLabel} (${formatDateLabel(po.expectedAt)})`,
         ]),
-        ...suppliedItems.map((item) => [
-          'Catalog SKU',
-          item.id,
+        ...vendorBills.map((bill) => [
+          'Vendor Bill',
+          bill.billNumber,
+          bill.purchaseOrderId ?? '—',
+          `Balance Due ${formatCurrency(bill.balanceDue, bill.currency)}`,
+          bill.total,
+          `${bill.statusLabel} (${formatDateLabel(bill.issuedAt)})`,
+        ]),
+        ...supplierItems.map((item) => [
+          'Supplied SKU',
           item.sku,
+          item.supplierSku || item.sku,
           item.name,
-          getItemStock(item, 'ALL'),
-          `Cost $${item.costBasis} · Retail $${item.unitPrice}`,
+          item.totalStock,
+          `Cost ${formatCurrency(item.unitCost, item.currency)} · MOQ ${item.minOrderQty}`,
         ]),
       ],
     );
     toast.success(`Exported ${supplier.name} ledger to CSV`);
   };
 
-  const restockTotal = restockLines.reduce((sum, l) => sum + l.quantity * l.unitCost, 0) + 140;
+  const restockTotal = restockLines.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
+  const fullAddress =
+    [supplier.addressLine1, supplier.city, supplier.state, supplier.postalCode, supplier.country]
+      .filter(Boolean)
+      .join(', ') || 'No facility address recorded';
+
+  const availableRestockCandidates = [
+    ...supplierItems.map((s) => ({
+      itemId: s.itemId,
+      sku: s.sku,
+      name: s.name,
+      unitCost: s.unitCost,
+    })),
+    ...catalogItems
+      .filter((c) => !supplierItems.some((s) => s.itemId === c.id) && c.type !== 'service')
+      .map((c) => ({
+        itemId: c.id,
+        sku: c.sku,
+        name: c.name,
+        unitCost: c.costBasis,
+      })),
+  ].filter((c) => !restockLines.some((l) => l.itemId === c.itemId));
 
   return (
     <div className="flex flex-col gap-5">
@@ -634,8 +1073,7 @@ export function SupplierDetailPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs text-muted-foreground">
-                {supplier.id}
-                {supplier.code ? ` · ${supplier.code}` : ''}
+                {supplier.code} · {supplier.id.slice(0, 8)}
               </span>
               <StatusBadge label={supplier.status} />
               {primaryBranch && (
@@ -645,7 +1083,7 @@ export function SupplierDetailPage() {
                   className="text-[11px] font-mono text-primary hover:underline flex items-center gap-1"
                 >
                   <Building2 className="size-3" />
-                  <span>Hub: {primaryBranch.id}</span>
+                  <span>Hub: {primaryBranch.code || primaryBranch.name}</span>
                 </Link>
               )}
             </div>
@@ -654,37 +1092,83 @@ export function SupplierDetailPage() {
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1.5">
               <span>{supplier.category}</span>
-              <span aria-hidden="true">·</span>
-              <span>{supplier.city}</span>
-              {supplier.taxId ? (
+              {(supplier.city || supplier.country) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{[supplier.city, supplier.country].filter(Boolean).join(', ')}</span>
+                </>
+              )}
+              {supplier.taxId && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono">{supplier.taxId}</span>
                 </>
-              ) : null}
+              )}
               <span aria-hidden="true">·</span>
-              <span className="font-mono">Renewal {supplier.contractRenewal ?? '2027-06-30'}</span>
+              <span className="font-mono">{supplier.currency}</span>
+              {supplier.contractRenewal && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">Renewal {supplier.contractRenewal}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={supplier.status}
-            onValueChange={(v) => v && handleStatusChange(v as SupplierStatus)}
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={loading}
+            onClick={() => void loadDetail()}
           >
-            <SelectTrigger
-              aria-label="Vendor status"
-              className="h-8 w-36 rounded-[4px] text-xs bg-card"
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
+
+          {!isArchived ? (
+            <>
+              <Select
+                value={supplier.apiStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE'}
+                disabled={mutating}
+                onValueChange={(v) => v && void handleStatusChange(v as 'ACTIVE' | 'INACTIVE')}
+              >
+                <SelectTrigger
+                  aria-label="Vendor status"
+                  className="h-8 w-32 rounded-[4px] text-xs bg-card"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ACTIVE">Active</SelectItem>
+                  <SelectItem value="INACTIVE">Inactive</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs text-muted-foreground hover:text-destructive"
+                disabled={mutating}
+                onClick={() => void handleArchiveSupplier()}
+              >
+                <Archive className="size-3.5" />
+                <span>Archive</span>
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => void handleRestoreSupplier()}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="Active">Active</SelectItem>
-              <SelectItem value="Pending Review">Pending Review</SelectItem>
-              <SelectItem value="Blocked">Blocked</SelectItem>
-            </SelectContent>
-          </Select>
+              <RotateCcw className="size-3.5" />
+              <span>Restore Supplier</span>
+            </Button>
+          )}
 
           <Button
             variant="outline"
@@ -700,7 +1184,11 @@ export function SupplierDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => setEditOpen(true)}
+            disabled={isArchived}
+            onClick={() => {
+              setEditError(null);
+              setEditOpen(true);
+            }}
           >
             <Edit3 className="size-3.5" />
             <span>Edit Profile</span>
@@ -710,9 +1198,9 @@ export function SupplierDetailPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={suppliedItems.length === 0 || supplier.status === 'Blocked'}
+            disabled={!canCreateOrder || (supplierItems.length === 0 && catalogItems.length === 0)}
             onClick={() =>
-              openRestockSheet(lowStockItems.length > 0 ? lowStockItems : suppliedItems)
+              openRestockSheet(lowStockItems.length > 0 ? lowStockItems : supplierItems)
             }
           >
             <PackagePlus className="size-3.5" />
@@ -730,6 +1218,30 @@ export function SupplierDetailPage() {
           </Button>
         </div>
       </div>
+
+      {isArchived && (
+        <div
+          role="alert"
+          className="px-4 py-3 rounded-[6px] border border-status-warning/50 bg-status-warning-bg/50 text-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 text-foreground">
+            <AlertTriangle className="size-4 text-status-warning-fg shrink-0" />
+            <span>
+              This supplier was archived
+              {supplier.archivedAt ? ` on ${formatDateLabel(supplier.archivedAt)}` : ''}. Restore
+              the supplier to edit profile details, link SKUs, or issue purchase orders.
+            </span>
+          </div>
+          <Button
+            size="xs"
+            className="rounded-[4px]"
+            disabled={mutating}
+            onClick={() => void handleRestoreSupplier()}
+          >
+            Restore to Active
+          </Button>
+        </div>
+      )}
 
       {notice && (
         <div
@@ -753,13 +1265,15 @@ export function SupplierDetailPage() {
       {/* 4 KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <article className="bg-card border border-border rounded-[6px] p-4">
-          <span className="text-xs text-muted-foreground">Avg Lead Time & MOQ</span>
+          <span className="text-xs text-muted-foreground">Avg Lead Time & Terms</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
             {supplier.leadTimeDays} days
           </p>
           <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
-            {supplier.paymentTerms ?? 'Net 30'} · MOQ{' '}
-            {formatCurrency(supplier.minOrderValue ?? 1500, state.settings.currency)}
+            {supplier.paymentTerms}
+            {supplier.minOrderValue > 0
+              ? ` · MOQ ${formatCurrency(supplier.minOrderValue, displayCurrency)}`
+              : ''}
           </span>
         </article>
 
@@ -769,35 +1283,38 @@ export function SupplierDetailPage() {
             {supplier.onTimeRate}%
           </p>
           <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
-            Fill {fillRatePct}% · Defect {defectRatePct}% · Rating {supplier.rating}/5.0
+            Fill {supplier.fillRatePct}% · Defect {supplier.defectRatePct}% · Rating{' '}
+            {supplier.rating.toFixed(1)}/5.0
           </span>
         </article>
 
         <article className="bg-card border border-border rounded-[6px] p-4">
-          <span className="text-xs text-muted-foreground">YTD Spend & Open Exposure</span>
+          <span className="text-xs text-muted-foreground">Spend & Open Exposure</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {formatCurrency(supplier.ytdSpend ?? 0, state.settings.currency)}
+            {formatCurrency(ytdSpend, displayCurrency)}
           </p>
           <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
-            {openPOs.length} open POs · {formatCurrency(openPoExposure, state.settings.currency)}
+            {openPOs.length} open PO{openPOs.length === 1 ? '' : 's'} (
+            {formatCurrency(openPoExposure, displayCurrency)}) · AP{' '}
+            {formatCurrency(openApBalance, displayCurrency)}
           </span>
         </article>
 
         <article className="bg-card border border-border rounded-[6px] p-4">
-          <span className="text-xs text-muted-foreground">Supplied Catalog SKUs</span>
+          <span className="text-xs text-muted-foreground">Mapped Supplier SKUs</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">
-            {suppliedItems.length}
+            {supplierItems.length}
           </p>
           <span className="text-[11px] text-muted-foreground truncate block">
             {lowStockItems.length > 0
-              ? `${lowStockItems.length} below branch reorder point`
-              : `${supplier.contactName} · ${supplier.city}`}
+              ? `${lowStockItems.length} below reorder point`
+              : `${supplier.contactName} · ${supplier.city || supplier.currency}`}
           </span>
         </article>
       </section>
 
       {/* Low Stock Restock Alert Strip */}
-      {lowStockItems.length > 0 && supplier.status !== 'Blocked' && (
+      {lowStockItems.length > 0 && canCreateOrder && (
         <section className="bg-status-warning-bg/40 border border-status-warning/50 rounded-[6px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs">
             <AlertTriangle className="size-4 text-status-warning-fg shrink-0" />
@@ -828,12 +1345,12 @@ export function SupplierDetailPage() {
           <TabsList variant="line" className="px-4 bg-card overflow-x-auto">
             <TabsTrigger value="overview">Overview & SLA</TabsTrigger>
             <TabsTrigger value="orders">
-              <span>Purchase Orders</span>
-              <TabBadge>{supplierPOs.length}</TabBadge>
+              <span>POs & Bills</span>
+              <TabBadge>{supplierPOs.length + vendorBills.length}</TabBadge>
             </TabsTrigger>
             <TabsTrigger value="skus">
               <span>Supplied SKUs</span>
-              <TabBadge>{suppliedItems.length}</TabBadge>
+              <TabBadge>{supplierItems.length}</TabBadge>
             </TabsTrigger>
             <TabsTrigger value="contacts">
               <span>Contacts</span>
@@ -845,7 +1362,7 @@ export function SupplierDetailPage() {
             </TabsTrigger>
             <TabsTrigger value="notes">
               <span>Notes & Audit</span>
-              <TabBadge>{notes.length + relatedAudit.length}</TabBadge>
+              <TabBadge>{vendorNotes.length + auditLogs.length}</TabBadge>
             </TabsTrigger>
           </TabsList>
 
@@ -859,7 +1376,7 @@ export function SupplierDetailPage() {
                     <div>
                       <h3 className="text-sm font-semibold">Vendor SLA & Quality Scorecard</h3>
                       <p className="text-[11px] text-muted-foreground">
-                        Measured across receiving manifests and QA putaway checks
+                        Configured procurement benchmarks and QA quality thresholds
                       </p>
                     </div>
                     <div className="flex items-center gap-1 font-mono text-xs font-semibold tabular-nums">
@@ -882,15 +1399,17 @@ export function SupplierDetailPage() {
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">Order Fill Rate</span>
-                        <span className="font-mono font-semibold tabular-nums">{fillRatePct}%</span>
+                        <span className="font-mono font-semibold tabular-nums">
+                          {supplier.fillRatePct}%
+                        </span>
                       </div>
-                      <Progress value={fillRatePct} className="h-1.5" />
+                      <Progress value={supplier.fillRatePct} className="h-1.5" />
                     </div>
 
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">
-                          QA Inspection Pass Rate ({defectRatePct}% defect)
+                          QA Inspection Pass Rate ({supplier.defectRatePct}% defect)
                         </span>
                         <span className="font-mono font-semibold tabular-nums">{qaPassPct}%</span>
                       </div>
@@ -904,7 +1423,7 @@ export function SupplierDetailPage() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">Purchase Allocation by Branch</h3>
                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {supplierPOs.length} total POs
+                      {supplierPOs.length} total PO{supplierPOs.length === 1 ? '' : 's'}
                     </span>
                   </div>
                   {spendByBranch.length === 0 ? (
@@ -921,10 +1440,10 @@ export function SupplierDetailPage() {
                               params={{ branchId: row.branchId }}
                               className="font-mono font-semibold text-primary hover:underline"
                             >
-                              {row.branchId} — {row.branchName}
+                              {row.branchCode} — {row.branchName}
                             </Link>
                             <span className="font-mono tabular-nums text-foreground">
-                              {formatCurrency(row.total, state.settings.currency)} ({row.poCount} PO
+                              {formatCurrency(row.total, displayCurrency)} ({row.poCount} PO
                               {row.poCount > 1 ? 's' : ''})
                             </span>
                           </div>
@@ -947,8 +1466,12 @@ export function SupplierDetailPage() {
                     <Button
                       variant="outline"
                       size="xs"
+                      disabled={isArchived}
                       className="rounded-[4px] gap-1"
-                      onClick={() => setEditOpen(true)}
+                      onClick={() => {
+                        setEditError(null);
+                        setEditOpen(true);
+                      }}
                     >
                       <Edit3 className="size-3" />
                       <span>Edit</span>
@@ -959,49 +1482,60 @@ export function SupplierDetailPage() {
                     <div className="py-2 flex items-center justify-between gap-2">
                       <dt className="text-muted-foreground">Payment & Discount</dt>
                       <dd className="font-mono font-semibold">
-                        {supplier.paymentTerms ?? 'Net 30'}
+                        {supplier.paymentTerms}
                         {supplier.discountTerms && supplier.discountTerms !== supplier.paymentTerms
                           ? ` (${supplier.discountTerms})`
                           : ''}
                       </dd>
                     </div>
                     <div className="py-2 flex items-center justify-between gap-2">
+                      <dt className="text-muted-foreground">Currency</dt>
+                      <dd className="font-mono font-semibold">{supplier.currency}</dd>
+                    </div>
+                    <div className="py-2 flex items-center justify-between gap-2">
                       <dt className="text-muted-foreground">Incoterms</dt>
-                      <dd className="font-semibold text-right">
-                        {supplier.incoterms ?? 'DDP — Newark Hub'}
-                      </dd>
+                      <dd className="font-semibold text-right">{supplier.incoterms || '—'}</dd>
                     </div>
                     <div className="py-2 flex items-center justify-between gap-2">
                       <dt className="text-muted-foreground">Minimum Order Value</dt>
                       <dd className="font-mono font-semibold tabular-nums">
-                        {formatCurrency(supplier.minOrderValue ?? 1500, state.settings.currency)}
+                        {supplier.minOrderValue > 0
+                          ? formatCurrency(supplier.minOrderValue, displayCurrency)
+                          : 'No minimum'}
                       </dd>
                     </div>
                     <div className="py-2 flex items-center justify-between gap-2">
                       <dt className="text-muted-foreground">Tax Registration</dt>
-                      <dd className="font-mono">{supplier.taxId ?? 'On File'}</dd>
+                      <dd className="font-mono">{supplier.taxId || '—'}</dd>
                     </div>
                     <div className="py-2 flex items-center justify-between gap-2">
                       <dt className="text-muted-foreground">Contract Renewal</dt>
-                      <dd className="font-mono font-semibold">
-                        {supplier.contractRenewal ?? '2027-06-30'}
-                      </dd>
+                      <dd className="font-mono font-semibold">{supplier.contractRenewal || '—'}</dd>
                     </div>
                     <div className="py-2 flex items-start justify-between gap-2">
                       <dt className="text-muted-foreground shrink-0">Facility Address</dt>
-                      <dd className="text-right text-foreground">
-                        {supplier.address ?? supplier.city}
-                      </dd>
+                      <dd className="text-right text-foreground">{fullAddress}</dd>
                     </div>
                     {supplier.website && (
                       <div className="py-2 flex items-center justify-between gap-2">
                         <dt className="text-muted-foreground">Vendor Portal</dt>
                         <dd className="font-mono text-primary flex items-center gap-1 truncate">
                           <Globe className="size-3 shrink-0" />
-                          <span className="truncate">
+                          <a
+                            href={supplier.website}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="truncate hover:underline"
+                          >
                             {supplier.website.replace(/^https?:\/\//, '')}
-                          </span>
+                          </a>
                         </dd>
+                      </div>
+                    )}
+                    {supplier.notes && (
+                      <div className="py-2 space-y-1">
+                        <dt className="text-muted-foreground">Profile Notes</dt>
+                        <dd className="text-foreground leading-relaxed">{supplier.notes}</dd>
                       </div>
                     )}
                   </dl>
@@ -1021,11 +1555,11 @@ export function SupplierDetailPage() {
                   <div className="flex flex-col gap-1 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1.5">
                       <Mail className="size-3.5" />
-                      <span>{supplier.email}</span>
+                      <span>{supplier.email || 'No email configured'}</span>
                     </span>
                     <span className="flex items-center gap-1.5 font-mono">
                       <Phone className="size-3.5" />
-                      <span>{supplier.phone}</span>
+                      <span>{supplier.phone || 'No phone configured'}</span>
                     </span>
                   </div>
                 </div>
@@ -1033,154 +1567,232 @@ export function SupplierDetailPage() {
             </div>
           </TabsContent>
 
-          {/* 2. Purchase Orders */}
-          <TabsContent value="orders">
-            <div className="p-3.5 border-b border-border bg-surface-subtle/50 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative w-64">
-                  <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <Input
-                    value={poQuery}
-                    onChange={(e) => setPoQuery(e.target.value)}
-                    placeholder="Search PO ID, branch, dock..."
-                    className="pl-8 h-8 text-xs rounded-[4px] bg-card"
-                  />
-                </div>
-                <Select
-                  value={poStatusFilter}
-                  onValueChange={(v) => v && setPoStatusFilter(v as 'All' | POStatus)}
-                >
-                  <SelectTrigger
-                    aria-label="Filter PO status"
-                    className="h-8 w-36 rounded-[4px] text-xs bg-card"
+          {/* 2. Purchase Orders & Vendor Bills */}
+          <TabsContent value="orders" className="divide-y divide-border">
+            <div>
+              <div className="p-3.5 border-b border-border bg-surface-subtle/50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-64">
+                    <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={poQuery}
+                      onChange={(e) => setPoQuery(e.target.value)}
+                      placeholder="Search PO number, branch, notes..."
+                      className="pl-8 h-8 text-xs rounded-[4px] bg-card"
+                    />
+                  </div>
+                  <Select
+                    value={poStatusFilter}
+                    onValueChange={(v) =>
+                      v && setPoStatusFilter(v as 'ALL' | ApiPurchaseOrderStatus)
+                    }
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All">All Statuses</SelectItem>
-                    <SelectItem value="Draft">Draft</SelectItem>
-                    <SelectItem value="Ordered">Ordered</SelectItem>
-                    <SelectItem value="Partial">Partial</SelectItem>
-                    <SelectItem value="Received">Received</SelectItem>
-                    <SelectItem value="QA Hold">QA Hold</SelectItem>
-                  </SelectContent>
-                </Select>
+                    <SelectTrigger
+                      aria-label="Filter PO status"
+                      className="h-8 w-44 rounded-[4px] text-xs bg-card"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">All PO Statuses</SelectItem>
+                      <SelectItem value="DRAFT">Draft</SelectItem>
+                      <SelectItem value="SUBMITTED">Submitted</SelectItem>
+                      <SelectItem value="PARTIALLY_RECEIVED">Partially Received</SelectItem>
+                      <SelectItem value="RECEIVED">Received</SelectItem>
+                      <SelectItem value="CANCELLED">Cancelled</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  size="xs"
+                  className="h-8 rounded-[4px] text-xs gap-1.5"
+                  disabled={
+                    !canCreateOrder || (supplierItems.length === 0 && catalogItems.length === 0)
+                  }
+                  onClick={() =>
+                    openRestockSheet(lowStockItems.length > 0 ? lowStockItems : supplierItems)
+                  }
+                >
+                  <PackagePlus className="size-3.5" />
+                  <span>New Restock PO</span>
+                </Button>
               </div>
-              <Button
-                size="xs"
-                className="h-8 rounded-[4px] text-xs gap-1.5"
-                disabled={suppliedItems.length === 0 || supplier.status === 'Blocked'}
-                onClick={() =>
-                  openRestockSheet(lowStockItems.length > 0 ? lowStockItems : suppliedItems)
-                }
-              >
-                <PackagePlus className="size-3.5" />
-                <span>New Restock PO</span>
-              </Button>
+
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
+                    <TableHead className="text-[11px] uppercase">PO Number</TableHead>
+                    <TableHead className="text-[11px] uppercase">Destination Branch</TableHead>
+                    <TableHead className="text-[11px] uppercase">Created</TableHead>
+                    <TableHead className="text-[11px] uppercase">Expected</TableHead>
+                    <TableHead className="text-[11px] uppercase text-right">PO Total</TableHead>
+                    <TableHead className="text-[11px] uppercase">Status</TableHead>
+                    <TableHead className="text-[11px] uppercase text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredPOs.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="py-8 text-center text-xs text-muted-foreground"
+                      >
+                        No purchase orders found for this supplier.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredPOs.map((po) => {
+                      const busy = poActionId === po.id;
+                      return (
+                        <TableRow key={po.id}>
+                          <TableCell className="font-mono text-xs">
+                            <Link
+                              to="/purchase-orders/$poId"
+                              params={{ poId: po.id }}
+                              className="text-primary font-semibold hover:underline"
+                            >
+                              {po.poNumber}
+                            </Link>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <Link
+                              to="/branches/$branchId"
+                              params={{ branchId: po.locationId }}
+                              className="hover:text-primary hover:underline font-medium"
+                            >
+                              {po.locationCode} — {po.locationName}
+                            </Link>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {formatDateLabel(po.createdAt)}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs tabular-nums">
+                            {formatDateLabel(po.expectedAt)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatCurrency(po.total, po.currency)}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge label={po.statusLabel} />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {po.apiStatus === 'DRAFT' && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy}
+                                  className="rounded-[4px] text-[11px]"
+                                  onClick={() => void handleSubmitDraftPo(po)}
+                                >
+                                  Submit PO
+                                </Button>
+                              )}
+                              {(po.apiStatus === 'DRAFT' || po.apiStatus === 'SUBMITTED') && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  disabled={busy}
+                                  className="rounded-[4px] text-[11px] text-muted-foreground hover:text-destructive"
+                                  onClick={() => void handleCancelPo(po)}
+                                >
+                                  Cancel
+                                </Button>
+                              )}
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                nativeButton={false}
+                                className="rounded-[4px] text-[11px]"
+                                render={
+                                  <Link to="/purchase-orders/$poId" params={{ poId: po.id }} />
+                                }
+                              >
+                                {po.apiStatus === 'SUBMITTED' ||
+                                po.apiStatus === 'PARTIALLY_RECEIVED'
+                                  ? 'Receive'
+                                  : 'View'}
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
             </div>
 
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
-                  <TableHead className="text-[11px] uppercase">PO Number</TableHead>
-                  <TableHead className="text-[11px] uppercase">Branch</TableHead>
-                  <TableHead className="text-[11px] uppercase">Dock Bay</TableHead>
-                  <TableHead className="text-[11px] uppercase">Expected</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Received / Ord</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Landed Value</TableHead>
-                  <TableHead className="text-[11px] uppercase">Status</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredPOs.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={8}
-                      className="py-8 text-center text-xs text-muted-foreground"
-                    >
-                      No purchase orders match the selected filter.
-                    </TableCell>
+            {/* Vendor Bills AP Ledger */}
+            <div>
+              <div className="px-4 py-3 bg-surface-subtle/30 flex items-center justify-between border-b border-border">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Vendor Bills & AP Ledger
+                  </h3>
+                </div>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {vendorBills.length} bill{vendorBills.length === 1 ? '' : 's'} · Open AP{' '}
+                  {formatCurrency(openApBalance, displayCurrency)}
+                </span>
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
+                    <TableHead className="text-[11px] uppercase">Bill #</TableHead>
+                    <TableHead className="text-[11px] uppercase">Issued</TableHead>
+                    <TableHead className="text-[11px] uppercase">Due Date</TableHead>
+                    <TableHead className="text-[11px] uppercase text-right">Total</TableHead>
+                    <TableHead className="text-[11px] uppercase text-right">Paid</TableHead>
+                    <TableHead className="text-[11px] uppercase text-right">Balance Due</TableHead>
+                    <TableHead className="text-[11px] uppercase">Status</TableHead>
                   </TableRow>
-                ) : (
-                  filteredPOs.map((po) => {
-                    const merchVal = po.items.reduce((s, l) => s + l.orderedQty * l.unitCost, 0);
-                    const totalLanded = merchVal + (po.freightCost ?? 0) + (po.importDuties ?? 0);
-                    const orderedQty = po.items.reduce((s, l) => s + l.orderedQty, 0);
-                    const receivedQty = po.items.reduce((s, l) => s + l.receivedQty, 0);
-                    return (
-                      <TableRow key={po.id}>
-                        <TableCell className="font-mono text-xs">
-                          <Link
-                            to="/purchase-orders/$poId"
-                            params={{ poId: po.id }}
-                            className="text-primary font-semibold hover:underline"
-                          >
-                            {po.id}
-                          </Link>
+                </TableHeader>
+                <TableBody>
+                  {vendorBills.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="py-6 text-center text-xs text-muted-foreground"
+                      >
+                        No vendor bills recorded for this supplier yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    vendorBills.map((bill) => (
+                      <TableRow key={bill.id}>
+                        <TableCell className="font-mono text-xs font-semibold">
+                          {bill.billNumber}
                         </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          <Link
-                            to="/branches/$branchId"
-                            params={{ branchId: po.branchId }}
-                            className="hover:text-primary hover:underline"
-                          >
-                            {po.branchId}
-                          </Link>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {po.dockBay}
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatDateLabel(bill.issuedAt)}
                         </TableCell>
                         <TableCell className="font-mono text-xs tabular-nums">
-                          {po.expectedDate}
+                          {formatDateLabel(bill.dueAt)}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs tabular-nums">
-                          {receivedQty} / {orderedQty}
+                          {formatCurrency(bill.total, bill.currency)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatCurrency(bill.paidAmount, bill.currency)}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatCurrency(totalLanded, state.settings.currency)}
+                          {formatCurrency(bill.balanceDue, bill.currency)}
                         </TableCell>
                         <TableCell>
-                          <StatusBadge label={po.status} />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {po.status === 'Draft' ? (
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              className="rounded-[4px] text-[11px]"
-                              onClick={() => {
-                                dispatch({
-                                  type: 'UPDATE_PO',
-                                  poId: po.id,
-                                  patch: { status: 'Ordered' },
-                                });
-                                showNotice(`Confirmed ${po.id} as Ordered.`);
-                              }}
-                            >
-                              Issue PO
-                            </Button>
-                          ) : (
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              nativeButton={false}
-                              className="rounded-[4px] text-[11px]"
-                              render={<Link to="/purchase-orders/$poId" params={{ poId: po.id }} />}
-                            >
-                              {po.status === 'Received' ? 'View GRN' : 'Receive'}
-                            </Button>
-                          )}
+                          <StatusBadge label={bill.statusLabel} />
                         </TableCell>
                       </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
           </TabsContent>
 
-          {/* 3. Supplied SKUs */}
+          {/* 3. Supplied SKUs (SupplierItem Price Matrix) */}
           <TabsContent value="skus">
             <div className="p-3.5 border-b border-border bg-surface-subtle/50 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -1189,7 +1801,7 @@ export function SupplierDetailPage() {
                   <Input
                     value={skuQuery}
                     onChange={(e) => setSkuQuery(e.target.value)}
-                    placeholder="Search SKU code, item name..."
+                    placeholder="Search SKU, vendor code, name..."
                     className="pl-8 h-8 text-xs rounded-[4px] bg-card"
                   />
                 </div>
@@ -1204,22 +1816,56 @@ export function SupplierDetailPage() {
                   Low Stock Only ({lowStockItems.length})
                 </Button>
               </div>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {filteredSkus.length} SKUs
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {filteredSkus.length} SKU{filteredSkus.length === 1 ? '' : 's'}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={isArchived || linkableCatalogItems.length === 0 || mutating}
+                  className="h-8 rounded-[4px] text-xs gap-1.5"
+                  onClick={openCreateSkuMappingSheet}
+                >
+                  <Plus className="size-3.5" />
+                  <span>Link Catalog SKU</span>
+                </Button>
+              </div>
             </div>
+
+            {unlinkedSuppliedCatalogItems.length > 0 && !isArchived && (
+              <div className="px-4 py-2.5 bg-surface-subtle/80 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-muted-foreground">
+                  {unlinkedSuppliedCatalogItems.length} catalog item
+                  {unlinkedSuppliedCatalogItems.length === 1 ? '' : 's'} assigned to this vendor in
+                  the catalog are not yet in the Supplier Price Matrix (
+                  {unlinkedSuppliedCatalogItems.map((i) => i.sku).join(', ')}).
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={mutating}
+                  className="rounded-[4px] bg-card"
+                  onClick={() => void handleSyncCatalogSupplierLinks()}
+                >
+                  Sync to Matrix ({unlinkedSuppliedCatalogItems.length})
+                </Button>
+              </div>
+            )}
 
             <Table>
               <TableHeader>
                 <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
-                  <TableHead className="text-[11px] uppercase">Item / SKU</TableHead>
-                  <TableHead className="text-[11px] uppercase">Name</TableHead>
+                  <TableHead className="text-[11px] uppercase">Item SKU</TableHead>
+                  <TableHead className="text-[11px] uppercase">Catalog Item</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Stock</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Reorder Pt</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Cost Basis</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Retail</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Margin</TableHead>
-                  <TableHead className="text-[11px] uppercase">Status</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right">MOQ / Lead</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right">Supplier Cost</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right">
+                    Retail / Margin
+                  </TableHead>
+                  <TableHead className="text-[11px] uppercase">Preferred</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -1227,32 +1873,43 @@ export function SupplierDetailPage() {
                 {filteredSkus.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={9}
+                      colSpan={8}
                       className="py-8 text-center text-xs text-muted-foreground"
                     >
-                      No supplied SKUs match the active filter.
+                      {supplierItems.length === 0
+                        ? 'No catalog SKUs mapped to this supplier yet. Click "Link Catalog SKU" to configure vendor pricing.'
+                        : 'No supplied SKUs match the active filter.'}
                     </TableCell>
                   </TableRow>
                 ) : (
                   filteredSkus.map((item) => {
-                    const totalStock = getItemStock(item, 'ALL');
-                    const margin = calculateItemMarginPct(item.costBasis, item.unitPrice);
-                    const isLow = lowStockItems.some((l) => l.id === item.id);
+                    const margin =
+                      item.retailPrice > 0
+                        ? calculateItemMarginPct(item.unitCost, item.retailPrice)
+                        : null;
+                    const isLow = lowStockItems.some((l) => l.itemId === item.itemId);
                     return (
-                      <TableRow key={item.id}>
+                      <TableRow key={item.mappingId}>
                         <TableCell className="font-mono text-xs">
                           <Link
                             to="/items/$itemId"
-                            params={{ itemId: item.id }}
+                            params={{ itemId: item.itemId }}
                             className="text-primary font-semibold hover:underline block"
                           >
-                            {item.id}
+                            {item.sku}
                           </Link>
-                          <span className="text-[10px] text-muted-foreground">{item.sku}</span>
+                          {item.supplierSku && (
+                            <span className="text-[10px] text-muted-foreground">
+                              Vendor: {item.supplierSku}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>
                           <span className="text-xs font-medium block">{item.name}</span>
-                          <span className="text-[11px] text-muted-foreground">{item.category}</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {item.category}
+                            {item.packCode ? ` · Pack ${item.packCode}` : ''}
+                          </span>
                         </TableCell>
                         <TableCell
                           className={cn(
@@ -1260,22 +1917,35 @@ export function SupplierDetailPage() {
                             isLow ? 'text-status-warning-fg' : 'text-foreground',
                           )}
                         >
-                          {totalStock} {item.unit}
+                          {item.totalStock} {item.unitOfMeasure}
+                          {item.reorderPoint > 0 && (
+                            <span className="block text-[10px] font-normal text-muted-foreground">
+                              Min {item.reorderPoint}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
-                          {item.reorderPoint}
+                          {item.minOrderQty} min · {item.leadTimeDays}d
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                          {formatCurrency(item.unitCost, item.currency)}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs tabular-nums">
-                          {formatCurrency(item.costBasis, state.settings.currency)}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs tabular-nums">
-                          {formatCurrency(item.unitPrice, state.settings.currency)}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
-                          {margin}%
+                          {item.retailPrice > 0
+                            ? formatCurrency(item.retailPrice, item.currency)
+                            : '—'}
+                          {margin !== null && (
+                            <span className="block text-[10px] text-status-success-fg">
+                              {margin}% margin
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>
-                          <StatusBadge label={item.status} />
+                          {item.isPreferred ? (
+                            <StatusBadge label="Primary" />
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Secondary</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -1283,8 +1953,9 @@ export function SupplierDetailPage() {
                               type="button"
                               variant="outline"
                               size="xs"
+                              disabled={isArchived || mutating}
                               className="rounded-[4px] text-[11px]"
-                              onClick={() => openSkuCostEditor(item)}
+                              onClick={() => openEditSkuMappingSheet(item)}
                             >
                               Edit Cost
                             </Button>
@@ -1292,11 +1963,22 @@ export function SupplierDetailPage() {
                               type="button"
                               variant="outline"
                               size="xs"
-                              disabled={supplier.status === 'Blocked'}
+                              disabled={!canCreateOrder || mutating}
                               className="rounded-[4px] text-[11px]"
                               onClick={() => openRestockSheet([item])}
                             >
                               Restock
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              disabled={isArchived || mutating}
+                              aria-label={`Unlink ${item.sku}`}
+                              className="size-7 p-0 text-muted-foreground hover:text-destructive"
+                              onClick={() => void handleRemoveSkuMapping(item)}
+                            >
+                              <Trash2 className="size-3.5" />
                             </Button>
                           </div>
                         </TableCell>
@@ -1319,6 +2001,7 @@ export function SupplierDetailPage() {
               </div>
               <Button
                 size="xs"
+                disabled={isArchived || mutating}
                 className="h-8 rounded-[4px] text-xs gap-1.5"
                 onClick={() => setContactOpen(true)}
               >
@@ -1350,11 +2033,11 @@ export function SupplierDetailPage() {
                     <div className="pt-2 space-y-1 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5 truncate">
                         <Mail className="size-3 shrink-0" />
-                        <span className="truncate">{contact.email}</span>
+                        <span className="truncate">{contact.email || '—'}</span>
                       </div>
                       <div className="flex items-center gap-1.5 font-mono">
                         <Phone className="size-3 shrink-0" />
-                        <span>{contact.phone}</span>
+                        <span>{contact.phone || '—'}</span>
                       </div>
                     </div>
                   </div>
@@ -1365,8 +2048,9 @@ export function SupplierDetailPage() {
                         type="button"
                         variant="outline"
                         size="xs"
+                        disabled={isArchived || mutating}
                         className="rounded-[4px] text-[11px]"
-                        onClick={() => handleSetPrimaryContact(contact)}
+                        onClick={() => void handleSetPrimaryContact(contact)}
                       >
                         Set Primary
                       </Button>
@@ -1378,9 +2062,10 @@ export function SupplierDetailPage() {
                         type="button"
                         variant="ghost"
                         size="xs"
+                        disabled={isArchived || mutating}
                         aria-label={`Remove contact ${contact.name}`}
                         className="size-7 p-0 text-muted-foreground hover:text-destructive"
-                        onClick={() => handleDeleteContact(contact.id)}
+                        onClick={() => void handleDeleteContact(contact.id)}
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -1402,6 +2087,7 @@ export function SupplierDetailPage() {
               </div>
               <Button
                 size="xs"
+                disabled={isArchived || mutating}
                 className="h-8 rounded-[4px] text-xs gap-1.5"
                 onClick={() => setDocOpen(true)}
               >
@@ -1442,7 +2128,7 @@ export function SupplierDetailPage() {
                         {doc.category}
                       </TableCell>
                       <TableCell className="font-mono text-xs tabular-nums">
-                        {doc.expiresAt}
+                        {doc.expiresAt || '—'}
                       </TableCell>
                       <TableCell>
                         <StatusBadge label={doc.status} />
@@ -1451,8 +2137,9 @@ export function SupplierDetailPage() {
                         <div className="inline-flex items-center gap-1.5">
                           <Select
                             value={doc.status}
+                            disabled={isArchived || mutating}
                             onValueChange={(v) =>
-                              v && handleDocStatusChange(doc.id, v as SupplierDocumentStatus)
+                              v && void handleDocStatusChange(doc.id, v as SupplierDocumentStatus)
                             }
                           >
                             <SelectTrigger
@@ -1472,9 +2159,10 @@ export function SupplierDetailPage() {
                             type="button"
                             variant="ghost"
                             size="xs"
+                            disabled={isArchived || mutating}
                             aria-label={`Delete ${doc.title}`}
                             className="size-7 p-0 text-muted-foreground hover:text-destructive"
-                            onClick={() => handleDeleteDocument(doc.id)}
+                            onClick={() => void handleDeleteDocument(doc.id)}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
@@ -1500,6 +2188,7 @@ export function SupplierDetailPage() {
                     <h3 className="text-sm font-semibold">Log Vendor / QBR Note</h3>
                     <Select
                       value={noteCategory}
+                      disabled={isArchived}
                       onValueChange={(v) => v && setNoteCategory(v as SupplierNote['category'])}
                     >
                       <SelectTrigger
@@ -1518,13 +2207,19 @@ export function SupplierDetailPage() {
                   </div>
                   <Textarea
                     rows={2}
+                    disabled={isArchived}
                     value={noteText}
                     onChange={(e) => setNoteText(e.target.value)}
                     placeholder="Record SLA review notes, freight negotiations, or quality observations..."
                     className="rounded-[4px] text-xs bg-card"
                   />
                   <div className="flex justify-end">
-                    <Button type="submit" size="xs" className="h-7 rounded-[4px] gap-1 text-xs">
+                    <Button
+                      type="submit"
+                      size="xs"
+                      disabled={isArchived || mutating || !noteText.trim()}
+                      className="h-7 rounded-[4px] gap-1 text-xs"
+                    >
                       <MessageSquarePlus className="size-3" />
                       <span>Save Vendor Note</span>
                     </Button>
@@ -1532,12 +2227,12 @@ export function SupplierDetailPage() {
                 </form>
 
                 <div className="space-y-2.5">
-                  {notes.length === 0 ? (
+                  {vendorNotes.length === 0 ? (
                     <p className="text-xs text-muted-foreground py-4 text-center border border-dashed border-border rounded-[6px]">
                       No vendor notes recorded yet.
                     </p>
                   ) : (
-                    notes.map((n) => (
+                    vendorNotes.map((n) => (
                       <article
                         key={n.id}
                         className="p-3.5 rounded-[6px] border border-border bg-surface-subtle/40 space-y-1.5"
@@ -1550,9 +2245,10 @@ export function SupplierDetailPage() {
                             type="button"
                             variant="ghost"
                             size="xs"
+                            disabled={isArchived || mutating}
                             aria-label="Delete note"
                             className="size-6 p-0 text-muted-foreground hover:text-destructive"
-                            onClick={() => handleDeleteNote(n.id)}
+                            onClick={() => void handleDeleteNote(n.id)}
                           >
                             <Trash2 className="size-3" />
                           </Button>
@@ -1564,33 +2260,35 @@ export function SupplierDetailPage() {
                 </div>
               </div>
 
-              {/* Filtered Workspace Audit Trail */}
+              {/* Live Organization Audit Trail */}
               <div className="lg:col-span-6 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold">Supplier Audit Activity</h3>
                   <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {relatedAudit.length} events
+                    {auditLogs.length} event{auditLogs.length === 1 ? '' : 's'}
                   </span>
                 </div>
                 <div className="border border-border rounded-[6px] divide-y divide-border overflow-hidden">
-                  {relatedAudit.length === 0 ? (
+                  {auditLogs.length === 0 ? (
                     <p className="text-xs text-muted-foreground p-6 text-center">
-                      No audit events recorded for {supplier.id} yet.
+                      No audit events recorded for {supplier.code} yet.
                     </p>
                   ) : (
-                    relatedAudit.slice(0, 12).map((entry) => (
+                    auditLogs.slice(0, 15).map((entry) => (
                       <div key={entry.id} className="p-3 text-xs space-y-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-[11px] font-semibold text-foreground">
-                            {entry.action} · {entry.entityId}
+                            {entry.action}
                           </span>
                           <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                            {entry.timestamp}
+                            {formatTimestampLabel(entry.createdAt)}
                           </span>
                         </div>
                         <p className="text-muted-foreground">{entry.summary}</p>
                         <p className="text-[10px] text-muted-foreground font-mono">
-                          {entry.actor} ({entry.actorRole}) · Branch {entry.branchId}
+                          {entry.resourceType}
+                          {entry.actorUserId ? ` · Actor ${entry.actorUserId.slice(0, 8)}` : ''}
+                          {entry.ipAddress ? ` · IP ${entry.ipAddress}` : ''}
                         </p>
                       </div>
                     ))
@@ -1608,10 +2306,20 @@ export function SupplierDetailPage() {
           <SheetHeader>
             <SheetTitle className="font-headline">Edit Supplier Profile & SLA</SheetTitle>
             <SheetDescription>
-              Update commercial terms, receiving hub, and SLA benchmarks for {supplier.name}.
+              Update commercial terms, address, receiving hub, and SLA benchmarks for{' '}
+              {supplier.name}.
             </SheetDescription>
           </SheetHeader>
           <form onSubmit={handleSaveProfile} className="flex flex-col gap-3.5 px-4 py-2">
+            {editError && (
+              <div
+                role="alert"
+                className="px-3 py-2 rounded-[4px] border border-status-error/40 bg-status-error-bg/50 text-status-error-fg text-xs"
+              >
+                {editError}
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="sup-edit-code" className="text-xs">
@@ -1619,6 +2327,7 @@ export function SupplierDetailPage() {
                 </Label>
                 <Input
                   id="sup-edit-code"
+                  required
                   value={editCode}
                   onChange={(e) => setEditCode(e.target.value)}
                   className="h-9 rounded-[4px] font-mono text-xs uppercase"
@@ -1643,15 +2352,14 @@ export function SupplierDetailPage() {
                 <Label className="text-xs">Vendor Status</Label>
                 <Select
                   value={editStatus}
-                  onValueChange={(v) => v && setEditStatus(v as SupplierStatus)}
+                  onValueChange={(v) => v && setEditStatus(v as 'ACTIVE' | 'INACTIVE')}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Active">Active</SelectItem>
-                    <SelectItem value="Pending Review">Pending Review</SelectItem>
-                    <SelectItem value="Blocked">Blocked</SelectItem>
+                    <SelectItem value="ACTIVE">Active</SelectItem>
+                    <SelectItem value="INACTIVE">Inactive</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1662,12 +2370,13 @@ export function SupplierDetailPage() {
                   onValueChange={(v) => v && setEditPrimaryBranch(v)}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue placeholder="Optional" />
                   </SelectTrigger>
                   <SelectContent>
-                    {state.branches.map((b) => (
+                    <SelectItem value="NONE">None selected</SelectItem>
+                    {branches.map((b) => (
                       <SelectItem key={b.id} value={b.id}>
-                        {b.id} — {b.name}
+                        {b.code || b.id} — {b.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1698,44 +2407,6 @@ export function SupplierDetailPage() {
                   className="h-9 rounded-[4px] font-mono text-xs"
                 />
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="sup-edit-city" className="text-xs">
-                  Origin City
-                </Label>
-                <Input
-                  id="sup-edit-city"
-                  value={editCity}
-                  onChange={(e) => setEditCity(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sup-edit-web" className="text-xs">
-                  Website
-                </Label>
-                <Input
-                  id="sup-edit-web"
-                  value={editWebsite}
-                  onChange={(e) => setEditWebsite(e.target.value)}
-                  placeholder="https://vendor.co"
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="sup-edit-addr" className="text-xs">
-                Facility Address
-              </Label>
-              <Input
-                id="sup-edit-addr"
-                value={editAddress}
-                onChange={(e) => setEditAddress(e.target.value)}
-                className="h-9 rounded-[4px] text-xs"
-              />
             </div>
 
             <div className="grid grid-cols-3 gap-3">
@@ -1775,6 +2446,92 @@ export function SupplierDetailPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-web" className="text-xs">
+                  Website
+                </Label>
+                <Input
+                  id="sup-edit-web"
+                  value={editWebsite}
+                  onChange={(e) => setEditWebsite(e.target.value)}
+                  placeholder="https://vendor.co"
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-currency" className="text-xs">
+                  Currency
+                </Label>
+                <Input
+                  id="sup-edit-currency"
+                  maxLength={3}
+                  value={editCurrency}
+                  onChange={(e) => setEditCurrency(e.target.value.toUpperCase())}
+                  className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sup-edit-addr" className="text-xs">
+                Facility Street Address
+              </Label>
+              <Input
+                id="sup-edit-addr"
+                value={editAddress}
+                onChange={(e) => setEditAddress(e.target.value)}
+                className="h-9 rounded-[4px] text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-city" className="text-xs">
+                  City
+                </Label>
+                <Input
+                  id="sup-edit-city"
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-state" className="text-xs">
+                  State
+                </Label>
+                <Input
+                  id="sup-edit-state"
+                  value={editStateCode}
+                  onChange={(e) => setEditStateCode(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-zip" className="text-xs">
+                  Postal
+                </Label>
+                <Input
+                  id="sup-edit-zip"
+                  value={editPostalCode}
+                  onChange={(e) => setEditPostalCode(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sup-edit-country" className="text-xs">
+                  Country
+                </Label>
+                <Input
+                  id="sup-edit-country"
+                  value={editCountry}
+                  onChange={(e) => setEditCountry(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+            </div>
+
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="sup-edit-lead" className="text-xs">
@@ -1783,7 +2540,8 @@ export function SupplierDetailPage() {
                 <Input
                   id="sup-edit-lead"
                   type="number"
-                  min={1}
+                  min={0}
+                  max={365}
                   value={editLeadTime}
                   onChange={(e) => setEditLeadTime(e.target.value)}
                   className="h-9 rounded-[4px] font-mono text-xs"
@@ -1791,7 +2549,7 @@ export function SupplierDetailPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="sup-edit-moq" className="text-xs">
-                  MOQ Spend
+                  Min Order ({editCurrency})
                 </Label>
                 <Input
                   id="sup-edit-moq"
@@ -1815,13 +2573,16 @@ export function SupplierDetailPage() {
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="sup-edit-terms" className="text-xs">
-                  Payment Terms
+                  Terms (Days)
                 </Label>
                 <Input
                   id="sup-edit-terms"
-                  value={editPaymentTerms}
-                  onChange={(e) => setEditPaymentTerms(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={editPaymentTermsDays}
+                  onChange={(e) => setEditPaymentTermsDays(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
                 />
               </div>
               <div className="space-y-1.5">
@@ -1906,11 +2667,31 @@ export function SupplierDetailPage() {
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <Label htmlFor="sup-edit-notes" className="text-xs">
+                General Profile Notes
+              </Label>
+              <Textarea
+                id="sup-edit-notes"
+                rows={2}
+                value={editGeneralNotes}
+                onChange={(e) => setEditGeneralNotes(e.target.value)}
+                className="rounded-[4px] text-xs"
+              />
+            </div>
+
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setEditOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Save Changes</Button>
+              <Button type="submit" disabled={mutating}>
+                {mutating ? 'Saving...' : 'Save Changes'}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -1922,37 +2703,36 @@ export function SupplierDetailPage() {
           <SheetHeader>
             <SheetTitle className="font-headline">Draft Restock Purchase Order</SheetTitle>
             <SheetDescription>
-              Issue or draft a replenishment PO directly to {supplier.name} ({supplier.id}).
+              Submit or save a replenishment PO directly to {supplier.name} ({supplier.code}).
             </SheetDescription>
           </SheetHeader>
           <form onSubmit={handleCreateRestockPo} className="flex flex-col gap-3.5 px-4 py-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Receiving Branch</Label>
-                <Select value={restockBranchId} onValueChange={(v) => v && setRestockBranchId(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {state.branches.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.id} — {b.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            {restockError && (
+              <div
+                role="alert"
+                className="px-3 py-2 rounded-[4px] border border-status-error/40 bg-status-error-bg/50 text-status-error-fg text-xs"
+              >
+                {restockError}
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="restock-dock" className="text-xs">
-                  Dock Bay
-                </Label>
-                <Input
-                  id="restock-dock"
-                  value={restockDockBay}
-                  onChange={(e) => setRestockDockBay(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Receiving Location *</Label>
+              <Select value={restockBranchId} onValueChange={(v) => v && setRestockBranchId(v)}>
+                <SelectTrigger
+                  aria-label="Receiving location"
+                  className="h-9 rounded-[4px] text-xs w-full"
+                >
+                  <SelectValue placeholder="Select location" />
+                </SelectTrigger>
+                <SelectContent>
+                  {branches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.code || b.id} — {b.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -1967,62 +2747,87 @@ export function SupplierDetailPage() {
               <div className="space-y-1.5">
                 <Label className="text-xs">Initial PO Status</Label>
                 <Select
-                  value={restockPoStatus}
-                  onValueChange={(v) => v && setRestockPoStatus(v as 'Draft' | 'Ordered')}
+                  value={restockPoMode}
+                  onValueChange={(v) => v && setRestockPoMode(v as 'SUBMITTED' | 'DRAFT')}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Ordered">Issue Immediately (Ordered)</SelectItem>
-                    <SelectItem value="Draft">Save as Draft</SelectItem>
+                    <SelectItem value="SUBMITTED">Submit Immediately (Submitted)</SelectItem>
+                    <SelectItem value="DRAFT">Save as Draft</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label className="text-xs">Restock Line Items</Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">Restock Line Items</Label>
+                {availableRestockCandidates.length > 0 && (
+                  <Select value={addRestockItemId} onValueChange={handleAddRestockLine}>
+                    <SelectTrigger className="h-7 w-48 rounded-[4px] text-[11px]">
+                      <SelectValue placeholder="+ Add SKU line" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableRestockCandidates.map((cand) => (
+                        <SelectItem key={cand.itemId} value={cand.itemId}>
+                          {cand.sku} — {cand.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
               <div className="border border-border rounded-[4px] divide-y divide-border">
-                {restockLines.map((line, idx) => (
-                  <div key={line.itemId} className="p-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium truncate">{line.name}</p>
-                      <p className="font-mono text-[10px] text-muted-foreground">
-                        {line.sku} · {formatCurrency(line.unitCost, state.settings.currency)}/unit
-                      </p>
+                {restockLines.length === 0 ? (
+                  <p className="p-3 text-xs text-muted-foreground text-center">
+                    No lines added yet. Select a catalog SKU above.
+                  </p>
+                ) : (
+                  restockLines.map((line, idx) => (
+                    <div
+                      key={line.itemId}
+                      className="p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium truncate">{line.name}</p>
+                        <p className="font-mono text-[10px] text-muted-foreground">
+                          {line.sku} · {formatCurrency(line.unitCost, displayCurrency)}/unit
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Input
+                          type="number"
+                          min={1}
+                          aria-label={`Quantity for ${line.sku}`}
+                          value={line.quantity}
+                          onChange={(e) => {
+                            const qty = Math.max(1, Number.parseInt(e.target.value, 10) || 1);
+                            setRestockLines((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, quantity: qty } : l)),
+                            );
+                          }}
+                          className="h-8 w-20 rounded-[4px] font-mono text-xs text-right"
+                        />
+                        {restockLines.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Remove ${line.sku}`}
+                            className="size-7 p-0 text-muted-foreground hover:text-destructive"
+                            onClick={() =>
+                              setRestockLines((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Input
-                        type="number"
-                        min={1}
-                        aria-label={`Quantity for ${line.sku}`}
-                        value={line.quantity}
-                        onChange={(e) => {
-                          const qty = Math.max(1, Number.parseInt(e.target.value, 10) || 1);
-                          setRestockLines((prev) =>
-                            prev.map((l, i) => (i === idx ? { ...l, quantity: qty } : l)),
-                          );
-                        }}
-                        className="h-8 w-20 rounded-[4px] font-mono text-xs text-right"
-                      />
-                      {restockLines.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          aria-label={`Remove ${line.sku}`}
-                          className="size-7 p-0 text-muted-foreground hover:text-destructive"
-                          onClick={() =>
-                            setRestockLines((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
 
@@ -2040,81 +2845,194 @@ export function SupplierDetailPage() {
             </div>
 
             <div className="px-3 py-2 rounded-[4px] bg-surface-subtle border border-border flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">
-                Estimated Landed PO Value (incl. $140 freight)
-              </span>
+              <span className="text-muted-foreground">Estimated Merchandise Subtotal</span>
               <span className="font-mono font-semibold tabular-nums">
-                {formatCurrency(restockTotal, state.settings.currency)}
+                {formatCurrency(restockTotal, displayCurrency)}
               </span>
             </div>
 
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setRestockOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setRestockOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">
-                {restockPoStatus === 'Draft' ? 'Save Draft PO' : 'Issue Purchase Order'}
+              <Button type="submit" disabled={mutating || restockLines.length === 0}>
+                {mutating
+                  ? 'Creating PO...'
+                  : restockPoMode === 'DRAFT'
+                    ? 'Save Draft PO'
+                    : 'Issue Purchase Order'}
               </Button>
             </SheetFooter>
           </form>
         </SheetContent>
       </Sheet>
 
-      {/* Edit SKU Cost & Reorder Point Sheet */}
-      <Sheet open={Boolean(editingSku)} onOpenChange={(open) => !open && setEditingSku(null)}>
-        <SheetContent className="sm:max-w-sm">
+      {/* Link / Edit Supplier SKU Mapping Sheet */}
+      <Sheet open={skuSheetOpen} onOpenChange={setSkuSheetOpen}>
+        <SheetContent className="sm:max-w-md overflow-y-auto">
           <SheetHeader>
-            <SheetTitle className="font-headline">Update Vendor SKU Terms</SheetTitle>
+            <SheetTitle className="font-headline">
+              {skuSheetMode === 'create'
+                ? 'Link Catalog SKU to Supplier'
+                : 'Update Vendor SKU Terms'}
+            </SheetTitle>
             <SheetDescription>
-              {editingSku ? `${editingSku.sku} — ${editingSku.name}` : ''}
+              Configure supplier-specific unit cost, MOQ, vendor SKU code, and lead time for{' '}
+              {supplier.code}.
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleSaveSkuCost} className="flex flex-col gap-3.5 px-4 py-2">
+          <form onSubmit={handleSaveSkuMapping} className="flex flex-col gap-3.5 px-4 py-2">
+            {skuFormError && (
+              <div
+                role="alert"
+                className="px-3 py-2 rounded-[4px] border border-status-error/40 bg-status-error-bg/50 text-status-error-fg text-xs"
+              >
+                {skuFormError}
+              </div>
+            )}
+
+            {skuSheetMode === 'create' ? (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Catalog Item *</Label>
+                <Select
+                  value={skuItemId}
+                  onValueChange={(nextId) => {
+                    if (!nextId) return;
+                    setSkuItemId(nextId);
+                    const picked = catalogItems.find((c) => c.id === nextId);
+                    if (picked) {
+                      setSkuCostInput(String(picked.costBasis));
+                      if (picked.leadTimeDays !== undefined) {
+                        setSkuLeadInput(String(picked.leadTimeDays));
+                      }
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Catalog item"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
+                    <SelectValue placeholder="Choose item" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {linkableCatalogItems.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.sku} — {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-[4px] bg-surface-subtle border border-border text-xs">
+                <span className="font-mono font-semibold">
+                  {supplierItems.find((s) => s.itemId === skuItemId)?.sku}
+                </span>
+                <span className="text-muted-foreground ml-2">
+                  {supplierItems.find((s) => s.itemId === skuItemId)?.name}
+                </span>
+              </div>
+            )}
+
             <div className="space-y-1.5">
-              <Label htmlFor="sku-cost-input" className="text-xs">
-                Unit Cost Basis ({state.settings.currency})
+              <Label htmlFor="sku-vendor-code" className="text-xs">
+                Supplier Part / SKU Code
               </Label>
               <Input
-                id="sku-cost-input"
-                type="number"
-                step="0.01"
-                min={0.01}
-                value={skuCostInput}
-                onChange={(e) => setSkuCostInput(e.target.value)}
+                id="sku-vendor-code"
+                value={skuSupplierCodeInput}
+                onChange={(e) => setSkuSupplierCodeInput(e.target.value)}
+                placeholder="e.g. VND-8821"
                 className="h-9 rounded-[4px] font-mono text-xs"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sku-reorder-input" className="text-xs">
-                Branch Reorder Point
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="sku-cost-input" className="text-xs">
+                  Unit Cost ({displayCurrency})
+                </Label>
+                <Input
+                  id="sku-cost-input"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={skuCostInput}
+                  onChange={(e) => setSkuCostInput(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sku-moq-input" className="text-xs">
+                  Min Order Qty
+                </Label>
+                <Input
+                  id="sku-moq-input"
+                  type="number"
+                  min={1}
+                  value={skuMoqInput}
+                  onChange={(e) => setSkuMoqInput(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sku-lead-input" className="text-xs">
+                  Lead Time (d)
+                </Label>
+                <Input
+                  id="sku-lead-input"
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={skuLeadInput}
+                  onChange={(e) => setSkuLeadInput(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id="sku-preferred-chk"
+                checked={skuPreferredInput}
+                onCheckedChange={(checked) => setSkuPreferredInput(Boolean(checked))}
+              />
+              <Label htmlFor="sku-preferred-chk" className="text-xs font-normal cursor-pointer">
+                Set {supplier.name} as preferred vendor for this SKU
               </Label>
-              <Input
-                id="sku-reorder-input"
-                type="number"
-                min={0}
-                value={skuReorderInput}
-                onChange={(e) => setSkuReorderInput(e.target.value)}
-                className="h-9 rounded-[4px] font-mono text-xs"
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sku-mapping-notes" className="text-xs">
+                Sourcing Notes
+              </Label>
+              <Textarea
+                id="sku-mapping-notes"
+                rows={2}
+                value={skuNotesInput}
+                onChange={(e) => setSkuNotesInput(e.target.value)}
+                placeholder="Tier pricing breaks, packaging specs..."
+                className="rounded-[4px] text-xs"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sku-lead-input" className="text-xs">
-                SKU Lead Time (Days)
-              </Label>
-              <Input
-                id="sku-lead-input"
-                type="number"
-                min={1}
-                value={skuLeadInput}
-                onChange={(e) => setSkuLeadInput(e.target.value)}
-                className="h-9 rounded-[4px] font-mono text-xs"
-              />
-            </div>
+
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setEditingSku(null)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setSkuSheetOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Update SKU</Button>
+              <Button type="submit" disabled={mutating}>
+                {mutating ? 'Saving...' : skuSheetMode === 'create' ? 'Link SKU' : 'Update SKU'}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -2201,10 +3119,17 @@ export function SupplierDetailPage() {
               />
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setContactOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setContactOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Add Contact</Button>
+              <Button type="submit" disabled={mutating}>
+                {mutating ? 'Saving...' : 'Add Contact'}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
@@ -2293,10 +3218,17 @@ export function SupplierDetailPage() {
               </div>
             </div>
             <SheetFooter className="px-0 pt-2">
-              <Button type="button" variant="outline" onClick={() => setDocOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => setDocOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit">Save Document</Button>
+              <Button type="submit" disabled={mutating}>
+                {mutating ? 'Saving...' : 'Save Document'}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>
