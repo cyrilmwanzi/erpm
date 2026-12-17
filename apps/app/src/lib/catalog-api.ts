@@ -254,19 +254,51 @@ function mapApiStatusToErp(status: 'ACTIVE' | 'ARCHIVED' | 'DRAFT'): ItemStatus 
 }
 
 export function mapLocationToBranch(loc: ApiLocation): Branch {
+  const erpMeta =
+    isPlainRecord(loc.metadata) && isPlainRecord(loc.metadata.erp) ? loc.metadata.erp : {};
+  const baseType = loc.type === 'WAREHOUSE' ? 'Hub' : 'Retail';
+  const subtype = erpMeta.facilitySubtype;
+  const resolvedType =
+    subtype === 'Hub' || subtype === 'Flagship' || subtype === 'Retail'
+      ? loc.type === 'WAREHOUSE'
+        ? 'Hub'
+        : subtype === 'Hub'
+          ? 'Retail'
+          : subtype
+      : baseType;
+  const capacityTotal =
+    typeof erpMeta.capacityTotal === 'number' &&
+    Number.isFinite(erpMeta.capacityTotal) &&
+    erpMeta.capacityTotal > 0
+      ? Math.round(erpMeta.capacityTotal)
+      : 1000;
+
   return {
     id: loc.id,
     code: loc.code,
     name: loc.name,
-    type: loc.type === 'WAREHOUSE' ? 'Hub' : 'Retail',
+    type: resolvedType,
     city: loc.city ?? '',
     state: loc.state ?? '',
     address: loc.addressLine1 ?? '',
-    managerId: '',
+    managerId: typeof erpMeta.managerStaffId === 'string' ? erpMeta.managerStaffId : '',
     capacityUsed: 0,
-    capacityTotal: 1000,
+    capacityTotal,
     status: loc.status === 'ACTIVE' ? 'Operational' : 'Maintenance',
-    zones: [],
+    zones: Array.isArray(erpMeta.zones) ? (erpMeta.zones as unknown as Branch['zones']) : [],
+    operatingHours: typeof erpMeta.operatingHours === 'string' ? erpMeta.operatingHours : undefined,
+    defaultReceivingZone:
+      typeof erpMeta.defaultReceivingZone === 'string' ? erpMeta.defaultReceivingZone : undefined,
+    capacityAlertThreshold:
+      typeof erpMeta.capacityAlertThreshold === 'number'
+        ? erpMeta.capacityAlertThreshold
+        : undefined,
+    allowInterBranchTransfers:
+      typeof erpMeta.allowInterBranchTransfers === 'boolean'
+        ? erpMeta.allowInterBranchTransfers
+        : undefined,
+    autoLowStockAlerts:
+      typeof erpMeta.autoLowStockAlerts === 'boolean' ? erpMeta.autoLowStockAlerts : undefined,
   };
 }
 
