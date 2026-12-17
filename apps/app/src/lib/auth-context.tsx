@@ -208,7 +208,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       switchOrganization,
       retryCookieSession,
     };
-  }, [session, isLoading, tenantSlug, signIn, signOut, setSession, switchOrganization, retryCookieSession]);
+  }, [
+    session,
+    isLoading,
+    tenantSlug,
+    signIn,
+    signOut,
+    setSession,
+    switchOrganization,
+    retryCookieSession,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

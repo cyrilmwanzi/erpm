@@ -240,12 +240,21 @@ export function resolveTaskDateSpan(task: ErpTask): { startIso: string; endIso: 
   return { startIso: `${y}-${m}-${d}`, endIso };
 }
 
-export function formatCurrency(amount: number, currency: 'USD' | 'EUR' | 'GBP' = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
-  }).format(amount);
+export function formatCurrency(amount: number, currency = 'USD'): string {
+  const safeCode = currency && /^[A-Z]{3}$/i.test(currency) ? currency.toUpperCase() : 'USD';
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: safeCode,
+      maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    }).format(amount);
+  }
 }
 
 export function downloadCsv(

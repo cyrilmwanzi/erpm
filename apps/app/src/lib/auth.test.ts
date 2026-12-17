@@ -598,9 +598,7 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
             organizationId: null,
             status: 'forbidden',
           },
-          organizations: [
-            { id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'owner' },
-          ],
+          organizations: [{ id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'owner' }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),
@@ -630,7 +628,12 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
       authPortalUrl: 'https://auth.scace.io',
     };
 
-    const requests: Array<{ url: string; method: string; credentials?: RequestCredentials; headers: Headers }> = [];
+    const requests: Array<{
+      url: string;
+      method: string;
+      credentials?: RequestCredentials;
+      headers: Headers;
+    }> = [];
     const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
       requests.push({
         url,

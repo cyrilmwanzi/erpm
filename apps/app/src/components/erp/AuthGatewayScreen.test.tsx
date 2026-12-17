@@ -76,9 +76,7 @@ describe('AuthGatewayScreen Component', () => {
 
   it('renders authorized workspace switch links when signed-in user lacks access to a tenant subdomain', () => {
     mockAuthState.tenantSlug = 'restricted-org';
-    mockAuthState.organizations = [
-      { id: 'org_1', name: 'Acme Retail', slug: 'acme-retail' },
-    ];
+    mockAuthState.organizations = [{ id: 'org_1', name: 'Acme Retail', slug: 'acme-retail' }];
     mockAuthState.session = {
       authMethod: 'cookie',
       user: { id: 'u1', name: 'Morgan', email: 'morgan@scace.io' },

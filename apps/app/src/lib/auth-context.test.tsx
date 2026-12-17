@@ -142,12 +142,10 @@ describe('AuthProvider session verification and org switching', () => {
     };
 
     const probeSpy = vi.spyOn(authLib, 'probeCookieSession').mockResolvedValueOnce(cookieSession);
-    const switchCookieSpy = vi
-      .spyOn(authLib, 'switchCookieOrganization')
-      .mockResolvedValueOnce({
-        ...cookieSession,
-        organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
-      });
+    const switchCookieSpy = vi.spyOn(authLib, 'switchCookieOrganization').mockResolvedValueOnce({
+      ...cookieSession,
+      organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+    });
 
     render(
       <AuthProvider>

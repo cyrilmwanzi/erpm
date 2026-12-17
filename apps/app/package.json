@@ -23,7 +23,7 @@
     "@base-ui/react": "^1.9.0",
     "@biomejs/biome": "^2.6.10",
     "@fontsource-variable/geist": "^5.3.1",
-    "@scace/sdk": "workspace:*",
+    "@scace/sdk": "*",
     "@sentry/react": "^11.27.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-router": "^1.171.0",

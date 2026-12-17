@@ -28,6 +28,12 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Fulfilled':
     case 'Completed':
     case 'Received':
+    case 'Accepted':
+    case 'Passed':
+    case 'Released to Stock':
+    case 'Credited':
+    case 'Replaced':
+    case 'Closed':
     case 'Confirmed':
     case 'Packed':
     case 'Label Printed':
@@ -40,11 +46,17 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Pending Review':
     case 'Under Review':
     case 'In Transit':
+    case 'Partially Dispatched':
+    case 'Partially Received':
+    case 'Partially Accepted':
     case 'Partial':
+    case 'QC In Progress':
+    case 'Pending QC':
     case 'Medium':
     case 'In Progress':
     case 'Maintenance':
     case 'Ordered':
+    case 'Submitted':
     case 'Near Full':
     case 'Awaiting Scan':
     case 'Open':
@@ -58,6 +70,11 @@ export function getToneForStatus(status: string): StatusTone {
     case 'On Hold':
     case 'Cancelled':
     case 'Rejected':
+    case 'Failed':
+    case 'Quarantined':
+    case 'Returned to Supplier':
+    case 'Scrapped':
+    case 'Claimed':
     case 'High':
     case 'Urgent':
     case 'Suspended':
@@ -67,6 +84,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Processing':
     case 'Shipped':
     case 'Draft':
+    case 'QC Completed':
     case 'To Do':
     case 'Invited':
     case 'Preboarding':

@@ -430,10 +430,7 @@ export function getCurrentTenantSlug(tenantAppDomain = getTenantAppDomain()): st
   );
 }
 
-export function buildTenantAppOrigin(
-  slug: string,
-  tenantAppDomain = getTenantAppDomain(),
-): string {
+export function buildTenantAppOrigin(slug: string, tenantAppDomain = getTenantAppDomain()): string {
   const cleanSlug = slug.trim().toLowerCase();
   if (!isValidTenantSlug(cleanSlug)) {
     throw new Error(`Invalid or reserved tenant organization slug: "${slug}".`);
@@ -898,8 +895,7 @@ export async function handleOAuthCallback(
     sessionStorage.removeItem(AUTH_STORAGE_KEYS.pkcePending);
   }
 
-  const tenantSlug =
-    extractTenantSlugFromHostname(pending.redirectUri) ?? getCurrentTenantSlug();
+  const tenantSlug = extractTenantSlugFromHostname(pending.redirectUri) ?? getCurrentTenantSlug();
 
   const client = createScaceClient({
     baseUrl: pending.apiBaseUrl,

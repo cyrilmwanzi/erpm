@@ -28,15 +28,11 @@ export function AuthGatewayScreen() {
   const authPortalUrl = getAuthPortalUrl();
   const tenantAppDomain = getTenantAppDomain();
 
-  const currentHref =
-    typeof window !== 'undefined' ? window.location.href : undefined;
+  const currentHref = typeof window !== 'undefined' ? window.location.href : undefined;
   const portalSignInUrl = buildSafeAuthPortalUrl('/sign-in', currentHref);
   const portalWorkspacesUrl = buildSafeAuthPortalUrl('/workspaces');
   const portalCreateOrgUrl = buildSafeAuthPortalUrl('/create-organization');
-  const portalVerifyEmailUrl = buildSafeAuthPortalUrl(
-    '/verify-email',
-    currentHref,
-  );
+  const portalVerifyEmailUrl = buildSafeAuthPortalUrl('/verify-email', currentHref);
 
   const hasAccessGate = Boolean(
     session &&
@@ -238,15 +234,16 @@ export function AuthGatewayScreen() {
                 <div className="flex items-start gap-3 text-xs text-foreground">
                   <CheckCircle2 className="size-4 shrink-0 text-status-success mt-0.5" />
                   <div>
-                    <span className="font-semibold">Enterprise Workforce &amp; Shifts:</span> Geofenced
-                    shift coverage, real-time task SLAs, and multi-branch zone assignments.
+                    <span className="font-semibold">Enterprise Workforce &amp; Shifts:</span>{' '}
+                    Geofenced shift coverage, real-time task SLAs, and multi-branch zone
+                    assignments.
                   </div>
                 </div>
                 <div className="flex items-start gap-3 text-xs text-foreground">
                   <CheckCircle2 className="size-4 shrink-0 text-status-success mt-0.5" />
                   <div>
-                    <span className="font-semibold">Centralized Identity &amp; RBAC:</span> Single sign-on
-                    across Android, POS, and Web via Scace Auth.
+                    <span className="font-semibold">Centralized Identity &amp; RBAC:</span> Single
+                    sign-on across Android, POS, and Web via Scace Auth.
                   </div>
                 </div>
               </div>
@@ -317,14 +314,18 @@ export function AuthGatewayScreen() {
                   <Building2 className="size-4 text-foreground shrink-0" />
                   <div className="min-w-0">
                     <p className="font-medium text-foreground truncate">Multi-Tenant Isolation</p>
-                    <p className="text-[11px] truncate">Organization-scoped branches &amp; orders</p>
+                    <p className="text-[11px] truncate">
+                      Organization-scoped branches &amp; orders
+                    </p>
                   </div>
                 </div>
                 <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border flex items-center gap-3">
                   <Warehouse className="size-4 text-foreground shrink-0" />
                   <div className="min-w-0">
                     <p className="font-medium text-foreground truncate">Audit-Grade Traceability</p>
-                    <p className="text-[11px] truncate">Immutable change logs &amp; stock transfers</p>
+                    <p className="text-[11px] truncate">
+                      Immutable change logs &amp; stock transfers
+                    </p>
                   </div>
                 </div>
               </div>

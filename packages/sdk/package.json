@@ -52,7 +52,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@scace/typescript-config": "workspace:*",
+    "@scace/typescript-config": "*",
     "@types/node": "^22.14.0",
     "typescript": "^7.0.2"
   },

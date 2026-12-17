@@ -70,11 +70,11 @@ function runWorkspaceScript(
     removeStaleTsBuildInfo(wsMeta);
   }
 
-  const cmd = process.platform === "win32" ? "bun.exe" : "bun";
+  const cmd = process.platform === "win32" ? "npm.cmd" : "npm";
   const cmdArgs = [
-    "--filter",
-    pkgName,
+    "run",
     scriptName,
+    `--workspace=${pkgName}`,
     ...(extraArgs.length ? ["--", ...extraArgs] : []),
   ];
 
