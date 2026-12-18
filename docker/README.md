@@ -65,11 +65,11 @@ docker compose -f docker/docker-compose.pos.yml up -d
 
 ## Reverse Proxy Routing & Network Architecture
 
-All Compose manifests avoid exposing internal service ports directly and connect to the shared `scace-network` bridge network. For `scace-app`, `apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` include a standalone **Traefik v3** reverse proxy (`scace-traefik`) configured with **Let's Encrypt** automatic SSL on ports `80` and `443`:
+All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts with existing proxies or services on the host and connect to the shared `scace-network` bridge network. For `scace-app`, `apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` include a standalone **Traefik v3** reverse proxy (`scace-traefik`) configured with **Let's Encrypt** automatic SSL (with ports `80` and `443` exposed internally on `scace-network` only):
 
 | Service | Container Name | Internal Target | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Proxy (SSL)** | `scace-traefik` | `:80` / `:443` | Standalone Reverse Proxy & Let's Encrypt TLS |
+| **Proxy (SSL)** | `scace-traefik` | `http://traefik:80` / `https://traefik:443` | Standalone Reverse Proxy & Let's Encrypt TLS |
 | **API** | `scace-api` | `http://api:3000` | REST / Fastify API & Health |
 | **ERP App** | `scace-app` | `http://app:3000` | TanStack Start ERP Web App (`[org-slug].app.scace.io`) |
 | **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
@@ -84,7 +84,7 @@ All Compose manifests avoid exposing internal service ports directly and connect
 
 ### Standalone Let's Encrypt SSL & Wildcard Subdomain Routing (`[org-slug].app.scace.io`)
 
-`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` are fully self-contained and deploy on any Docker host without Dokploy or external proxy orchestration:
+`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` are fully self-contained and deploy cleanly on any Docker host—whether or not another Traefik/proxy instance is already running:
 
 1. **DNS Records**:
    - Point both `app.scace.io` (apex) and `*.app.scace.io` (wildcard) A/AAAA records to your host IP.
@@ -95,15 +95,16 @@ All Compose manifests avoid exposing internal service ports directly and connect
      - Provider credentials in `.env` (for example, `CF_DNS_API_TOKEN=...` for Cloudflare DNS).
      - Optional: set `ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory` while testing.
    - Traefik requests a single wildcard certificate covering `app.scace.io` and `*.app.scace.io`, stores it in the persistent `scace_letsencrypt_data` volume, and redirects HTTP (`:80`) to HTTPS (`:443`).
-3. **Customizing Routing & Proxy Settings**:
+3. **Zero Host Port Conflicts**:
+   - `scace-traefik` uses `expose:` (`80` and `443`) rather than host `ports:`, so deploying alongside an existing host Traefik/reverse proxy will not trigger port allocation errors.
+   - If the host already runs Traefik, attach it to `scace-network` to pick up `scace-app`'s Traefik labels directly, or publish ports `80`/`443` for `scace-traefik` in a local compose override if no host proxy exists.
+4. **Customizing Routing & Proxy Settings**:
    - `TENANT_APP_DOMAIN` (default: `app.scace.io`)
    - `TRAEFIK_ENABLE` (default: `true`)
    - `TRAEFIK_NETWORK` (default: `scace-network`)
    - `TRAEFIK_ENTRYPOINT` (default: `websecure`)
    - `TRAEFIK_CERTRESOLVER` (default: `letsencrypt`; set to `letsencrypt-http` for single-host HTTP-01 without wildcard DNS, or leave empty behind an external TLS terminator)
    - `SCACE_NETWORK` (default: `scace-network`)
-   - `HTTP_PORT` / `HTTPS_PORT` (defaults: `80` / `443`)
-   - If you already run an external reverse proxy on ports `80`/`443`, attach it to `scace-network` and start only `app` (`docker compose -f docker/docker-compose.app.yml up -d app`).
 
 ## Runtime Customization on Pre-built GHCR Images
 

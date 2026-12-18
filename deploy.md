@@ -99,7 +99,7 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
 
 - **Wildcard Tenant Routing**: Traefik routes both apex (`app.scace.io`) and tenant subdomains (`[org-slug].app.scace.io`) to `scace-app:3000` over `scace-network`, with automatic HTTP (`:80`) -> HTTPS (`:443`) redirects.
 - **Let's Encrypt Wildcard SSL (DNS-01)**: Configure `ACME_EMAIL`, `ACME_DNS_PROVIDER` (default `cloudflare`), and your DNS provider token (e.g., `CF_DNS_API_TOKEN`) in root `.env` so Traefik automatically issues and renews the wildcard certificate for `app.scace.io` and `*.app.scace.io` in `scace_letsencrypt_data`.
-- **External Proxy Option**: If another reverse proxy already handles TLS on ports `80`/`443`, attach it to `scace-network` and start `scace-app` without `traefik` (`docker compose -f docker/docker-compose.app.yml up -d app`).
+- **No Host Port Conflicts**: `scace-traefik` uses `expose:` (`80` and `443`) rather than host `ports:`, so deploying on a machine that already runs Traefik will not cause port-binding errors (attach the existing Traefik to `scace-network` or map ports in an override file when running `scace-traefik` standalone).
 
 ## 5. Automated Database Migrations
 
