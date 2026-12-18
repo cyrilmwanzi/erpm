@@ -2,28 +2,40 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  API,
-  ObjectFlags,
-  SignatureKind,
-  SymbolFlags,
-  TypeFlags,
-} from "typescript/unstable/sync";
-import {
-  isArrayLiteralExpression,
-  isCallExpression,
-  isClassDeclaration,
-  isDecorator,
-  isIdentifier,
-  isMethodDeclaration,
-  isObjectLiteralExpression,
-  isParameterDeclaration,
-  isPropertyAccessExpression,
-  isPropertyAssignment,
-  isShorthandPropertyAssignment,
-  isStringLiteral,
-} from "typescript/unstable/ast/is";
-import { visitEachChild } from "typescript/unstable/ast/visitor";
+async function loadTs() {
+  try {
+    return await Promise.all([
+      import("typescript/sync"),
+      import("typescript/ast/is"),
+      import("typescript/ast/visitor"),
+    ]);
+  } catch {
+    return await Promise.all([
+      import("typescript/unstable/sync"),
+      import("typescript/unstable/ast/is"),
+      import("typescript/unstable/ast/visitor"),
+    ]);
+  }
+}
+
+const [
+  { API, ObjectFlags, SignatureKind, SymbolFlags, TypeFlags },
+  {
+    isArrayLiteralExpression,
+    isCallExpression,
+    isClassDeclaration,
+    isDecorator,
+    isIdentifier,
+    isMethodDeclaration,
+    isObjectLiteralExpression,
+    isParameterDeclaration,
+    isPropertyAccessExpression,
+    isPropertyAssignment,
+    isShorthandPropertyAssignment,
+    isStringLiteral,
+  },
+  { visitEachChild },
+] = await loadTs();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const sdkRoot = resolve(__dirname, "..");
@@ -927,7 +939,10 @@ function canTypeBeOmitted(typeStr) {
 
 function main() {
   const api = new API({ cwd: repoRoot });
-  const snap = api.updateSnapshot({ openProject: apiTsConfigPath });
+  const snap =
+    typeof api.createSnapshot === "function"
+      ? api.createSnapshot({ openProjects: [apiTsConfigPath] })
+      : api.updateSnapshot({ openProject: apiTsConfigPath });
   const project = snap.getProject(apiTsConfigPath);
   if (!project) {
     throw new Error(`Unable to load TypeScript project: ${apiTsConfigPath}`);
