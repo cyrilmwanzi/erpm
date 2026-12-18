@@ -93,12 +93,13 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
   docker compose -f docker/docker-compose.pos.yml up -d
   ```
 
-### Dokploy (v0.7.0+) Deployment
+### Standalone Host & Let's Encrypt SSL (`[org-slug].app.scace.io`)
 
-In Dokploy, create a service under **Compose** -> **Docker Compose**:
-- Set **Compose Path** to `docker/docker-compose.app.yml` (for ERP only) or `docker/docker-compose.full.yml` (for the full platform stack).
-- Scace services link to `dokploy-network` and include Traefik v3 wildcard labels out of the box (`Host("${TENANT_APP_DOMAIN}") || HostRegexp("^[a-z0-9-]+\\.${TENANT_APP_DOMAIN}$$")`), routing both apex (`app.scace.io`) and tenant subdomains (`[slug].app.scace.io`) seamlessly.
-- Internal port 3000 is exposed to Traefik with fast container `/healthz` checks.
+`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` include a standalone **Traefik v3** reverse proxy (`scace-traefik`) with **Let's Encrypt** ACME configuration so the ERP app deploys directly on any Docker machine without Dokploy:
+
+- **Wildcard Tenant Routing**: Traefik routes both apex (`app.scace.io`) and tenant subdomains (`[org-slug].app.scace.io`) to `scace-app:3000` over `scace-network`, with automatic HTTP (`:80`) -> HTTPS (`:443`) redirects.
+- **Let's Encrypt Wildcard SSL (DNS-01)**: Configure `ACME_EMAIL`, `ACME_DNS_PROVIDER` (default `cloudflare`), and your DNS provider token (e.g., `CF_DNS_API_TOKEN`) in root `.env` so Traefik automatically issues and renews the wildcard certificate for `app.scace.io` and `*.app.scace.io` in `scace_letsencrypt_data`.
+- **External Proxy Option**: If another reverse proxy already handles TLS on ports `80`/`443`, attach it to `scace-network` and start `scace-app` without `traefik` (`docker compose -f docker/docker-compose.app.yml up -d app`).
 
 ## 5. Automated Database Migrations
 

@@ -65,12 +65,13 @@ docker compose -f docker/docker-compose.pos.yml up -d
 
 ## Reverse Proxy Routing & Network Architecture
 
-All Compose manifests have host port bindings (`ports:`) omitted to prevent direct host port exposure. All services connect to the shared `scace-network` bridge network for ingress routing via a reverse proxy (such as Nginx, Traefik, Caddy, or Envoy):
+All Compose manifests avoid exposing internal service ports directly and connect to the shared `scace-network` bridge network. For `scace-app`, `apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` include a standalone **Traefik v3** reverse proxy (`scace-traefik`) configured with **Let's Encrypt** automatic SSL on ports `80` and `443`:
 
 | Service | Container Name | Internal Target | Purpose |
 | :--- | :--- | :--- | :--- |
+| **Proxy (SSL)** | `scace-traefik` | `:80` / `:443` | Standalone Reverse Proxy & Let's Encrypt TLS |
 | **API** | `scace-api` | `http://api:3000` | REST / Fastify API & Health |
-| **ERP App** | `scace-app` | `http://app:3000` | TanStack Start ERP Web App |
+| **ERP App** | `scace-app` | `http://app:3000` | TanStack Start ERP Web App (`[org-slug].app.scace.io`) |
 | **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
 | **Docs** | `scace-docs` | `http://docs:3000` | Developer Docs & API Spec |
 | **POS Web** | `scace-pos` | `http://pos:3000` | Web Point-of-Sale Terminal |
@@ -81,37 +82,28 @@ All Compose manifests have host port bindings (`ports:`) omitted to prevent dire
 | **Temporal UI** | `scace-temporal-ui` | `http://temporal-ui:8080` | Temporal Web Console |
 | **CustomerMates** | `scace-customermates` | `http://customermates:4000` | Single-Instance CRM (`customermates` profile) |
 
-Attach your reverse proxy container to `scace-network` (or run it on the host with container IP routing) to route domain names to these services without binding host ports.
+### Standalone Let's Encrypt SSL & Wildcard Subdomain Routing (`[org-slug].app.scace.io`)
 
-### Traefik Multi-Tenant Wildcard Routing (`[slug].app.scace.io`)
+`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` are fully self-contained and deploy on any Docker host without Dokploy or external proxy orchestration:
 
-Both `docker-compose.app.yml`, `apps/app/docker-compose.yml`, and `docker-compose.full.yml` include Traefik labels on `scace-app` so both the apex domain (`app.scace.io`) and tenant subdomains (`*.app.scace.io`) route to `scace-app:3000` with a single wildcard TLS certificate (`tls.domains[0].sans=*.app.scace.io`). You can customize the defaults via root `.env`:
-
-- `TENANT_APP_DOMAIN` (default: `app.scace.io`)
-- `TRAEFIK_ENABLE` (default: `true`)
-- `TRAEFIK_NETWORK` (default: `dokploy-network`)
-- `TRAEFIK_ENTRYPOINT` (default: `websecure`)
-- `TRAEFIK_CERTRESOLVER` (default: `letsencrypt`; set empty if using a static wildcard TLS certificate)
-- `DOKPLOY_NETWORK` (default: `dokploy-network`)
-- `SCACE_NETWORK` (default: `scace-network`)
-
-### Deploying to Dokploy (Latest v0.7.0+)
-
-The Scace compose manifests (`docker/docker-compose.app.yml`, `apps/app/docker-compose.yml`, and `docker/docker-compose.full.yml`) deploy cleanly on the latest Dokploy:
-
-1. **Automatic Traefik Integration**:
-   - The app service connects to both `scace-network` (for internal communication with `api`) and `dokploy-network` (where Dokploy's Traefik reverse proxy listens).
-   - Traefik routing defaults to `dokploy-network` (`TRAEFIK_NETWORK=dokploy-network`).
-2. **Wildcard & Tenant Subdomain Routing (`[slug].app.scace.io`)**:
-   - The Traefik v3 router rule `Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)` routes both apex (`app.scace.io`) and all tenant subdomains (`*.app.scace.io`) cleanly with no manual router reconfigurations required.
-   - Let's Encrypt certificates automatically cover both apex and wildcard SAN (`*.app.scace.io`) using Dokploy's `letsencrypt` certresolver.
-3. **Flexible Compose Path**:
-   - In Dokploy, create a new service under **Compose** -> **Docker Compose**.
-   - Point your **Compose Path** to `docker/docker-compose.app.yml` (for standalone ERP app) or `docker/docker-compose.full.yml` (for the full platform stack).
-   - Enter your variables in Dokploy's **Environment** tab; Docker Compose loads them automatically from both `.env` (Dokploy working dir) and repository root.
-4. **Clean Health Checks**:
-   - Containers expose internal port `3000` (`expose: - "3000"`) without requiring host port bindings.
-   - The lightweight `/healthz` endpoint responds immediately with `status: "ok"`, ensuring Dokploy's Traefik marks the container healthy on startup without 502/404 timeouts.
+1. **DNS Records**:
+   - Point both `app.scace.io` (apex) and `*.app.scace.io` (wildcard) A/AAAA records to your host IP.
+2. **Automatic Let's Encrypt Wildcard Certificates**:
+   - Because Let's Encrypt requires **DNS-01** validation for wildcard certificates (`*.app.scace.io`), set these variables in root `.env`:
+     - `ACME_EMAIL` — your Let's Encrypt registration email.
+     - `ACME_DNS_PROVIDER` — Traefik DNS provider code (default: `cloudflare`).
+     - Provider credentials in `.env` (for example, `CF_DNS_API_TOKEN=...` for Cloudflare DNS).
+     - Optional: set `ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory` while testing.
+   - Traefik requests a single wildcard certificate covering `app.scace.io` and `*.app.scace.io`, stores it in the persistent `scace_letsencrypt_data` volume, and redirects HTTP (`:80`) to HTTPS (`:443`).
+3. **Customizing Routing & Proxy Settings**:
+   - `TENANT_APP_DOMAIN` (default: `app.scace.io`)
+   - `TRAEFIK_ENABLE` (default: `true`)
+   - `TRAEFIK_NETWORK` (default: `scace-network`)
+   - `TRAEFIK_ENTRYPOINT` (default: `websecure`)
+   - `TRAEFIK_CERTRESOLVER` (default: `letsencrypt`; set to `letsencrypt-http` for single-host HTTP-01 without wildcard DNS, or leave empty behind an external TLS terminator)
+   - `SCACE_NETWORK` (default: `scace-network`)
+   - `HTTP_PORT` / `HTTPS_PORT` (defaults: `80` / `443`)
+   - If you already run an external reverse proxy on ports `80`/`443`, attach it to `scace-network` and start only `app` (`docker compose -f docker/docker-compose.app.yml up -d app`).
 
 ## Runtime Customization on Pre-built GHCR Images
 

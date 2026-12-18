@@ -14,8 +14,6 @@ services:
         VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
     image: ${GHCR_IMAGE_PREFIX:-ghcr.io/cyrilmwanzi}/scace-app:${SCACE_VERSION:-latest}
     container_name: ${CONTAINER_NAME:-scace-app}
-    ports:
-      - "${PORT:-3000}:3000"
     expose:
       - "3000"
     env_file:
@@ -27,7 +25,7 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3000
-      APP_URL: ${APP_URL:-http://localhost:3000}
+      APP_URL: ${APP_URL:-https://${TENANT_APP_DOMAIN:-app.scace.io}}
       SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
       SCACE_PUBLIC_API_URL: ${SCACE_PUBLIC_API_URL:-}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-}
@@ -48,11 +46,10 @@ services:
       VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
       VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
     networks:
-      - default
-      - dokploy-network
+      - scace-network
     labels:
       - "traefik.enable=${TRAEFIK_ENABLE:-true}"
-      - "traefik.docker.network=${TRAEFIK_NETWORK:-dokploy-network}"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-scace-network}"
       - "traefik.http.routers.scace-app.rule=Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
       - "traefik.http.routers.scace-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
       - "traefik.http.routers.scace-app.tls=true"
@@ -64,6 +61,56 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  traefik:
+    image: traefik:v3
+    container_name: ${TRAEFIK_CONTAINER_NAME:-scace-traefik}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+      - path: ../../.env
+        required: false
+    command:
+      - "--ping=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=${TRAEFIK_NETWORK:-scace-network}"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--entrypoints.web.http.redirections.entrypoint.permanent=true"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.http.tls=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-admin@scace.io}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=${ACME_DNS_RESOLVERS:-1.1.1.1:53,8.8.8.8:53}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=${ACME_DNS_DELAY:-10}"
+      - "--certificatesresolvers.letsencrypt-http.acme.email=${ACME_EMAIL:-admin@scace.io}"
+      - "--certificatesresolvers.letsencrypt-http.acme.storage=/letsencrypt/acme-http.json"
+      - "--certificatesresolvers.letsencrypt-http.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}"
+      - "--certificatesresolvers.letsencrypt-http.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt-http.acme.httpchallenge.entrypoint=web"
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - scace_letsencrypt_data:/letsencrypt
+    networks:
+      - scace-network
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -85,12 +132,14 @@ services:
       VITE_SENTRY_ENVIRONMENT: development
       VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
       VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://us.i.posthog.com}
+    networks:
+      - scace-network
 
 networks:
-  default:
+  scace-network:
     name: ${SCACE_NETWORK:-scace-network}
-  dokploy-network:
-    name: ${DOKPLOY_NETWORK:-dokploy-network}
+    driver: bridge
 
 volumes:
   scace_node_modules:
+  scace_letsencrypt_data:

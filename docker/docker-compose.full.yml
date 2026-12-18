@@ -346,12 +346,10 @@ services:
       - "3000"
     networks:
       - scace-network
-      - dokploy-network
     labels:
       - "traefik.enable=${TRAEFIK_ENABLE:-true}"
-      - "traefik.docker.network=${TRAEFIK_NETWORK:-dokploy-network}"
-      # Routes apex (app.scace.io) and tenant subdomains ([slug].app.scace.io).
-      # For Traefik v2 rule syntax, replace HostRegexp with: HostRegexp(`{subdomain:[a-z0-9-]+}.${TENANT_APP_DOMAIN:-app.scace.io}`)
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-scace-network}"
+      # Routes apex (app.scace.io) and tenant subdomains ([org-slug].app.scace.io).
       - "traefik.http.routers.scace-app.rule=Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
       - "traefik.http.routers.scace-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
       - "traefik.http.routers.scace-app.tls=true"
@@ -366,6 +364,56 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  traefik:
+    image: traefik:v3
+    container_name: ${TRAEFIK_CONTAINER_NAME:-scace-traefik}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+      - path: ../.env
+        required: false
+    command:
+      - "--ping=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=${TRAEFIK_NETWORK:-scace-network}"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--entrypoints.web.http.redirections.entrypoint.permanent=true"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.http.tls=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-admin@scace.io}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=${ACME_DNS_RESOLVERS:-1.1.1.1:53,8.8.8.8:53}"
+      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.delaybeforecheck=${ACME_DNS_DELAY:-10}"
+      - "--certificatesresolvers.letsencrypt-http.acme.email=${ACME_EMAIL:-admin@scace.io}"
+      - "--certificatesresolvers.letsencrypt-http.acme.storage=/letsencrypt/acme-http.json"
+      - "--certificatesresolvers.letsencrypt-http.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}"
+      - "--certificatesresolvers.letsencrypt-http.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt-http.acme.httpchallenge.entrypoint=web"
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - scace_letsencrypt_data:/letsencrypt
+    networks:
+      - scace-network
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   customermates:
     image: ${CUSTOMERMATES_IMAGE:-ghcr.io/cyrilmwanzi/customermates:latest}
@@ -391,11 +439,9 @@ volumes:
   scace_postgres_data:
   scace_redis_data:
   scace_rustfs_data:
+  scace_letsencrypt_data:
 
 networks:
   scace-network:
     name: ${SCACE_NETWORK:-scace-network}
-    driver: bridge
-  dokploy-network:
-    name: ${DOKPLOY_NETWORK:-dokploy-network}
     driver: bridge
