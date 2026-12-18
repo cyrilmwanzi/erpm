@@ -630,6 +630,9 @@ mod tests {
         shutdown.store(true, Ordering::SeqCst);
         let _ = handle.join();
         let _ = std::fs::remove_file(&db_path);
-        assert_eq!(*received.lock().unwrap(), vec!["damage_photo.png".to_string()]);
+        assert_eq!(
+            *received.lock().unwrap(),
+            vec!["damage_photo.png".to_string()]
+        );
     }
 }
