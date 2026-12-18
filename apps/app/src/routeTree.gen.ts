@@ -20,6 +20,7 @@ import { Route as ShiftsRouteImport } from './routes/shifts'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TransfersRouteImport } from './routes/transfers'
 import { Route as ValuationRouteImport } from './routes/valuation'
+import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as BranchesIndexRouteImport } from './routes/branches/index'
 import { Route as BranchesBranchIdRouteImport } from './routes/branches/$branchId'
 import { Route as ItemsIndexRouteImport } from './routes/items/index'
@@ -90,6 +91,11 @@ const TransfersRoute = TransfersRouteImport.update({
 const ValuationRoute = ValuationRouteImport.update({
   id: '/valuation',
   path: '/valuation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkflowsRoute = WorkflowsRouteImport.update({
+  id: '/workflows',
+  path: '/workflows',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BranchesIndexRoute = BranchesIndexRouteImport.update({
@@ -185,6 +191,7 @@ export interface FileRoutesByFullPath {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
@@ -214,6 +221,7 @@ export interface FileRoutesByTo {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
@@ -244,6 +252,7 @@ export interface FileRoutesById {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
@@ -275,6 +284,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/workflows'
     | '/branches/$branchId'
     | '/items/$itemId'
     | '/items/new'
@@ -304,6 +314,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/workflows'
     | '/branches/$branchId'
     | '/items/$itemId'
     | '/items/new'
@@ -333,6 +344,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/workflows'
     | '/branches/$branchId'
     | '/items/$itemId'
     | '/items/new'
@@ -363,6 +375,7 @@ export interface RootRouteChildren {
   TasksRoute: typeof TasksRoute
   TransfersRoute: typeof TransfersRoute
   ValuationRoute: typeof ValuationRoute
+  WorkflowsRoute: typeof WorkflowsRoute
   BranchesBranchIdRoute: typeof BranchesBranchIdRoute
   ItemsItemIdRoute: typeof ItemsItemIdRoute
   ItemsNewRoute: typeof ItemsNewRoute
@@ -458,6 +471,13 @@ declare module '@tanstack/react-router' {
       path: '/valuation'
       fullPath: '/valuation'
       preLoaderRoute: typeof ValuationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workflows': {
+      id: '/workflows'
+      path: '/workflows'
+      fullPath: '/workflows'
+      preLoaderRoute: typeof WorkflowsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/branches/': {
@@ -587,6 +607,7 @@ const rootRouteChildren: RootRouteChildren = {
   TasksRoute: TasksRoute,
   TransfersRoute: TransfersRoute,
   ValuationRoute: ValuationRoute,
+  WorkflowsRoute: WorkflowsRoute,
   BranchesBranchIdRoute: BranchesBranchIdRoute,
   ItemsItemIdRoute: ItemsItemIdRoute,
   ItemsNewRoute: ItemsNewRoute,
@@ -607,3 +628,12 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

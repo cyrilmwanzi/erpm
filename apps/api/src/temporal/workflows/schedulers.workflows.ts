@@ -34,6 +34,7 @@ export async function expiryScanWorkflow(
 
     const escalation = await activities.escalateCriticalExpiriesActivity({
       organizationId: input.organizationId,
+      targetRoles: input.targetRoles,
     });
 
     const combined: ActivityExecutionSummary = {

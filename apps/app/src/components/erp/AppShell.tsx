@@ -27,6 +27,7 @@ import {
   Tag,
   Truck,
   Users,
+  Workflow,
 } from 'lucide-react';
 import * as React from 'react';
 import { CommandSearchDialog } from '@/components/erp/CommandSearchDialog';
@@ -86,6 +87,8 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
     return { section: 'Operations', page: 'Suppliers & Vendors' };
   if (pathname.startsWith('/branches/')) return { section: 'Branches', page: 'Branch Detail' };
   if (pathname.startsWith('/branches')) return { section: 'Operations', page: 'Branches & Zones' };
+  if (pathname.startsWith('/workflows'))
+    return { section: 'Operations', page: 'Workflows & Automation' };
   if (pathname.startsWith('/staff/')) return { section: 'Workforce', page: 'Staff Profile' };
   if (pathname.startsWith('/staff')) return { section: 'Workforce', page: 'Staff & Roles' };
   if (pathname.startsWith('/shifts')) return { section: 'Workforce', page: 'Shift Coverage' };
@@ -185,6 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         },
         { to: '/suppliers', label: 'Suppliers', icon: Truck },
         { to: '/branches', label: 'Branches & Zones', icon: Building2 },
+        { to: '/workflows', label: 'Workflows', icon: Workflow },
       ],
     },
     {

@@ -24,16 +24,22 @@ import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { TemporalConnectionService } from "./temporal-connection.service.js";
 import {
+  buildOrgCustomScheduleId,
   buildOrgScheduleId,
   buildOrgWorkflowId,
   TEMPORAL_WORKFLOW_NAMES,
   WORKFLOW_CATALOG,
+  WORKFLOW_PROVISIONING_BUNDLES,
   type ApprovalEscalationEntityType,
   type ApprovalEscalationWorkflowInput,
   type BaseOrgWorkflowInput,
   type BillingLifecycleWorkflowInput,
   type CommunicationOutboxWorkflowInput,
   type CrmSyncWorkflowInput,
+  type CustomRuleTriggerType,
+  type CustomRuleWorkflowConditions,
+  type CustomRuleWorkflowInput,
+  type CustomRuleWorkflowStep,
   type ExpiryScanWorkflowInput,
   type OrderFulfillmentWorkflowInput,
   type OrganizationOnboardingWorkflowInput,
@@ -45,6 +51,7 @@ import {
   type StaffShiftAutomationWorkflowInput,
   type WorkItemSlaWorkflowInput,
   type WorkflowAutomationTypeValue,
+  type WorkflowBundleCode,
 } from "./temporal.types.js";
 
 export interface StartOrganizationWorkflowOptions<
@@ -59,6 +66,31 @@ export interface StartOrganizationWorkflowOptions<
   triggerSource?: string;
   triggeredByUserId?: string | null;
   allowDuplicate?: boolean;
+  forceRun?: boolean;
+}
+
+export interface ProvisionWorkflowsInput {
+  bundle?: WorkflowBundleCode;
+  workflowTypes?: WorkflowAutomationTypeValue[];
+  enableSchedules?: boolean;
+  resetExisting?: boolean;
+  timezone?: string;
+}
+
+export interface UpsertCustomWorkflowInput {
+  code?: string;
+  name: string;
+  description?: string | null;
+  category?: string;
+  isEnabled?: boolean;
+  triggerType?: CustomRuleTriggerType;
+  scheduleEnabled?: boolean;
+  cronExpression?: string | null;
+  intervalMinutes?: number | null;
+  timezone?: string;
+  conditions?: CustomRuleWorkflowConditions | null;
+  steps: CustomRuleWorkflowStep[];
+  dedupeWindowSeconds?: number;
 }
 
 export interface UpsertWorkflowPolicyInput {
@@ -176,25 +208,107 @@ export class TemporalService {
     return workflowType as WorkflowAutomationType;
   }
 
+  async getPolicyRecord(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+  ) {
+    try {
+      return await this.prismaService.raw.organizationWorkflowPolicy.findUnique({
+        where: {
+          organizationId_workflowType: {
+            organizationId,
+            workflowType: this.resolveWorkflowType(workflowType),
+          },
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
   async isPolicyEnabled(
     organizationId: string,
     workflowType: WorkflowAutomationTypeValue,
   ): Promise<boolean> {
-    try {
-      const policy =
-        await this.prismaService.raw.organizationWorkflowPolicy.findUnique({
-          where: {
-            organizationId_workflowType: {
-              organizationId,
-              workflowType: this.resolveWorkflowType(workflowType),
-            },
-          },
-          select: { isEnabled: true },
-        });
-      return policy ? policy.isEnabled : true;
-    } catch {
-      return true;
+    const policy = await this.getPolicyRecord(organizationId, workflowType);
+    return policy ? policy.isEnabled : true;
+  }
+
+  private resolveEffectivePolicyConfig(
+    workflowType: WorkflowAutomationTypeValue,
+    savedConfig: unknown,
+  ): Record<string, unknown> {
+    const catalog = WORKFLOW_CATALOG.find(
+      (item) => item.workflowType === workflowType,
+    );
+    const defaults =
+      catalog?.defaultConfig && typeof catalog.defaultConfig === "object"
+        ? catalog.defaultConfig
+        : {};
+    const custom =
+      savedConfig && typeof savedConfig === "object" && !Array.isArray(savedConfig)
+        ? (savedConfig as Record<string, unknown>)
+        : {};
+    return {
+      ...defaults,
+      ...custom,
+    };
+  }
+
+  private async checkDeduplicatedRun(params: {
+    organizationId: string;
+    workflowType: WorkflowAutomationType;
+    entityId?: string | null;
+    dedupeWindowSeconds: number;
+    allowDuplicate?: boolean;
+  }) {
+    if (params.allowDuplicate && params.dedupeWindowSeconds <= 0) {
+      return null;
     }
+
+    try {
+      const recentRuns =
+        await this.prismaService.raw.organizationWorkflowRun.findMany({
+          where: {
+            organizationId: params.organizationId,
+            workflowType: params.workflowType,
+          },
+          orderBy: [{ startedAt: "desc" }],
+          take: 15,
+        });
+
+      const nowMs = Date.now();
+      const targetEntity = params.entityId ?? null;
+
+      for (const run of recentRuns) {
+        if (targetEntity && run.entityId !== targetEntity) {
+          continue;
+        }
+        if (
+          !params.allowDuplicate &&
+          run.status === WorkflowExecutionStatus.RUNNING
+        ) {
+          return run;
+        }
+        if (!params.allowDuplicate && params.dedupeWindowSeconds > 0) {
+          const startedAtMs =
+            run.startedAt instanceof Date
+              ? run.startedAt.getTime()
+              : Date.parse(String(run.startedAt ?? ""));
+          if (
+            Number.isFinite(startedAtMs) &&
+            nowMs - startedAtMs < params.dedupeWindowSeconds * 1000 &&
+            run.status !== WorkflowExecutionStatus.FAILED &&
+            run.status !== WorkflowExecutionStatus.CANCELLED
+          ) {
+            return run;
+          }
+        }
+      }
+    } catch {
+      // Skip deduplication if run lookup is unavailable in isolated unit tests
+    }
+    return null;
   }
 
   async startOrganizationWorkflow<TInput extends BaseOrgWorkflowInput>(
@@ -202,10 +316,11 @@ export class TemporalService {
   ) {
     const dbType = this.resolveWorkflowType(options.workflowType);
     const settings = this.connectionService.getSettings();
-    const policyEnabled = await this.isPolicyEnabled(
+    const policy = await this.getPolicyRecord(
       options.organizationId,
       options.workflowType,
     );
+    const policyEnabled = policy ? policy.isEnabled : true;
 
     if (!policyEnabled) {
       return {
@@ -218,6 +333,45 @@ export class TemporalService {
       };
     }
 
+    const effectiveConfig = this.resolveEffectivePolicyConfig(
+      options.workflowType,
+      policy?.config,
+    );
+    const catalog = WORKFLOW_CATALOG.find(
+      (item) => item.workflowType === options.workflowType,
+    );
+    const dedupeSecondsRaw =
+      options.input.dedupeWindowSeconds ??
+      effectiveConfig.dedupeWindowSeconds ??
+      catalog?.defaultDedupeWindowSeconds ??
+      0;
+    const dedupeWindowSeconds =
+      typeof dedupeSecondsRaw === "number" && Number.isFinite(dedupeSecondsRaw)
+        ? Math.max(0, Math.floor(dedupeSecondsRaw))
+        : 0;
+
+    if (!options.forceRun) {
+      const duplicateRun = await this.checkDeduplicatedRun({
+        organizationId: options.organizationId,
+        workflowType: dbType,
+        entityId: options.entityId ?? null,
+        dedupeWindowSeconds,
+        allowDuplicate: options.allowDuplicate,
+      });
+
+      if (duplicateRun) {
+        return {
+          started: false,
+          skipped: true,
+          deduplicated: true,
+          reason: "DEDUPLICATED_ACTIVE_OR_COOLDOWN",
+          workflowId: duplicateRun.workflowId,
+          runId: duplicateRun.runId ?? null,
+          status: duplicateRun.status,
+        };
+      }
+    }
+
     const baseRef =
       options.entityId ?? `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
     const workflowId =
@@ -226,14 +380,19 @@ export class TemporalService {
       buildOrgWorkflowId(options.organizationId, options.workflowType, baseRef);
 
     const workflowName = TEMPORAL_WORKFLOW_NAMES[options.workflowType];
-    const payload: TInput = {
-      ...options.input,
+    const filteredInputEntries = Object.entries(
+      options.input as unknown as Record<string, unknown>,
+    ).filter(([, value]) => value !== undefined);
+    const payload = {
+      ...effectiveConfig,
+      ...Object.fromEntries(filteredInputEntries),
       organizationId: options.organizationId,
       workflowId,
-      triggerSource: options.triggerSource ?? options.input.triggerSource ?? "PROGRAMMATIC",
+      triggerSource:
+        options.triggerSource ?? options.input.triggerSource ?? "PROGRAMMATIC",
       triggeredByUserId:
         options.triggeredByUserId ?? options.input.triggeredByUserId ?? null,
-    };
+    } as TInput;
 
     const client = await this.connectionService.getClient();
 
@@ -562,6 +721,10 @@ export class TemporalService {
     };
   }
 
+  getProvisioningBundles() {
+    return WORKFLOW_PROVISIONING_BUNDLES;
+  }
+
   async listPolicies(organizationId: string) {
     const existing =
       await this.prismaService.raw.organizationWorkflowPolicy.findMany({
@@ -571,36 +734,54 @@ export class TemporalService {
 
     const byType = new Map(existing.map((p) => [p.workflowType, p]));
 
-    return WORKFLOW_CATALOG.map((catalog) => {
-      const saved = byType.get(catalog.workflowType as WorkflowAutomationType);
-      return {
-        workflowType: catalog.workflowType,
-        workflowName: catalog.workflowName,
-        title: catalog.title,
-        category: catalog.category,
-        description: catalog.description,
-        supportsSchedule: catalog.supportsSchedule,
-        isEnabled: saved?.isEnabled ?? true,
-        scheduleEnabled:
-          saved?.scheduleEnabled ?? catalog.defaultScheduleEnabled,
-        temporalScheduleId:
-          saved?.temporalScheduleId ??
-          (catalog.supportsSchedule
-            ? buildOrgScheduleId(organizationId, catalog.workflowType)
-            : null),
-        cronExpression:
-          saved?.cronExpression ?? catalog.defaultCronExpression,
-        intervalMinutes:
-          saved?.intervalMinutes ?? catalog.defaultIntervalMinutes,
-        timezone: saved?.timezone ?? "UTC",
-        config: (saved?.config as Record<string, unknown> | null) ?? null,
-        lastTriggeredAt: saved?.lastTriggeredAt?.toISOString() ?? null,
-        lastCompletedAt: saved?.lastCompletedAt?.toISOString() ?? null,
-        lastStatus: saved?.lastStatus ?? null,
-        lastError: saved?.lastError ?? null,
-        persisted: Boolean(saved),
-      };
-    });
+    return WORKFLOW_CATALOG.filter((c) => c.workflowType !== "CUSTOM_RULE").map(
+      (catalog) => {
+        const saved = byType.get(catalog.workflowType as WorkflowAutomationType);
+        const effectiveConfig = this.resolveEffectivePolicyConfig(
+          catalog.workflowType,
+          saved?.config,
+        );
+        return {
+          workflowType: catalog.workflowType,
+          workflowName: catalog.workflowName,
+          title: catalog.title,
+          category: catalog.category,
+          description: catalog.description,
+          triggerMode: catalog.triggerMode,
+          recommendedBundle: catalog.recommendedBundle,
+          supportsSchedule: catalog.supportsSchedule,
+          defaultScheduleEnabled: catalog.defaultScheduleEnabled,
+          defaultIntervalMinutes: catalog.defaultIntervalMinutes,
+          defaultCronExpression: catalog.defaultCronExpression,
+          defaultDedupeWindowSeconds: catalog.defaultDedupeWindowSeconds,
+          defaultConfig: catalog.defaultConfig,
+          effectiveConfig,
+          configFields: catalog.configFields,
+          stages: catalog.stages,
+          signals: catalog.signals,
+          queries: catalog.queries,
+          isEnabled: saved?.isEnabled ?? true,
+          scheduleEnabled:
+            saved?.scheduleEnabled ?? catalog.defaultScheduleEnabled,
+          temporalScheduleId:
+            saved?.temporalScheduleId ??
+            (catalog.supportsSchedule
+              ? buildOrgScheduleId(organizationId, catalog.workflowType)
+              : null),
+          cronExpression:
+            saved?.cronExpression ?? catalog.defaultCronExpression,
+          intervalMinutes:
+            saved?.intervalMinutes ?? catalog.defaultIntervalMinutes,
+          timezone: saved?.timezone ?? "UTC",
+          config: (saved?.config as Record<string, unknown> | null) ?? null,
+          lastTriggeredAt: saved?.lastTriggeredAt?.toISOString() ?? null,
+          lastCompletedAt: saved?.lastCompletedAt?.toISOString() ?? null,
+          lastStatus: saved?.lastStatus ?? null,
+          lastError: saved?.lastError ?? null,
+          persisted: Boolean(saved),
+        };
+      },
+    );
   }
 
   async upsertPolicy(
@@ -817,6 +998,7 @@ export class TemporalService {
     cronExpression: string | null;
     intervalMinutes: number | null;
     timezone: string;
+    config?: unknown;
   }) {
     const client = await this.connectionService.getClient();
     const scheduleId =
@@ -834,6 +1016,10 @@ export class TemporalService {
     const workflowName = TEMPORAL_WORKFLOW_NAMES[policy.workflowType];
     const settings = this.connectionService.getSettings();
     const paused = !policy.isEnabled || !policy.scheduleEnabled;
+    const effectiveConfig = this.resolveEffectivePolicyConfig(
+      policy.workflowType as WorkflowAutomationTypeValue,
+      policy.config,
+    );
 
     const spec = {
       ...(policy.cronExpression
@@ -857,6 +1043,7 @@ export class TemporalService {
           taskQueue: settings.taskQueue,
           args: [
             {
+              ...effectiveConfig,
               organizationId: policy.organizationId,
               triggerSource: "SCHEDULE",
             },
@@ -898,6 +1085,7 @@ export class TemporalService {
             taskQueue: settings.taskQueue,
             args: [
               {
+                ...effectiveConfig,
                 organizationId: policy.organizationId,
                 triggerSource: "SCHEDULE",
               },
@@ -922,6 +1110,134 @@ export class TemporalService {
     }
   }
 
+  async resetPolicyToDefaults(
+    organizationId: string,
+    workflowType: WorkflowAutomationTypeValue,
+    actorUserId?: string,
+  ) {
+    const catalog = WORKFLOW_CATALOG.find(
+      (item) => item.workflowType === workflowType,
+    );
+    if (!catalog) {
+      throw new BadRequestException(
+        `Unknown workflow automation type: ${workflowType}`,
+      );
+    }
+
+    return this.upsertPolicy(
+      organizationId,
+      workflowType,
+      {
+        isEnabled: true,
+        scheduleEnabled: catalog.supportsSchedule
+          ? catalog.defaultScheduleEnabled
+          : false,
+        cronExpression: catalog.defaultCronExpression,
+        intervalMinutes: catalog.defaultIntervalMinutes,
+        timezone: "UTC",
+        config: { ...catalog.defaultConfig },
+      },
+      actorUserId,
+    );
+  }
+
+  async provisionOrganizationWorkflows(
+    organizationId: string,
+    input: ProvisionWorkflowsInput = {},
+    actorUserId?: string,
+  ) {
+    const bundle = input.bundle
+      ? WORKFLOW_PROVISIONING_BUNDLES.find((b) => b.code === input.bundle)
+      : undefined;
+    if (input.bundle && !bundle) {
+      throw new BadRequestException(`Unknown provisioning bundle: ${input.bundle}`);
+    }
+
+    const targetTypes: WorkflowAutomationTypeValue[] =
+      input.workflowTypes && input.workflowTypes.length > 0
+        ? Array.from(new Set(input.workflowTypes))
+        : bundle
+          ? [...bundle.workflowTypes]
+          : [...WORKFLOW_PROVISIONING_BUNDLES[0]!.workflowTypes];
+
+    const existingPolicies =
+      await this.prismaService.raw.organizationWorkflowPolicy.findMany({
+        where: { organizationId },
+      });
+    const existingByType = new Map(
+      existingPolicies.map((p) => [p.workflowType, p]),
+    );
+
+    let provisionedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    let syncedSchedulesCount = 0;
+
+    const items: Array<{
+      workflowType: WorkflowAutomationTypeValue;
+      action: "CREATED" | "UPDATED" | "SKIPPED";
+      scheduleSynced: boolean;
+    }> = [];
+
+    for (const wfType of targetTypes) {
+      if (wfType === "CUSTOM_RULE") continue;
+      const catalog = WORKFLOW_CATALOG.find((c) => c.workflowType === wfType);
+      if (!catalog) continue;
+
+      const existing = existingByType.get(wfType as WorkflowAutomationType);
+      if (existing && !input.resetExisting) {
+        skippedCount += 1;
+        items.push({
+          workflowType: wfType,
+          action: "SKIPPED",
+          scheduleSynced: false,
+        });
+        continue;
+      }
+
+      const enableSchedule =
+        catalog.supportsSchedule &&
+        (input.enableSchedules ?? bundle?.enableSchedules ?? catalog.defaultScheduleEnabled);
+
+      const res = await this.upsertPolicy(
+        organizationId,
+        wfType,
+        {
+          isEnabled: true,
+          scheduleEnabled: enableSchedule,
+          cronExpression: catalog.defaultCronExpression,
+          intervalMinutes: catalog.defaultIntervalMinutes,
+          timezone: input.timezone ?? "UTC",
+          config: { ...catalog.defaultConfig },
+        },
+        actorUserId,
+      );
+
+      if (existing) {
+        updatedCount += 1;
+      } else {
+        provisionedCount += 1;
+      }
+      if (res.temporalSync.synced) {
+        syncedSchedulesCount += 1;
+      }
+      items.push({
+        workflowType: wfType,
+        action: existing ? "UPDATED" : "CREATED",
+        scheduleSynced: res.temporalSync.synced,
+      });
+    }
+
+    return {
+      bundle: bundle?.code ?? null,
+      provisionedCount,
+      updatedCount,
+      skippedCount,
+      syncedSchedulesCount,
+      items,
+    };
+  }
+
   async ensureDefaultSchedulesForOrganization(
     organizationId: string,
     actorUserId?: string,
@@ -944,6 +1260,7 @@ export class TemporalService {
           cronExpression: catalog.defaultCronExpression,
           intervalMinutes: catalog.defaultIntervalMinutes,
           timezone: "UTC",
+          config: { ...catalog.defaultConfig },
         },
         actorUserId,
       );
@@ -954,6 +1271,591 @@ export class TemporalService {
     }
 
     return results;
+  }
+
+  async getWorkflowMetrics(organizationId: string) {
+    const [policies, runs, customWorkflows] = await Promise.all([
+      this.prismaService.raw.organizationWorkflowPolicy.findMany({
+        where: { organizationId },
+      }),
+      this.prismaService.raw.organizationWorkflowRun.findMany({
+        where: { organizationId },
+        orderBy: [{ startedAt: "desc" }],
+        take: 500,
+      }),
+      this.listCustomWorkflows(organizationId).catch(() => []),
+    ]);
+
+    const byTypeMap = new Map<
+      string,
+      {
+        workflowType: string;
+        totalRuns: number;
+        runningRuns: number;
+        completedRuns: number;
+        failedRuns: number;
+        fallbackRuns: number;
+        cancelledRuns: number;
+        durations: number[];
+        lastRunAt: string | null;
+      }
+    >();
+
+    for (const run of runs) {
+      const key = String(run.workflowType);
+      const bucket = byTypeMap.get(key) ?? {
+        workflowType: key,
+        totalRuns: 0,
+        runningRuns: 0,
+        completedRuns: 0,
+        failedRuns: 0,
+        fallbackRuns: 0,
+        cancelledRuns: 0,
+        durations: [],
+        lastRunAt: null,
+      };
+      bucket.totalRuns += 1;
+      if (run.status === WorkflowExecutionStatus.RUNNING) {
+        bucket.runningRuns += 1;
+      } else if (run.status === WorkflowExecutionStatus.COMPLETED) {
+        bucket.completedRuns += 1;
+      } else if (
+        run.status === WorkflowExecutionStatus.FAILED ||
+        run.status === WorkflowExecutionStatus.TIMED_OUT ||
+        run.status === WorkflowExecutionStatus.TERMINATED
+      ) {
+        bucket.failedRuns += 1;
+      } else if (run.status === WorkflowExecutionStatus.FALLBACK_EXECUTED) {
+        bucket.fallbackRuns += 1;
+      } else if (run.status === WorkflowExecutionStatus.CANCELLED) {
+        bucket.cancelledRuns += 1;
+      }
+
+      if (run.startedAt && run.completedAt) {
+        const startMs = new Date(run.startedAt).getTime();
+        const endMs = new Date(run.completedAt).getTime();
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+          bucket.durations.push(endMs - startMs);
+        }
+      }
+      if (!bucket.lastRunAt && run.startedAt) {
+        bucket.lastRunAt = new Date(run.startedAt).toISOString();
+      }
+      byTypeMap.set(key, bucket);
+    }
+
+    const byWorkflowType = Array.from(byTypeMap.values()).map((b) => {
+      const sorted = [...b.durations].sort((a, c) => a - c);
+      const avgDurationMs =
+        sorted.length > 0
+          ? Math.round(sorted.reduce((sum, n) => sum + n, 0) / sorted.length)
+          : null;
+      const p95Idx =
+        sorted.length > 0 ? Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95)) : -1;
+      const p95DurationMs = p95Idx >= 0 ? sorted[p95Idx]! : null;
+      const finished = b.completedRuns + b.failedRuns + b.fallbackRuns;
+      const successRatePct =
+        finished > 0
+          ? Math.round(((b.completedRuns + b.fallbackRuns) / finished) * 100)
+          : 100;
+
+      return {
+        workflowType: b.workflowType,
+        totalRuns: b.totalRuns,
+        runningRuns: b.runningRuns,
+        completedRuns: b.completedRuns,
+        failedRuns: b.failedRuns,
+        fallbackRuns: b.fallbackRuns,
+        cancelledRuns: b.cancelledRuns,
+        successRatePct,
+        avgDurationMs,
+        p95DurationMs,
+        lastRunAt: b.lastRunAt,
+      };
+    });
+
+    const totalRuns = runs.length;
+    const completedRuns = runs.filter(
+      (r) => r.status === WorkflowExecutionStatus.COMPLETED,
+    ).length;
+    const fallbackRuns = runs.filter(
+      (r) => r.status === WorkflowExecutionStatus.FALLBACK_EXECUTED,
+    ).length;
+    const failedRuns = runs.filter(
+      (r) =>
+        r.status === WorkflowExecutionStatus.FAILED ||
+        r.status === WorkflowExecutionStatus.TIMED_OUT ||
+        r.status === WorkflowExecutionStatus.TERMINATED,
+    ).length;
+    const runningRuns = runs.filter(
+      (r) => r.status === WorkflowExecutionStatus.RUNNING,
+    ).length;
+
+    const allDurations = byTypeMap.size
+      ? Array.from(byTypeMap.values()).flatMap((b) => b.durations)
+      : [];
+    const avgDurationMs =
+      allDurations.length > 0
+        ? Math.round(allDurations.reduce((s, d) => s + d, 0) / allDurations.length)
+        : null;
+    const finishedTotal = completedRuns + fallbackRuns + failedRuns;
+    const overallSuccessRatePct =
+      finishedTotal > 0
+        ? Math.round(((completedRuns + fallbackRuns) / finishedTotal) * 100)
+        : 100;
+
+    return {
+      totals: {
+        totalCatalogWorkflows: WORKFLOW_CATALOG.filter(
+          (c) => c.workflowType !== "CUSTOM_RULE",
+        ).length,
+        configuredPoliciesCount: policies.length,
+        enabledPoliciesCount: policies.filter((p) => p.isEnabled).length,
+        activeSchedulesCount: policies.filter(
+          (p) => p.isEnabled && p.scheduleEnabled,
+        ).length,
+        customWorkflowsCount: customWorkflows.length,
+        enabledCustomWorkflowsCount: customWorkflows.filter((c) => c.isEnabled)
+          .length,
+        totalRuns,
+        runningRuns,
+        completedRuns,
+        fallbackRuns,
+        failedRuns,
+        overallSuccessRatePct,
+        avgDurationMs,
+      },
+      byWorkflowType,
+    };
+  }
+
+  async listCustomWorkflows(organizationId: string) {
+    const delegate = (
+      this.prismaService.raw as unknown as {
+        organizationCustomWorkflow?: {
+          findMany: (args: unknown) => Promise<Array<Record<string, any>>>;
+        };
+      }
+    ).organizationCustomWorkflow;
+    if (!delegate) return [];
+
+    const rows = await delegate.findMany({
+      where: { organizationId },
+      orderBy: [{ updatedAt: "desc" }, { name: "asc" }],
+    });
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      organizationId: String(row.organizationId),
+      code: String(row.code),
+      name: String(row.name),
+      description: row.description ? String(row.description) : null,
+      category: String(row.category ?? "OPERATIONS"),
+      isEnabled: Boolean(row.isEnabled),
+      triggerType: String(row.triggerType ?? "MANUAL"),
+      scheduleEnabled: Boolean(row.scheduleEnabled),
+      cronExpression: row.cronExpression ? String(row.cronExpression) : null,
+      intervalMinutes:
+        typeof row.intervalMinutes === "number" ? row.intervalMinutes : null,
+      timezone: String(row.timezone ?? "UTC"),
+      temporalScheduleId: row.temporalScheduleId
+        ? String(row.temporalScheduleId)
+        : null,
+      conditions: (row.conditions as Record<string, unknown> | null) ?? null,
+      steps: Array.isArray(row.steps) ? row.steps : [],
+      dedupeWindowSeconds:
+        typeof row.dedupeWindowSeconds === "number"
+          ? row.dedupeWindowSeconds
+          : 300,
+      lastTriggeredAt: row.lastTriggeredAt
+        ? new Date(row.lastTriggeredAt).toISOString()
+        : null,
+      lastCompletedAt: row.lastCompletedAt
+        ? new Date(row.lastCompletedAt).toISOString()
+        : null,
+      lastStatus: row.lastStatus ? String(row.lastStatus) : null,
+      lastError: row.lastError ? String(row.lastError) : null,
+      createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
+      updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
+    }));
+  }
+
+  private normalizeCustomWorkflowCode(name: string, explicitCode?: string) {
+    const raw = (explicitCode?.trim() || name.trim())
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64);
+    return raw || `rule-${Date.now().toString(36)}`;
+  }
+
+  async createCustomWorkflow(
+    organizationId: string,
+    input: UpsertCustomWorkflowInput,
+    actorUserId?: string,
+  ) {
+    if (!input.steps || input.steps.length === 0) {
+      throw new BadRequestException(
+        "Custom organization workflows must define at least one step.",
+      );
+    }
+    if (
+      input.scheduleEnabled &&
+      !input.cronExpression &&
+      !input.intervalMinutes
+    ) {
+      throw new BadRequestException(
+        "A cronExpression or intervalMinutes value is required when scheduleEnabled is true.",
+      );
+    }
+
+    const code = this.normalizeCustomWorkflowCode(input.name, input.code);
+    const created =
+      await this.prismaService.raw.organizationCustomWorkflow.create({
+        data: {
+          organizationId,
+          code,
+          name: input.name.trim(),
+          description: input.description?.trim() || null,
+          category: input.category?.trim() || "OPERATIONS",
+          isEnabled: input.isEnabled ?? true,
+          triggerType: input.triggerType ?? (input.scheduleEnabled ? "SCHEDULE" : "MANUAL"),
+          scheduleEnabled: Boolean(input.scheduleEnabled),
+          cronExpression: input.cronExpression ?? null,
+          intervalMinutes: input.intervalMinutes ?? null,
+          timezone: input.timezone ?? "UTC",
+          conditions: (input.conditions ?? undefined) as
+            | Prisma.InputJsonValue
+            | undefined,
+          steps: input.steps as unknown as Prisma.InputJsonValue,
+          dedupeWindowSeconds: input.dedupeWindowSeconds ?? 300,
+          updatedByUserId: actorUserId ?? null,
+        },
+      });
+
+    const scheduleId = buildOrgCustomScheduleId(organizationId, created.id);
+    const withSchedule =
+      await this.prismaService.raw.organizationCustomWorkflow.update({
+        where: { id: created.id },
+        data: { temporalScheduleId: scheduleId },
+      });
+
+    const syncResult = await this.syncCustomWorkflowScheduleWithTemporal(
+      withSchedule,
+    );
+
+    return {
+      workflow: withSchedule,
+      temporalSync: syncResult,
+    };
+  }
+
+  async updateCustomWorkflow(
+    organizationId: string,
+    customWorkflowId: string,
+    input: Partial<UpsertCustomWorkflowInput>,
+    actorUserId?: string,
+  ) {
+    const existing =
+      await this.prismaService.raw.organizationCustomWorkflow.findFirst({
+        where: { id: customWorkflowId, organizationId },
+      });
+    if (!existing) {
+      throw new NotFoundException(
+        `Custom workflow (${customWorkflowId}) was not found.`,
+      );
+    }
+
+    const scheduleEnabled =
+      input.scheduleEnabled !== undefined
+        ? input.scheduleEnabled
+        : existing.scheduleEnabled;
+    const cronExpression =
+      input.cronExpression !== undefined
+        ? input.cronExpression
+        : existing.cronExpression;
+    const intervalMinutes =
+      input.intervalMinutes !== undefined
+        ? input.intervalMinutes
+        : existing.intervalMinutes;
+
+    if (scheduleEnabled && !cronExpression && !intervalMinutes) {
+      throw new BadRequestException(
+        "A cronExpression or intervalMinutes value is required when scheduleEnabled is true.",
+      );
+    }
+
+    if (input.steps !== undefined && input.steps.length === 0) {
+      throw new BadRequestException(
+        "Custom organization workflows must define at least one step.",
+      );
+    }
+
+    const updated =
+      await this.prismaService.raw.organizationCustomWorkflow.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.code !== undefined
+            ? { code: this.normalizeCustomWorkflowCode(input.name ?? existing.name, input.code) }
+            : {}),
+          ...(input.description !== undefined
+            ? { description: input.description?.trim() || null }
+            : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.isEnabled !== undefined ? { isEnabled: input.isEnabled } : {}),
+          ...(input.triggerType !== undefined
+            ? { triggerType: input.triggerType }
+            : {}),
+          scheduleEnabled,
+          cronExpression,
+          intervalMinutes,
+          ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+          ...(input.conditions !== undefined
+            ? {
+                conditions:
+                  input.conditions === null
+                    ? Prisma.JsonNull
+                    : (input.conditions as unknown as Prisma.InputJsonValue),
+              }
+            : {}),
+          ...(input.steps !== undefined
+            ? { steps: input.steps as unknown as Prisma.InputJsonValue }
+            : {}),
+          ...(input.dedupeWindowSeconds !== undefined
+            ? { dedupeWindowSeconds: input.dedupeWindowSeconds }
+            : {}),
+          temporalScheduleId:
+            existing.temporalScheduleId ??
+            buildOrgCustomScheduleId(organizationId, existing.id),
+          updatedByUserId: actorUserId ?? null,
+        },
+      });
+
+    const syncResult =
+      await this.syncCustomWorkflowScheduleWithTemporal(updated);
+
+    return {
+      workflow: updated,
+      temporalSync: syncResult,
+    };
+  }
+
+  async deleteCustomWorkflow(organizationId: string, customWorkflowId: string) {
+    const existing =
+      await this.prismaService.raw.organizationCustomWorkflow.findFirst({
+        where: { id: customWorkflowId, organizationId },
+      });
+    if (!existing) {
+      throw new NotFoundException(
+        `Custom workflow (${customWorkflowId}) was not found.`,
+      );
+    }
+
+    const client = await this.connectionService.getClient();
+    if (client && existing.temporalScheduleId) {
+      try {
+        await client.schedule.getHandle(existing.temporalScheduleId).delete();
+      } catch {
+        // Ignore missing schedule in Temporal
+      }
+    }
+
+    await this.prismaService.raw.organizationCustomWorkflow.delete({
+      where: { id: existing.id },
+    });
+
+    return {
+      deleted: true,
+      id: existing.id,
+    };
+  }
+
+  async triggerCustomWorkflow(
+    organizationId: string,
+    customWorkflowId: string,
+    actorUserId?: string,
+    forceRun = false,
+  ) {
+    const workflow =
+      await this.prismaService.raw.organizationCustomWorkflow.findFirst({
+        where: { id: customWorkflowId, organizationId },
+      });
+    if (!workflow) {
+      throw new NotFoundException(
+        `Custom workflow (${customWorkflowId}) was not found.`,
+      );
+    }
+    if (!workflow.isEnabled) {
+      throw new ConflictException(
+        `Custom workflow "${workflow.name}" is currently disabled.`,
+      );
+    }
+
+    await this.prismaService.raw.organizationCustomWorkflow.update({
+      where: { id: workflow.id },
+      data: {
+        lastTriggeredAt: new Date(),
+        lastStatus: WorkflowExecutionStatus.RUNNING,
+        lastError: null,
+      },
+    });
+
+    return this.startOrganizationWorkflow<CustomRuleWorkflowInput>({
+      organizationId,
+      workflowType: "CUSTOM_RULE",
+      entityType: "OrganizationCustomWorkflow",
+      entityId: workflow.id,
+      allowDuplicate: true,
+      forceRun,
+      triggeredByUserId: actorUserId ?? null,
+      triggerSource: "CUSTOM_RULE_MANUAL",
+      input: {
+        organizationId,
+        customWorkflowId: workflow.id,
+        customCode: workflow.code,
+        customName: workflow.name,
+        triggerType: workflow.triggerType as CustomRuleTriggerType,
+        conditions:
+          (workflow.conditions as CustomRuleWorkflowConditions | null) ?? null,
+        steps: (Array.isArray(workflow.steps)
+          ? workflow.steps
+          : []) as unknown as CustomRuleWorkflowStep[],
+        dedupeWindowSeconds: workflow.dedupeWindowSeconds,
+        triggeredByUserId: actorUserId ?? null,
+        triggerSource: "CUSTOM_RULE_MANUAL",
+      },
+    });
+  }
+
+  async syncCustomWorkflowScheduleWithTemporal(workflow: {
+    id: string;
+    organizationId: string;
+    code: string;
+    name: string;
+    isEnabled: boolean;
+    triggerType: string;
+    scheduleEnabled: boolean;
+    temporalScheduleId: string | null;
+    cronExpression: string | null;
+    intervalMinutes: number | null;
+    timezone: string;
+    conditions: unknown;
+    steps: unknown;
+    dedupeWindowSeconds: number;
+  }) {
+    const client = await this.connectionService.getClient();
+    const scheduleId =
+      workflow.temporalScheduleId ??
+      buildOrgCustomScheduleId(workflow.organizationId, workflow.id);
+
+    if (!client) {
+      return {
+        synced: false,
+        reason: "TEMPORAL_OFFLINE",
+        scheduleId,
+      };
+    }
+
+    const paused = !workflow.isEnabled || !workflow.scheduleEnabled;
+    const spec = {
+      ...(workflow.cronExpression
+        ? { cronExpressions: [workflow.cronExpression] }
+        : {}),
+      ...(workflow.intervalMinutes
+        ? { intervals: [{ every: `${workflow.intervalMinutes}m` as const }] }
+        : {}),
+      timezone: workflow.timezone || "UTC",
+    };
+
+    const workflowArgs: CustomRuleWorkflowInput = {
+      organizationId: workflow.organizationId,
+      customWorkflowId: workflow.id,
+      customCode: workflow.code,
+      customName: workflow.name,
+      triggerType: workflow.triggerType as CustomRuleTriggerType,
+      conditions:
+        (workflow.conditions as CustomRuleWorkflowConditions | null) ?? null,
+      steps: (Array.isArray(workflow.steps)
+        ? workflow.steps
+        : []) as CustomRuleWorkflowStep[],
+      dedupeWindowSeconds: workflow.dedupeWindowSeconds,
+      triggerSource: "CUSTOM_RULE_SCHEDULE",
+    };
+
+    try {
+      const handle = client.schedule.getHandle(scheduleId);
+      await handle.describe();
+      await handle.update((prev) => ({
+        ...prev,
+        spec,
+        action: {
+          type: "startWorkflow",
+          workflowType: TEMPORAL_WORKFLOW_NAMES.CUSTOM_RULE,
+          taskQueue: this.connectionService.getSettings().taskQueue,
+          args: [workflowArgs],
+        },
+        policies: {
+          overlap: ScheduleOverlapPolicy.SKIP,
+        },
+        state: {
+          ...prev.state,
+          paused,
+        },
+      }));
+      return { synced: true, action: "UPDATED", scheduleId, paused };
+    } catch (err) {
+      if (!(err instanceof ScheduleNotFoundError)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { synced: false, error: msg, scheduleId };
+      }
+      if (paused) {
+        return { synced: true, action: "SKIPPED_PAUSED", scheduleId, paused };
+      }
+      try {
+        await client.schedule.create({
+          scheduleId,
+          spec,
+          action: {
+            type: "startWorkflow",
+            workflowType: TEMPORAL_WORKFLOW_NAMES.CUSTOM_RULE,
+            taskQueue: this.connectionService.getSettings().taskQueue,
+            args: [workflowArgs],
+          },
+          policies: {
+            overlap: ScheduleOverlapPolicy.SKIP,
+          },
+          state: { paused },
+        });
+        return { synced: true, action: "CREATED", scheduleId, paused };
+      } catch (createErr) {
+        if (createErr instanceof ScheduleAlreadyRunning) {
+          return { synced: true, action: "ALREADY_EXISTS", scheduleId, paused };
+        }
+        return {
+          synced: false,
+          error:
+            createErr instanceof Error ? createErr.message : String(createErr),
+          scheduleId,
+        };
+      }
+    }
+  }
+
+  async getWorkflowOverview(organizationId: string) {
+    const [policies, customWorkflows, metrics] = await Promise.all([
+      this.listPolicies(organizationId),
+      this.listCustomWorkflows(organizationId),
+      this.getWorkflowMetrics(organizationId),
+    ]);
+
+    return {
+      status: this.getGlobalStatus(),
+      bundles: this.getProvisioningBundles(),
+      policies,
+      customWorkflows,
+      metrics,
+    };
   }
 
   async listRuns(organizationId: string, query: ListWorkflowRunsQuery) {

@@ -7,6 +7,7 @@ import {
   ReceiptText,
   Truck,
   Users,
+  Workflow,
 } from 'lucide-react';
 import * as React from 'react';
 import {
@@ -143,6 +144,16 @@ export function CommandSearchDialog({
                 <span className="truncate">{task.title}</span>
               </CommandItem>
             ))}
+          </CommandGroup>
+          <CommandSeparator />
+          <CommandGroup heading="Automation & Settings">
+            <CommandItem
+              value="workflows automation policies schedules temporal rules"
+              onSelect={() => go('/workflows')}
+            >
+              <Workflow className="mr-2 size-4 text-muted-foreground" />
+              <span className="truncate font-medium">Workflows &amp; Automation</span>
+            </CommandItem>
           </CommandGroup>
         </CommandList>
       </Command>

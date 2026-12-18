@@ -239,6 +239,7 @@ model Organization {
   customerOtpChallenges         CustomerOtpChallenge[]
   workflowPolicies              OrganizationWorkflowPolicy[]
   workflowRuns                  OrganizationWorkflowRun[]
+  customWorkflows               OrganizationCustomWorkflow[]
   capacityPolicies              CapacityPolicy[]
   orderCapacityReservations     OrderCapacityReservation[]
   mcpSecurityPolicy             McpSecurityPolicy?
@@ -6032,6 +6033,7 @@ enum WorkflowAutomationType {
   WORK_ITEM_SLA
   APPROVAL_ESCALATION
   CRM_SYNC
+  CUSTOM_RULE
 }
 
 enum WorkflowExecutionStatus {
@@ -6093,6 +6095,37 @@ model OrganizationWorkflowRun {
   @@index([organizationId, status])
   @@index([organizationId, entityType, entityId])
   @@map("organization_workflow_run")
+}
+
+model OrganizationCustomWorkflow {
+  id                  String                   @id @default(cuid())
+  organizationId      String
+  organization        Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                String
+  name                String
+  description         String?
+  category            String                   @default("OPERATIONS")
+  isEnabled           Boolean                  @default(true)
+  triggerType         String                   @default("MANUAL")
+  scheduleEnabled     Boolean                  @default(false)
+  cronExpression      String?
+  intervalMinutes     Int?
+  timezone            String                   @default("UTC")
+  temporalScheduleId  String?                  @unique
+  conditions          Json?
+  steps               Json
+  dedupeWindowSeconds Int                      @default(300)
+  lastTriggeredAt     DateTime?
+  lastCompletedAt     DateTime?
+  lastStatus          WorkflowExecutionStatus?
+  lastError           String?
+  updatedByUserId     String?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isEnabled])
+  @@map("organization_custom_workflow")
 }
 
 // ==========================================

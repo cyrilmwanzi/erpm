@@ -46,6 +46,7 @@ function makeBaseEnv(overrides: Partial<AppEnv> = {}): AppEnv {
 function createMockPrisma() {
   const policies = new Map<string, any>();
   const runs = new Map<string, any>();
+  const customWorkflows = new Map<string, any>();
   let seq = 1;
 
   const raw = {
@@ -100,14 +101,20 @@ function createMockPrisma() {
         );
       },
       findMany: async ({ where, take }: any) => {
-        const items = [...runs.values()].filter((r) => {
-          if (r.organizationId !== where.organizationId) return false;
-          if (where.workflowType && r.workflowType !== where.workflowType) return false;
-          if (where.status && r.status !== where.status) return false;
-          if (where.entityType && r.entityType !== where.entityType) return false;
-          if (where.entityId && r.entityId !== where.entityId) return false;
-          return true;
-        });
+        const items = [...runs.values()]
+          .filter((r) => {
+            if (r.organizationId !== where.organizationId) return false;
+            if (where.workflowType && r.workflowType !== where.workflowType) return false;
+            if (where.status && r.status !== where.status) return false;
+            if (where.entityType && r.entityType !== where.entityType) return false;
+            if (where.entityId && r.entityId !== where.entityId) return false;
+            return true;
+          })
+          .sort((a, b) => {
+            const ta = a.startedAt instanceof Date ? a.startedAt.getTime() : Date.parse(String(a.startedAt ?? 0));
+            const tb = b.startedAt instanceof Date ? b.startedAt.getTime() : Date.parse(String(b.startedAt ?? 0));
+            return tb - ta;
+          });
         return take ? items.slice(0, take) : items;
       },
       upsert: async ({ where, create, update }: any) => {
@@ -133,12 +140,52 @@ function createMockPrisma() {
         return next;
       },
     },
+    organizationCustomWorkflow: {
+      findMany: async ({ where }: any) =>
+        [...customWorkflows.values()].filter(
+          (w) => w.organizationId === where.organizationId,
+        ),
+      findFirst: async ({ where }: any) =>
+        [...customWorkflows.values()].find(
+          (w) =>
+            w.id === where.id && w.organizationId === where.organizationId,
+        ) ?? null,
+      create: async ({ data }: any) => {
+        const now = new Date();
+        const record = {
+          id: `cw_${seq++}`,
+          createdAt: now,
+          updatedAt: now,
+          lastTriggeredAt: null,
+          lastCompletedAt: null,
+          lastStatus: null,
+          lastError: null,
+          temporalScheduleId: null,
+          ...data,
+        };
+        customWorkflows.set(record.id, record);
+        return record;
+      },
+      update: async ({ where, data }: any) => {
+        const existing = customWorkflows.get(where.id);
+        if (!existing) throw new Error("Custom workflow not found");
+        const updated = { ...existing, ...data, updatedAt: new Date() };
+        customWorkflows.set(where.id, updated);
+        return updated;
+      },
+      delete: async ({ where }: any) => {
+        const existing = customWorkflows.get(where.id);
+        customWorkflows.delete(where.id);
+        return existing;
+      },
+    },
   };
 
   return {
     prismaService: { raw, scoped: raw } as unknown as PrismaService,
     policies,
     runs,
+    customWorkflows,
   };
 }
 
@@ -629,4 +676,297 @@ describe("Temporal Global Integration & Organization Workflows", () => {
     assert.equal(state?.stage, "IN_PRODUCTION");
     assert.equal(queriesSent[0]?.queryName, "getPreorderWorkflowState");
   });
+
+  it("injects organization policy config into workflow args and enforces deduplication cooldowns", async () => {
+    const { prismaService } = createMockPrisma();
+    const startedCalls: Array<{ workflowType: string; opts: any }> = [];
+
+    const mockClient = {
+      workflow: {
+        start: async (workflowType: string, opts: any) => {
+          startedCalls.push({ workflowType, opts });
+          return { firstExecutionRunId: `run_dedupe_${startedCalls.length}` };
+        },
+      },
+      schedule: {
+        getHandle: () => ({
+          describe: async () => {
+            const err = new Error("not found");
+            err.name = "ScheduleNotFoundError";
+            throw Object.assign(err, { constructor: { name: "ScheduleNotFoundError" } });
+          },
+        }),
+        create: async () => undefined,
+      },
+    } as unknown as Client;
+
+    const conn = {
+      isActive: () => true,
+      getSettings: () =>
+        resolveTemporalSettings(
+          makeBaseEnv({
+            TEMPORAL_ENABLED: true,
+            TEMPORAL_ADDRESS: "localhost:7233",
+            TEMPORAL_TASK_QUEUE: "scace-global-queue",
+          }),
+        ),
+      getStatus: () => ({}),
+      getClient: async () => mockClient,
+    } as unknown as TemporalConnectionService;
+
+    const service = new TemporalService(prismaService, conn, createMockAnalytics());
+
+    // Configure ORDER_FULFILLMENT with custom SLA & target roles + dedupe cooldown
+    await service.upsertPolicy("org_cfg", "ORDER_FULFILLMENT", {
+      isEnabled: true,
+      config: {
+        paymentSlaHours: 12,
+        dedupeWindowSeconds: 600,
+        targetRoles: ["owner", "manager"],
+      },
+    });
+
+    const first = await service.startOrderFulfillmentWorkflow({
+      organizationId: "org_cfg",
+      orderId: "ord_77",
+      orderNumber: "SO-77",
+      requiresPayment: true,
+    });
+    assert.equal(first.started, true);
+    assert.equal(startedCalls[0]?.opts.args[0].paymentSlaHours, 12);
+    assert.deepEqual(startedCalls[0]?.opts.args[0].targetRoles, ["owner", "manager"]);
+
+    // Second start for same entity within cooldown is deduplicated
+    const dup = await service.startOrderFulfillmentWorkflow({
+      organizationId: "org_cfg",
+      orderId: "ord_77",
+      orderNumber: "SO-77",
+      requiresPayment: true,
+    });
+    assert.equal(dup.started, false);
+    assert.equal((dup as { deduplicated?: boolean }).deduplicated, true);
+    assert.equal((dup as { reason?: string }).reason, "DEDUPLICATED_ACTIVE_OR_COOLDOWN");
+
+    // forceRun bypasses deduplication cooldown cleanly
+    const forced = await service.startOrganizationWorkflow({
+      organizationId: "org_cfg",
+      workflowType: "ORDER_FULFILLMENT",
+      entityType: "Order",
+      entityId: "ord_77",
+      allowDuplicate: true,
+      forceRun: true,
+      input: {
+        organizationId: "org_cfg",
+        orderId: "ord_77",
+        orderNumber: "SO-77",
+        requiresPayment: true,
+      },
+    });
+    assert.equal(forced.started, true);
+    assert.equal(startedCalls.length, 2);
+  });
+
+  it("provisions organization workflow bundles, skips existing unless resetExisting, and resets policies to defaults", async () => {
+    const { prismaService } = createMockPrisma();
+    const createdSchedules: any[] = [];
+
+    const mockClient = {
+      schedule: {
+        getHandle: (scheduleId: string) => ({
+          describe: async () => {
+            if (!createdSchedules.some((s) => s.scheduleId === scheduleId)) {
+              const err = new Error("not found");
+              err.name = "ScheduleNotFoundError";
+              throw Object.assign(err, { constructor: { name: "ScheduleNotFoundError" } });
+            }
+            return { scheduleId };
+          },
+          update: async () => undefined,
+        }),
+        create: async (payload: any) => {
+          createdSchedules.push(payload);
+        },
+      },
+    } as unknown as Client;
+
+    const conn = {
+      isActive: () => true,
+      getSettings: () =>
+        resolveTemporalSettings(
+          makeBaseEnv({
+            TEMPORAL_ENABLED: true,
+            TEMPORAL_ADDRESS: "localhost:7233",
+          }),
+        ),
+      getStatus: () => ({}),
+      getClient: async () => mockClient,
+    } as unknown as TemporalConnectionService;
+
+    const service = new TemporalService(prismaService, conn, createMockAnalytics());
+
+    // Pre-customize EXPIRY_SCAN before bundle provision
+    await service.upsertPolicy("org_prov", "EXPIRY_SCAN", {
+      isEnabled: true,
+      scheduleEnabled: true,
+      intervalMinutes: 15,
+      config: { escalateCriticalAfterMinutes: 45 },
+    });
+
+    // Provision STARTER bundle without resetExisting -> EXPIRY_SCAN skipped, others created
+    const firstProv = await service.provisionOrganizationWorkflows("org_prov", {
+      bundle: "STARTER",
+      enableSchedules: true,
+      resetExisting: false,
+    });
+    assert.equal(firstProv.bundle, "STARTER");
+    assert.equal(firstProv.skippedCount, 1);
+    assert.equal(firstProv.provisionedCount, 3);
+
+    const expiryBeforeReset = (await service.listPolicies("org_prov")).find(
+      (p) => p.workflowType === "EXPIRY_SCAN",
+    );
+    assert.equal(expiryBeforeReset?.intervalMinutes, 15);
+    assert.equal(expiryBeforeReset?.effectiveConfig.escalateCriticalAfterMinutes, 45);
+
+    // Reset EXPIRY_SCAN back to catalog defaults
+    await service.resetPolicyToDefaults("org_prov", "EXPIRY_SCAN", "usr_admin");
+    const expiryAfterReset = (await service.listPolicies("org_prov")).find(
+      (p) => p.workflowType === "EXPIRY_SCAN",
+    );
+    assert.equal(expiryAfterReset?.intervalMinutes, 60);
+    assert.equal(expiryAfterReset?.effectiveConfig.escalateCriticalAfterMinutes, 120);
+
+    // Provision with resetExisting: true updates all target workflows
+    const secondProv = await service.provisionOrganizationWorkflows("org_prov", {
+      bundle: "STARTER",
+      resetExisting: true,
+    });
+    assert.equal(secondProv.updatedCount, 4);
+    assert.equal(secondProv.skippedCount, 0);
+  });
+
+  it("aggregates workflow efficiency metrics and manages custom organization rule workflows", async () => {
+    const { prismaService, runs } = createMockPrisma();
+    const startedCalls: Array<{ workflowType: string; opts: any }> = [];
+    const deletedSchedules: string[] = [];
+
+    const mockClient = {
+      workflow: {
+        start: async (workflowType: string, opts: any) => {
+          startedCalls.push({ workflowType, opts });
+          return { firstExecutionRunId: `run_custom_${startedCalls.length}` };
+        },
+      },
+      schedule: {
+        getHandle: (scheduleId: string) => ({
+          describe: async () => {
+            const err = new Error("not found");
+            err.name = "ScheduleNotFoundError";
+            throw Object.assign(err, { constructor: { name: "ScheduleNotFoundError" } });
+          },
+          update: async () => undefined,
+          delete: async () => {
+            deletedSchedules.push(scheduleId);
+          },
+        }),
+        create: async () => undefined,
+      },
+    } as unknown as Client;
+
+    const conn = {
+      isActive: () => true,
+      getSettings: () =>
+        resolveTemporalSettings(
+          makeBaseEnv({
+            TEMPORAL_ENABLED: true,
+            TEMPORAL_ADDRESS: "localhost:7233",
+          }),
+        ),
+      getStatus: () => ({}),
+      getClient: async () => mockClient,
+    } as unknown as TemporalConnectionService;
+
+    const service = new TemporalService(prismaService, conn, createMockAnalytics());
+
+    // Seed completed & failed runs for metrics verification
+    const now = Date.now();
+    runs.set("org:org_m:EXPIRY_SCAN:1", {
+      id: "r1",
+      organizationId: "org_m",
+      workflowId: "org:org_m:EXPIRY_SCAN:1",
+      workflowType: WorkflowAutomationType.EXPIRY_SCAN,
+      status: WorkflowExecutionStatus.COMPLETED,
+      startedAt: new Date(now - 5000),
+      completedAt: new Date(now - 3000),
+    });
+    runs.set("org:org_m:EXPIRY_SCAN:2", {
+      id: "r2",
+      organizationId: "org_m",
+      workflowId: "org:org_m:EXPIRY_SCAN:2",
+      workflowType: WorkflowAutomationType.EXPIRY_SCAN,
+      status: WorkflowExecutionStatus.FAILED,
+      startedAt: new Date(now - 2000),
+      completedAt: new Date(now - 1000),
+    });
+
+    // Create custom workflow rule
+    const created = await service.createCustomWorkflow(
+      "org_m",
+      {
+        name: "Low Stock Replenishment Guard",
+        triggerType: "LOW_STOCK_THRESHOLD",
+        scheduleEnabled: true,
+        intervalMinutes: 30,
+        conditions: { minThresholdCount: 2, onlyWhenConditionMatches: true },
+        steps: [
+          {
+            id: "step_1",
+            type: "NOTIFY_ROLES",
+            label: "Notify warehouse managers",
+            config: { targetRoles: ["manager", "owner"] },
+          },
+          {
+            id: "step_2",
+            type: "CREATE_WORK_ITEM",
+            label: "Open procurement follow-up",
+            config: { title: "Review low stock SKUs", priority: "HIGH" },
+          },
+        ],
+      },
+      "usr_1",
+    );
+    assert.equal(created.workflow.code, "low-stock-replenishment-guard");
+
+    const triggered = await service.triggerCustomWorkflow(
+      "org_m",
+      created.workflow.id,
+      "usr_1",
+      true,
+    );
+    assert.equal(triggered.started, true);
+    assert.equal(startedCalls[0]?.workflowType, "customRuleWorkflow");
+    assert.equal(startedCalls[0]?.opts.args[0].customName, "Low Stock Replenishment Guard");
+
+    // Metrics reflect runs and custom workflow count
+    const metrics = await service.getWorkflowMetrics("org_m");
+    assert.equal(metrics.totals.customWorkflowsCount, 1);
+    assert.equal(metrics.totals.enabledCustomWorkflowsCount, 1);
+    assert.equal(metrics.totals.totalRuns, 3);
+    assert.equal(metrics.totals.completedRuns, 1);
+    assert.equal(metrics.totals.failedRuns, 1);
+    assert.equal(metrics.totals.runningRuns, 1);
+    assert.equal(metrics.totals.overallSuccessRatePct, 50);
+    assert.equal(metrics.totals.avgDurationMs, 1500);
+
+    // Update & delete custom workflow
+    const updated = await service.updateCustomWorkflow("org_m", created.workflow.id, {
+      isEnabled: false,
+    });
+    assert.equal(updated.workflow.isEnabled, false);
+
+    const deleted = await service.deleteCustomWorkflow("org_m", created.workflow.id);
+    assert.equal(deleted.deleted, true);
+    assert.equal(deletedSchedules.length, 1);
+  });
 });
+

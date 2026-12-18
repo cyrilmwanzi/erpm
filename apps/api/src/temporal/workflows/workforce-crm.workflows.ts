@@ -72,7 +72,8 @@ export async function staffShiftAutomationWorkflow(
           message: `Open shift ${input.shiftId} has remained unclaimed after ${input.escalateOpenShiftMinutes} minutes.`,
           entityType: "StaffShift",
           entityId: input.shiftId,
-          targetRoles: ["owner", "admin", "manager"],
+          targetRoles:
+            input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
         });
       }
     }
@@ -154,7 +155,8 @@ export async function workItemSlaWorkflow(
             message: `Work item ${input.title ?? input.workItemId} has passed its due timestamp.`,
             entityType: "WorkItem",
             entityId: input.workItemId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }
@@ -279,7 +281,8 @@ export async function approvalEscalationWorkflow(
             message: `Pending ${input.entityType} (${input.entityId}) has exceeded the ${input.escalateAfterMinutes ?? 240}-minute approval SLA.`,
             entityType: input.entityType,
             entityId: input.entityId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }

@@ -118,7 +118,8 @@ export async function orderFulfillmentWorkflow(
             message: `Order ${input.orderNumber ?? input.orderId} has exceeded its ${input.paymentSlaHours ?? 24}h payment window.`,
             entityType: "Order",
             entityId: input.orderId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }
@@ -149,7 +150,8 @@ export async function orderFulfillmentWorkflow(
             message: `Order ${input.orderNumber ?? input.orderId} has not completed fulfillment within ${input.fulfillmentSlaHours ?? 48}h.`,
             entityType: "Order",
             entityId: input.orderId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }
@@ -243,7 +245,8 @@ export async function procurementLifecycleWorkflow(
           message: `Purchase order ${input.poNumber ?? input.purchaseOrderId} has passed its expected delivery window without full receipt.`,
           entityType: "PurchaseOrder",
           entityId: input.purchaseOrderId,
-          targetRoles: ["owner", "admin", "manager"],
+          targetRoles:
+            input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
         });
       }
     }
@@ -341,7 +344,8 @@ export async function productionBatchWorkflow(
           message: `Production batch ${input.batchNumber ?? input.batchId} is still in status ${check.status} after ${input.targetCompletionHours ?? 48}h.`,
           entityType: "ProductionBatch",
           entityId: input.batchId,
-          targetRoles: ["owner", "admin", "manager"],
+          targetRoles:
+            input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
         });
       }
     }
@@ -529,7 +533,8 @@ export async function preorderProductionWorkflow(
             message: `Required component stock is now available for pre-order ${state.orderNumber ?? input.orderId}. Proceeding to schedule production tasks and staff shifts.`,
             entityType: "Order",
             entityId: input.orderId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         } else if (!wokeBySignal) {
           await activities.emitOrganizationNotificationActivity({
@@ -539,7 +544,8 @@ export async function preorderProductionWorkflow(
             message: `Pre-order ${state.orderNumber ?? input.orderId} remains paused waiting on ${recheck.shortfalls.length} short component(s).`,
             entityType: "Order",
             entityId: input.orderId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }
@@ -596,7 +602,8 @@ export async function preorderProductionWorkflow(
             message: `Pre-order ${state.orderNumber ?? input.orderId} production has exceeded the ${input.productionSlaHours ?? 48}h target window.`,
             entityType: "Order",
             entityId: input.orderId,
-            targetRoles: ["owner", "admin", "manager"],
+            targetRoles:
+              input.targetRoles?.length ? input.targetRoles : ["owner", "admin", "manager"],
           });
         }
       }

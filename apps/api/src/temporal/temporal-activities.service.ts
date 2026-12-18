@@ -9,6 +9,8 @@ import {
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   StaffShiftStatus,
+  WorkItemPriority,
+  WorkItemSourceType,
   WorkItemStatus,
   WorkflowAutomationType,
   WorkflowExecutionStatus,
@@ -28,6 +30,8 @@ import { TemporalService } from "./temporal.service.js";
 import type {
   ActivityExecutionSummary,
   ApprovalEscalationEntityType,
+  CustomRuleWorkflowInput,
+  CustomRuleWorkflowResult,
   TemporalActivities,
   WorkflowAutomationTypeValue,
 } from "./temporal.types.js";
@@ -106,6 +110,8 @@ export class TemporalActivitiesService {
         this.preparePreorderProductionAndScheduleStaffActivity(input),
       finalizePreorderReadyActivity: (input) =>
         this.finalizePreorderReadyActivity(input),
+      executeCustomWorkflowStepsActivity: (input) =>
+        this.executeCustomWorkflowStepsActivity(input),
     };
   }
 
@@ -192,6 +198,7 @@ export class TemporalActivitiesService {
 
   async escalateCriticalExpiriesActivity(input: {
     organizationId: string;
+    targetRoles?: string[];
   }): Promise<ActivityExecutionSummary> {
     return this.runWithOrgContext(input.organizationId, async () => {
       const criticalOpen =
@@ -204,6 +211,21 @@ export class TemporalActivitiesService {
             },
           },
         });
+
+      if (criticalOpen > 0) {
+        await this.emitOrganizationNotificationActivity({
+          organizationId: input.organizationId,
+          eventType: "CRITICAL_EXPIRY_ALERTS_OPEN",
+          subject: `${criticalOpen} critical inventory expiry alert(s) require action`,
+          message: `Inventory expiry scan found ${criticalOpen} unresolved CRITICAL or EXPIRED stock lot alert(s).`,
+          entityType: "StockExpiryAlert",
+          entityId: input.organizationId,
+          targetRoles:
+            input.targetRoles?.length
+              ? input.targetRoles
+              : ["owner", "admin", "manager"],
+        });
+      }
 
       return {
         ok: true,
@@ -900,6 +922,288 @@ export class TemporalActivitiesService {
         planningStatus: "UNAVAILABLE",
         fulfillmentStatus: "UNAVAILABLE",
         readyNotified: false,
+      };
+    });
+  }
+
+  async executeCustomWorkflowStepsActivity(
+    input: CustomRuleWorkflowInput,
+  ): Promise<CustomRuleWorkflowResult> {
+    return this.runWithOrgContext(input.organizationId, async () => {
+      const steps = Array.isArray(input.steps) ? input.steps : [];
+      const conditions = input.conditions ?? {};
+      const locationId =
+        typeof conditions.locationId === "string" && conditions.locationId.trim()
+          ? conditions.locationId.trim()
+          : null;
+      const minThreshold =
+        typeof conditions.minThresholdCount === "number" &&
+        Number.isFinite(conditions.minThresholdCount)
+          ? Math.max(1, Math.floor(conditions.minThresholdCount))
+          : 1;
+
+      let observedCount = 1;
+      let matchedCondition = true;
+
+      if (input.triggerType === "LOW_STOCK_THRESHOLD") {
+        const balances = await this.prismaService.scoped.stockBalance.findMany({
+          where: {
+            organizationId: input.organizationId,
+            ...(locationId ? { locationId } : {}),
+          },
+          select: {
+            onHandQty: true,
+            reservedQty: true,
+            item: { select: { reorderPoint: true } },
+          },
+        });
+        observedCount = balances.filter((b) => {
+          const available = Number(b.onHandQty ?? 0) - Number(b.reservedQty ?? 0);
+          const reorderPoint = Number(b.item?.reorderPoint ?? 0);
+          return available <= reorderPoint;
+        }).length;
+        matchedCondition = observedCount >= minThreshold;
+      } else if (input.triggerType === "EXPIRY_THRESHOLD") {
+        observedCount = await this.prismaService.scoped.stockExpiryAlert.count({
+          where: {
+            organizationId: input.organizationId,
+            status: ExpiryAlertStatus.OPEN,
+            severity: {
+              in: [ExpiryAlertSeverity.CRITICAL, ExpiryAlertSeverity.EXPIRED],
+            },
+            ...(locationId ? { locationId } : {}),
+          },
+        });
+        matchedCondition = observedCount >= minThreshold;
+      } else if (input.triggerType === "OVERDUE_APPROVALS") {
+        const sweep = await this.sweepOverdueApprovalsActivity({
+          organizationId: input.organizationId,
+          escalateAfterMinutes: 60,
+        });
+        observedCount = sweep.overdueCount;
+        matchedCondition = observedCount >= minThreshold;
+      } else if (input.triggerType === "ORDER_SLA_BREACH") {
+        const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        observedCount = await this.prismaService.scoped.order.count({
+          where: {
+            organizationId: input.organizationId,
+            status: { in: ["PENDING", "CONFIRMED", "PROCESSING"] as never },
+            createdAt: { lte: cutoff },
+            ...(locationId ? { locationId } : {}),
+          },
+        });
+        matchedCondition = observedCount >= minThreshold;
+      }
+
+      if (conditions.onlyWhenConditionMatches && !matchedCondition) {
+        await this.prismaService.raw.organizationCustomWorkflow
+          .updateMany({
+            where: {
+              id: input.customWorkflowId,
+              organizationId: input.organizationId,
+            },
+            data: {
+              lastCompletedAt: new Date(),
+              lastStatus: WorkflowExecutionStatus.COMPLETED,
+              lastError: null,
+            },
+          })
+          .catch(() => undefined);
+
+        return {
+          ok: true,
+          customWorkflowId: input.customWorkflowId,
+          matchedCondition: false,
+          processedCount: 0,
+          summary: `Condition threshold (${observedCount}/${minThreshold}) not met; skipped ${steps.length} action step(s).`,
+          executedSteps: [],
+          details: { observedCount, minThreshold },
+        };
+      }
+
+      const executedSteps: CustomRuleWorkflowResult["executedSteps"] = [];
+      let allOk = true;
+
+      for (let i = 0; i < steps.length; i += 1) {
+        const step = steps[i]!;
+        const cfg = step.config ?? {};
+        try {
+          if (step.type === "NOTIFY_ROLES") {
+            const targetRoles = Array.isArray(cfg.targetRoles)
+              ? cfg.targetRoles.map((r) => String(r))
+              : ["owner", "admin", "manager"];
+            const subject =
+              typeof cfg.subject === "string" && cfg.subject.trim()
+                ? cfg.subject.trim()
+                : `[Workflow] ${input.customName}`;
+            const message =
+              typeof cfg.message === "string" && cfg.message.trim()
+                ? cfg.message.trim()
+                : `Custom workflow "${input.customName}" (${input.customCode}) executed (observed count: ${observedCount}).`;
+
+            const res = await this.emitOrganizationNotificationActivity({
+              organizationId: input.organizationId,
+              eventType: `CUSTOM_WORKFLOW_${input.customCode.toUpperCase()}`,
+              subject,
+              message,
+              entityType: "OrganizationCustomWorkflow",
+              entityId: input.customWorkflowId,
+              targetRoles,
+            });
+            executedSteps.push({
+              stepIndex: i,
+              type: step.type,
+              label: step.label,
+              ok: res.ok,
+              summary: res.summary,
+            });
+          } else if (step.type === "CREATE_WORK_ITEM") {
+            const itemNumber = `WF-${Date.now().toString(36).toUpperCase()}-${i + 1}`;
+            const title =
+              typeof cfg.title === "string" && cfg.title.trim()
+                ? cfg.title.trim()
+                : `${input.customName} follow-up`;
+            const description =
+              typeof cfg.description === "string" && cfg.description.trim()
+                ? cfg.description.trim()
+                : `Generated by custom workflow "${input.customName}" (trigger: ${input.triggerType ?? "MANUAL"}, observed: ${observedCount}).`;
+            const dueHours =
+              typeof cfg.dueHours === "number" && Number.isFinite(cfg.dueHours)
+                ? Math.max(1, cfg.dueHours)
+                : 24;
+            const priorityRaw = String(cfg.priority ?? "HIGH").toUpperCase();
+            const priority = (
+              priorityRaw in WorkItemPriority ? priorityRaw : "HIGH"
+            ) as WorkItemPriority;
+
+            const created = await this.prismaService.raw.workItem.create({
+              data: {
+                organizationId: input.organizationId,
+                itemNumber,
+                title,
+                description,
+                sourceType: WorkItemSourceType.GENERAL,
+                status: WorkItemStatus.TODO,
+                priority,
+                locationId:
+                  typeof cfg.locationId === "string" && cfg.locationId.trim()
+                    ? cfg.locationId.trim()
+                    : locationId,
+                dueAt: new Date(Date.now() + dueHours * 60 * 60 * 1000),
+                tags: ["custom-workflow", input.customCode],
+                estimatedMinutes:
+                  typeof cfg.estimatedMinutes === "number"
+                    ? Math.max(5, Math.floor(cfg.estimatedMinutes))
+                    : 30,
+              },
+              select: { id: true, itemNumber: true },
+            });
+            executedSteps.push({
+              stepIndex: i,
+              type: step.type,
+              label: step.label,
+              ok: true,
+              summary: `Created work item ${created.itemNumber}.`,
+            });
+          } else if (step.type === "TRIGGER_WORKFLOW") {
+            const targetType = String(
+              cfg.workflowType ?? "EXPIRY_SCAN",
+            ) as WorkflowAutomationTypeValue;
+            const res = await this.temporalService.startOrganizationWorkflow({
+              organizationId: input.organizationId,
+              workflowType: targetType,
+              entityType: "OrganizationCustomWorkflow",
+              entityId: input.customWorkflowId,
+              triggerSource: `CUSTOM_RULE:${input.customCode}`,
+              triggeredByUserId: input.triggeredByUserId ?? null,
+              allowDuplicate: Boolean(cfg.allowDuplicate),
+              input: {
+                organizationId: input.organizationId,
+                triggerSource: `CUSTOM_RULE:${input.customCode}`,
+                triggeredByUserId: input.triggeredByUserId ?? null,
+              },
+            });
+            executedSteps.push({
+              stepIndex: i,
+              type: step.type,
+              label: step.label,
+              ok: true,
+              summary: `Dispatched ${targetType} (${res.status}).`,
+            });
+          } else if (step.type === "DISPATCH_WEBHOOK") {
+            const res = await this.dispatchOutboxActivity({
+              organizationId: input.organizationId,
+              batchSize:
+                typeof cfg.batchSize === "number"
+                  ? Math.max(1, Math.min(100, Math.floor(cfg.batchSize)))
+                  : 25,
+            });
+            executedSteps.push({
+              stepIndex: i,
+              type: step.type,
+              label: step.label,
+              ok: res.ok,
+              summary: res.summary,
+            });
+          } else {
+            await this.prismaService.raw.auditLog.create({
+              data: {
+                organizationId: input.organizationId,
+                actorUserId: input.triggeredByUserId ?? null,
+                action: `workflow.custom.${input.customCode}.checkpoint`,
+                resourceType: "OrganizationCustomWorkflow",
+                resourceId: input.customWorkflowId,
+                metadata: {
+                  stepLabel: step.label,
+                  observedCount,
+                  matchedCondition,
+                } as Prisma.InputJsonValue,
+              },
+            });
+            executedSteps.push({
+              stepIndex: i,
+              type: step.type,
+              label: step.label,
+              ok: true,
+              summary: `Recorded audit checkpoint (${step.label}).`,
+            });
+          }
+        } catch (err) {
+          allOk = false;
+          executedSteps.push({
+            stepIndex: i,
+            type: step.type,
+            label: step.label,
+            ok: false,
+            summary: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      await this.prismaService.raw.organizationCustomWorkflow
+        .updateMany({
+          where: {
+            id: input.customWorkflowId,
+            organizationId: input.organizationId,
+          },
+          data: {
+            lastCompletedAt: new Date(),
+            lastStatus: allOk
+              ? WorkflowExecutionStatus.COMPLETED
+              : WorkflowExecutionStatus.FAILED,
+            lastError: allOk ? null : "One or more workflow steps failed.",
+          },
+        })
+        .catch(() => undefined);
+
+      return {
+        ok: allOk,
+        customWorkflowId: input.customWorkflowId,
+        matchedCondition,
+        processedCount: executedSteps.length,
+        summary: `Executed ${executedSteps.length} custom step(s) for ${input.customName}.`,
+        executedSteps,
+        details: { observedCount, minThreshold },
       };
     });
   }
