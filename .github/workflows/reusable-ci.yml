@@ -314,22 +314,82 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -s debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+
+          ensure_valid_debug_keystore() {
+            local ks="debug.keystore"
+            if [ ! -s "$ks" ]; then
+              echo "debug.keystore is missing or empty."
+              return 1
             fi
+            local check_out
+            if ! check_out=$(LC_ALL=C keytool -list -v -keystore "$ks" -storepass android -alias androiddebugkey 2>&1); then
+              echo "Keystore validation failed for alias 'androiddebugkey': $check_out"
+              return 1
+            fi
+            if ! printf '%s' "$check_out" | grep -q "PrivateKeyEntry"; then
+              echo "Keystore entry 'androiddebugkey' is not a PrivateKeyEntry."
+              return 1
+            fi
+            local tmp_dir tmp_ks
+            tmp_dir=$(mktemp -d)
+            tmp_ks="${tmp_dir}/debug.keystore"
+            if ! check_out=$(LC_ALL=C keytool -importkeystore -noprompt \
+              -srckeystore "$ks" \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -srckeypass android \
+              -destkeystore "$tmp_ks" \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destkeypass android 2>&1); then
+              rm -rf "$tmp_dir"
+              echo "Failed to decrypt private key 'androiddebugkey' with password 'android': $check_out"
+              return 1
+            fi
+            mv -f "$tmp_ks" "$ks"
+            chmod 600 "$ks"
+            rm -rf "$tmp_dir"
+            return 0
+          }
+
+          SOURCE=""
+          if [ -f debug.keystore ]; then
+            SOURCE="existing debug.keystore"
+          elif [ -s debug.keystore.base64 ]; then
+            if ! tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore; then
+              echo "::warning::debug.keystore.base64 could not be base64-decoded; regenerating ephemeral debug.keystore."
+              rm -f debug.keystore
+            fi
+            SOURCE="debug.keystore.base64"
+          elif [ -n "$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]')" ]; then
+            if ! printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore; then
+              echo "::warning::DEBUG_KEYSTORE_BASE64 could not be base64-decoded; regenerating ephemeral debug.keystore."
+              rm -f debug.keystore
+            fi
+            SOURCE="DEBUG_KEYSTORE_BASE64 secret"
+          fi
+
+          if [ -n "$SOURCE" ] && ensure_valid_debug_keystore; then
+            echo "Validated and normalized debug.keystore from ${SOURCE}."
+          else
+            if [ -n "$SOURCE" ]; then
+              echo "::warning::debug.keystore from ${SOURCE} is invalid or unreadable for alias 'androiddebugkey' with password 'android'. Regenerating an ephemeral PKCS12 debug.keystore. Update DEBUG_KEYSTORE_BASE64 to keep SHA-256 fingerprints consistent."
+              rm -f debug.keystore
+            else
+              echo "DEBUG_KEYSTORE_BASE64 not set; generating ephemeral PKCS12 debug.keystore."
+            fi
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            chmod 600 debug.keystore
           fi
 
       - name: Configure environment secrets (if set)
