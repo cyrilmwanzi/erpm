@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 async function loadTs() {
@@ -615,7 +615,7 @@ function sampleValueForField(fieldName, typeStr, depth = 0) {
   if (lower.includes("timezone")) return "Africa/Nairobi";
   if (lower.includes("role")) return "admin";
   if (lower.includes("url") || lower.includes("endpoint") || lower.includes("uri")) {
-    return "https://api.example.com/webhooks/scace";
+    return "https://api.scace.io/webhooks/scace";
   }
   if (lower.includes("date") || lower.endsWith("at")) return "2026-12-31T00:00:00.000Z";
   if (lower.includes("sku")) return "ESP-250G";
@@ -1245,8 +1245,57 @@ export interface GeneratedApiCatalog {
     ),
   );
 
+  const publicDir = resolve(docsRoot, "public");
+  mkdirSync(publicDir, { recursive: true });
+  const docsSiteUrl = (
+    process.env.DOCS_URL?.trim() ||
+    process.env.SCACE_DOCS_URL?.trim() ||
+    "https://docs.scace.io"
+  ).replace(/\/+$/, "");
+
+  const guidesSources = [
+    readFileSync(resolve(docsRoot, "src/data/guides.ts"), "utf8"),
+    readFileSync(resolve(docsRoot, "src/data/mcp-pos-guides.ts"), "utf8"),
+  ].join("\n");
+  const guideSlugs = Array.from(
+    guidesSources.matchAll(/^\s*slug:\s*"([^"]+)"/gm),
+    (match) => match[1],
+  );
+  const uniqueGuideSlugs = Array.from(new Set(guideSlugs));
+  const lastMod = new Date().toISOString().split("T")[0];
+
+  const sitemapUrls = [
+    { loc: `${docsSiteUrl}/`, priority: "1.0", changefreq: "weekly" },
+    { loc: `${docsSiteUrl}/api`, priority: "0.9", changefreq: "weekly" },
+    ...uniqueGuideSlugs.map((slug) => ({
+      loc: `${docsSiteUrl}/docs/${slug}`,
+      priority: slug.startsWith("mcp-") || slug.startsWith("pos-") ? "0.9" : "0.8",
+      changefreq: "weekly",
+    })),
+    ...namespaces.map((ns) => ({
+      loc: `${docsSiteUrl}/api/${ns.slug}`,
+      priority: "0.7",
+      changefreq: "weekly",
+    })),
+  ];
+
+  writeFileSync(
+    resolve(publicDir, "sitemap.xml"),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapUrls
+      .map(
+        (entry) =>
+          `  <url>\n    <loc>${entry.loc}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`,
+      )
+      .join("\n")}\n</urlset>\n`,
+  );
+
+  writeFileSync(
+    resolve(publicDir, "robots.txt"),
+    `User-agent: *\nAllow: /\n\nSitemap: ${docsSiteUrl}/sitemap.xml\n`,
+  );
+
   console.log(
-    `[scace-docs] Generated API catalog from ${controllerFiles.length} controllers (${endpoints.length} endpoints across ${namespaces.length} namespaces)`,
+    `[scace-docs] Generated API catalog from ${controllerFiles.length} controllers (${endpoints.length} endpoints across ${namespaces.length} namespaces) and SEO sitemap (${sitemapUrls.length} URLs)`,
   );
 }
 

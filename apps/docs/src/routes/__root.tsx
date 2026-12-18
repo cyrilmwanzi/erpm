@@ -16,12 +16,41 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Scace Developers — Documentation & API Reference" },
+      { title: "Scace Docs — User Guides, MCP, POS Setup & API Reference" },
       {
         name: "description",
         content:
-          "System architecture guides, M-Pesa Daraja payment flows, FEFO expiry tracking, billing governance, and interactive API reference for the Scace platform.",
+          "Official Scace documentation for workspace operators, MCP AI integrations, POS terminal pairing, M-Pesa billing, and the REST API at api.scace.io.",
       },
+      {
+        name: "robots",
+        content: "index, follow, max-snippet:-1, max-image-preview:large",
+      },
+      { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "Scace Documentation" },
+      { property: "og:locale", content: "en_US" },
+      {
+        property: "og:title",
+        content: "Scace Docs — User Guides, MCP, POS Setup & API Reference",
+      },
+      {
+        property: "og:description",
+        content:
+          "Official Scace documentation for workspace operators, MCP AI integrations, POS terminal pairing, M-Pesa billing, and the REST API at api.scace.io.",
+      },
+      { property: "og:url", content: "https://docs.scace.io" },
+      { property: "og:image", content: "https://docs.scace.io/og-scace-docs.jpg" },
+      { name: "twitter:card", content: "summary_large_image" },
+      {
+        name: "twitter:title",
+        content: "Scace Docs — User Guides, MCP, POS Setup & API Reference",
+      },
+      {
+        name: "twitter:description",
+        content:
+          "Official Scace documentation for workspace operators, MCP AI integrations, POS terminal pairing, and the REST API.",
+      },
+      { name: "twitter:image", content: "https://docs.scace.io/og-scace-docs.jpg" },
     ],
     links: [
       { rel: "stylesheet", href: appCss },

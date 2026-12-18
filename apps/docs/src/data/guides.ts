@@ -1,65 +1,64 @@
-export interface GuideCodeSnippet {
-  language: "json" | "typescript" | "bash" | "text" | "kotlin" | "xml";
-  label?: string;
-  code: string;
-}
-
-export interface GuideTable {
-  headers: string[];
-  rows: string[][];
-}
-
-export interface GuideDefinitionItem {
-  term: string;
-  description: string;
-}
-
-export interface GuideSection {
-  id: string;
-  heading: string;
-  paragraphs?: string[];
-  definitions?: GuideDefinitionItem[];
-  bullets?: string[];
-  codeBlocks?: GuideCodeSnippet[];
-  table?: GuideTable;
-  callout?: {
-    title: string;
-    body: string;
-    tone?: "info" | "warning";
-  };
-}
-
-export interface GuidePage {
-  slug: string;
-  groupId: string;
-  groupTitle: string;
-  title: string;
-  subtitle: string;
-  lead: string;
-  sections: GuideSection[];
-}
-
-export interface GuideGroup {
-  id: string;
-  title: string;
-  defaultOpen?: boolean;
-  items: { slug: string; title: string }[];
-}
+export * from "./guide-types.js";
+import type { GuideGroup, GuidePage, SidebarTabId } from "./guide-types.js";
+import { USER_MCP_POS_GUIDES } from "./mcp-pos-guides.js";
 
 export const GUIDE_GROUPS: GuideGroup[] = [
   {
+    id: "user-guides",
+    tab: "overview",
+    title: "User Guides",
+    defaultOpen: true,
+    items: [
+      { slug: "user-workspace-guide", title: "Workspace & Daily Operations" },
+      { slug: "organizations-rbac", title: "Organizations & RBAC" },
+      { slug: "enterprise-shift-workitems-approvals", title: "Enterprise Shifts & Approvals" },
+      { slug: "preorder-production", title: "Pre-Order Production & Shifts" },
+      { slug: "product-workflow-customization", title: "Product Workflow & QC" },
+      { slug: "inventory-expiry", title: "Stock Expiry & FEFO" },
+      { slug: "inventory-transfers", title: "Inter-Location Transfers" },
+      { slug: "reporting-communications", title: "Reporting & Outbox" },
+      { slug: "billing-governance", title: "Billing & Free Trials" },
+    ],
+  },
+  {
     id: "getting-started",
-    title: "Getting Started",
-    defaultOpen: false,
+    tab: "overview",
+    title: "Platform Overview",
+    defaultOpen: true,
     items: [
       { slug: "overview", title: "System Overview" },
       { slug: "quickstart", title: "Quickstart" },
-      { slug: "architecture", title: "Monorepo Architecture" },
+      { slug: "architecture", title: "Architecture Topology" },
+      { slug: "temporal-workflows", title: "Temporal Workflows" },
+    ],
+  },
+  {
+    id: "mcp-guides",
+    tab: "mcp",
+    title: "MCP Server & AI Agents",
+    defaultOpen: true,
+    items: [
+      { slug: "mcp-overview", title: "MCP Connection & Tools" },
+      { slug: "mcp-authentication", title: "OAuth 2.1, PATs & Client Setup" },
+      { slug: "mcp-governance", title: "Governance, Drafts & Undo" },
+    ],
+  },
+  {
+    id: "pos-guides",
+    tab: "pos",
+    title: "Point of Sale (POS)",
+    defaultOpen: true,
+    items: [
+      { slug: "pos-overview", title: "POS Architecture & Editions" },
+      { slug: "pos-setup", title: "Connect & Configure POS" },
+      { slug: "pos-hardware", title: "Printers, Drawer & Scanners" },
+      { slug: "pos-operations", title: "Checkout & Z-Reports" },
     ],
   },
   {
     id: "api-fundamentals",
-    title: "API",
+    tab: "api",
+    title: "API Fundamentals",
     defaultOpen: true,
     items: [
       { slug: "test-mode", title: "Test Mode" },
@@ -71,22 +70,8 @@ export const GUIDE_GROUPS: GuideGroup[] = [
     ],
   },
   {
-    id: "use-cases",
-    title: "Use Cases",
-    defaultOpen: false,
-    items: [
-      { slug: "organizations-rbac", title: "Organizations & RBAC" },
-      { slug: "enterprise-shift-workitems-approvals", title: "Enterprise Shifts & Approvals" },
-      { slug: "preorder-production", title: "Pre-Order Production & Shifts" },
-      { slug: "inventory-expiry", title: "Stock Expiry & FEFO" },
-      { slug: "inventory-transfers", title: "Inter-Location Transfers & Packing Lists" },
-      { slug: "reporting-communications", title: "Reporting & Outbox" },
-      { slug: "billing-governance", title: "Billing & Free Trials" },
-      { slug: "temporal-workflows", title: "Temporal Workflows" },
-    ],
-  },
-  {
     id: "payment",
+    tab: "api",
     title: "Payment",
     defaultOpen: false,
     items: [
@@ -96,6 +81,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
   {
     id: "error-codes",
+    tab: "api",
     title: "Error Codes",
     defaultOpen: false,
     items: [
@@ -104,6 +90,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
   {
     id: "security",
+    tab: "api",
     title: "Security & Authentication",
     defaultOpen: false,
     items: [
@@ -114,6 +101,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
   {
     id: "sdk",
+    tab: "api",
     title: "TypeScript SDK",
     defaultOpen: false,
     items: [
@@ -122,6 +110,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
   {
     id: "changelog",
+    tab: "api",
     title: "Changelog",
     defaultOpen: false,
     items: [
@@ -130,6 +119,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
   {
     id: "support",
+    tab: "api",
     title: "Support",
     defaultOpen: false,
     items: [
@@ -138,9 +128,10 @@ export const GUIDE_GROUPS: GuideGroup[] = [
   },
 ];
 
-export const GUIDE_PAGES: GuidePage[] = [
+const CORE_GUIDE_PAGES: GuidePage[] = [
   {
     slug: "overview",
+    tab: "overview",
     groupId: "getting-started",
     groupTitle: "Getting Started",
     title: "System Overview",
@@ -151,7 +142,7 @@ export const GUIDE_PAGES: GuidePage[] = [
         id: "platform-capabilities",
         heading: "Core Platform Capabilities",
         paragraphs: [
-          "The Scace API exposes 442 typed endpoints across 43 NestJS controllers covering catalog management, multi-location inventory with automated FEFO expiry tracking, procurement and vendor bills, manufacturing batches, POS and B2B order fulfillment, M-Pesa Daraja payments, scheduled reporting, communication webhooks, and organization billing.",
+          "The Scace API exposes 723 typed endpoints across 63 NestJS controllers covering catalog management, multi-location inventory with automated FEFO expiry tracking, procurement and vendor bills, manufacturing batches, POS and B2B order fulfillment, M-Pesa Daraja payments, MCP agent governance, scheduled reporting, communication webhooks, and organization billing.",
         ],
         definitions: [
           {
@@ -188,6 +179,7 @@ export const GUIDE_PAGES: GuidePage[] = [
   },
   {
     slug: "quickstart",
+    tab: "overview",
     groupId: "getting-started",
     groupTitle: "Getting Started",
     title: "Quickstart",
@@ -207,7 +199,7 @@ export const GUIDE_PAGES: GuidePage[] = [
             code: `import { createScaceClient } from "@scace/sdk";
 
 export const sdk = createScaceClient({
-  baseUrl: "http://localhost:3000",
+  baseUrl: "https://api.scace.io",
   auth: { type: "pat", token: process.env.SCACE_PAT! },
   organizationId: "org_01J9XYZ",
 });
@@ -249,6 +241,7 @@ console.log(overview.organization.name, items.items.length);`,
   },
   {
     slug: "architecture",
+    tab: "overview",
     groupId: "getting-started",
     groupTitle: "Getting Started",
     title: "Monorepo Architecture",
@@ -268,7 +261,7 @@ console.log(overview.organization.name, items.items.length);`,
             code: `┌────────────────────┐      ┌──────────────────────────┐
 │  @scace/docs       │      │  @scace/sdk              │
 │  TanStack Start    │      │  Typed ESM + CJS Client  │
-│  Guides + Try-It   │      │  442 AST Endpoints       │
+│  Guides + Try-It   │      │  723 AST Endpoints       │
 └─────────┬──────────┘      └────────────┬─────────────┘
           │ /api/* & /.well-known/*       │ HTTPS / Bearer
           └──────────────┬───────────────┘
@@ -293,7 +286,7 @@ console.log(overview.organization.name, items.items.length);`,
         table: {
           headers: ["Package", "Role", "Key Export / Runtime"],
           rows: [
-            ["@scace/api", "Core NestJS + Fastify REST server", "43 controllers, Better Auth, billing enforcement, background schedulers"],
+            ["@scace/api", "Core NestJS + Fastify REST server", "63 controllers, Better Auth, MCP server, billing enforcement, schedulers"],
             ["@scace/db", "Prisma 7 schema, migrations, and isolation client", "OrganizationContext, withOrganizationIsolation, organizationPrisma"],
             ["@scace/sdk", "Zero-dependency typed client library", "createScaceClient, PAT/OAuth2/Bearer auth, sdk.safe()"],
             ["@scace/docs", "TanStack Start documentation & Try-It portal", "SSR guides, AST API catalog, interactive schema & request runner"],
@@ -318,6 +311,7 @@ console.log(overview.organization.name, items.items.length);`,
   },
   {
     slug: "test-mode",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Test Mode",
@@ -372,6 +366,7 @@ console.log(overview.organization.name, items.items.length);`,
   },
   {
     slug: "request-mode",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Request Mode",
@@ -404,6 +399,7 @@ console.log(overview.organization.name, items.items.length);`,
   },
   {
     slug: "authentication",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Authentication",
@@ -455,6 +451,7 @@ console.log(permissions.role, permissions.permissions);`,
   },
   {
     slug: "object-structure",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Object Structure",
@@ -506,6 +503,7 @@ console.log(permissions.role, permissions.permissions);`,
   },
   {
     slug: "pagination",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Pagination",
@@ -548,6 +546,7 @@ console.log(permissions.role, permissions.permissions);`,
   },
   {
     slug: "webhooks",
+    tab: "api",
     groupId: "api-fundamentals",
     groupTitle: "API",
     title: "Webhooks",
@@ -634,7 +633,8 @@ export function verifyScaceWebhook(
   },
   {
     slug: "organizations-rbac",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Organizations & RBAC",
     subtitle: "Multi-organization workspaces, role hierarchy, invitations, and audit trails",
@@ -681,7 +681,8 @@ await sdk.organizations.createInvitation({
   },
   {
     slug: "inventory-expiry",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Stock Expiry & FEFO",
     subtitle: "Automated First-Expired-First-Out allocation, scheduled scans, and quarantine",
@@ -732,7 +733,8 @@ console.log(scanSummary.expiredLotsCount, scanSummary.autoQuarantinedQty);`,
   },
   {
     slug: "reporting-communications",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Reporting & Outbox",
     subtitle: "Four operational report domains, CSV/JSON/PDF exports, and alert routing",
@@ -784,7 +786,8 @@ console.log(
   },
   {
     slug: "billing-governance",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Billing & Free Trials",
     subtitle: "Auto-provisioned trials, grace windows, quotas, and system admin overrides",
@@ -815,7 +818,8 @@ console.log(
   },
   {
     slug: "temporal-workflows",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "getting-started",
     groupTitle: "Use Cases",
     title: "Temporal Workflows",
     subtitle: "Global Temporal orchestration for organization schedules, lifecycles, and SLAs",
@@ -875,6 +879,7 @@ const { items } = await sdk.workflows.listRuns({ workflowType: "ORDER_FULFILLMEN
   },
   {
     slug: "mpesa-daraja",
+    tab: "api",
     groupId: "payment",
     groupTitle: "Payment",
     title: "M-Pesa Daraja Setup",
@@ -906,6 +911,7 @@ const { items } = await sdk.workflows.listRuns({ workflowType: "ORDER_FULFILLMEN
   },
   {
     slug: "c2b-stk-flows",
+    tab: "api",
     groupId: "payment",
     groupTitle: "Payment",
     title: "STK Push & C2B Flows",
@@ -942,6 +948,7 @@ const status = await sdk.mpesa.queryStatus(stk.transaction.id);`,
   },
   {
     slug: "error-codes",
+    tab: "api",
     groupId: "error-codes",
     groupTitle: "Error Codes",
     title: "Error Envelope & Codes",
@@ -988,6 +995,7 @@ const status = await sdk.mpesa.queryStatus(stk.transaction.id);`,
   },
   {
     slug: "security",
+    tab: "api",
     groupId: "security",
     groupTitle: "Security & Authentication",
     title: "Isolation & Encryption",
@@ -1019,6 +1027,7 @@ const status = await sdk.mpesa.queryStatus(stk.transaction.id);`,
   },
   {
     slug: "oauth-sso",
+    tab: "api",
     groupId: "security",
     groupTitle: "Security & Authentication",
     title: "OAuth2, Devices & SSO",
@@ -1046,6 +1055,7 @@ const status = await sdk.mpesa.queryStatus(stk.transaction.id);`,
   },
   {
     slug: "android-authentication",
+    tab: "api",
     groupId: "security",
     groupTitle: "Security & Authentication",
     title: "Android App Authentication",
@@ -1213,6 +1223,7 @@ CustomTabsIntent.Builder().build().launchUrl(context, authUri)`,
   },
   {
     slug: "sdk-guide",
+    tab: "api",
     groupId: "sdk",
     groupTitle: "TypeScript SDK",
     title: "Using @scace/sdk",
@@ -1237,7 +1248,7 @@ CustomTabsIntent.Builder().build().launchUrl(context, authUri)`,
             code: `import { createScaceClient } from "@scace/sdk";
 
 export const sdk = createScaceClient({
-  baseUrl: "https://api.scace.example",
+  baseUrl: "https://api.scace.io",
   auth: {
     type: "oauth2ClientCredentials",
     clientId: process.env.SCACE_CLIENT_ID!,
@@ -1270,6 +1281,7 @@ if (!result.ok) {
   },
   {
     slug: "changelog",
+    tab: "api",
     groupId: "changelog",
     groupTitle: "Changelog",
     title: "Release History",
@@ -1283,7 +1295,7 @@ if (!result.ok) {
           {
             term: "Organization Unification & TanStack Start Docs Portal",
             description:
-              "Unified tenant terminology into /api/v1/organizations/*, OrganizationContext, and OrganizationGuard; launched this interactive TanStack Start developer portal covering all 442 endpoints.",
+              "Unified tenant terminology into /api/v1/organizations/*, OrganizationContext, and OrganizationGuard; launched the interactive TanStack Start documentation portal.",
           },
           {
             term: "Organization Billing, Free Trials & System Governance",
@@ -1306,6 +1318,7 @@ if (!result.ok) {
   },
   {
     slug: "support",
+    tab: "api",
     groupId: "support",
     groupTitle: "Support",
     title: "Troubleshooting & Limits",
@@ -1326,7 +1339,8 @@ if (!result.ok) {
   },
   {
     slug: "enterprise-shift-workitems-approvals",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Enterprise Shift Check-In, Work Items & Manager Approvals",
     subtitle: "Policy-driven check-ins, geofencing, shift handovers, work-item review sign-off, and payroll period locks",
@@ -1436,7 +1450,8 @@ await sdk.workShifts.lockTimesheetPeriod(period.id);`,
   },
   {
     slug: "preorder-production",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Pre-Order Production, Restock Gate & Shift Scheduling",
     subtitle: "Automated manager alerts, raw-material restock pauses, balanced staff shift assignment, and ready completion",
@@ -1513,7 +1528,8 @@ console.log(ready.planningStatus, ready.stage); // "READY", "READY"`,
   },
   {
     slug: "product-workflow-customization",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Product Workflow & QC Customization",
     subtitle: "Rule-matched product workflow profiles, configurable QC checklists, and planned batch overrides.",
@@ -1624,7 +1640,8 @@ const customized = await sdk.production.customizeBatchWorkflow(batch.id, {
   },
   {
     slug: "inventory-transfers",
-    groupId: "use-cases",
+    tab: "overview",
+    groupId: "user-guides",
     groupTitle: "Use Cases",
     title: "Inter-Location Transfers & Packing Lists",
     subtitle: "Approval-gated transfer requests, stock reservations, partial dispatch/receive with variance tracking, PDF/CSV packing lists, and MCP tools",
@@ -1740,6 +1757,32 @@ console.log(manifest.transferNumber, pdfFile.filename, csvFile.data.byteLength);
   },
 ];
 
+export const GUIDE_PAGES: GuidePage[] = [
+  ...USER_MCP_POS_GUIDES,
+  ...CORE_GUIDE_PAGES,
+];
+
+export function findGuideBySlug(slug: string): GuidePage | undefined {
+  return GUIDE_PAGES.find((g) => g.slug === slug);
+}
+
 export function getGuideBySlug(slug: string): GuidePage {
-  return GUIDE_PAGES.find((g) => g.slug === slug) ?? GUIDE_PAGES[0]!;
+  return findGuideBySlug(slug) ?? GUIDE_PAGES[0]!;
+}
+
+export function getGuideGroupsForTab(tab: SidebarTabId): GuideGroup[] {
+  return GUIDE_GROUPS.filter((group) => group.tab === tab);
+}
+
+export function getTabDefaultPathname(tab: SidebarTabId): string {
+  switch (tab) {
+    case "overview":
+      return "/";
+    case "api":
+      return "/api";
+    case "mcp":
+      return "/docs/mcp-overview";
+    case "pos":
+      return "/docs/pos-overview";
+  }
 }

@@ -5,8 +5,34 @@ import { EndpointCard } from "../../components/EndpointCard.js";
 import { SdkInitBanner } from "../../components/SdkInitBanner.js";
 import type { ApiEndpointDoc } from "../../generated/api-types.js";
 import { getNamespaceBySlug } from "../../lib/catalog.js";
+import { buildDocsHead } from "../../lib/seo.js";
 
 export const Route = createFileRoute("/api/$namespace")({
+  head: ({ params }) => {
+    const group = getNamespaceBySlug(params.namespace);
+    if (!group) {
+      return buildDocsHead({
+        title: "API Namespace Not Found — Scace API Reference",
+        description:
+          "Browse all Scace REST API namespaces and typed @scace/sdk endpoints for https://api.scace.io.",
+        pathname: `/api/${params.namespace}`,
+      });
+    }
+
+    return buildDocsHead({
+      title: `${group.title} API Reference — Scace API`,
+      description: `Explore ${group.endpointCount} ${group.title} endpoints in Scace API (${group.category}) on https://api.scace.io via sdk.${group.namespace} or cURL.`,
+      pathname: `/api/${group.slug}`,
+      ogType: "article",
+      schemaType: "TechArticle",
+      sectionName: group.category,
+      breadcrumbs: [
+        { name: "Docs", pathname: "/" },
+        { name: "API Reference", pathname: "/api" },
+        { name: group.title, pathname: `/api/${group.slug}` },
+      ],
+    });
+  },
   component: ApiNamespacePage,
 });
 

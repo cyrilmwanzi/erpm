@@ -2,6 +2,8 @@ export interface ScaceDocsRuntimeConfig {
   apiUrl: string;
   publicApiUrl: string;
   authPortalUrl: string;
+  docsUrl: string;
+  appUrl: string;
 }
 
 declare global {
@@ -10,6 +12,11 @@ declare global {
   }
 }
 
+export const DEFAULT_API_URL = "https://api.scace.io";
+export const DEFAULT_AUTH_URL = "https://auth.scace.io";
+export const DEFAULT_DOCS_URL = "https://docs.scace.io";
+export const DEFAULT_APP_URL = "https://app.scace.io";
+
 export function getDocsRuntimeConfig(): ScaceDocsRuntimeConfig {
   if (typeof window !== "undefined") {
     const winCfg = window.__SCACE_DOCS_RUNTIME_CONFIG__;
@@ -17,6 +24,8 @@ export function getDocsRuntimeConfig(): ScaceDocsRuntimeConfig {
       apiUrl: winCfg?.apiUrl?.trim() || "",
       publicApiUrl: winCfg?.publicApiUrl?.trim() || "",
       authPortalUrl: winCfg?.authPortalUrl?.trim() || "",
+      docsUrl: winCfg?.docsUrl?.trim() || "",
+      appUrl: winCfg?.appUrl?.trim() || "",
     };
   }
 
@@ -45,15 +54,48 @@ export function getDocsRuntimeConfig(): ScaceDocsRuntimeConfig {
   )
     .trim()
     .replace(/\/+$/, "");
+  const docsUrl = (
+    env.DOCS_URL ||
+    env.SCACE_DOCS_URL ||
+    env.VITE_DOCS_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const appUrl = (
+    env.APP_URL ||
+    env.SCACE_APP_URL ||
+    env.VITE_APP_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
 
   return {
     apiUrl,
     publicApiUrl,
     authPortalUrl,
+    docsUrl,
+    appUrl,
   };
 }
 
 export function resolveDocsExampleBaseUrl(): string {
   const cfg = getDocsRuntimeConfig();
-  return cfg.publicApiUrl || "https://api.scace.example";
+  return cfg.publicApiUrl || DEFAULT_API_URL;
+}
+
+export function resolveDocsSiteUrl(): string {
+  const cfg = getDocsRuntimeConfig();
+  return cfg.docsUrl || DEFAULT_DOCS_URL;
+}
+
+export function resolveAuthPortalUrl(): string {
+  const cfg = getDocsRuntimeConfig();
+  return cfg.authPortalUrl || DEFAULT_AUTH_URL;
+}
+
+export function resolveAppUrl(): string {
+  const cfg = getDocsRuntimeConfig();
+  return cfg.appUrl || DEFAULT_APP_URL;
 }

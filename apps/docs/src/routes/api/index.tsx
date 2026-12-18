@@ -4,9 +4,23 @@ import { useMemo, useState } from "react";
 import { DocsShell, type TocItem } from "../../components/DocsShell.js";
 import { SdkInitBanner } from "../../components/SdkInitBanner.js";
 import { API_CATALOG, getCategorizedNamespaces } from "../../lib/catalog.js";
+import { buildDocsHead } from "../../lib/seo.js";
 import { methodAccentClasses } from "../../lib/snippets.js";
 
 export const Route = createFileRoute("/api/")({
+  head: () =>
+    buildDocsHead({
+      title: "Scace API Reference — REST Endpoints & @scace/sdk",
+      description: `Browse ${API_CATALOG.endpointCount} Scace REST API endpoints across ${API_CATALOG.namespaces.length} @scace/sdk namespaces on https://api.scace.io with live schemas and Try-It requests.`,
+      pathname: "/api",
+      ogType: "website",
+      schemaType: "CollectionPage",
+      sectionName: "API Reference",
+      breadcrumbs: [
+        { name: "Docs", pathname: "/" },
+        { name: "API Reference", pathname: "/api" },
+      ],
+    }),
   component: ApiDirectoryPage,
 });
 
@@ -48,10 +62,10 @@ function ApiDirectoryPage() {
       <div className="mx-auto max-w-[82ch]">
         <header className="border-b border-[var(--docs-border)] pb-8">
           <div className="text-xs font-medium text-[var(--docs-accent)]">
-            REST API Reference
+            REST API Reference · https://api.scace.io
           </div>
           <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-[var(--docs-text)] sm:text-[34px]">
-            API Namespaces & Endpoints
+            API Namespaces &amp; Endpoints
           </h1>
           <p className="mt-3 text-[15.5px] leading-7 text-[var(--docs-text-secondary)]">
             Auto-generated directly from{" "}
@@ -66,7 +80,11 @@ function ApiDirectoryPage() {
             <span className="font-mono tabular-nums text-[var(--docs-text)]">
               {API_CATALOG.namespaces.length}
             </span>{" "}
-            SDK namespaces. Select any namespace to inspect schemas, TypeScript SDK or cURL examples, and test live requests.
+            SDK namespaces. Select any namespace to inspect schemas, TypeScript SDK or cURL examples, and test live requests against{" "}
+            <code className="font-mono text-xs text-[var(--docs-text)]">
+              https://api.scace.io
+            </code>
+            .
           </p>
 
           <div className="mt-6 max-w-md">
@@ -116,7 +134,7 @@ function ApiDirectoryPage() {
                           </span>
                         </div>
                         <div className="mt-1 font-mono text-xs text-[var(--docs-text-muted)]">
-                          scace.{ns.namespace}
+                          sdk.{ns.namespace}
                         </div>
                         <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] font-semibold">
                           {methods.map((method) => (

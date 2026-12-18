@@ -81,6 +81,11 @@ export function buildSearchIndex(): SearchEntry[] {
     });
 
     for (const sec of guide.sections) {
+      const defTerms = sec.definitions?.map((d) => `${d.term} ${d.description}`).join(" ") ?? "";
+      const tableText = sec.table
+        ? sec.table.rows.flat().join(" ")
+        : "";
+      const diagramTitle = sec.diagram?.title ?? "";
       entries.push({
         id: `guide:${guide.slug}#${sec.id}`,
         kind: "guide",
@@ -88,7 +93,7 @@ export function buildSearchIndex(): SearchEntry[] {
         subtitle: guide.groupTitle,
         to: `/docs/${guide.slug}`,
         hash: sec.id,
-        keywords: `${guide.title} ${sec.heading} ${guide.groupTitle}`.toLowerCase(),
+        keywords: `${guide.title} ${sec.heading} ${guide.groupTitle} ${diagramTitle} ${defTerms} ${tableText}`.toLowerCase(),
       });
     }
   }

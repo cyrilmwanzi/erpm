@@ -67,11 +67,25 @@ function getRuntimeConfig() {
     process.env.SCACE_AUTH_BASE_URL?.trim() ||
     ""
   ).replace(/\/+$/, "");
+  const docsUrl = (
+    process.env.DOCS_URL?.trim() ||
+    process.env.SCACE_DOCS_URL?.trim() ||
+    process.env.VITE_DOCS_URL?.trim() ||
+    ""
+  ).replace(/\/+$/, "");
+  const appUrl = (
+    process.env.APP_URL?.trim() ||
+    process.env.SCACE_APP_URL?.trim() ||
+    process.env.VITE_APP_URL?.trim() ||
+    ""
+  ).replace(/\/+$/, "");
 
   return {
     apiUrl,
     publicApiUrl,
     authPortalUrl,
+    docsUrl,
+    appUrl,
   };
 }
 
@@ -97,6 +111,8 @@ const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
   ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
@@ -106,6 +122,7 @@ const MIME_TYPES = {
   ".webp": "image/webp",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".xml": "application/xml; charset=utf-8",
 };
 
 function isProxiedApiPath(pathname) {

@@ -1,7 +1,11 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { ChevronDown, ChevronUp, Menu, Moon, Search, Sun, X } from "lucide-react";
-import { useMemo, useState } from "react";
-import { GUIDE_GROUPS } from "../data/guides.js";
+import { ChevronDown, ChevronUp, Home, Menu, Moon, Search, Sun, Terminal, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  findGuideBySlug,
+  getGuideGroupsForTab,
+  type SidebarTabId,
+} from "../data/guides.js";
 import { getCategorizedNamespaces } from "../lib/catalog.js";
 import { methodAccentClasses } from "../lib/snippets.js";
 import { CredentialsModal } from "./CredentialsModal.js";
@@ -18,6 +22,27 @@ interface DocsShellProps {
   children: React.ReactNode;
   tocItems?: TocItem[];
   tocTitle?: string;
+}
+
+const SIDEBAR_TABS: Array<{ id: SidebarTabId; label: string; title: string }> = [
+  { id: "overview", label: "Overview", title: "User Documentation & Platform Overview" },
+  { id: "api", label: "API", title: "API Fundamentals & Endpoint Reference" },
+  { id: "mcp", label: "MCP", title: "MCP Server & AI Agents" },
+  { id: "pos", label: "POS", title: "Point of Sale Setup & Hardware" },
+];
+
+function resolveTabFromPathname(pathname: string): SidebarTabId {
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return "api";
+  }
+  if (pathname.startsWith("/docs/")) {
+    const slug = pathname.slice("/docs/".length);
+    const matched = findGuideBySlug(slug);
+    if (matched) {
+      return matched.tab;
+    }
+  }
+  return "overview";
 }
 
 function ScaceBrandMark() {
@@ -52,14 +77,25 @@ export function DocsShell({
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const apiCategories = useMemo(() => getCategorizedNamespaces(), []);
+  const routeTab = useMemo(() => resolveTabFromPathname(pathname), [pathname]);
+  const [activeTab, setActiveTab] = useState<SidebarTabId>(routeTab);
 
-  const [openGuideGroups, setOpenGuideGroups] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    for (const g of GUIDE_GROUPS) {
-      initial[g.id] = Boolean(g.defaultOpen);
-    }
-    return initial;
+  useEffect(() => {
+    setActiveTab(routeTab);
+  }, [routeTab]);
+
+  const apiCategories = useMemo(() => getCategorizedNamespaces(), []);
+  const activeTabGuideGroups = useMemo(
+    () => getGuideGroupsForTab(activeTab),
+    [activeTab],
+  );
+
+  const [openGuideGroups, setOpenGuideGroups] = useState<Record<string, boolean>>({
+    "user-guides": true,
+    "getting-started": true,
+    "mcp-guides": true,
+    "pos-guides": true,
+    "api-fundamentals": true,
   });
 
   const [openApiCategories, setOpenApiCategories] = useState<
@@ -77,11 +113,15 @@ export function DocsShell({
     ? pathname.slice("/api/".length)
     : null;
 
-  const isGuideGroupExpanded = (groupId: string, items: { slug: string }[]) => {
+  const isGuideGroupExpanded = (
+    groupId: string,
+    defaultOpen: boolean | undefined,
+    items: { slug: string }[],
+  ) => {
     if (activeGuideSlug && items.some((i) => i.slug === activeGuideSlug)) {
       return true;
     }
-    return Boolean(openGuideGroups[groupId]);
+    return openGuideGroups[groupId] ?? Boolean(defaultOpen);
   };
 
   const isApiCatExpanded = (
@@ -103,146 +143,218 @@ export function DocsShell({
   };
 
   const sidebarContent = (
-    <nav
-      aria-label="Documentation navigation"
-      className="space-y-6 px-5 py-6 text-[13.5px]"
-    >
-      <div>
-        <ul className="space-y-1">
-          {GUIDE_GROUPS.map((group) => {
-            const expanded = isGuideGroupExpanded(group.id, group.items);
+    <div className="flex flex-col">
+      {/* 4-Tab Section Switcher */}
+      <div className="border-b border-[var(--docs-border)] px-4 pt-4 pb-3">
+        <div
+          role="tablist"
+          aria-label="Documentation sections"
+          className="grid grid-cols-4 gap-1 rounded-lg border border-[var(--docs-border)] bg-[var(--docs-surface)] p-1"
+        >
+          {SIDEBAR_TABS.map((tab) => {
+            const selected = activeTab === tab.id;
             return (
-              <li key={group.id}>
-                <button
-                  type="button"
-                  onClick={() => toggleGuideGroup(group.id)}
-                  className="flex w-full items-center justify-between rounded-md py-2 text-left font-medium text-[var(--docs-text)] transition-colors hover:text-[var(--docs-accent)]"
-                >
-                  <span className="truncate">{group.title}</span>
-                  {expanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
-                  ) : (
-                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
-                  )}
-                </button>
-
-                {expanded && (
-                  <ul className="relative ml-2.5 mt-1 mb-2 space-y-0.5 pl-4 before:absolute before:left-[3px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-[var(--docs-border)]">
-                    {group.items.map((item) => {
-                      const isActive = activeGuideSlug === item.slug;
-                      return (
-                        <li key={item.slug} className="relative">
-                          <span
-                            aria-hidden="true"
-                            className={`absolute -left-4 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full transition-colors ${
-                              isActive
-                                ? "bg-[var(--docs-accent)]"
-                                : "bg-slate-400/70 dark:bg-slate-600"
-                            }`}
-                          />
-                          <Link
-                            to="/docs/$slug"
-                            params={{ slug: item.slug }}
-                            onClick={() => setMobileMenuOpen(false)}
-                            className={`block rounded py-1.5 text-[13px] transition-colors ${
-                              isActive
-                                ? "font-medium text-[var(--docs-accent)]"
-                                : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
-                            }`}
-                          >
-                            {item.title}
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                title={tab.title}
+                onClick={() => setActiveTab(tab.id)}
+                className={`rounded-md px-1.5 py-1.5 text-center text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  selected
+                    ? "bg-[var(--docs-accent)] text-white"
+                    : "text-[var(--docs-text-secondary)] hover:text-[var(--docs-text)]"
+                }`}
+              >
+                {tab.label}
+              </button>
             );
           })}
-        </ul>
+        </div>
       </div>
 
-      <div className="border-t border-[var(--docs-border)] pt-5">
-        <div className="mb-2 flex items-center justify-between">
-          <Link
-            to="/api"
-            onClick={() => setMobileMenuOpen(false)}
-            className={`text-xs font-semibold uppercase tracking-wider transition-colors ${
-              pathname === "/api"
-                ? "text-[var(--docs-accent)]"
-                : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
-            }`}
-          >
-            API Reference
-          </Link>
+      <nav
+        aria-label="Documentation navigation"
+        className="space-y-5 px-5 py-5 text-[13.5px]"
+      >
+        {activeTab === "overview" && (
+          <div className="pb-1">
+            <Link
+              to="/"
+              onClick={() => setMobileMenuOpen(false)}
+              className={`flex items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
+                pathname === "/"
+                  ? "text-[var(--docs-accent)]"
+                  : "text-[var(--docs-text-secondary)] hover:text-[var(--docs-text)]"
+              }`}
+            >
+              <Home className="h-3.5 w-3.5 shrink-0" />
+              <span>Documentation Home</span>
+            </Link>
+          </div>
+        )}
+
+        {activeTab === "api" && (
+          <div className="pb-1">
+            <Link
+              to="/api"
+              onClick={() => setMobileMenuOpen(false)}
+              className={`flex items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
+                pathname === "/api"
+                  ? "text-[var(--docs-accent)]"
+                  : "text-[var(--docs-text-secondary)] hover:text-[var(--docs-text)]"
+              }`}
+            >
+              <Terminal className="h-3.5 w-3.5 shrink-0" />
+              <span>API Reference Directory</span>
+            </Link>
+          </div>
+        )}
+
+        <div>
+          <ul className="space-y-1">
+            {activeTabGuideGroups.map((group) => {
+              const expanded = isGuideGroupExpanded(
+                group.id,
+                group.defaultOpen,
+                group.items,
+              );
+              return (
+                <li key={group.id}>
+                  <button
+                    type="button"
+                    onClick={() => toggleGuideGroup(group.id)}
+                    className="flex w-full items-center justify-between rounded-md py-2 text-left font-medium text-[var(--docs-text)] transition-colors hover:text-[var(--docs-accent)]"
+                  >
+                    <span className="truncate">{group.title}</span>
+                    {expanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
+                    ) : (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
+                    )}
+                  </button>
+
+                  {expanded && (
+                    <ul className="relative ml-2.5 mt-1 mb-2 space-y-0.5 pl-4 before:absolute before:left-[3px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-[var(--docs-border)]">
+                      {group.items.map((item) => {
+                        const isActive = activeGuideSlug === item.slug;
+                        return (
+                          <li key={item.slug} className="relative">
+                            <span
+                              aria-hidden="true"
+                              className={`absolute -left-4 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full transition-colors ${
+                                isActive
+                                  ? "bg-[var(--docs-accent)]"
+                                  : "bg-slate-400/70 dark:bg-slate-600"
+                              }`}
+                            />
+                            <Link
+                              to="/docs/$slug"
+                              params={{ slug: item.slug }}
+                              onClick={() => setMobileMenuOpen(false)}
+                              className={`block rounded py-1.5 text-[13px] transition-colors ${
+                                isActive
+                                  ? "font-medium text-[var(--docs-accent)]"
+                                  : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
+                              }`}
+                            >
+                              {item.title}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </div>
 
-        <ul className="space-y-1">
-          {apiCategories.map((cat) => {
-            const expanded = isApiCatExpanded(cat.category, cat.namespaces);
-            return (
-              <li key={cat.category}>
-                <button
-                  type="button"
-                  onClick={() => toggleApiCategory(cat.category)}
-                  className="flex w-full items-center justify-between rounded-md py-1.5 text-left text-[13px] font-medium text-[var(--docs-text)] transition-colors hover:text-[var(--docs-accent)]"
-                >
-                  <span className="truncate">{cat.category}</span>
-                  {expanded ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
-                  ) : (
-                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
-                  )}
-                </button>
+        {activeTab === "api" && (
+          <div className="border-t border-[var(--docs-border)] pt-5">
+            <div className="mb-2 flex items-center justify-between">
+              <Link
+                to="/api"
+                onClick={() => setMobileMenuOpen(false)}
+                className={`text-xs font-semibold uppercase tracking-wider transition-colors ${
+                  pathname === "/api"
+                    ? "text-[var(--docs-accent)]"
+                    : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
+                }`}
+              >
+                Endpoints by Domain
+              </Link>
+            </div>
 
-                {expanded && (
-                  <ul className="relative ml-2.5 mt-0.5 mb-2 space-y-0.5 pl-4 before:absolute before:left-[3px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-[var(--docs-border)]">
-                    {cat.namespaces.map((ns) => {
-                      const isActive = activeApiSlug === ns.slug;
-                      return (
-                        <li key={ns.slug} className="relative">
-                          <span
-                            aria-hidden="true"
-                            className={`absolute -left-4 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full ${
-                              isActive
-                                ? "bg-[var(--docs-accent)]"
-                                : "bg-slate-400/70 dark:bg-slate-600"
-                            }`}
-                          />
-                          <Link
-                            to="/api/$namespace"
-                            params={{ namespace: ns.slug }}
-                            onClick={() => setMobileMenuOpen(false)}
-                            className={`flex items-center justify-between gap-2 rounded py-1 text-[13px] transition-colors ${
-                              isActive
-                                ? "font-medium text-[var(--docs-accent)]"
-                                : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
-                            }`}
-                          >
-                            <span className="truncate">{ns.title}</span>
-                            <span className="font-mono text-[11px] tabular-nums opacity-70">
-                              {ns.endpointCount}
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </nav>
+            <ul className="space-y-1">
+              {apiCategories.map((cat) => {
+                const expanded = isApiCatExpanded(cat.category, cat.namespaces);
+                return (
+                  <li key={cat.category}>
+                    <button
+                      type="button"
+                      onClick={() => toggleApiCategory(cat.category)}
+                      className="flex w-full items-center justify-between rounded-md py-1.5 text-left text-[13px] font-medium text-[var(--docs-text)] transition-colors hover:text-[var(--docs-accent)]"
+                    >
+                      <span className="truncate">{cat.category}</span>
+                      {expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--docs-text-muted)]" />
+                      )}
+                    </button>
+
+                    {expanded && (
+                      <ul className="relative ml-2.5 mt-0.5 mb-2 space-y-0.5 pl-4 before:absolute before:left-[3px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-[var(--docs-border)]">
+                        {cat.namespaces.map((ns) => {
+                          const isActive = activeApiSlug === ns.slug;
+                          return (
+                            <li key={ns.slug} className="relative">
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -left-4 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full ${
+                                  isActive
+                                    ? "bg-[var(--docs-accent)]"
+                                    : "bg-slate-400/70 dark:bg-slate-600"
+                                }`}
+                              />
+                              <Link
+                                to="/api/$namespace"
+                                params={{ namespace: ns.slug }}
+                                onClick={() => setMobileMenuOpen(false)}
+                                className={`flex items-center justify-between gap-2 rounded py-1 text-[13px] transition-colors ${
+                                  isActive
+                                    ? "font-medium text-[var(--docs-accent)]"
+                                    : "text-[var(--docs-text-muted)] hover:text-[var(--docs-text)]"
+                                }`}
+                              >
+                                <span className="truncate">{ns.title}</span>
+                                <span className="font-mono text-[11px] tabular-nums opacity-70">
+                                  {ns.endpointCount}
+                                </span>
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </nav>
+    </div>
   );
 
   return (
     <div className="min-h-screen bg-[var(--docs-bg)] text-[var(--docs-text)]">
       {/* Top Bar */}
       <header className="sticky top-0 z-40 border-b border-[var(--docs-border)] bg-[var(--docs-bg)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           {/* Zone 1: Brand Lockup */}
           <div className="flex items-center gap-3 shrink-0">
             <button
@@ -266,7 +378,7 @@ export function DocsShell({
                 Scace
               </span>
               <span className="text-xs font-medium text-[var(--docs-text-muted)]">
-                Developers
+                Docs
               </span>
             </Link>
           </div>
@@ -280,7 +392,7 @@ export function DocsShell({
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Search docs</span>
+                <span className="truncate">Search docs & API</span>
               </span>
               <kbd className="hidden font-mono text-[11px] text-[var(--docs-text-muted)] sm:inline whitespace-nowrap">
                 Ctrl K
@@ -288,8 +400,19 @@ export function DocsShell({
             </button>
           </div>
 
-          {/* Zone 3: Theme + Sign In + Primary CTA */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Quick Nav + Theme + Sign In + CTA */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Link
+              to="/api"
+              className={`hidden md:inline-flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                routeTab === "api"
+                  ? "text-[var(--docs-accent)]"
+                  : "text-[var(--docs-text-secondary)] hover:bg-[var(--docs-surface)] hover:text-[var(--docs-text)]"
+              }`}
+            >
+              API Docs
+            </Link>
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -320,7 +443,7 @@ export function DocsShell({
 
             <Link
               to="/docs/$slug"
-              params={{ slug: "quickstart" }}
+              params={{ slug: "user-workspace-guide" }}
               className="inline-flex items-center rounded-lg bg-[var(--docs-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--docs-accent-hover)] whitespace-nowrap shrink-0"
             >
               Get Started
