@@ -1,5 +1,13 @@
 # @scace/auth
 
+## 1.2.4
+
+### Patch Changes
+
+- 47f3141: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [47f3141]
+  - @scace/sdk@1.2.4
+
 ## 1.2.3
 
 ### Patch Changes
