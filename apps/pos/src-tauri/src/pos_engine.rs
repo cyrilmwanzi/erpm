@@ -2652,9 +2652,9 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(created.total_amount, 500.0);
-        assert_eq!(created.deposit_paid, 200.0);
-        assert_eq!(created.balance_due, 300.0);
+        assert!((created.total_amount - 500.0).abs() < 0.01);
+        assert!((created.deposit_paid - 200.0).abs() < 0.01);
+        assert!((created.balance_due - 300.0).abs() < 0.01);
         assert_eq!(created.payments.len(), 1);
         assert_eq!(created.payments[0].payment_code.as_deref(), Some("MP409"));
 
@@ -2693,8 +2693,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(settled.deposit_paid, 500.0);
-        assert_eq!(settled.balance_due, 0.0);
+        assert!((settled.deposit_paid - 500.0).abs() < 0.01);
+        assert!(settled.balance_due.abs() < 0.01);
         assert_eq!(settled.payments.len(), 2);
         assert_eq!(settled.payments[1].payment_code.as_deref(), Some("8421"));
 
@@ -2720,8 +2720,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.status, "Ready for Pickup");
-        assert_eq!(updated.total_amount, 550.0);
-        assert_eq!(updated.balance_due, 50.0);
+        assert!((updated.total_amount - 550.0).abs() < 0.01);
+        assert!((updated.balance_due - 50.0).abs() < 0.01);
     }
 
     #[test]

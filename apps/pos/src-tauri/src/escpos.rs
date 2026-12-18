@@ -15,7 +15,7 @@ pub fn sanitize_escpos_text(text: &str) -> String {
             '\u{00D7}' => 'x',
             '\u{00B7}' => '-',
             '\n' | '\r' => '\n',
-            c if c.is_ascii() && (c as u8) >= 0x20 && (c as u8) <= 0x7E => c,
+            c if (' '..='~').contains(&c) => c,
             _ => '?',
         })
         .collect()
