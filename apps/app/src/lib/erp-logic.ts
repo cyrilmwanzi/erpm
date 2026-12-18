@@ -104,8 +104,8 @@ export function calculateValuationSummary(state: ScaceWorkspaceState, branchId: 
   };
 }
 
-export function filterErpTasks(
-  tasks: ErpTask[],
+export function filterErpTasks<T extends ErpTask>(
+  tasks: T[],
   filters: {
     branchId: string;
     query?: string;
@@ -113,7 +113,7 @@ export function filterErpTasks(
     priority?: TaskPriority | 'All';
     assigneeId?: string | 'All';
   },
-): ErpTask[] {
+): T[] {
   const q = (filters.query ?? '').trim().toLowerCase();
   return tasks.filter((task) => {
     if (filters.branchId !== 'ALL' && task.branchId !== filters.branchId) {

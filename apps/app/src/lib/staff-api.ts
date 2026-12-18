@@ -5,7 +5,7 @@ import {
   isSessionAuthenticated,
 } from '@/lib/auth';
 import { getApiErrorMessage } from '@/lib/catalog-api';
-import type { StaffBranchAssignment } from '@/types/erp';
+import type { StaffBranchAssignment, StaffMember, StaffStatus } from '@/types/erp';
 
 export { getApiErrorMessage };
 
@@ -528,6 +528,48 @@ function mapRawStaff(raw: RawStaffLike, locationMap?: Map<string, StaffLocation>
           isActive: tm.isActive,
         }))
       : [],
+  };
+}
+
+const API_STATUS_TO_MEMBER_STATUS: Record<ApiStaffStatus, StaffStatus> = {
+  ACTIVE: 'Active',
+  ON_LEAVE: 'On Leave',
+  PREBOARDING: 'Invited',
+  OFFBOARDED: 'Suspended',
+};
+
+export function mapStaffProfileToMember(
+  raw: RawStaffLike,
+  locationNamesById?: Map<string, string>,
+): StaffMember {
+  const displayName = raw.displayName?.trim() || `${raw.firstName} ${raw.lastName}`.trim();
+  const branchId = raw.locationId ?? 'ALL';
+  const branchLabel =
+    raw.location?.name ?? (raw.locationId ? locationNamesById?.get(raw.locationId) : undefined);
+
+  return {
+    id: raw.id,
+    name: displayName,
+    initials: getInitials(displayName),
+    email: raw.workEmail,
+    role:
+      raw.jobTitle ||
+      (raw.member?.role
+        ? (ORG_ROLE_LABELS[raw.member.role as OrgRole] ?? raw.member.role)
+        : 'Staff Member'),
+    branchId,
+    department: raw.department?.name ?? branchLabel ?? 'Operations',
+    status: API_STATUS_TO_MEMBER_STATUS[raw.status] ?? 'Active',
+    avatarColor: getAvatarColor(raw.id || raw.workEmail),
+    phone: raw.phone ?? '',
+    defaultShift: raw.workSchedule?.name,
+    twoFactorEnabled: false,
+    assignedBranches: extractBranchAssignments(
+      isPlainRecord(raw.metadata) ? raw.metadata : null,
+      raw.locationId,
+    ),
+    permissions: [],
+    recentActivity: [],
   };
 }
 

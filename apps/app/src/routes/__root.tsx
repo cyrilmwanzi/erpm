@@ -13,7 +13,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { getRuntimeConfig } from '@/lib/auth';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
-import { WorkspaceProvider } from '@/lib/store';
+import { useWorkspace, WorkspaceProvider } from '@/lib/store';
 import { initTelemetry, trackPageView } from '@/lib/telemetry';
 import { THEME_BOOTSTRAP_SCRIPT, ThemeProvider } from '@/lib/theme';
 import appCss from '../index.css?url';
@@ -28,6 +28,17 @@ function TelemetryRouteObserver() {
   React.useEffect(() => {
     trackPageView(pathname);
   }, [pathname]);
+
+  return null;
+}
+
+function WorkspaceAuthBridge() {
+  const { session, organization, isAuthenticated } = useAuth();
+  const { bindAuth } = useWorkspace();
+
+  React.useEffect(() => {
+    bindAuth(session, organization, isAuthenticated);
+  }, [session, organization, isAuthenticated, bindAuth]);
 
   return null;
 }
@@ -56,13 +67,21 @@ function AuthenticatedAppRoot() {
   );
 
   if (!isAuthenticated || missingOrganization) {
-    return <AuthGatewayScreen />;
+    return (
+      <>
+        <WorkspaceAuthBridge />
+        <AuthGatewayScreen />
+      </>
+    );
   }
 
   return (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <>
+      <WorkspaceAuthBridge />
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </>
   );
 }
 

@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { addDays, format } from 'date-fns';
 import {
+  AlertCircle,
   CalendarDays,
   CalendarPlus,
   ChevronLeft,
@@ -8,13 +9,16 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  Loader2,
   MoveRight,
   Pencil,
   Plus,
+  RefreshCw,
   Tag,
   Trash2,
 } from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   ContextMenu,
@@ -50,10 +54,20 @@ import {
 } from '@/components/ui/sheet';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
+import {
+  createCalendarCustomEvent,
+  deleteCalendarCustomEvent,
+  type ErpCalendarEventView,
+  fetchCalendarWorkspaceData,
+  getApiErrorMessage,
+  mapCalendarCategoryToApi,
+  updateCalendarCustomEvent,
+} from '@/lib/workforce-ops-api';
 import { WorkforceSubNav } from '@/routes/staff/index';
-import type { CalendarCategory, CalendarEvent } from '@/types/erp';
+import type { Branch, CalendarCategory } from '@/types/erp';
 
 export const Route = createFileRoute('/calendar')({
   component: OperationsCalendarPage,
@@ -77,7 +91,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function buildMonthGrid(year: number, monthIndex: number) {
   const firstDay = new Date(year, monthIndex, 1);
-  const startOffset = (firstDay.getDay() + 6) % 7; // Monday start
+  const startOffset = (firstDay.getDay() + 6) % 7;
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
   const prevDays = new Date(year, monthIndex, 0).getDate();
   const cells: { day: number; iso: string; inMonth: boolean }[] = [];
@@ -113,7 +127,7 @@ function buildMonthGrid(year: number, monthIndex: number) {
 }
 
 function shiftIsoDate(iso: string, deltaDays: number): string {
-  const parsed = parseIsoDate(iso) ?? new Date(2026, 11, 12);
+  const parsed = parseIsoDate(iso) ?? new Date();
   return formatIsoDate(addDays(parsed, deltaDays));
 }
 
@@ -122,13 +136,23 @@ function formatReadableDate(iso: string): string {
   return parsed ? format(parsed, 'MMM d, yyyy') : iso;
 }
 
-function OperationsCalendarPage() {
-  const { state, dispatch } = useWorkspace();
+export function OperationsCalendarPage() {
+  const { state } = useWorkspace();
+  const { session, organization, user } = useAuth();
   const navigate = useNavigate();
 
-  const [year, setYear] = React.useState(2026);
-  const [month, setMonth] = React.useState(11); // December 2026
+  const today = React.useMemo(() => new Date(), []);
+  const todayIso = React.useMemo(() => formatIsoDate(today), [today]);
+
+  const [year, setYear] = React.useState(() => today.getFullYear());
+  const [month, setMonth] = React.useState(() => today.getMonth());
   const [catFilter, setCatFilter] = React.useState<'all' | CalendarCategory>('all');
+  const [events, setEvents] = React.useState<ErpCalendarEventView[]>([]);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+
   const [selectedEventId, setSelectedEventId] = React.useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = React.useState(false);
   const [editingEventId, setEditingEventId] = React.useState<string | null>(null);
@@ -136,18 +160,53 @@ function OperationsCalendarPage() {
 
   const [title, setTitle] = React.useState('');
   const [category, setCategory] = React.useState<CalendarCategory>('audit');
-  const [date, setDate] = React.useState('2026-12-21');
+  const [date, setDate] = React.useState(todayIso);
   const [timeRange, setTimeRange] = React.useState('10:00 – 12:00');
-  const [branchId, setBranchId] = React.useState('BR-EWR-01');
+  const [branchId, setBranchId] = React.useState('ALL');
   const [notes, setNotes] = React.useState('');
 
   const cells = React.useMemo(() => buildMonthGrid(year, month), [year, month]);
+  const gridFromIso = cells[0]?.iso ?? todayIso;
+  const gridToIso = cells[cells.length - 1]?.iso ?? todayIso;
+
   const monthLabel = new Date(year, month, 1).toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
   });
 
-  const scopedEvents = state.events.filter((e) => {
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchCalendarWorkspaceData(
+        session,
+        {
+          from: gridFromIso,
+          to: gridToIso,
+          locationId: state.activeBranchId,
+        },
+        organization?.id,
+      );
+      setEvents(data.events);
+      setBranches(data.branches);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load operations calendar events.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, gridFromIso, gridToIso, state.activeBranchId]);
+
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const branchCodeById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of branches) map.set(b.id, b.code ?? b.name);
+    return map;
+  }, [branches]);
+
+  const scopedEvents = events.filter((e) => {
     if (
       state.activeBranchId !== 'ALL' &&
       e.branchId !== 'ALL' &&
@@ -160,7 +219,7 @@ function OperationsCalendarPage() {
   });
 
   const selectedEvent = selectedEventId
-    ? (state.events.find((e) => e.id === selectedEventId) ?? null)
+    ? (events.find((e) => e.id === selectedEventId) ?? null)
     : null;
 
   const showNotice = (msg: string) => {
@@ -170,21 +229,22 @@ function OperationsCalendarPage() {
     }, 3000);
   };
 
-  const openNewEventSheet = (
-    presetDate = '2026-12-21',
-    presetCategory: CalendarCategory = 'audit',
-  ) => {
+  const openNewEventSheet = (presetDate = todayIso, presetCategory: CalendarCategory = 'audit') => {
     setEditingEventId(null);
     setTitle('');
     setCategory(presetCategory);
     setDate(presetDate);
     setTimeRange('10:00 – 12:00');
-    setBranchId(state.activeBranchId === 'ALL' ? 'BR-EWR-01' : state.activeBranchId);
+    setBranchId(state.activeBranchId === 'ALL' ? 'ALL' : state.activeBranchId);
     setNotes('');
     setScheduleOpen(true);
   };
 
-  const openEditEventSheet = (evt: CalendarEvent) => {
+  const openEditEventSheet = (evt: ErpCalendarEventView) => {
+    if (!evt.canEdit) {
+      toast.info('Shifts, holidays, and time-off records are managed from Workforce Shifts.');
+      return;
+    }
     setEditingEventId(evt.id);
     setTitle(evt.title);
     setCategory(evt.category);
@@ -196,79 +256,139 @@ function OperationsCalendarPage() {
     setScheduleOpen(true);
   };
 
-  const handleSaveEvent = (e: React.FormEvent) => {
+  const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     const linkTarget = CATEGORY_LINK[category];
-
-    if (editingEventId) {
-      dispatch({
-        type: 'UPDATE_CALENDAR_EVENT',
-        eventId: editingEventId,
-        patch: {
-          title: title.trim(),
-          category,
-          date,
-          timeRange,
-          branchId,
-          linkedRoute: linkTarget.route,
-          linkedLabel: linkTarget.label,
-          notes: notes.trim() || 'Scheduled operational milestone.',
-        },
-      });
-      showNotice(`Updated "${title.trim()}" on ${formatReadableDate(date)}.`);
-    } else {
-      dispatch({
-        type: 'SCHEDULE_EVENT',
-        event: {
-          id: `EVT-${Date.now()}`,
-          title: title.trim(),
-          category,
-          date,
-          timeRange,
-          branchId,
-          ownerName: 'Alex Morgan',
-          linkedRoute: linkTarget.route,
-          linkedLabel: linkTarget.label,
-          notes: notes.trim() || 'Scheduled operational milestone.',
-        },
-      });
-      showNotice(`Scheduled "${title.trim()}" on ${formatReadableDate(date)}.`);
+    setSubmitting(true);
+    try {
+      if (editingEventId) {
+        await updateCalendarCustomEvent(
+          session,
+          editingEventId,
+          {
+            title: title.trim(),
+            category: mapCalendarCategoryToApi(category),
+            date,
+            timeRange,
+            locationId: branchId === 'ALL' ? null : branchId,
+            linkedRoute: linkTarget.route,
+            linkedLabel: linkTarget.label,
+            notes: notes.trim() || 'Scheduled operational milestone.',
+          },
+          organization?.id,
+        );
+        showNotice(`Updated "${title.trim()}" on ${formatReadableDate(date)}.`);
+      } else {
+        await createCalendarCustomEvent(
+          session,
+          {
+            title: title.trim(),
+            category: mapCalendarCategoryToApi(category),
+            date,
+            timeRange,
+            locationId: branchId === 'ALL' ? null : branchId,
+            ownerName: user?.name || user?.email || 'Operations Team',
+            linkedRoute: linkTarget.route,
+            linkedLabel: linkTarget.label,
+            notes: notes.trim() || 'Scheduled operational milestone.',
+          },
+          organization?.id,
+        );
+        showNotice(`Scheduled "${title.trim()}" on ${formatReadableDate(date)}.`);
+      }
+      setScheduleOpen(false);
+      setEditingEventId(null);
+      setTitle('');
+      setNotes('');
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to save calendar event.'));
+    } finally {
+      setSubmitting(false);
     }
-    setScheduleOpen(false);
-    setEditingEventId(null);
-    setTitle('');
-    setNotes('');
   };
 
-  const handleQuickMove = (evt: CalendarEvent, deltaDays: number) => {
+  const handleQuickMove = async (evt: ErpCalendarEventView, deltaDays: number) => {
+    if (!evt.canEdit) return;
     const nextDate = shiftIsoDate(evt.date, deltaDays);
-    dispatch({
-      type: 'UPDATE_CALENDAR_EVENT',
-      eventId: evt.id,
-      patch: { date: nextDate },
-    });
-    showNotice(`Moved "${evt.title}" to ${formatReadableDate(nextDate)}.`);
-  };
-
-  const handleDuplicateEvent = (evt: CalendarEvent) => {
-    dispatch({
-      type: 'SCHEDULE_EVENT',
-      event: {
-        ...evt,
-        id: `EVT-${Date.now()}`,
-        title: `${evt.title} (Copy)`,
-      },
-    });
-    showNotice(`Duplicated "${evt.title}" on ${formatReadableDate(evt.date)}.`);
-  };
-
-  const handleDeleteEvent = (evt: CalendarEvent) => {
-    dispatch({ type: 'DELETE_CALENDAR_EVENT', eventId: evt.id });
-    if (selectedEventId === evt.id) {
-      setSelectedEventId(null);
+    setSubmitting(true);
+    try {
+      await updateCalendarCustomEvent(session, evt.id, { date: nextDate }, organization?.id);
+      showNotice(`Moved "${evt.title}" to ${formatReadableDate(nextDate)}.`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to reschedule event.'));
+    } finally {
+      setSubmitting(false);
     }
-    showNotice(`Deleted "${evt.title}".`);
+  };
+
+  const handleQuickCategoryChange = async (evt: ErpCalendarEventView, cat: CalendarCategory) => {
+    if (!evt.canEdit) return;
+    setSubmitting(true);
+    try {
+      await updateCalendarCustomEvent(
+        session,
+        evt.id,
+        {
+          category: mapCalendarCategoryToApi(cat),
+          linkedRoute: CATEGORY_LINK[cat].route,
+          linkedLabel: CATEGORY_LINK[cat].label,
+        },
+        organization?.id,
+      );
+      showNotice(`Changed "${evt.title}" category to ${cat}.`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to update event category.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDuplicateEvent = async (evt: ErpCalendarEventView) => {
+    setSubmitting(true);
+    try {
+      await createCalendarCustomEvent(
+        session,
+        {
+          title: `${evt.title} (Copy)`,
+          category: mapCalendarCategoryToApi(evt.category),
+          date: evt.date,
+          timeRange: evt.timeRange,
+          locationId: evt.branchId === 'ALL' ? null : evt.branchId,
+          ownerName: evt.ownerName,
+          linkedRoute: evt.linkedRoute,
+          linkedLabel: evt.linkedLabel,
+          notes: evt.notes || null,
+        },
+        organization?.id,
+      );
+      showNotice(`Duplicated "${evt.title}" on ${formatReadableDate(evt.date)}.`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to duplicate event.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteEvent = async (evt: ErpCalendarEventView) => {
+    if (!evt.canEdit) return;
+    setSubmitting(true);
+    try {
+      await deleteCalendarCustomEvent(session, evt.id, organization?.id);
+      if (selectedEventId === evt.id) {
+        setSelectedEventId(null);
+      }
+      showNotice(`Deleted "${evt.title}".`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to delete calendar event.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleCopyText = (text: string, label: string) => {
@@ -286,19 +406,43 @@ function OperationsCalendarPage() {
         <div>
           <h2 className="font-headline text-2xl font-bold tracking-tight">Operations Calendar</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Unified timeline of dock receptions, stock transfers, shift handovers, and scheduled
-            audits · Right-click any day or event for quick actions
+            Unified schedule of dock receptions, stock transfers, published shifts, holidays, and
+            custom audits
           </p>
         </div>
-        <Button
-          size="sm"
-          className="rounded-[4px] h-8 gap-1.5 text-xs"
-          onClick={() => openNewEventSheet()}
-        >
-          <Plus className="size-3.5" />
-          <span>Schedule Event</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => void loadData()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <span>Refresh</span>
+          </Button>
+          <Button
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => openNewEventSheet()}
+          >
+            <Plus className="size-3.5" />
+            <span>Schedule Event</span>
+          </Button>
+        </div>
       </div>
+
+      {error && (
+        <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-4 py-3 text-xs text-status-error-fg flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{error}</span>
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void loadData()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {feedback ? (
         <div className="rounded-[4px] border border-status-success/30 bg-status-success-bg px-3.5 py-2 text-xs font-medium text-status-success-fg">
@@ -376,8 +520,8 @@ function OperationsCalendarPage() {
               size="xs"
               className="rounded-[4px]"
               onClick={() => {
-                setYear(2026);
-                setMonth(11);
+                setYear(today.getFullYear());
+                setMonth(today.getMonth());
               }}
             >
               Today
@@ -420,7 +564,7 @@ function OperationsCalendarPage() {
         <div className="grid grid-cols-7 divide-x divide-y divide-border">
           {cells.map((cell) => {
             const dayEvents = scopedEvents.filter((e) => e.date === cell.iso);
-            const isToday = cell.iso === '2026-12-12';
+            const isToday = cell.iso === todayIso;
             const readableDay = formatReadableDate(cell.iso);
             return (
               <ContextMenu key={cell.iso}>
@@ -487,70 +631,66 @@ function OperationsCalendarPage() {
                           <ExternalLink />
                           <span>{evt.linkedLabel}</span>
                         </ContextMenuItem>
-                        <ContextMenuItem onClick={() => openEditEventSheet(evt)}>
-                          <Pencil />
-                          <span>Edit / Reschedule...</span>
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuSub>
-                          <ContextMenuSubTrigger>
-                            <MoveRight />
-                            <span>Quick Reschedule</span>
-                          </ContextMenuSubTrigger>
-                          <ContextMenuSubContent>
-                            <ContextMenuItem onClick={() => handleQuickMove(evt, -1)}>
-                              Move -1 Day
+                        {evt.canEdit && (
+                          <>
+                            <ContextMenuItem onClick={() => openEditEventSheet(evt)}>
+                              <Pencil />
+                              <span>Edit / Reschedule...</span>
                             </ContextMenuItem>
-                            <ContextMenuItem onClick={() => handleQuickMove(evt, 1)}>
-                              Move +1 Day
-                            </ContextMenuItem>
-                            <ContextMenuItem onClick={() => handleQuickMove(evt, 3)}>
-                              Move +3 Days
-                            </ContextMenuItem>
-                            <ContextMenuItem onClick={() => handleQuickMove(evt, 7)}>
-                              Move +1 Week
-                            </ContextMenuItem>
-                          </ContextMenuSubContent>
-                        </ContextMenuSub>
-                        <ContextMenuSub>
-                          <ContextMenuSubTrigger>
-                            <Tag />
-                            <span>Change Category</span>
-                          </ContextMenuSubTrigger>
-                          <ContextMenuSubContent>
-                            <ContextMenuRadioGroup
-                              value={evt.category}
-                              onValueChange={(nextCat) => {
-                                const cat = nextCat as CalendarCategory;
-                                dispatch({
-                                  type: 'UPDATE_CALENDAR_EVENT',
-                                  eventId: evt.id,
-                                  patch: {
-                                    category: cat,
-                                    linkedRoute: CATEGORY_LINK[cat].route,
-                                    linkedLabel: CATEGORY_LINK[cat].label,
-                                  },
-                                });
-                                showNotice(`Changed "${evt.title}" category to ${cat}.`);
-                              }}
-                            >
-                              <ContextMenuRadioItem value="reception">
-                                Reception
-                              </ContextMenuRadioItem>
-                              <ContextMenuRadioItem value="transfer">Transfer</ContextMenuRadioItem>
-                              <ContextMenuRadioItem value="shift">Shift</ContextMenuRadioItem>
-                              <ContextMenuRadioItem value="audit">Audit</ContextMenuRadioItem>
-                            </ContextMenuRadioGroup>
-                          </ContextMenuSubContent>
-                        </ContextMenuSub>
-                        <ContextMenuItem onClick={() => handleDuplicateEvent(evt)}>
+                            <ContextMenuSeparator />
+                            <ContextMenuSub>
+                              <ContextMenuSubTrigger>
+                                <MoveRight />
+                                <span>Quick Reschedule</span>
+                              </ContextMenuSubTrigger>
+                              <ContextMenuSubContent>
+                                <ContextMenuItem onClick={() => void handleQuickMove(evt, -1)}>
+                                  Move -1 Day
+                                </ContextMenuItem>
+                                <ContextMenuItem onClick={() => void handleQuickMove(evt, 1)}>
+                                  Move +1 Day
+                                </ContextMenuItem>
+                                <ContextMenuItem onClick={() => void handleQuickMove(evt, 3)}>
+                                  Move +3 Days
+                                </ContextMenuItem>
+                                <ContextMenuItem onClick={() => void handleQuickMove(evt, 7)}>
+                                  Move +1 Week
+                                </ContextMenuItem>
+                              </ContextMenuSubContent>
+                            </ContextMenuSub>
+                            <ContextMenuSub>
+                              <ContextMenuSubTrigger>
+                                <Tag />
+                                <span>Change Category</span>
+                              </ContextMenuSubTrigger>
+                              <ContextMenuSubContent>
+                                <ContextMenuRadioGroup
+                                  value={evt.category}
+                                  onValueChange={(nextCat) =>
+                                    void handleQuickCategoryChange(evt, nextCat as CalendarCategory)
+                                  }
+                                >
+                                  <ContextMenuRadioItem value="reception">
+                                    Reception
+                                  </ContextMenuRadioItem>
+                                  <ContextMenuRadioItem value="transfer">
+                                    Transfer
+                                  </ContextMenuRadioItem>
+                                  <ContextMenuRadioItem value="shift">Shift</ContextMenuRadioItem>
+                                  <ContextMenuRadioItem value="audit">Audit</ContextMenuRadioItem>
+                                </ContextMenuRadioGroup>
+                              </ContextMenuSubContent>
+                            </ContextMenuSub>
+                          </>
+                        )}
+                        <ContextMenuItem onClick={() => void handleDuplicateEvent(evt)}>
                           <Copy />
                           <span>Duplicate Event</span>
                         </ContextMenuItem>
                         <ContextMenuItem
                           onClick={() =>
                             handleCopyText(
-                              `${evt.title} · ${evt.date} (${evt.timeRange}) · ${evt.branchId}`,
+                              `${evt.title} · ${evt.date} (${evt.timeRange}) · ${branchCodeById.get(evt.branchId) ?? evt.branchId}`,
                               `Copied "${evt.title}" summary.`,
                             )
                           }
@@ -558,14 +698,18 @@ function OperationsCalendarPage() {
                           <CalendarDays />
                           <span>Copy Event Summary</span>
                         </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                          variant="destructive"
-                          onClick={() => handleDeleteEvent(evt)}
-                        >
-                          <Trash2 />
-                          <span>Delete Event</span>
-                        </ContextMenuItem>
+                        {evt.canEdit && (
+                          <>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                              variant="destructive"
+                              onClick={() => void handleDeleteEvent(evt)}
+                            >
+                              <Trash2 />
+                              <span>Delete Event</span>
+                            </ContextMenuItem>
+                          </>
+                        )}
                       </ContextMenuContent>
                     </ContextMenu>
                   ))}
@@ -646,37 +790,55 @@ function OperationsCalendarPage() {
                     <span className="capitalize font-medium">{selectedEvent.category}</span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-muted-foreground">Source</span>
+                    <span className="font-mono">{selectedEvent.kind}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-muted-foreground">Branch</span>
-                    <span className="font-mono font-semibold">{selectedEvent.branchId}</span>
+                    <span className="font-mono font-semibold">
+                      {branchCodeById.get(selectedEvent.branchId) ?? selectedEvent.branchId}
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Owner</span>
                     <span className="font-medium">{selectedEvent.ownerName}</span>
                   </div>
                 </div>
-                <p className="text-muted-foreground leading-relaxed">{selectedEvent.notes}</p>
+                <p className="text-muted-foreground leading-relaxed">
+                  {selectedEvent.notes || 'Scheduled operational feed item.'}
+                </p>
+                {!selectedEvent.canEdit && (
+                  <p className="text-[11px] text-muted-foreground bg-surface-subtle p-2.5 rounded-[4px] border border-border">
+                    This item is synced automatically from your Shifts / HR schedule.
+                  </p>
+                )}
               </div>
               <SheetFooter className="flex-row flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openEditEventSheet(selectedEvent)}
-                  >
-                    <Pencil className="size-3.5" />
-                    <span>Edit</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => handleDeleteEvent(selectedEvent)}
-                  >
-                    <Trash2 className="size-3.5" />
-                    <span>Delete</span>
-                  </Button>
-                </div>
+                {selectedEvent.canEdit ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openEditEventSheet(selectedEvent)}
+                    >
+                      <Pencil className="size-3.5" />
+                      <span>Edit</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => void handleDeleteEvent(selectedEvent)}
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>Delete</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <span />
+                )}
                 <Button size="sm" render={<Link to={selectedEvent.linkedRoute} />}>
                   {selectedEvent.linkedLabel}
                 </Button>
@@ -705,10 +867,13 @@ function OperationsCalendarPage() {
                 : 'Add an operational audit, reception, or shift event.'}
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleSaveEvent} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={(e) => void handleSaveEvent(e)} className="flex flex-col gap-4 px-4 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">Event Title *</Label>
+              <Label htmlFor="cal-event-title" className="text-xs">
+                Event Title *
+              </Label>
               <Input
+                id="cal-event-title"
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -718,12 +883,17 @@ function OperationsCalendarPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Category</Label>
+                <Label htmlFor="cal-event-category" className="text-xs">
+                  Category
+                </Label>
                 <Select
                   value={category}
                   onValueChange={(v) => v && setCategory(v as CalendarCategory)}
                 >
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger
+                    id="cal-event-category"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -735,16 +905,18 @@ function OperationsCalendarPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Branch</Label>
+                <Label htmlFor="cal-event-branch" className="text-xs">
+                  Branch
+                </Label>
                 <Select value={branchId} onValueChange={(v) => v && setBranchId(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger id="cal-event-branch" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Branches</SelectItem>
-                    {state.branches.map((b) => (
+                    {branches.map((b) => (
                       <SelectItem key={b.id} value={b.id}>
-                        {b.id}
+                        {b.code} — {b.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -757,8 +929,11 @@ function OperationsCalendarPage() {
                 <DatePicker value={date} onChange={setDate} ariaLabel="Event date" />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Time Window</Label>
+                <Label htmlFor="cal-event-timerange" className="text-xs">
+                  Time Window
+                </Label>
                 <Input
+                  id="cal-event-timerange"
                   value={timeRange}
                   onChange={(e) => setTimeRange(e.target.value)}
                   className="h-9 rounded-[4px] font-mono text-xs"
@@ -766,8 +941,11 @@ function OperationsCalendarPage() {
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Notes</Label>
+              <Label htmlFor="cal-event-notes" className="text-xs">
+                Notes
+              </Label>
               <Textarea
+                id="cal-event-notes"
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -778,7 +956,10 @@ function OperationsCalendarPage() {
               <Button type="button" variant="outline" onClick={() => setScheduleOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit">{editingEventId ? 'Save Event' : 'Schedule Event'}</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting && <Loader2 className="size-3.5 mr-1 animate-spin" />}
+                {editingEventId ? 'Save Event' : 'Schedule Event'}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

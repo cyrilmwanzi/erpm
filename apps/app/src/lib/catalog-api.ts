@@ -596,6 +596,15 @@ function mapApiItemToCatalogItem(
   };
 }
 
+export function mapCatalogItem(
+  apiItem: ApiItemRecord | ApiItemDetail | ApiItemCreated,
+  stockByItem: Record<string, Record<string, number>> = {},
+): CatalogItem {
+  return mapApiItemToCatalogItem(apiItem, {
+    stockByBranch: stockByItem[apiItem.id] ?? {},
+  });
+}
+
 async function listAllItems(
   sdk: ScaceSdk,
   query?: Omit<Parameters<ScaceSdk['items']['listItems']>[0], 'cursor' | 'limit'>,

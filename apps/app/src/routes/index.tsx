@@ -6,117 +6,166 @@ import {
   CalendarDays,
   CheckCircle2,
   Download,
+  Loader2,
   Package,
   Plus,
   ReceiptText,
+  RefreshCw,
   Truck,
 } from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
-import {
-  calculateOrderTotals,
-  calculateValuationSummary,
-  downloadCsv,
-  formatCurrency,
-} from '@/lib/erp-logic';
+import { isSessionAuthenticated } from '@/lib/auth';
+import { useAuth } from '@/lib/auth-context';
+import { downloadCsv, formatCurrency } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
+import { getApiErrorMessage, updateWorkItemTaskStatus } from '@/lib/workforce-ops-api';
+import {
+  computeValuationForBranch,
+  type DashboardOverviewData,
+  fetchDashboardOverviewData,
+} from '@/lib/workspace-api';
 
 export const Route = createFileRoute('/')({
   component: DashboardOverviewPage,
 });
 
-const HEATMAP_MONTHS = [
-  {
-    name: 'October',
-    weeks: [
-      [1, 2, 0, 3, 2, 1, 0],
-      [2, 3, 3, 1, 4, 2, 1],
-      [1, 4, 2, 3, 3, 2, 1],
-      [2, 3, 4, 4, 3, 2, 0],
-    ],
-  },
-  {
-    name: 'November',
-    weeks: [
-      [2, 1, 3, 4, 3, 2, 1],
-      [3, 4, 2, 3, 4, 3, 1],
-      [2, 3, 4, 4, 3, 2, 2],
-      [3, 4, 4, 3, 4, 3, 1],
-    ],
-  },
-  {
-    name: 'December',
-    weeks: [
-      [3, 4, 3, 4, 4, 2, 1],
-      [4, 3, 4, 4, 3, 3, 2],
-      [3, 4, 4, 2, 3, 2, 1],
-      [2, 3, 4, 3, 2, 1, 0],
-    ],
-  },
-];
-
 const HEATMAP_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+function getTimeGreeting(date = new Date()): string {
+  const hour = date.getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function buildDynamicWeekStrip(anchorDate = new Date()) {
+  const days: Array<{ label: string; num: string; iso: string }> = [];
+  for (let offset = -2; offset <= 4; offset++) {
+    const d = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate() + offset,
+    );
+    days.push({
+      label: d.toLocaleDateString('en-US', { weekday: 'short' }),
+      num: String(d.getDate()).padStart(2, '0'),
+      iso: d.toISOString().slice(0, 10),
+    });
+  }
+  return days;
+}
+
+function buildMovementHeatmapMonths(
+  movements: DashboardOverviewData['movements'],
+  monthsCount: number,
+) {
+  const now = new Date();
+  const countsByDate = new Map<string, number>();
+  for (const m of movements) {
+    const ymd = m.createdAt.slice(0, 10);
+    countsByDate.set(ymd, (countsByDate.get(ymd) ?? 0) + 1);
+  }
+
+  const maxCount = Math.max(1, ...countsByDate.values());
+  const months: Array<{
+    name: string;
+    totalMovements: number;
+    weeks: number[][];
+  }> = [];
+
+  for (let offset = monthsCount - 1; offset >= 0; offset--) {
+    const mDate = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const monthName = mDate.toLocaleDateString('en-US', { month: 'long' });
+    const year = mDate.getFullYear();
+    const month = mDate.getMonth();
+    const weeks: number[][] = [];
+    let monthTotal = 0;
+
+    for (let w = 0; w < 4; w++) {
+      const weekRow: number[] = [];
+      for (let d = 0; d < 7; d++) {
+        const dayNum = Math.min(28, w * 7 + d + 1);
+        const ymd = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+        const count = countsByDate.get(ymd) ?? 0;
+        monthTotal += count;
+        weekRow.push(count);
+      }
+      weeks.push(weekRow);
+    }
+
+    months.push({ name: monthName, totalMovements: monthTotal, weeks });
+  }
+
+  return { months, maxCount };
+}
+
 function DashboardOverviewPage() {
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, user, organization } = useAuth();
   const navigate = useNavigate();
-  const [selectedDay, setSelectedDay] = React.useState('2026-12-12');
-  const [heatmapPeriod, setHeatmapPeriod] = React.useState<'Q4' | 'YTD'>('Q4');
+
+  const todayIso = React.useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const weekDays = React.useMemo(() => buildDynamicWeekStrip(new Date()), []);
+  const [selectedDay, setSelectedDay] = React.useState(todayIso);
+  const [heatmapPeriod, setHeatmapPeriod] = React.useState<'3M' | '6M'>('3M');
+
+  const [data, setData] = React.useState<DashboardOverviewData | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [completingTaskId, setCompletingTaskId] = React.useState<string | null>(null);
+
+  const loadDashboard = React.useCallback(async () => {
+    if (!isSessionAuthenticated(session) || !organization?.id) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const next = await fetchDashboardOverviewData(session, state.activeBranchId, organization.id);
+      setData(next);
+    } catch (err) {
+      setErrorMsg(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, state.activeBranchId]);
+
+  React.useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  const branches = data?.branches ?? state.branches;
+  const items = data?.items ?? [];
+  const orders = data?.orders ?? [];
+  const tasks = data?.tasks ?? [];
+  const events = data?.events ?? [];
+  const auditLogs = data?.auditLogs ?? [];
+  const movements = data?.movements ?? [];
+  const currency = data?.currency ?? state.settings.currency ?? 'USD';
 
   const valuation = React.useMemo(
-    () => calculateValuationSummary(state, state.activeBranchId),
-    [state],
-  );
-
-  const scopedOrders = React.useMemo(
-    () =>
-      state.activeBranchId === 'ALL'
-        ? state.orders
-        : state.orders.filter((o) => o.branchId === state.activeBranchId),
-    [state.orders, state.activeBranchId],
+    () => computeValuationForBranch(items, branches, state.activeBranchId),
+    [items, branches, state.activeBranchId],
   );
 
   const totalRevenue = React.useMemo(
     () =>
-      scopedOrders.reduce(
-        (sum, order) =>
-          sum +
-          calculateOrderTotals(
-            order.items,
-            order.shippingFee,
-            order.taxRate,
-            order.discountAmount ?? 0,
-          ).total,
-        0,
-      ),
-    [scopedOrders],
+      orders
+        .filter((o) => o.apiStatus !== 'CANCELLED')
+        .reduce((sum, o) => sum + o.totalCents / 100, 0),
+    [orders],
   );
 
-  const scopedTransfers = React.useMemo(
-    () =>
-      state.activeBranchId === 'ALL'
-        ? state.transfers
-        : state.transfers.filter(
-            (t) => t.fromBranchId === state.activeBranchId || t.toBranchId === state.activeBranchId,
-          ),
-    [state.transfers, state.activeBranchId],
-  );
-
-  const scopedTasks = React.useMemo(
-    () =>
-      state.activeBranchId === 'ALL'
-        ? state.tasks
-        : state.tasks.filter((t) => t.branchId === state.activeBranchId),
-    [state.tasks, state.activeBranchId],
-  );
-
-  const completedTasks = scopedTasks.filter((t) => t.status === 'Completed').length;
+  const completedTasks = tasks.filter((t) => t.status === 'Completed').length;
   const taskCompletionRate =
-    scopedTasks.length > 0 ? Math.round((completedTasks / scopedTasks.length) * 100) : 100;
+    tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 100;
 
-  const priorityTasks = scopedTasks
+  const priorityTasks = tasks
     .filter((t) => t.status !== 'Completed')
     .sort((a, b) => (a.status === 'Overdue' ? -1 : b.status === 'Overdue' ? 1 : 0))
     .slice(0, 3);
@@ -131,33 +180,35 @@ function DashboardOverviewPage() {
   const lowLen = (lowPct / 100) * donutCircumference;
   const outLen = (outPct / 100) * donutCircumference;
 
-  const weekDays = [
-    { label: 'Thu', num: '10', iso: '2026-12-10' },
-    { label: 'Fri', num: '11', iso: '2026-12-11' },
-    { label: 'Sat', num: '12', iso: '2026-12-12' },
-    { label: 'Sun', num: '13', iso: '2026-12-13' },
-    { label: 'Mon', num: '14', iso: '2026-12-14' },
-    { label: 'Tue', num: '15', iso: '2026-12-15' },
-    { label: 'Wed', num: '16', iso: '2026-12-16' },
-  ];
-
-  const upcomingEvents = state.events
-    .filter(
-      (e) =>
-        (state.activeBranchId === 'ALL' ||
-          e.branchId === 'ALL' ||
-          e.branchId === state.activeBranchId) &&
-        e.date >= '2026-12-10',
-    )
+  const upcomingEvents = events
+    .filter((e) => e.date >= weekDays[0].iso)
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(0, 4);
+
+  const heatmap = React.useMemo(
+    () => buildMovementHeatmapMonths(movements, heatmapPeriod === '3M' ? 3 : 6),
+    [movements, heatmapPeriod],
+  );
+
+  const handleMarkTaskDone = async (taskId: string) => {
+    setCompletingTaskId(taskId);
+    try {
+      await updateWorkItemTaskStatus(session, taskId, 'DONE', organization?.id);
+      toast.success('Task marked completed');
+      await loadDashboard();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setCompletingTaskId(null);
+    }
+  };
 
   const handleExportReport = () => {
     downloadCsv(
       'scace-operations-overview.csv',
-      ['Branch ID', 'Branch Name', 'Type', 'Inventory Value', 'Share %', 'Status'],
+      ['Branch Code', 'Branch Name', 'Type', 'Inventory Value', 'Share %', 'Status'],
       valuation.branchBreakdown.map((b) => [
-        b.branch.id,
+        b.branch.code ?? b.branch.id,
         b.branch.name,
         b.branch.type,
         b.value,
@@ -167,21 +218,41 @@ function DashboardOverviewPage() {
     );
   };
 
+  const greetingName = user?.name || user?.email || 'Operator';
+  const todayReadable = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const activeBranchObj = branches.find((b) => b.id === state.activeBranchId);
+  const scopeLabel =
+    state.activeBranchId === 'ALL'
+      ? `Monitoring ${branches.length} active branch${branches.length === 1 ? '' : 'es'}`
+      : `Scoped to ${activeBranchObj?.name || state.activeBranchId}`;
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-headline text-2xl font-bold tracking-tight text-foreground">
-            Good morning, Alex Morgan
+            {getTimeGreeting()}, {greetingName}
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Saturday, December 12, 2026 ·{' '}
-            {state.activeBranchId === 'ALL'
-              ? `Monitoring ${state.branches.length} active branches`
-              : `Scoped to ${state.activeBranchId}`}
+            {todayReadable} · {scopeLabel}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => void loadDashboard()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <span>Refresh</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -202,6 +273,22 @@ function DashboardOverviewPage() {
         </div>
       </div>
 
+      {errorMsg ? (
+        <div className="rounded-[6px] border border-status-error/30 bg-status-error-bg px-4 py-3 text-xs text-status-error-fg flex items-center justify-between gap-3">
+          <span>{errorMsg}</span>
+          <Button variant="outline" size="xs" onClick={() => void loadDashboard()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
+      {loading && !data ? (
+        <div className="bg-card border border-border rounded-[6px] p-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>Loading live workspace metrics...</span>
+        </div>
+      ) : null}
+
       {/* Top 4 Operational KPI Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col justify-between gap-3">
@@ -216,15 +303,14 @@ function DashboardOverviewPage() {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-headline text-2xl font-bold tabular-nums text-foreground">
-              {formatCurrency(valuation.totalCostValue, state.settings.currency)}
+              {formatCurrency(valuation.totalCostValue, currency)}
             </span>
             <span className="px-1.5 py-0.5 rounded-[4px] bg-status-success-bg text-status-success-fg text-[11px] font-semibold tabular-nums">
-              +4.2% MoM
+              {valuation.weightedMarginPct}% margin
             </span>
           </div>
           <p className="text-[11px] text-muted-foreground tabular-nums">
-            {valuation.totalUnits.toLocaleString()} units · {valuation.weightedMarginPct}% avg
-            margin
+            {valuation.totalUnits.toLocaleString()} units across {totalSkus} SKUs
           </p>
         </article>
 
@@ -232,7 +318,7 @@ function DashboardOverviewPage() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
               <ReceiptText className="size-3.5 text-status-info" />
-              Active Order Pipeline
+              Order Pipeline Value
             </span>
             <Link to="/orders" className="text-muted-foreground hover:text-foreground">
               <ArrowUpRight className="size-3.5" />
@@ -240,15 +326,15 @@ function DashboardOverviewPage() {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-headline text-2xl font-bold tabular-nums text-foreground">
-              {formatCurrency(totalRevenue, state.settings.currency)}
+              {formatCurrency(totalRevenue, currency)}
             </span>
             <span className="px-1.5 py-0.5 rounded-[4px] bg-status-info-bg text-status-info-fg text-[11px] font-semibold tabular-nums">
-              {scopedOrders.length} orders
+              {orders.length} orders
             </span>
           </div>
           <p className="text-[11px] text-muted-foreground tabular-nums">
-            {scopedOrders.filter((o) => o.status === 'Pending' || o.status === 'Processing').length}{' '}
-            awaiting dispatch
+            {orders.filter((o) => o.status === 'Pending' || o.status === 'Processing').length}{' '}
+            awaiting fulfillment
           </p>
         </article>
 
@@ -264,16 +350,15 @@ function DashboardOverviewPage() {
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-headline text-2xl font-bold tabular-nums text-foreground">
-              {scopedTransfers.filter((t) => t.status !== 'Completed').length +
-                state.purchaseOrders.filter((p) => p.status !== 'Received').length}
+              {(data?.inTransitTransfersCount ?? 0) + (data?.pendingReceptionsCount ?? 0)}
             </span>
             <span className="px-1.5 py-0.5 rounded-[4px] bg-status-warning-bg text-status-warning-fg text-[11px] font-semibold tabular-nums">
-              {scopedTransfers.filter((t) => t.status === 'Discrepancy').length} discrepancy
+              {data?.transfersCount ?? 0} manifests
             </span>
           </div>
           <p className="text-[11px] text-muted-foreground tabular-nums">
-            {scopedTransfers.filter((t) => t.status === 'In Transit').length} in transit ·{' '}
-            {state.purchaseOrders.filter((p) => p.status !== 'Received').length} inbound POs
+            {data?.inTransitTransfersCount ?? 0} in transit · {data?.pendingReceptionsCount ?? 0}{' '}
+            open POs
           </p>
         </article>
 
@@ -292,29 +377,29 @@ function DashboardOverviewPage() {
               {taskCompletionRate}%
             </span>
             <span className="px-1.5 py-0.5 rounded-[4px] bg-status-error-bg text-status-error-fg text-[11px] font-semibold tabular-nums">
-              {scopedTasks.filter((t) => t.status === 'Overdue').length} overdue
+              {tasks.filter((t) => t.status === 'Overdue').length} overdue
             </span>
           </div>
           <p className="text-[11px] text-muted-foreground tabular-nums">
-            {completedTasks} of {scopedTasks.length} operational tasks closed
+            {completedTasks} of {tasks.length} operational work items done
           </p>
         </article>
       </section>
 
-      {/* Mid Analytics Row: Throughput Heatmap + Stock Status Donut */}
+      {/* Mid Analytics Row: Movement Activity + Stock Status Donut */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <article className="lg:col-span-7 bg-card border border-border rounded-[6px] p-4 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-foreground">
-                Branch Dispatch & Reception Cadence
+                Branch Stock Movement Cadence
               </h3>
               <p className="text-xs text-muted-foreground">
-                Combined outbound orders, inter-branch manifests, and dock receptions
+                Live inventory ledger adjustments, dispatches, and receipts recorded via API
               </p>
             </div>
             <div className="inline-flex rounded-[4px] border border-border bg-surface-subtle p-0.5">
-              {(['Q4', 'YTD'] as const).map((period) => (
+              {(['3M', '6M'] as const).map((period) => (
                 <button
                   key={period}
                   type="button"
@@ -334,34 +419,57 @@ function DashboardOverviewPage() {
 
           <div className="flex items-baseline gap-2.5">
             <span className="font-headline text-3xl font-bold tabular-nums text-foreground">
-              {heatmapPeriod === 'Q4' ? '+18.4%' : '+31.2%'}
+              {movements.length}
             </span>
             <span className="text-xs text-muted-foreground">
-              fulfillment throughput vs. prior {heatmapPeriod === 'Q4' ? 'quarter' : 'year'}
+              stock ledger movements tracked across {branches.length} locations
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-1">
-            {HEATMAP_MONTHS.map((month) => (
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-5 pt-1',
+              heatmapPeriod === '3M' ? 'sm:grid-cols-3' : 'sm:grid-cols-3 lg:grid-cols-6',
+            )}
+          >
+            {heatmap.months.map((month) => (
               <div key={month.name} className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-foreground">{month.name}</span>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">{month.name}</span>
+                  <span className="font-mono text-[10px] text-muted-foreground">
+                    {month.totalMovements}
+                  </span>
+                </div>
                 <div className="flex flex-col gap-1.5">
                   {month.weeks.map((week, wIdx) => (
                     <div key={wIdx} className="grid grid-cols-7 gap-1.5">
-                      {week.map((intensity, dIdx) => (
-                        <div
-                          key={dIdx}
-                          title={`${month.name} W${wIdx + 1} ${HEATMAP_DAY_LABELS[dIdx]}: ${intensity * 12} movements`}
-                          className={cn(
-                            'aspect-square rounded-[3px] border border-transparent transition-transform hover:scale-105',
-                            intensity === 0 && 'bg-surface-elevated',
-                            intensity === 1 && 'bg-primary/25',
-                            intensity === 2 && 'bg-primary/45',
-                            intensity === 3 && 'bg-primary/75',
-                            intensity >= 4 && 'bg-primary',
-                          )}
-                        />
-                      ))}
+                      {week.map((count, dIdx) => {
+                        const ratio = count > 0 ? count / heatmap.maxCount : 0;
+                        const level =
+                          count === 0
+                            ? 0
+                            : ratio <= 0.25
+                              ? 1
+                              : ratio <= 0.5
+                                ? 2
+                                : ratio <= 0.75
+                                  ? 3
+                                  : 4;
+                        return (
+                          <div
+                            key={dIdx}
+                            title={`${month.name} W${wIdx + 1} ${HEATMAP_DAY_LABELS[dIdx]}: ${count} movement${count === 1 ? '' : 's'}`}
+                            className={cn(
+                              'aspect-square rounded-[3px] border border-transparent transition-transform hover:scale-105',
+                              level === 0 && 'bg-surface-elevated',
+                              level === 1 && 'bg-primary/25',
+                              level === 2 && 'bg-primary/45',
+                              level === 3 && 'bg-primary/75',
+                              level >= 4 && 'bg-primary',
+                            )}
+                          />
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
@@ -448,25 +556,29 @@ function DashboardOverviewPage() {
             </div>
 
             <div className="flex-1 w-full space-y-2.5">
-              {valuation.branchBreakdown.slice(0, 4).map(({ branch, sharePct, value }) => (
-                <div key={branch.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-foreground truncate flex items-center gap-1.5">
-                      <Building2 className="size-3 text-muted-foreground shrink-0" />
-                      {branch.id}
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                      {formatCurrency(value, state.settings.currency)} ({sharePct}%)
-                    </span>
+              {valuation.branchBreakdown.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No branches configured yet.</p>
+              ) : (
+                valuation.branchBreakdown.slice(0, 4).map(({ branch, sharePct, value }) => (
+                  <div key={branch.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground truncate flex items-center gap-1.5">
+                        <Building2 className="size-3 text-muted-foreground shrink-0" />
+                        {branch.code ?? branch.name}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {formatCurrency(value, currency)} ({sharePct}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-[2px] bg-surface-elevated overflow-hidden">
+                      <div
+                        className="h-full bg-primary rounded-[2px]"
+                        style={{ width: `${Math.min(100, Math.max(4, sharePct))}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full rounded-[2px] bg-surface-elevated overflow-hidden">
-                    <div
-                      className="h-full bg-primary rounded-[2px]"
-                      style={{ width: `${Math.min(100, Math.max(4, sharePct))}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -506,7 +618,7 @@ function DashboardOverviewPage() {
           <div className="flex flex-col gap-2.5">
             {priorityTasks.length === 0 ? (
               <div className="p-4 rounded-[4px] bg-surface-subtle border border-border text-xs text-muted-foreground">
-                All operational tasks in this branch scope are completed.
+                All operational work items in this scope are completed.
               </div>
             ) : (
               priorityTasks.map((task) => (
@@ -518,7 +630,7 @@ function DashboardOverviewPage() {
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-foreground truncate">{task.title}</p>
                       <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                        {task.id} · {task.branchId} · Due {task.dueDate}
+                        {task.itemNumber} · Due {task.dueDate}
                       </p>
                     </div>
                     <StatusBadge label={task.status} />
@@ -535,15 +647,10 @@ function DashboardOverviewPage() {
                     <Button
                       size="xs"
                       className="rounded-[4px] text-[11px] flex-1"
-                      onClick={() =>
-                        dispatch({
-                          type: 'UPDATE_TASK',
-                          taskId: task.id,
-                          patch: { status: 'Completed', progress: 100 },
-                        })
-                      }
+                      disabled={completingTaskId === task.id}
+                      onClick={() => void handleMarkTaskDone(task.id)}
                     >
-                      Mark Done
+                      {completingTaskId === task.id ? 'Saving...' : 'Mark Done'}
                     </Button>
                   </div>
                 </div>
@@ -561,24 +668,30 @@ function DashboardOverviewPage() {
             </Link>
           </div>
           <div className="divide-y divide-border">
-            {state.auditLog.slice(0, 5).map((entry) => (
-              <div key={entry.id} className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground truncate">
-                    {entry.summary}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-[3px] bg-surface-elevated border border-border font-mono text-[10px] text-muted-foreground shrink-0">
-                    {entry.entityId}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>
-                    {entry.actor} · {entry.branchId}
-                  </span>
-                  <span className="font-mono tabular-nums">{entry.timestamp}</span>
-                </div>
+            {auditLogs.length === 0 ? (
+              <div className="p-4 rounded-[4px] bg-surface-subtle border border-border text-xs text-muted-foreground">
+                No audit log events recorded yet.
               </div>
-            ))}
+            ) : (
+              auditLogs.slice(0, 5).map((entry) => (
+                <div key={entry.id} className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground truncate">
+                      {entry.summary}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-[3px] bg-surface-elevated border border-border font-mono text-[10px] text-muted-foreground shrink-0">
+                      {entry.resourceType}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>
+                      {entry.actor} · {entry.action}
+                    </span>
+                    <span className="font-mono tabular-nums">{entry.timestamp}</span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </article>
 
@@ -597,7 +710,7 @@ function DashboardOverviewPage() {
           <div className="grid grid-cols-7 gap-1 pb-2 border-b border-border">
             {weekDays.map((day) => {
               const isSelected = selectedDay === day.iso;
-              const hasEvent = state.events.some((e) => e.date === day.iso);
+              const hasEvent = events.some((e) => e.date === day.iso);
               return (
                 <button
                   key={day.iso}
@@ -628,37 +741,42 @@ function DashboardOverviewPage() {
           </div>
 
           <div className="flex flex-col gap-2">
-            {upcomingEvents.map((evt) => (
-              <Link
-                key={evt.id}
-                to={evt.linkedRoute}
-                className={cn(
-                  'p-2.5 rounded-[4px] border flex items-start justify-between gap-2 transition-colors',
-                  evt.date === selectedDay
-                    ? 'bg-secondary/70 border-primary/40'
-                    : 'bg-surface-subtle border-border hover:bg-surface-hover',
-                )}
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-foreground truncate">{evt.title}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {evt.ownerName} · {evt.branchId}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-mono text-[11px] text-foreground tabular-nums">{evt.date}</p>
-                  <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                    {evt.timeRange}
-                  </p>
-                </div>
-              </Link>
-            ))}
+            {upcomingEvents.length === 0 ? (
+              <div className="p-3 rounded-[4px] bg-surface-subtle border border-border text-xs text-muted-foreground">
+                No scheduled events in this 14-day window.
+              </div>
+            ) : (
+              upcomingEvents.map((evt) => (
+                <Link
+                  key={evt.id}
+                  to={evt.linkedRoute}
+                  className={cn(
+                    'p-2.5 rounded-[4px] border flex items-start justify-between gap-2 transition-colors',
+                    evt.date === selectedDay
+                      ? 'bg-secondary/70 border-primary/40'
+                      : 'bg-surface-subtle border-border hover:bg-surface-hover',
+                  )}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground truncate">{evt.title}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">{evt.ownerName}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono text-[11px] text-foreground tabular-nums">{evt.date}</p>
+                    <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                      {evt.timeRange}
+                    </p>
+                  </div>
+                </Link>
+              ))
+            )}
           </div>
 
           <div className="pt-1 flex items-center justify-between text-[11px] text-muted-foreground">
             <span className="flex items-center gap-1">
               <Truck className="size-3.5" />
-              Next inbound: PO-8841 (Dock A)
+              {data?.pendingReceptionsCount ?? 0} pending inbound PO
+              {(data?.pendingReceptionsCount ?? 0) === 1 ? '' : 's'}
             </span>
             <Link to="/reception" className="text-primary font-medium hover:underline">
               Check-in

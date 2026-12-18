@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { addDays, differenceInCalendarDays, format } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, startOfWeek } from 'date-fns';
 import {
+  AlertCircle,
   CalendarDays,
   Check,
   ChevronLeft,
@@ -10,8 +11,10 @@ import {
   GanttChartSquare,
   LayoutGrid,
   List,
+  Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -57,11 +60,31 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAuth } from '@/lib/auth-context';
 import { formatShiftWindowLabel, groupShiftCoverageByHour, parseShiftTimes } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
+import {
+  type ApiShiftTemplate,
+  cancelWorkShiftRecord,
+  createShiftTemplateRecord,
+  createWorkShiftRecord,
+  type ErpShiftView,
+  fetchShiftsWorkspaceData,
+  getApiErrorMessage,
+  publishWorkShiftsRange,
+  reassignWorkShiftRecord,
+  updateShiftTemplateRecord,
+  updateWorkShiftRecord,
+} from '@/lib/workforce-ops-api';
 import { WorkforceSubNav } from '@/routes/staff/index';
-import type { DayOfWeek, ShiftAssignment, ShiftWindowConfig } from '@/types/erp';
+import type {
+  Branch,
+  DayOfWeek,
+  ShiftAssignment,
+  ShiftWindowConfig,
+  StaffMember,
+} from '@/types/erp';
 
 export const Route = createFileRoute('/shifts')({
   component: StaffShiftsPage,
@@ -74,7 +97,7 @@ const DEFAULT_WINDOWS: ShiftWindowConfig[] = [
 ];
 
 const DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const TODAY_ISO = '2026-12-13';
+const JS_DAY_TO_DOW: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 type PeriodPreset = 'this_week' | 'next_week' | 'two_weeks' | 'custom';
 type ShiftViewMode = 'matrix' | 'timeline' | 'table';
@@ -88,8 +111,6 @@ interface PeriodDay {
   isToday: boolean;
 }
 
-const JS_DAY_TO_DOW: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 function getDayOfWeekFromIso(iso: string): DayOfWeek {
   const parsed = parseIsoDate(iso);
   if (!parsed) return 'Mon';
@@ -97,7 +118,7 @@ function getDayOfWeekFromIso(iso: string): DayOfWeek {
 }
 
 function shiftIsoDate(iso: string, deltaDays: number): string {
-  const parsed = parseIsoDate(iso) ?? new Date(2026, 11, 7);
+  const parsed = parseIsoDate(iso) ?? new Date();
   return formatIsoDate(addDays(parsed, deltaDays));
 }
 
@@ -108,6 +129,17 @@ function doesShiftMatchDay(shift: ShiftAssignment, day: PeriodDay): boolean {
   return shift.dayOfWeek === day.dayOfWeek;
 }
 
+function buildShiftTimestamps(dateIso: string, startTime: string, endTime: string) {
+  const start = new Date(`${dateIso}T${startTime}:00`);
+  const parsed = parseShiftTimes('Shift', startTime, endTime);
+  const endBase = parsed.isOvernight ? shiftIsoDate(dateIso, 1) : dateIso;
+  const end = new Date(`${endBase}T${endTime}:00`);
+  return {
+    startAt: start.toISOString(),
+    endAt: end.toISOString(),
+  };
+}
+
 const SHIFT_BAR_TONES: Record<ShiftAssignment['status'], string> = {
   Confirmed: 'bg-status-success-bg border-status-success/40 text-status-success-fg',
   Pending: 'bg-status-warning-bg border-status-warning/40 text-status-warning-fg',
@@ -116,9 +148,23 @@ const SHIFT_BAR_TONES: Record<ShiftAssignment['status'], string> = {
 };
 
 export function StaffShiftsPage() {
-  const { state, dispatch } = useWorkspace();
-  const shiftWindows =
-    state.shiftWindows && state.shiftWindows.length > 0 ? state.shiftWindows : DEFAULT_WINDOWS;
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
+
+  const todayIso = React.useMemo(() => formatIsoDate(new Date()), []);
+  const currentWeekStart = React.useMemo(
+    () => formatIsoDate(startOfWeek(new Date(), { weekStartsOn: 1 })),
+    [],
+  );
+
+  const [shifts, setShifts] = React.useState<ErpShiftView[]>([]);
+  const [apiWindows, setApiWindows] = React.useState<ShiftWindowConfig[]>([]);
+  const [apiTemplates, setApiTemplates] = React.useState<ApiShiftTemplate[]>([]);
+  const [staff, setStaff] = React.useState<StaffMember[]>([]);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
 
   const [viewMode, setViewMode] = React.useState<ShiftViewMode>('matrix');
   const [timelineScale, setTimelineScale] = React.useState<TimelineScale>('period');
@@ -126,28 +172,27 @@ export function StaffShiftsPage() {
 
   // Custom Time Period selector
   const [periodPreset, setPeriodPreset] = React.useState<PeriodPreset>('this_week');
-  const [periodStartIso, setPeriodStartIso] = React.useState('2026-12-07');
-  const [periodEndIso, setPeriodEndIso] = React.useState('2026-12-13');
-  const [focusedDayIso, setFocusedDayIso] = React.useState('2026-12-13');
+  const [periodStartIso, setPeriodStartIso] = React.useState(currentWeekStart);
+  const [periodEndIso, setPeriodEndIso] = React.useState(() => shiftIsoDate(currentWeekStart, 6));
+  const [focusedDayIso, setFocusedDayIso] = React.useState(todayIso);
+
+  const shiftWindows = apiWindows.length > 0 ? apiWindows : DEFAULT_WINDOWS;
 
   // Shift assignment / edit Sheet state
   const [sheetOpen, setSheetOpen] = React.useState(false);
-  const [editingShift, setEditingShift] = React.useState<ShiftAssignment | null>(null);
+  const [editingShift, setEditingShift] = React.useState<ErpShiftView | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
-  const [staffId, setStaffId] = React.useState(state.staff[0]?.id ?? 'STF-001');
-  const [branchId, setBranchId] = React.useState('BR-EWR-01');
-  const [shiftDate, setShiftDate] = React.useState('');
-  const [dayOfWeek, setDayOfWeek] = React.useState<DayOfWeek>('Wed');
+  const [staffId, setStaffId] = React.useState('');
+  const [branchId, setBranchId] = React.useState('');
+  const [shiftDate, setShiftDate] = React.useState(todayIso);
+  const [dayOfWeek, setDayOfWeek] = React.useState<DayOfWeek>(() => getDayOfWeekFromIso(todayIso));
   const [useCustomTime, setUseCustomTime] = React.useState(false);
-  const [selectedWindowId, setSelectedWindowId] = React.useState(
-    shiftWindows[0]?.id ?? 'WIN-MORNING',
-  );
+  const [selectedWindowId, setSelectedWindowId] = React.useState(DEFAULT_WINDOWS[0].id);
   const [customWindowName, setCustomWindowName] = React.useState('Split Shift');
   const [customStartTime, setCustomStartTime] = React.useState('09:00');
   const [customEndTime, setCustomEndTime] = React.useState('17:00');
-  const [zone, setZone] = React.useState('Dock A');
+  const [zone, setZone] = React.useState('Operations Floor');
   const [shiftStatus, setShiftStatus] = React.useState<ShiftAssignment['status']>('Confirmed');
-  const [overtimeHours, setOvertimeHours] = React.useState('0');
   const [notes, setNotes] = React.useState('');
 
   // Custom Shift Windows manager Sheet state
@@ -157,6 +202,35 @@ export function StaffShiftsPage() {
   const [newWinStart, setNewWinStart] = React.useState('10:00');
   const [newWinEnd, setNewWinEnd] = React.useState('18:00');
 
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchShiftsWorkspaceData(
+        session,
+        {
+          from: periodStartIso,
+          to: periodEndIso,
+          locationId: state.activeBranchId,
+        },
+        organization?.id,
+      );
+      setShifts(data.shifts);
+      setApiWindows(data.shiftWindows);
+      setApiTemplates(data.templates);
+      setStaff(data.staff);
+      setBranches(data.branches);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load workforce shifts.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, periodStartIso, periodEndIso, state.activeBranchId]);
+
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
   React.useEffect(() => {
     setDraftWindows(shiftWindows);
   }, [shiftWindows]);
@@ -164,22 +238,23 @@ export function StaffShiftsPage() {
   const applyPeriodPreset = (preset: PeriodPreset) => {
     setPeriodPreset(preset);
     if (preset === 'this_week') {
-      setPeriodStartIso('2026-12-07');
-      setPeriodEndIso('2026-12-13');
-      setFocusedDayIso('2026-12-13');
+      setPeriodStartIso(currentWeekStart);
+      setPeriodEndIso(shiftIsoDate(currentWeekStart, 6));
+      setFocusedDayIso(todayIso);
     } else if (preset === 'next_week') {
-      setPeriodStartIso('2026-12-14');
-      setPeriodEndIso('2026-12-20');
-      setFocusedDayIso('2026-12-14');
+      const nextStart = shiftIsoDate(currentWeekStart, 7);
+      setPeriodStartIso(nextStart);
+      setPeriodEndIso(shiftIsoDate(nextStart, 6));
+      setFocusedDayIso(nextStart);
     } else if (preset === 'two_weeks') {
-      setPeriodStartIso('2026-12-07');
-      setPeriodEndIso('2026-12-20');
-      setFocusedDayIso('2026-12-13');
+      setPeriodStartIso(currentWeekStart);
+      setPeriodEndIso(shiftIsoDate(currentWeekStart, 13));
+      setFocusedDayIso(todayIso);
     }
   };
 
   const periodDays: PeriodDay[] = React.useMemo(() => {
-    const start = parseIsoDate(periodStartIso) ?? new Date(2026, 11, 7);
+    const start = parseIsoDate(periodStartIso) ?? new Date();
     const rawEnd = parseIsoDate(periodEndIso) ?? addDays(start, 6);
     const end = new Date(Math.max(start.getTime(), rawEnd.getTime()));
     const count = Math.min(31, Math.max(1, differenceInCalendarDays(end, start) + 1));
@@ -191,31 +266,35 @@ export function StaffShiftsPage() {
         dayOfWeek: JS_DAY_TO_DOW[dateObj.getDay()] ?? 'Mon',
         shortDate: format(dateObj, 'MMM d'),
         dayNum: format(dateObj, 'd'),
-        isToday: iso === TODAY_ISO,
+        isToday: iso === todayIso,
       };
     });
-  }, [periodStartIso, periodEndIso]);
+  }, [periodStartIso, periodEndIso, todayIso]);
 
-  // Keep focused day valid inside current period
   React.useEffect(() => {
     if (periodDays.length > 0 && !periodDays.some((d) => d.iso === focusedDayIso)) {
       setFocusedDayIso(periodDays[0].iso);
     }
   }, [periodDays, focusedDayIso]);
 
+  const branchCodeById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of branches) map.set(b.id, b.code ?? b.name);
+    return map;
+  }, [branches]);
+
   const scopedShifts = React.useMemo(
     () =>
-      state.shifts.filter((s) => {
+      shifts.filter((s) => {
         if (state.activeBranchId !== 'ALL' && s.branchId !== state.activeBranchId) {
           return false;
         }
-        // If shift has a pinned ISO date, include it only when that date falls inside the active period
         if (s.date) {
           return periodDays.some((d) => d.iso === s.date);
         }
         return periodDays.some((d) => d.dayOfWeek === s.dayOfWeek);
       }),
-    [state.shifts, state.activeBranchId, periodDays],
+    [shifts, state.activeBranchId, periodDays],
   );
 
   const filteredShifts = React.useMemo(
@@ -237,7 +316,6 @@ export function StaffShiftsPage() {
   }, [scopedShifts]);
   const totalOvertime = scopedShifts.reduce((sum, s) => sum + (s.overtimeHours ?? 0), 0);
 
-  // Merge configured shift windows with any custom shift windows appearing in scopedShifts
   const matrixRows = React.useMemo(() => {
     const rows = shiftWindows.map((win) => ({
       id: win.id,
@@ -267,6 +345,9 @@ export function StaffShiftsPage() {
     return rows;
   }, [shiftWindows, filteredShifts]);
 
+  const defaultBranchId =
+    state.activeBranchId !== 'ALL' ? state.activeBranchId : (branches[0]?.id ?? '');
+
   const openCreateModal = (opts?: {
     day?: DayOfWeek;
     dateIso?: string;
@@ -277,10 +358,13 @@ export function StaffShiftsPage() {
   }) => {
     setEditingShift(null);
     setConfirmDeleteId(null);
-    setStaffId(opts?.staffId ?? state.staff[0]?.id ?? 'STF-001');
-    setBranchId(state.activeBranchId === 'ALL' ? 'BR-EWR-01' : state.activeBranchId);
-    setShiftDate(opts?.dateIso ?? '');
-    setDayOfWeek(opts?.day ?? (opts?.dateIso ? getDayOfWeekFromIso(opts.dateIso) : 'Wed'));
+    setStaffId(
+      opts?.staffId && opts.staffId !== 'UNASSIGNED' ? opts.staffId : (staff[0]?.id ?? ''),
+    );
+    setBranchId(defaultBranchId);
+    const chosenDate = opts?.dateIso || focusedDayIso || periodStartIso || todayIso;
+    setShiftDate(chosenDate);
+    setDayOfWeek(opts?.day ?? getDayOfWeekFromIso(chosenDate));
     if (opts?.customStart && opts?.customEnd) {
       setUseCustomTime(true);
       setCustomWindowName('Custom Shift');
@@ -288,38 +372,33 @@ export function StaffShiftsPage() {
       setCustomEndTime(opts.customEnd);
     } else {
       setUseCustomTime(false);
-      setSelectedWindowId(opts?.windowId ?? shiftWindows[0]?.id ?? 'WIN-MORNING');
+      setSelectedWindowId(opts?.windowId ?? shiftWindows[0]?.id ?? '');
       setCustomWindowName('Split Shift');
       setCustomStartTime('09:00');
       setCustomEndTime('17:00');
     }
-    setZone('Dock A');
+    setZone('Operations Floor');
     setShiftStatus(opts?.staffId === 'UNASSIGNED' ? 'Open' : 'Confirmed');
-    setOvertimeHours('0');
     setNotes('');
     setSheetOpen(true);
   };
 
-  const openEditModal = (shift: ShiftAssignment) => {
+  const openEditModal = (shift: ErpShiftView) => {
     setEditingShift(shift);
     setConfirmDeleteId(null);
-    setStaffId(shift.staffId === 'UNASSIGNED' ? (state.staff[0]?.id ?? 'STF-001') : shift.staffId);
-    setBranchId(shift.branchId);
-    setShiftDate(shift.date ?? '');
+    setStaffId(shift.staffId || (staff[0]?.id ?? ''));
+    setBranchId(shift.branchId !== 'ALL' ? shift.branchId : defaultBranchId);
+    setShiftDate(shift.date ?? periodStartIso);
     setDayOfWeek(shift.dayOfWeek);
 
     const matchedWin = shiftWindows.find(
-      (w) => formatShiftWindowLabel(w.label, w.startTime, w.endTime) === shift.shiftWindow,
+      (w) =>
+        w.id === shift.shiftTemplateId ||
+        formatShiftWindowLabel(w.label, w.startTime, w.endTime) === shift.shiftWindow,
     );
     const parsed = parseShiftTimes(shift.shiftWindow, shift.startTime, shift.endTime);
 
-    if (matchedWin && !shift.startTime && !shift.endTime) {
-      setUseCustomTime(false);
-      setSelectedWindowId(matchedWin.id);
-      setCustomWindowName(matchedWin.label);
-      setCustomStartTime(matchedWin.startTime);
-      setCustomEndTime(matchedWin.endTime);
-    } else if (
+    if (
       matchedWin &&
       shift.startTime === matchedWin.startTime &&
       shift.endTime === matchedWin.endTime
@@ -331,14 +410,13 @@ export function StaffShiftsPage() {
       setCustomEndTime(matchedWin.endTime);
     } else {
       setUseCustomTime(true);
-      setCustomWindowName(shift.shiftWindow.split(' (')[0] || 'Custom');
+      setCustomWindowName(shift.title || shift.shiftWindow.split(' (')[0] || 'Custom');
       setCustomStartTime(parsed.startTime);
       setCustomEndTime(parsed.endTime);
     }
 
     setZone(shift.zone);
     setShiftStatus(shift.status);
-    setOvertimeHours(String(shift.overtimeHours ?? 0));
     setNotes(shift.notes ?? '');
     setSheetOpen(true);
   };
@@ -355,89 +433,227 @@ export function StaffShiftsPage() {
     );
   }, [useCustomTime, customStartTime, customEndTime, selectedWindowId, shiftWindows]);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ot = Number.parseFloat(overtimeHours) || 0;
     const activeWin = shiftWindows.find((w) => w.id === selectedWindowId) ?? shiftWindows[0];
-
     const resolvedStartTime = useCustomTime ? customStartTime : (activeWin?.startTime ?? '06:00');
     const resolvedEndTime = useCustomTime ? customEndTime : (activeWin?.endTime ?? '14:00');
-    const resolvedWindowLabel = useCustomTime
-      ? formatShiftWindowLabel(customWindowName, resolvedStartTime, resolvedEndTime)
-      : formatShiftWindowLabel(activeWin?.label ?? 'Morning', resolvedStartTime, resolvedEndTime);
-    const resolvedDay = shiftDate ? getDayOfWeekFromIso(shiftDate) : dayOfWeek;
+    const resolvedTitle = useCustomTime
+      ? customWindowName.trim() || 'Custom Shift'
+      : activeWin?.label || 'Shift';
+    const resolvedDate = shiftDate || focusedDayIso || periodStartIso || todayIso;
+    const { startAt, endAt } = buildShiftTimestamps(
+      resolvedDate,
+      resolvedStartTime,
+      resolvedEndTime,
+    );
+    const assignedStaffId = shiftStatus === 'Open' ? null : staffId || null;
+    const matchingTemplate = !useCustomTime
+      ? apiTemplates.find((tpl) => tpl.id === activeWin?.id)
+      : undefined;
 
-    if (editingShift) {
-      dispatch({
-        type: 'UPDATE_SHIFT',
-        shiftId: editingShift.id,
-        patch: {
-          staffId: shiftStatus === 'Open' ? 'UNASSIGNED' : staffId,
-          branchId,
-          dayOfWeek: resolvedDay,
-          date: shiftDate || undefined,
-          shiftWindow: resolvedWindowLabel,
-          startTime: resolvedStartTime,
-          endTime: resolvedEndTime,
-          zone: zone.trim() || 'Main Floor',
-          status: shiftStatus,
-          overtimeHours: ot > 0 ? ot : undefined,
-          notes: notes.trim() || undefined,
-        },
-      });
-      toast.success(`Updated shift ${editingShift.id}`, {
-        description: `${resolvedWindowLabel} · ${zone.trim() || 'Main Floor'}`,
-      });
-    } else {
-      dispatch({
-        type: 'ASSIGN_SHIFT',
-        shift: {
-          id: `SHF-${Date.now()}`,
-          staffId: shiftStatus === 'Open' ? 'UNASSIGNED' : staffId,
-          branchId,
-          dayOfWeek: resolvedDay,
-          date: shiftDate || undefined,
-          shiftWindow: resolvedWindowLabel,
-          startTime: resolvedStartTime,
-          endTime: resolvedEndTime,
-          zone: zone.trim() || 'Main Floor',
-          status: shiftStatus,
-          overtimeHours: ot > 0 ? ot : undefined,
-          notes: notes.trim() || undefined,
-        },
-      });
-      toast.success('Assigned new shift', {
-        description: `${resolvedWindowLabel} · ${zone.trim() || 'Main Floor'}`,
-      });
+    setSubmitting(true);
+    try {
+      if (editingShift) {
+        await updateWorkShiftRecord(
+          session,
+          editingShift.id,
+          {
+            staffId: assignedStaffId,
+            locationId: branchId || null,
+            title: resolvedTitle,
+            startAt,
+            endAt,
+            notes: [zone.trim(), notes.trim()].filter(Boolean).join(' · ') || null,
+            allowTimeOffOverride: true,
+          },
+          organization?.id,
+        );
+        if (shiftStatus === 'Confirmed' && editingShift.apiStatus === 'DRAFT') {
+          await publishWorkShiftsRange(session, { shiftIds: [editingShift.id] }, organization?.id);
+        }
+        toast.success(`Updated shift ${editingShift.shiftNumber}`, {
+          description: `${resolvedTitle} (${resolvedStartTime}–${resolvedEndTime})`,
+        });
+      } else {
+        await createWorkShiftRecord(
+          session,
+          {
+            shiftTemplateId: matchingTemplate?.id ?? null,
+            staffId: assignedStaffId,
+            locationId: branchId || null,
+            title: resolvedTitle,
+            shiftDate: resolvedDate,
+            startAt,
+            endAt,
+            notes: [zone.trim(), notes.trim()].filter(Boolean).join(' · ') || null,
+            publish: shiftStatus === 'Confirmed',
+            allowHolidayOverride: true,
+            allowTimeOffOverride: true,
+          },
+          organization?.id,
+        );
+        toast.success('Assigned new shift', {
+          description: `${resolvedTitle} (${resolvedStartTime}–${resolvedEndTime})`,
+        });
+      }
+      setSheetOpen(false);
+      setEditingShift(null);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to save shift assignment.'));
+    } finally {
+      setSubmitting(false);
     }
-    setSheetOpen(false);
-    setEditingShift(null);
+  };
+
+  const handleConfirmShift = async (shift: ErpShiftView) => {
+    setSubmitting(true);
+    try {
+      if (shift.apiStatus === 'OPEN' && !shift.staffId && staff[0]) {
+        await reassignWorkShiftRecord(session, shift.id, staff[0].id, organization?.id);
+      }
+      await publishWorkShiftsRange(session, { shiftIds: [shift.id] }, organization?.id);
+      toast.success(`Confirmed ${shift.shiftNumber}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to confirm shift.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteShift = async (shiftId: string) => {
+    setSubmitting(true);
+    try {
+      await cancelWorkShiftRecord(session, shiftId, 'Removed from roster', organization?.id);
+      toast.success('Removed shift from roster');
+      setSheetOpen(false);
+      setEditingShift(null);
+      setConfirmDeleteId(null);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to remove shift.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAutoFillGaps = async () => {
+    const openShifts = scopedShifts.filter((s) => s.status === 'Open');
+    if (openShifts.length === 0 || staff.length === 0) return;
+
+    setSubmitting(true);
+    let filled = 0;
+    try {
+      for (let i = 0; i < openShifts.length; i++) {
+        const openShift = openShifts[i];
+        const branchStaff = staff.filter(
+          (m) => openShift.branchId === 'ALL' || m.branchId === openShift.branchId,
+        );
+        const pool = branchStaff.length > 0 ? branchStaff : staff;
+        const chosen = pool[i % pool.length];
+        if (!chosen) continue;
+        await reassignWorkShiftRecord(session, openShift.id, chosen.id, organization?.id);
+        filled += 1;
+      }
+      toast.success(`Auto-filled ${filled} open shift gap${filled === 1 ? '' : 's'}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to auto-fill open shift gaps.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePublishRoster = async () => {
+    setSubmitting(true);
+    try {
+      await publishWorkShiftsRange(
+        session,
+        {
+          from: `${periodStartIso}T00:00:00.000Z`,
+          to: `${periodEndIso}T23:59:59.999Z`,
+          locationId: state.activeBranchId !== 'ALL' ? state.activeBranchId : undefined,
+        },
+        organization?.id,
+      );
+      toast.success(`Published pending shifts for ${periodStartIso} – ${periodEndIso}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to publish roster.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleAddCustomWindow = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWinLabel.trim()) return;
-    const next: ShiftWindowConfig[] = [
-      ...draftWindows,
+    setDraftWindows((prev) => [
+      ...prev,
       {
-        id: `WIN-${Date.now()}`,
+        id: `NEW-${Date.now()}`,
         label: newWinLabel.trim(),
         startTime: newWinStart,
         endTime: newWinEnd,
       },
-    ];
-    setDraftWindows(next);
+    ]);
     setNewWinLabel('');
   };
 
-  const handleSaveWindowsConfig = () => {
+  const handleSaveWindowsConfig = async () => {
     if (draftWindows.length === 0) return;
-    dispatch({ type: 'SET_SHIFT_WINDOWS', shiftWindows: draftWindows });
-    setWindowsSheetOpen(false);
-    toast.success(`Saved ${draftWindows.length} shift windows`);
+    setSubmitting(true);
+    try {
+      const existingById = new Map(apiTemplates.map((t) => [t.id, t]));
+      for (const win of draftWindows) {
+        const parsed = parseShiftTimes(win.label, win.startTime, win.endTime);
+        if (existingById.has(win.id)) {
+          await updateShiftTemplateRecord(
+            session,
+            win.id,
+            {
+              name: win.label.trim(),
+              startTime: win.startTime,
+              endTime: win.endTime,
+              crossesMidnight: parsed.isOvernight,
+            },
+            organization?.id,
+          );
+        } else {
+          await createShiftTemplateRecord(
+            session,
+            {
+              name: win.label.trim(),
+              startTime: win.startTime,
+              endTime: win.endTime,
+              crossesMidnight: parsed.isOvernight,
+              locationId: state.activeBranchId !== 'ALL' ? state.activeBranchId : null,
+              isActive: true,
+            },
+            organization?.id,
+          );
+        }
+      }
+
+      const keptIds = new Set(draftWindows.map((w) => w.id));
+      for (const tpl of apiTemplates) {
+        if (!keptIds.has(tpl.id)) {
+          await updateShiftTemplateRecord(session, tpl.id, { isActive: false }, organization?.id);
+        }
+      }
+
+      setWindowsSheetOpen(false);
+      toast.success(`Saved ${draftWindows.length} shift window templates`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to save shift templates.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  // Hourly timeline calculation for focusedDayIso
   const focusedDay = periodDays.find((d) => d.iso === focusedDayIso) ?? periodDays[0];
   const focusedDayShifts = React.useMemo(
     () => (focusedDay ? filteredShifts.filter((s) => doesShiftMatchDay(s, focusedDay)) : []),
@@ -448,31 +664,49 @@ export function StaffShiftsPage() {
     [focusedDayShifts],
   );
 
-  // Timeline Staff Rows (scoped staff + Unassigned Open Slots row if needed)
   const timelineStaffRows = React.useMemo(() => {
-    const branchStaff = state.staff.filter(
+    const branchStaff = staff.filter(
       (m) => state.activeBranchId === 'ALL' || m.branchId === state.activeBranchId,
     );
     const hasOpenOrExternal = filteredShifts.some(
-      (s) => s.staffId === 'UNASSIGNED' || !branchStaff.some((m) => m.id === s.staffId),
+      (s) => !s.staffId || !branchStaff.some((m) => m.id === s.staffId),
     );
     return { branchStaff, hasOpenOrExternal };
-  }, [state.staff, state.activeBranchId, filteredShifts]);
+  }, [staff, state.activeBranchId, filteredShifts]);
 
-  const duplicateShiftNextDay = (shift: ShiftAssignment) => {
-    const nextIdx = (DAYS.indexOf(shift.dayOfWeek) + 1) % 7;
-    const nextDay = DAYS[nextIdx];
-    const nextDate = shift.date ? shiftIsoDate(shift.date, 1) : undefined;
-    dispatch({
-      type: 'ASSIGN_SHIFT',
-      shift: {
-        ...shift,
-        id: `SHF-${Date.now()}`,
-        dayOfWeek: nextDate ? getDayOfWeekFromIso(nextDate) : nextDay,
-        date: nextDate,
-        status: shift.status === 'Open' ? 'Open' : 'Pending',
-      },
-    });
+  const duplicateShiftNextDay = async (shift: ErpShiftView) => {
+    const nextDate = shiftIsoDate(shift.date || periodStartIso, 1);
+    const { startAt, endAt } = buildShiftTimestamps(
+      nextDate,
+      shift.startTime ?? '08:00',
+      shift.endTime ?? '16:00',
+    );
+    setSubmitting(true);
+    try {
+      await createWorkShiftRecord(
+        session,
+        {
+          shiftTemplateId: shift.shiftTemplateId,
+          staffId: shift.staffId || null,
+          locationId: shift.branchId !== 'ALL' ? shift.branchId : null,
+          title: shift.title || shift.shiftWindow.split(' (')[0] || 'Shift',
+          shiftDate: nextDate,
+          startAt,
+          endAt,
+          notes: shift.notes ?? null,
+          publish: false,
+          allowHolidayOverride: true,
+          allowTimeOffOverride: true,
+        },
+        organization?.id,
+      );
+      toast.success(`Duplicated shift to ${nextDate}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to duplicate shift.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -485,11 +719,21 @@ export function StaffShiftsPage() {
             Staff Shifts & Coverage
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Schedule shifts across custom time periods, tailor hourly windows, and inspect roster
-            timelines
+            Schedule shifts across custom time periods, tailor hourly templates, and publish branch
+            rosters
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => void loadData()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <span>Refresh</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -502,14 +746,9 @@ export function StaffShiftsPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={openGapCount === 0}
+            disabled={openGapCount === 0 || submitting || staff.length === 0}
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => {
-              dispatch({ type: 'AUTO_FILL_SHIFT_GAPS', branchId: state.activeBranchId });
-              toast.success(
-                `Auto-filled ${openGapCount} open shift gap${openGapCount > 1 ? 's' : ''}`,
-              );
-            }}
+            onClick={() => void handleAutoFillGaps()}
           >
             <Sparkles className="size-3.5" />
             <span>Auto-Fill Gaps ({openGapCount})</span>
@@ -517,14 +756,9 @@ export function StaffShiftsPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={pendingCount === 0}
+            disabled={pendingCount === 0 || submitting}
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => {
-              dispatch({ type: 'PUBLISH_ROSTER', branchId: state.activeBranchId });
-              toast.success(
-                `Published ${pendingCount} pending shift${pendingCount > 1 ? 's' : ''}`,
-              );
-            }}
+            onClick={() => void handlePublishRoster()}
           >
             <Check className="size-3.5" />
             <span>Publish Roster ({pendingCount})</span>
@@ -539,6 +773,18 @@ export function StaffShiftsPage() {
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-4 py-3 text-xs text-status-error-fg flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{error}</span>
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void loadData()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* 4 KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -564,7 +810,7 @@ export function StaffShiftsPage() {
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Pending Confirmations</span>
           <span className="font-headline text-2xl font-bold tabular-nums">{pendingCount}</span>
-          <span className="text-[11px] text-muted-foreground">Awaiting roster publish</span>
+          <span className="text-[11px] text-muted-foreground">Draft shifts awaiting publish</span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Total Planned Hours</span>
@@ -720,7 +966,12 @@ export function StaffShiftsPage() {
           </div>
         </div>
 
-        {viewMode === 'matrix' && (
+        {loading && shifts.length === 0 ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            <span>Loading shift roster...</span>
+          </div>
+        ) : viewMode === 'matrix' ? (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-xs min-w-[820px]">
               <thead>
@@ -762,7 +1013,10 @@ export function StaffShiftsPage() {
                       </td>
                       {periodDays.map((day) => {
                         const cellShifts = filteredShifts.filter(
-                          (s) => doesShiftMatchDay(s, day) && s.shiftWindow === win.fullLabel,
+                          (s) =>
+                            doesShiftMatchDay(s, day) &&
+                            (s.shiftWindow === win.fullLabel ||
+                              (s.shiftTemplateId && s.shiftTemplateId === win.id)),
                         );
                         return (
                           <td
@@ -774,8 +1028,9 @@ export function StaffShiftsPage() {
                           >
                             <div className="flex flex-col gap-1.5">
                               {cellShifts.map((shift) => {
-                                const person = state.staff.find((m) => m.id === shift.staffId);
+                                const person = staff.find((m) => m.id === shift.staffId);
                                 const isOpen = shift.status === 'Open';
+                                const bCode = branchCodeById.get(shift.branchId) ?? shift.branchId;
                                 return (
                                   <button
                                     key={shift.id}
@@ -790,19 +1045,14 @@ export function StaffShiftsPage() {
                                   >
                                     <div className="flex items-center justify-between gap-1">
                                       <span className="font-semibold text-[11px] truncate">
-                                        {isOpen ? 'Open Slot' : (person?.name ?? shift.staffId)}
+                                        {isOpen ? 'Open Slot' : (person?.name ?? shift.staffName)}
                                       </span>
                                     </div>
                                     <div className="font-mono text-[10px] text-muted-foreground mt-0.5 truncate">
-                                      {shift.branchId} · {shift.zone}
+                                      {bCode} · {shift.zone}
                                     </div>
                                     <div className="mt-1.5 flex items-center justify-between gap-1">
                                       <StatusBadge label={shift.status} />
-                                      {shift.overtimeHours ? (
-                                        <span className="font-mono text-[10px] text-muted-foreground">
-                                          +{shift.overtimeHours}h
-                                        </span>
-                                      ) : null}
                                     </div>
                                   </button>
                                 );
@@ -812,10 +1062,7 @@ export function StaffShiftsPage() {
                                 onClick={() =>
                                   openCreateModal({
                                     day: day.dayOfWeek,
-                                    dateIso:
-                                      periodPreset === 'custom' || periodDays.length > 7
-                                        ? day.iso
-                                        : undefined,
+                                    dateIso: day.iso,
                                     windowId: win.isCustomAdhoc ? undefined : win.id,
                                     customStart: win.isCustomAdhoc ? win.startTime : undefined,
                                     customEnd: win.isCustomAdhoc ? win.endTime : undefined,
@@ -836,11 +1083,8 @@ export function StaffShiftsPage() {
               </tbody>
             </table>
           </div>
-        )}
-
-        {viewMode === 'timeline' && (
+        ) : viewMode === 'timeline' ? (
           <div className="flex flex-col">
-            {/* Timeline View Controls */}
             <div className="border-b border-border px-4 py-2.5 bg-surface-subtle/40 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <div className="inline-flex rounded-[4px] border border-border bg-card p-0.5">
@@ -955,7 +1199,8 @@ export function StaffShiftsPage() {
                                 {member.name}
                               </Link>
                               <p className="text-[10px] text-muted-foreground truncate">
-                                {member.branchId} · {member.role}
+                                {branchCodeById.get(member.branchId) ?? member.branchId} ·{' '}
+                                {member.role}
                               </p>
                             </div>
                           </div>
@@ -1016,20 +1261,14 @@ export function StaffShiftsPage() {
                                           </ContextMenuItem>
                                           {shift.status !== 'Confirmed' && (
                                             <ContextMenuItem
-                                              onClick={() =>
-                                                dispatch({
-                                                  type: 'UPDATE_SHIFT',
-                                                  shiftId: shift.id,
-                                                  patch: { status: 'Confirmed' },
-                                                })
-                                              }
+                                              onClick={() => void handleConfirmShift(shift)}
                                             >
                                               <Check />
                                               <span>Confirm Shift</span>
                                             </ContextMenuItem>
                                           )}
                                           <ContextMenuItem
-                                            onClick={() => duplicateShiftNextDay(shift)}
+                                            onClick={() => void duplicateShiftNextDay(shift)}
                                           >
                                             <Copy />
                                             <span>Duplicate to Next Day</span>
@@ -1038,9 +1277,7 @@ export function StaffShiftsPage() {
                                         <ContextMenuSeparator />
                                         <ContextMenuItem
                                           variant="destructive"
-                                          onClick={() =>
-                                            dispatch({ type: 'DELETE_SHIFT', shiftId: shift.id })
-                                          }
+                                          onClick={() => void handleDeleteShift(shift.id)}
                                         >
                                           <Trash2 />
                                           <span>Remove Shift</span>
@@ -1057,10 +1294,7 @@ export function StaffShiftsPage() {
                                       openCreateModal({
                                         staffId: member.id,
                                         day: day.dayOfWeek,
-                                        dateIso:
-                                          periodPreset === 'custom' || periodDays.length > 7
-                                            ? day.iso
-                                            : undefined,
+                                        dateIso: day.iso,
                                       })
                                     }
                                     className="flex-1 rounded-[4px] border border-dashed border-transparent hover:border-border text-transparent hover:text-muted-foreground flex items-center justify-center transition-colors"
@@ -1076,7 +1310,6 @@ export function StaffShiftsPage() {
                     );
                   })}
 
-                  {/* Open Gaps Row */}
                   {timelineStaffRows.hasOpenOrExternal && (
                     <div className="flex bg-surface-subtle/30 border-b border-border">
                       <div className="w-56 shrink-0 px-3 py-2.5 border-r border-border flex items-center justify-between">
@@ -1087,7 +1320,7 @@ export function StaffShiftsPage() {
                           </p>
                         </div>
                         <span className="font-mono text-[11px] text-status-warning-fg tabular-nums">
-                          {filteredShifts.filter((s) => s.staffId === 'UNASSIGNED').length}
+                          {filteredShifts.filter((s) => !s.staffId).length}
                         </span>
                       </div>
                       <div
@@ -1098,7 +1331,7 @@ export function StaffShiftsPage() {
                       >
                         {periodDays.map((day) => {
                           const openOnDay = filteredShifts.filter(
-                            (s) => s.staffId === 'UNASSIGNED' && doesShiftMatchDay(s, day),
+                            (s) => !s.staffId && doesShiftMatchDay(s, day),
                           );
                           return (
                             <div
@@ -1137,10 +1370,8 @@ export function StaffShiftsPage() {
                 </div>
               </div>
             ) : (
-              /* 24-Hour Shift Timeline */
               <div className="overflow-x-auto">
                 <div className="min-w-[980px]">
-                  {/* Hour Axis Header */}
                   <div className="flex border-b border-border bg-surface-subtle">
                     <div className="w-56 shrink-0 px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground border-r border-border">
                       Staff · {focusedDay?.dayOfWeek} {focusedDay?.shortDate}
@@ -1160,7 +1391,6 @@ export function StaffShiftsPage() {
                     </div>
                   </div>
 
-                  {/* Hourly Headcount Coverage Strip */}
                   <div className="flex border-b border-border bg-surface-subtle/50">
                     <div className="w-56 shrink-0 px-3 py-1.5 text-[10px] font-semibold uppercase text-muted-foreground border-r border-border">
                       Active Headcount / Hr
@@ -1202,7 +1432,7 @@ export function StaffShiftsPage() {
                           <div className="min-w-0">
                             <p className="text-xs font-semibold truncate">{member.name}</p>
                             <p className="text-[10px] text-muted-foreground truncate">
-                              {member.branchId}
+                              {branchCodeById.get(member.branchId) ?? member.branchId}
                             </p>
                           </div>
                         </div>
@@ -1220,7 +1450,8 @@ export function StaffShiftsPage() {
                                 onClick={() =>
                                   openCreateModal({
                                     staffId: member.id,
-                                    day: focusedDay?.dayOfWeek ?? 'Wed',
+                                    day: focusedDay?.dayOfWeek ?? 'Mon',
+                                    dateIso: focusedDay?.iso ?? todayIso,
                                     customStart: `${String(hour).padStart(2, '0')}:00`,
                                     customEnd: `${String((hour + 8) % 24).padStart(2, '0')}:00`,
                                   })
@@ -1276,9 +1507,7 @@ export function StaffShiftsPage() {
               </div>
             )}
           </div>
-        )}
-
-        {viewMode === 'table' && (
+        ) : (
           <Table>
             <TableHeader>
               <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
@@ -1288,7 +1517,6 @@ export function StaffShiftsPage() {
                 <TableHead className="text-[11px] uppercase">Shift Time Period</TableHead>
                 <TableHead className="text-[11px] uppercase text-right">Duration</TableHead>
                 <TableHead className="text-[11px] uppercase">Zone</TableHead>
-                <TableHead className="text-[11px] uppercase text-right">Overtime</TableHead>
                 <TableHead className="text-[11px] uppercase">Status</TableHead>
                 <TableHead className="text-[11px] uppercase text-right">Action</TableHead>
               </TableRow>
@@ -1297,7 +1525,7 @@ export function StaffShiftsPage() {
               {filteredShifts.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={9}
+                    colSpan={8}
                     className="py-10 text-center text-xs text-muted-foreground"
                   >
                     No shifts match the selected period and status filter.
@@ -1305,8 +1533,9 @@ export function StaffShiftsPage() {
                 </TableRow>
               ) : (
                 filteredShifts.map((shift) => {
-                  const person = state.staff.find((s) => s.id === shift.staffId);
+                  const person = staff.find((s) => s.id === shift.staffId);
                   const times = parseShiftTimes(shift.shiftWindow, shift.startTime, shift.endTime);
+                  const bCode = branchCodeById.get(shift.branchId) ?? shift.branchId;
                   return (
                     <TableRow key={shift.id}>
                       <TableCell className="text-xs font-semibold">
@@ -1322,7 +1551,7 @@ export function StaffShiftsPage() {
                           <span className="text-status-warning-fg font-mono">UNASSIGNED SLOT</span>
                         )}
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{shift.branchId}</TableCell>
+                      <TableCell className="font-mono text-xs">{bCode}</TableCell>
                       <TableCell className="font-mono text-xs">
                         {shift.date ? `${shift.dayOfWeek} · ${shift.date}` : shift.dayOfWeek}
                       </TableCell>
@@ -1333,9 +1562,6 @@ export function StaffShiftsPage() {
                         {times.durationHours}h
                       </TableCell>
                       <TableCell className="text-xs">{shift.zone}</TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {shift.overtimeHours ? `+${shift.overtimeHours}h` : '—'}
-                      </TableCell>
                       <TableCell>
                         <StatusBadge label={shift.status} />
                       </TableCell>
@@ -1358,7 +1584,7 @@ export function StaffShiftsPage() {
         )}
       </section>
 
-      {/* Assign / Manage Shift Sheet (supports Custom Time Periods & Exact Dates) */}
+      {/* Assign / Manage Shift Sheet */}
       <Sheet
         open={sheetOpen}
         onOpenChange={(open) => {
@@ -1376,37 +1602,46 @@ export function StaffShiftsPage() {
               <span>{editingShift ? 'Manage Shift Assignment' : 'Assign Shift'}</span>
             </SheetTitle>
             <SheetDescription>
-              Assign coverage for recurring weekly templates or custom time periods.
+              Assign branch coverage using configured shift templates or custom hours.
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleSave} className="flex flex-col gap-3.5 px-4 py-2">
+          <form onSubmit={(e) => void handleSave(e)} className="flex flex-col gap-3.5 px-4 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">Status</Label>
+              <Label htmlFor="shift-status-select" className="text-xs">
+                Status
+              </Label>
               <Select
                 value={shiftStatus}
                 onValueChange={(v) => v && setShiftStatus(v as ShiftAssignment['status'])}
               >
-                <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                <SelectTrigger
+                  id="shift-status-select"
+                  className="h-9 rounded-[4px] text-xs w-full"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Confirmed">Confirmed</SelectItem>
-                  <SelectItem value="Pending">Pending Confirmation</SelectItem>
+                  <SelectItem value="Confirmed">Confirmed (Published)</SelectItem>
+                  <SelectItem value="Pending">Pending Draft</SelectItem>
                   <SelectItem value="Open">Open Slot (Unassigned)</SelectItem>
-                  <SelectItem value="Leave">Leave</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            {shiftStatus !== 'Open' ? (
+            {shiftStatus !== 'Open' && (
               <div className="space-y-1.5">
-                <Label className="text-xs">Staff Member</Label>
+                <Label htmlFor="shift-staff-select" className="text-xs">
+                  Staff Member
+                </Label>
                 <Select value={staffId} onValueChange={(v) => v && setStaffId(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                  <SelectTrigger
+                    id="shift-staff-select"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
+                    <SelectValue placeholder="Select staff member" />
                   </SelectTrigger>
                   <SelectContent>
-                    {state.staff.map((m) => (
+                    {staff.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
                         {m.name} ({m.role})
                       </SelectItem>
@@ -1414,18 +1649,23 @@ export function StaffShiftsPage() {
                   </SelectContent>
                 </Select>
               </div>
-            ) : null}
+            )}
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Branch</Label>
+              <Label htmlFor="shift-branch-select" className="text-xs">
+                Branch
+              </Label>
               <Select value={branchId} onValueChange={(v) => v && setBranchId(v)}>
-                <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue />
+                <SelectTrigger
+                  id="shift-branch-select"
+                  className="h-9 rounded-[4px] text-xs w-full"
+                >
+                  <SelectValue placeholder="Select branch" />
                 </SelectTrigger>
                 <SelectContent>
-                  {state.branches.map((b) => (
+                  {branches.map((b) => (
                     <SelectItem key={b.id} value={b.id}>
-                      {b.id} — {b.name}
+                      {b.code} — {b.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1434,38 +1674,29 @@ export function StaffShiftsPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Specific Date (Optional)</Label>
-                <div className="flex items-center gap-1">
-                  <DatePicker
-                    value={shiftDate}
-                    onChange={(iso) => {
-                      setShiftDate(iso);
-                      setDayOfWeek(getDayOfWeekFromIso(iso));
-                    }}
-                    placeholder="Recurring"
-                    ariaLabel="Specific shift date"
-                  />
-                  {shiftDate && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      className="h-9 px-2 text-xs"
-                      onClick={() => setShiftDate('')}
-                    >
-                      Clear
-                    </Button>
-                  )}
-                </div>
+                <Label htmlFor="shift-date-picker" className="text-xs">
+                  Shift Date
+                </Label>
+                <DatePicker
+                  value={shiftDate}
+                  onChange={(iso) => {
+                    setShiftDate(iso);
+                    setDayOfWeek(getDayOfWeekFromIso(iso));
+                  }}
+                  placeholder="Select date"
+                  ariaLabel="Shift date"
+                />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Weekday</Label>
+                <Label htmlFor="shift-dow-select" className="text-xs">
+                  Weekday
+                </Label>
                 <Select
                   value={dayOfWeek}
-                  disabled={Boolean(shiftDate)}
+                  disabled
                   onValueChange={(v) => v && setDayOfWeek(v as DayOfWeek)}
                 >
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger id="shift-dow-select" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1481,10 +1712,10 @@ export function StaffShiftsPage() {
 
             <div className="space-y-2 p-3 rounded-[4px] border border-border bg-surface-subtle/50">
               <div className="flex items-center justify-between">
-                <Label className="text-xs flex items-center gap-1.5">
+                <span className="text-xs font-medium flex items-center gap-1.5">
                   <Clock className="size-3.5 text-muted-foreground" />
                   <span>Shift Time Period</span>
-                </Label>
+                </span>
                 <span className="font-mono text-[11px] text-primary font-semibold tabular-nums">
                   {previewDuration.durationHours}h
                   {previewDuration.isOvernight ? ' · Overnight' : ''}
@@ -1519,8 +1750,14 @@ export function StaffShiftsPage() {
               ) : (
                 <div className="space-y-2 pt-1">
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Period Label</Label>
+                    <Label
+                      htmlFor="custom-shift-label"
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      Period Label
+                    </Label>
                     <Input
+                      id="custom-shift-label"
                       value={customWindowName}
                       onChange={(e) => setCustomWindowName(e.target.value)}
                       placeholder="e.g. Split Prep or Peak Floor"
@@ -1529,8 +1766,14 @@ export function StaffShiftsPage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">Start Time</Label>
+                      <Label
+                        htmlFor="custom-shift-start"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Start Time
+                      </Label>
                       <Input
+                        id="custom-shift-start"
                         type="time"
                         value={customStartTime}
                         onChange={(e) => setCustomStartTime(e.target.value)}
@@ -1538,8 +1781,14 @@ export function StaffShiftsPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">End Time</Label>
+                      <Label
+                        htmlFor="custom-shift-end"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        End Time
+                      </Label>
                       <Input
+                        id="custom-shift-end"
                         type="time"
                         value={customEndTime}
                         onChange={(e) => setCustomEndTime(e.target.value)}
@@ -1551,34 +1800,27 @@ export function StaffShiftsPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Assigned Zone / Duty</Label>
-                <Input
-                  value={zone}
-                  onChange={(e) => setZone(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Overtime Hours</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={overtimeHours}
-                  onChange={(e) => setOvertimeHours(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="shift-zone-input" className="text-xs">
+                Assigned Zone / Duty
+              </Label>
+              <Input
+                id="shift-zone-input"
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                className="h-9 rounded-[4px] text-xs"
+              />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Notes (Optional)</Label>
+              <Label htmlFor="shift-notes-input" className="text-xs">
+                Notes (Optional)
+              </Label>
               <Input
+                id="shift-notes-input"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Trunk show relief or dock bay coverage"
+                placeholder="e.g. Dock bay coverage or supervisor handover"
                 className="h-9 rounded-[4px] text-xs"
               />
             </div>
@@ -1599,11 +1841,8 @@ export function StaffShiftsPage() {
                       type="button"
                       variant="destructive"
                       size="xs"
-                      onClick={() => {
-                        dispatch({ type: 'DELETE_SHIFT', shiftId: editingShift.id });
-                        setSheetOpen(false);
-                        setEditingShift(null);
-                      }}
+                      disabled={submitting}
+                      onClick={() => void handleDeleteShift(editingShift.id)}
                     >
                       Confirm Remove
                     </Button>
@@ -1627,23 +1866,26 @@ export function StaffShiftsPage() {
                 <Button type="button" variant="outline" onClick={() => setSheetOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit">{editingShift ? 'Save Shift' : 'Confirm Shift'}</Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting && <Loader2 className="size-3.5 mr-1 animate-spin" />}
+                  {editingShift ? 'Save Shift' : 'Confirm Shift'}
+                </Button>
               </div>
             </SheetFooter>
           </form>
         </SheetContent>
       </Sheet>
 
-      {/* Configure Custom Shift Time Windows Sheet */}
+      {/* Configure Custom Shift Templates Sheet */}
       <Sheet open={windowsSheetOpen} onOpenChange={setWindowsSheetOpen}>
         <SheetContent className="sm:max-w-md overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline flex items-center gap-2">
               <SlidersHorizontal className="size-4 text-primary" />
-              <span>Customize Shift Time Periods</span>
+              <span>Customize Shift Templates</span>
             </SheetTitle>
             <SheetDescription>
-              Define standard branch shift blocks, peak coverage periods, or split-shift templates.
+              Manage organization shift templates synced to your workforce scheduling backend.
             </SheetDescription>
           </SheetHeader>
 
@@ -1684,8 +1926,14 @@ export function StaffShiftsPage() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
-                        <Label className="text-[10px] text-muted-foreground">Start</Label>
+                        <Label
+                          htmlFor={`tpl-start-${win.id}`}
+                          className="text-[10px] text-muted-foreground"
+                        >
+                          Start
+                        </Label>
                         <Input
+                          id={`tpl-start-${win.id}`}
                           type="time"
                           value={win.startTime}
                           onChange={(e) =>
@@ -1699,8 +1947,14 @@ export function StaffShiftsPage() {
                         />
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-[10px] text-muted-foreground">End</Label>
+                        <Label
+                          htmlFor={`tpl-end-${win.id}`}
+                          className="text-[10px] text-muted-foreground"
+                        >
+                          End
+                        </Label>
                         <Input
+                          id={`tpl-end-${win.id}`}
                           type="time"
                           value={win.endTime}
                           onChange={(e) =>
@@ -1723,7 +1977,7 @@ export function StaffShiftsPage() {
               onSubmit={handleAddCustomWindow}
               className="p-3 rounded-[4px] border border-dashed border-border space-y-2.5"
             >
-              <p className="text-xs font-semibold">Add New Custom Shift Period</p>
+              <p className="text-xs font-semibold">Add New Shift Template</p>
               <Input
                 value={newWinLabel}
                 onChange={(e) => setNewWinLabel(e.target.value)}
@@ -1759,8 +2013,13 @@ export function StaffShiftsPage() {
               <Button type="button" variant="outline" onClick={() => setWindowsSheetOpen(false)}>
                 Cancel
               </Button>
-              <Button type="button" onClick={handleSaveWindowsConfig}>
-                Save Shift Windows
+              <Button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSaveWindowsConfig()}
+              >
+                {submitting && <Loader2 className="size-3.5 mr-1 animate-spin" />}
+                Save Shift Templates
               </Button>
             </SheetFooter>
           </div>

@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { AlertTriangle, Calculator, Download, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Calculator,
+  Download,
+  Loader2,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -19,33 +28,51 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  calculateItemMarginPct,
-  calculateValuationSummary,
-  downloadCsv,
-  formatCurrency,
-  getItemStock,
-} from '@/lib/erp-logic';
+import { useAuth } from '@/lib/auth-context';
+import { calculateItemMarginPct, downloadCsv, formatCurrency, getItemStock } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
+import { cn } from '@/lib/utils';
+import {
+  fetchStockValuationData,
+  getApiErrorMessage,
+  type StockValuationData,
+  saveOrgOperationalPrefs,
+} from '@/lib/workspace-api';
 
 export const Route = createFileRoute('/valuation')({
   component: StockValuationPage,
 });
 
-function StockValuationPage() {
+export function StockValuationPage() {
   const { state, dispatch } = useWorkspace();
+  const { session, organization } = useAuth();
+
+  const [data, setData] = React.useState<StockValuationData | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
   const [catFilter, setCatFilter] = React.useState('All');
   const [query, setQuery] = React.useState('');
 
-  const valuation = React.useMemo(
-    () => calculateValuationSummary(state, state.activeBranchId),
-    [state],
-  );
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchStockValuationData(session, state.activeBranchId, organization?.id);
+      setData(res);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load inventory valuation data.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, state.activeBranchId, organization?.id]);
 
-  const allPhysical = React.useMemo(
-    () => state.items.filter((i) => i.type !== 'service'),
-    [state.items],
-  );
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const items = data?.items ?? [];
+  const branches = data?.branches ?? [];
+  const allPhysical = React.useMemo(() => items.filter((i) => i.type !== 'service'), [items]);
 
   const categories = React.useMemo(
     () => ['All', ...Array.from(new Set(allPhysical.map((i) => i.category)))],
@@ -61,9 +88,37 @@ function StockValuationPage() {
     });
   }, [allPhysical, catFilter, query]);
 
-  const potentialProfit = valuation.totalRetailValue - valuation.totalCostValue;
-  const frozen = Boolean(state.settings.stockMovementsFrozen);
-  const lastSnapshot = state.settings.lastValuationSnapshotAt;
+  const currency = data?.currency ?? state.settings.currency;
+  const valuationMethod = data?.prefs.valuationMethod ?? state.settings.valuationMethod;
+  const frozen = Boolean(data?.prefs.stockMovementsFrozen ?? state.settings.stockMovementsFrozen);
+  const lastSnapshot =
+    data?.prefs.lastValuationSnapshotAt ?? state.settings.lastValuationSnapshotAt;
+
+  const totalCostValue = data?.totalCostValue ?? 0;
+  const totalRetailValue = data?.totalRetailValue ?? 0;
+  const totalUnits = data?.totalUnits ?? 0;
+  const weightedMarginPct = data?.weightedMarginPct ?? 0;
+  const branchBreakdown = data?.branchSummary ?? [];
+  const potentialProfit = totalRetailValue - totalCostValue;
+
+  const activeBranchLabel = React.useMemo(() => {
+    if (state.activeBranchId === 'ALL') {
+      return `all ${branches.length} branches`;
+    }
+    const found = branches.find((b) => b.id === state.activeBranchId);
+    return found ? `${found.code} (${found.name})` : state.activeBranchId;
+  }, [state.activeBranchId, branches]);
+
+  const handleMethodChange = (method: 'FIFO' | 'LIFO' | 'Weighted Average') => {
+    if (organization?.id) {
+      saveOrgOperationalPrefs(organization.id, { valuationMethod: method });
+    }
+    dispatch({ type: 'UPDATE_SETTINGS', settings: { valuationMethod: method } });
+    setData((prev) =>
+      prev ? { ...prev, prefs: { ...prev.prefs, valuationMethod: method } } : prev,
+    );
+    toast.success(`Valuation method set to ${method}`);
+  };
 
   const handleRunSnapshot = () => {
     const now = new Date();
@@ -76,7 +131,14 @@ function StockValuationPage() {
       minute: '2-digit',
       second: '2-digit',
     })}`;
+    if (organization?.id) {
+      saveOrgOperationalPrefs(organization.id, { lastValuationSnapshotAt: formatted });
+    }
     dispatch({ type: 'RUN_VALUATION_SNAPSHOT', timestamp: formatted });
+    setData((prev) =>
+      prev ? { ...prev, prefs: { ...prev.prefs, lastValuationSnapshotAt: formatted } } : prev,
+    );
+    toast.success('Valuation snapshot captured');
   };
 
   return (
@@ -85,20 +147,25 @@ function StockValuationPage() {
         <div>
           <h2 className="font-headline text-2xl font-bold tracking-tight">Stock Valuation</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {state.settings.valuationMethod} inventory cost basis, retail valuation, and capital
-            allocation across{' '}
-            {state.activeBranchId === 'ALL' ? 'all 8 branches' : state.activeBranchId}
+            {valuationMethod} inventory cost basis, retail valuation, and capital allocation across{' '}
+            {activeBranchLabel}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => void loadData()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <span>Refresh</span>
+          </Button>
           <Select
-            value={state.settings.valuationMethod}
+            value={valuationMethod}
             onValueChange={(v) =>
-              v &&
-              dispatch({
-                type: 'UPDATE_SETTINGS',
-                settings: { valuationMethod: v as 'FIFO' | 'LIFO' | 'Weighted Average' },
-              })
+              v && handleMethodChange(v as 'FIFO' | 'LIFO' | 'Weighted Average')
             }
           >
             <SelectTrigger className="h-8 w-44 rounded-[4px] text-xs bg-card">
@@ -115,6 +182,7 @@ function StockValuationPage() {
             variant="outline"
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
+            disabled={physicalItems.length === 0}
             onClick={() =>
               downloadCsv(
                 'scace-stock-valuation.csv',
@@ -157,12 +225,25 @@ function StockValuationPage() {
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
             onClick={handleRunSnapshot}
+            disabled={loading}
           >
             <Calculator className="size-3.5" />
             <span>Run Snapshot</span>
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-4 py-3 text-xs text-status-error-fg flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{error}</span>
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void loadData()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {frozen ? (
         <div className="px-4 py-2.5 rounded-[4px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs font-medium flex items-center justify-between gap-3">
@@ -179,9 +260,9 @@ function StockValuationPage() {
       {lastSnapshot ? (
         <div className="px-3.5 py-2 rounded-[4px] bg-status-success-bg border border-status-success/30 text-status-success-fg text-xs font-medium flex items-center justify-between gap-3">
           <span>
-            {state.settings.valuationMethod} valuation snapshot captured on {lastSnapshot}.
+            {valuationMethod} valuation snapshot captured on {lastSnapshot}.
           </span>
-          <span className="font-mono text-[11px]">{state.settings.currency} Ledger</span>
+          <span className="font-mono text-[11px]">{currency} Ledger</span>
         </div>
       ) : null}
 
@@ -189,32 +270,32 @@ function StockValuationPage() {
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Total Cost Basis</span>
           <span className="font-headline text-2xl font-bold tabular-nums">
-            {formatCurrency(valuation.totalCostValue, state.settings.currency)}
+            {formatCurrency(totalCostValue, currency)}
           </span>
           <span className="text-[11px] text-muted-foreground">
-            {state.settings.valuationMethod} landed asset cost
+            {valuationMethod} landed asset cost
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Total Retail Value</span>
           <span className="font-headline text-2xl font-bold tabular-nums">
-            {formatCurrency(valuation.totalRetailValue, state.settings.currency)}
+            {formatCurrency(totalRetailValue, currency)}
           </span>
           <span className="text-[11px] text-muted-foreground">Projected sell-through revenue</span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Potential Gross Profit</span>
           <span className="font-headline text-2xl font-bold tabular-nums text-status-success-fg">
-            {formatCurrency(potentialProfit, state.settings.currency)}
+            {formatCurrency(potentialProfit, currency)}
           </span>
           <span className="text-[11px] text-status-success-fg">
-            {valuation.weightedMarginPct}% weighted margin
+            {weightedMarginPct}% weighted margin
           </span>
         </article>
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Capitalized Units</span>
           <span className="font-headline text-2xl font-bold tabular-nums">
-            {valuation.totalUnits.toLocaleString()}
+            {totalUnits.toLocaleString()}
           </span>
           <span className="text-[11px] text-muted-foreground">
             Across {allPhysical.length} physical SKUs
@@ -226,33 +307,39 @@ function StockValuationPage() {
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold">Capital Share by Branch</h3>
           <span className="font-mono text-[11px] text-muted-foreground">
-            {valuation.branchBreakdown.length} locations
+            {branchBreakdown.length} locations
           </span>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {valuation.branchBreakdown.map(({ branch, value, sharePct }) => (
-            <div key={branch.id} className="space-y-1">
-              <div className="flex justify-between text-xs">
-                <Link
-                  to="/branches/$branchId"
-                  params={{ branchId: branch.id }}
-                  className="font-medium hover:text-primary hover:underline"
-                >
-                  {branch.id} — {branch.name}
-                </Link>
-                <span className="font-mono tabular-nums">
-                  {formatCurrency(value, state.settings.currency)} ({sharePct}%)
-                </span>
+        {branchBreakdown.length === 0 ? (
+          <p className="text-xs text-muted-foreground py-2">
+            No branch inventory balances recorded yet.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {branchBreakdown.map(({ branch, value, sharePct }) => (
+              <div key={branch.id} className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <Link
+                    to="/branches/$branchId"
+                    params={{ branchId: branch.id }}
+                    className="font-medium hover:text-primary hover:underline"
+                  >
+                    {branch.code} — {branch.name}
+                  </Link>
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(value, currency)} ({sharePct}%)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-[2px] bg-surface-elevated overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-[2px]"
+                    style={{ width: `${sharePct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-1.5 w-full rounded-[2px] bg-surface-elevated overflow-hidden">
-                <div
-                  className="h-full bg-primary rounded-[2px]"
-                  style={{ width: `${sharePct}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="bg-card border border-border rounded-[6px] overflow-hidden">
@@ -288,71 +375,83 @@ function StockValuationPage() {
           </span>
         </div>
 
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
-              <TableHead className="text-[11px] uppercase">SKU / Item</TableHead>
-              <TableHead className="text-[11px] uppercase">Category</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">On Hand</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">Unit Cost</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">Cost Value</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">Retail Value</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">Potential Profit</TableHead>
-              <TableHead className="text-[11px] uppercase text-right">Margin</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {physicalItems.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-xs text-muted-foreground">
-                  No inventory SKUs match this valuation filter.
-                </TableCell>
+        {loading && !data ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            <span>Calculating live inventory valuation...</span>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
+                <TableHead className="text-[11px] uppercase">SKU / Item</TableHead>
+                <TableHead className="text-[11px] uppercase">Category</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">On Hand</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">Unit Cost</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">Cost Value</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">Retail Value</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">Potential Profit</TableHead>
+                <TableHead className="text-[11px] uppercase text-right">Margin</TableHead>
               </TableRow>
-            ) : (
-              physicalItems.map((item) => {
-                const qty = getItemStock(item, state.activeBranchId);
-                const costVal = qty * item.costBasis;
-                const retailVal = qty * item.unitPrice;
-                const profit = retailVal - costVal;
-                return (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <Link
-                        to="/items/$itemId"
-                        params={{ itemId: item.id }}
-                        className="text-xs font-semibold hover:text-primary hover:underline block"
-                      >
-                        {item.name}
-                      </Link>
-                      <div className="font-mono text-[11px] text-muted-foreground">
-                        {item.id} · {item.sku}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{item.category}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {qty.toLocaleString()} {item.unit}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {formatCurrency(item.costBasis, state.settings.currency)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                      {formatCurrency(costVal, state.settings.currency)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {formatCurrency(retailVal, state.settings.currency)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs font-semibold tabular-nums text-status-success-fg">
-                      {formatCurrency(profit, state.settings.currency)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
-                      {calculateItemMarginPct(item.costBasis, item.unitPrice)}%
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {physicalItems.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={8}
+                    className="py-10 text-center text-xs text-muted-foreground"
+                  >
+                    No inventory SKUs match this valuation filter.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                physicalItems.map((item) => {
+                  const qty = getItemStock(item, state.activeBranchId);
+                  const costVal = qty * item.costBasis;
+                  const retailVal = qty * item.unitPrice;
+                  const profit = retailVal - costVal;
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <Link
+                          to="/items/$itemId"
+                          params={{ itemId: item.id }}
+                          className="text-xs font-semibold hover:text-primary hover:underline block"
+                        >
+                          {item.name}
+                        </Link>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {item.sku}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {item.category}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {qty.toLocaleString()} {item.unit}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatCurrency(item.costBasis, currency)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                        {formatCurrency(costVal, currency)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatCurrency(retailVal, currency)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs font-semibold tabular-nums text-status-success-fg">
+                        {formatCurrency(profit, currency)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
+                        {calculateItemMarginPct(item.costBasis, item.unitPrice)}%
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        )}
       </section>
     </div>
   );

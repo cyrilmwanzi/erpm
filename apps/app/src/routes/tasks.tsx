@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { addDays, differenceInCalendarDays, format } from 'date-fns';
 import {
+  AlertCircle,
   ArrowRight,
   CalendarRange,
   CheckCircle2,
@@ -14,9 +15,11 @@ import {
   Kanban,
   LayoutGrid,
   List,
+  Loader2,
   MessageSquare,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -71,11 +74,26 @@ import {
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/lib/auth-context';
 import { filterErpTasks, resolveTaskDateSpan } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
+import {
+  addWorkItemTaskComment,
+  assignWorkItemTask,
+  createWorkItemTask,
+  type ErpTaskView,
+  fetchTasksWorkspaceData,
+  fetchWorkItemComments,
+  getApiErrorMessage,
+  mapUiPriorityToApiWorkItem,
+  mapUiStatusToApiWorkItem,
+  saveTaskSubtasksChecklist,
+  updateWorkItemTask,
+  updateWorkItemTaskStatus,
+} from '@/lib/workforce-ops-api';
 import { WorkforceSubNav } from '@/routes/staff/index';
-import type { ErpTask, TaskPriority, TaskStatus } from '@/types/erp';
+import type { Branch, StaffMember, TaskPriority, TaskStatus } from '@/types/erp';
 
 export const Route = createFileRoute('/tasks')({
   component: StaffTasksPage,
@@ -88,10 +106,9 @@ const DEFAULT_PROJECTS = [
   'Vendor Onboarding',
 ] as const;
 
-const SECTION_TAG_PRESETS = ['PROCUREMENT', 'LOGISTICS', 'AUDIT', 'REVIEW', 'DESIGN'] as const;
+const SECTION_TAG_PRESETS = ['PROCUREMENT', 'LOGISTICS', 'AUDIT', 'REVIEW', 'OPS'] as const;
 const STATUS_COLUMNS: TaskStatus[] = ['Overdue', 'To Do', 'In Progress', 'Completed'];
 const PRIORITY_COLUMNS: TaskPriority[] = ['Urgent', 'High', 'Medium', 'Low'];
-const TODAY_ISO = '2026-12-13';
 
 type TaskViewMode = 'list' | 'kanban' | 'timeline' | 'overview';
 type KanbanGroupBy = 'status' | 'priority' | 'project';
@@ -107,7 +124,7 @@ interface BoardCustomization {
 }
 
 function shiftIsoDate(iso: string, deltaDays: number): string {
-  const parsed = parseIsoDate(iso) ?? new Date(2026, 11, 13);
+  const parsed = parseIsoDate(iso) ?? new Date();
   return formatIsoDate(addDays(parsed, deltaDays));
 }
 
@@ -131,7 +148,19 @@ const TIMELINE_FILL_TONES: Record<TaskStatus, string> = {
 };
 
 export function StaffTasksPage() {
-  const { state, dispatch } = useWorkspace();
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
+
+  const todayIso = React.useMemo(() => formatIsoDate(new Date()), []);
+  const defaultDueIso = React.useMemo(() => shiftIsoDate(todayIso, 3), [todayIso]);
+
+  const [tasks, setTasks] = React.useState<ErpTaskView[]>([]);
+  const [staff, setStaff] = React.useState<StaffMember[]>([]);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+
   const [viewMode, setViewMode] = React.useState<TaskViewMode>('list');
   const [statusFilter, setStatusFilter] = React.useState<TaskStatus | 'All'>('All');
   const [priorityFilter, setPriorityFilter] = React.useState<TaskPriority | 'All'>('All');
@@ -140,6 +169,10 @@ export function StaffTasksPage() {
 
   // Inspector & Edit mode state
   const [activeTaskId, setActiveTaskId] = React.useState<string | null>(null);
+  const [activeComments, setActiveComments] = React.useState<
+    Array<{ id: string; author: string; text: string; timestamp: string }>
+  >([]);
+  const [commentsLoading, setCommentsLoading] = React.useState(false);
   const [isEditingTask, setIsEditingTask] = React.useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
   const [commentDraft, setCommentDraft] = React.useState('');
@@ -150,20 +183,15 @@ export function StaffTasksPage() {
   const [editProject, setEditProject] = React.useState('Warehouse Ops');
   const [editCustomProject, setEditCustomProject] = React.useState('');
   const [editSectionLabel, setEditSectionLabel] = React.useState('LOGISTICS');
-  const [editStartDate, setEditStartDate] = React.useState('2026-12-10');
-  const [editDueDate, setEditDueDate] = React.useState('2026-12-16');
-  const [editBranchId, setEditBranchId] = React.useState('BR-EWR-01');
+  const [editStartDate, setEditStartDate] = React.useState(todayIso);
+  const [editDueDate, setEditDueDate] = React.useState(defaultDueIso);
+  const [editBranchId, setEditBranchId] = React.useState('');
   const [editLinkedEntity, setEditLinkedEntity] = React.useState('');
   const [editEstimatedHours, setEditEstimatedHours] = React.useState('4');
-  const [editProgress, setEditProgress] = React.useState(0);
   const [editAssignees, setEditAssignees] = React.useState<string[]>([]);
 
   // Subtask creation draft
   const [newSubtaskTitle, setNewSubtaskTitle] = React.useState('');
-  const [newSubtaskAssignee, setNewSubtaskAssignee] = React.useState(
-    state.staff[0]?.name ?? 'Alex Morgan',
-  );
-  const [newSubtaskDue, setNewSubtaskDue] = React.useState('Dec 16, 2026');
 
   // Create Task Sheet state
   const [assignSheetOpen, setAssignSheetOpen] = React.useState(false);
@@ -174,12 +202,10 @@ export function StaffTasksPage() {
   const [newSectionLabel, setNewSectionLabel] = React.useState('LOGISTICS');
   const [newPriority, setNewPriority] = React.useState<TaskPriority>('High');
   const [newStatus, setNewStatus] = React.useState<TaskStatus>('To Do');
-  const [newAssignees, setNewAssignees] = React.useState<string[]>([
-    state.staff[0]?.id ?? 'STF-001',
-  ]);
-  const [newStartDate, setNewStartDate] = React.useState('2026-12-13');
-  const [newDueDate, setNewDueDate] = React.useState('2026-12-16');
-  const [newBranchId, setNewBranchId] = React.useState('BR-EWR-01');
+  const [newAssignees, setNewAssignees] = React.useState<string[]>([]);
+  const [newStartDate, setNewStartDate] = React.useState(todayIso);
+  const [newDueDate, setNewDueDate] = React.useState(defaultDueIso);
+  const [newBranchId, setNewBranchId] = React.useState('');
   const [newLinkedEntity, setNewLinkedEntity] = React.useState('');
   const [newEstimatedHours, setNewEstimatedHours] = React.useState('4');
 
@@ -202,37 +228,84 @@ export function StaffTasksPage() {
   });
 
   // Timeline state
-  const [timelineStartIso, setTimelineStartIso] = React.useState('2026-12-05');
-  const [timelineEndIso, setTimelineEndIso] = React.useState('2026-12-21');
+  const [timelineStartIso, setTimelineStartIso] = React.useState(() => shiftIsoDate(todayIso, -7));
+  const [timelineEndIso, setTimelineEndIso] = React.useState(() => shiftIsoDate(todayIso, 10));
   const [timelineGroupByProject, setTimelineGroupByProject] = React.useState(true);
+
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchTasksWorkspaceData(session, organization?.id, state.activeBranchId);
+      setTasks(data.tasks);
+      setStaff(data.staff);
+      setBranches(data.branches);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load workforce tasks.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [session, organization?.id, state.activeBranchId]);
+
+  React.useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  React.useEffect(() => {
+    if (!activeTaskId) {
+      setActiveComments([]);
+      return;
+    }
+    let active = true;
+    setCommentsLoading(true);
+    void fetchWorkItemComments(session, activeTaskId, organization?.id)
+      .then((list) => {
+        if (active) setActiveComments(list);
+      })
+      .catch(() => {
+        if (active) setActiveComments([]);
+      })
+      .finally(() => {
+        if (active) setCommentsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTaskId, session, organization?.id]);
+
+  const branchCodeById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of branches) map.set(b.id, b.code ?? b.name);
+    return map;
+  }, [branches]);
 
   const scopedTasks = React.useMemo(
     () =>
-      filterErpTasks(state.tasks, {
+      filterErpTasks(tasks, {
         branchId: state.activeBranchId,
         query,
         status: statusFilter,
         priority: priorityFilter,
         assigneeId: assigneeFilter,
       }),
-    [state.tasks, state.activeBranchId, query, statusFilter, priorityFilter, assigneeFilter],
+    [tasks, state.activeBranchId, query, statusFilter, priorityFilter, assigneeFilter],
   );
 
   const branchAllTasks = React.useMemo(
     () =>
       state.activeBranchId === 'ALL'
-        ? state.tasks
-        : state.tasks.filter((t) => t.branchId === state.activeBranchId),
-    [state.tasks, state.activeBranchId],
+        ? tasks
+        : tasks.filter((t) => t.branchId === state.activeBranchId),
+    [tasks, state.activeBranchId],
   );
 
   const allProjects = React.useMemo(() => {
     const set = new Set<string>(DEFAULT_PROJECTS);
-    for (const t of state.tasks) {
+    for (const t of tasks) {
       if (t.project.trim()) set.add(t.project.trim());
     }
     return Array.from(set);
-  }, [state.tasks]);
+  }, [tasks]);
 
   const lowCount = branchAllTasks.filter((t) => t.priority === 'Low').length;
   const medCount = branchAllTasks.filter((t) => t.priority === 'Medium').length;
@@ -242,34 +315,36 @@ export function StaffTasksPage() {
   const doneCount = branchAllTasks.filter((t) => t.status === 'Completed').length;
   const overdueCount = branchAllTasks.filter((t) => t.status === 'Overdue').length;
 
-  const activeTask = state.tasks.find((t) => t.id === activeTaskId) ?? null;
+  const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null;
 
-  const openTaskInspector = React.useCallback((task: ErpTask, startInEditMode = false) => {
-    const span = resolveTaskDateSpan(task);
-    setActiveTaskId(task.id);
-    setConfirmDeleteId(null);
-    setIsEditingTask(startInEditMode);
-    setEditTitle(task.title);
-    setEditDescription(task.description);
-    setEditProject(
-      DEFAULT_PROJECTS.includes(task.project as (typeof DEFAULT_PROJECTS)[number])
-        ? task.project
-        : '__custom__',
-    );
-    setEditCustomProject(
-      DEFAULT_PROJECTS.includes(task.project as (typeof DEFAULT_PROJECTS)[number])
-        ? ''
-        : task.project,
-    );
-    setEditSectionLabel(task.sectionLabel);
-    setEditStartDate(span.startIso);
-    setEditDueDate(task.dueDate);
-    setEditBranchId(task.branchId);
-    setEditLinkedEntity(task.linkedEntity ?? '');
-    setEditEstimatedHours(String(task.estimatedHours ?? 4));
-    setEditProgress(task.progress);
-    setEditAssignees(task.assigneeIds);
-  }, []);
+  const openTaskInspector = React.useCallback(
+    (task: ErpTaskView, startInEditMode = false) => {
+      const span = resolveTaskDateSpan(task);
+      setActiveTaskId(task.id);
+      setConfirmDeleteId(null);
+      setIsEditingTask(startInEditMode);
+      setEditTitle(task.title);
+      setEditDescription(task.description);
+      setEditProject(
+        DEFAULT_PROJECTS.includes(task.project as (typeof DEFAULT_PROJECTS)[number])
+          ? task.project
+          : '__custom__',
+      );
+      setEditCustomProject(
+        DEFAULT_PROJECTS.includes(task.project as (typeof DEFAULT_PROJECTS)[number])
+          ? ''
+          : task.project,
+      );
+      setEditSectionLabel(task.sectionLabel);
+      setEditStartDate(span.startIso);
+      setEditDueDate(task.dueDate);
+      setEditBranchId(task.branchId !== 'ALL' ? task.branchId : (branches[0]?.id ?? ''));
+      setEditLinkedEntity(task.linkedEntity ?? '');
+      setEditEstimatedHours(String(task.estimatedHours ?? 4));
+      setEditAssignees(task.assigneeIds);
+    },
+    [branches],
+  );
 
   const openCreateSheet = React.useCallback(
     (presets?: { status?: TaskStatus; priority?: TaskPriority; project?: string }) => {
@@ -286,173 +361,307 @@ export function StaffTasksPage() {
         setNewCustomProject(targetProj);
       }
       setNewSectionLabel(targetProj === 'Inventory Audit' ? 'AUDIT' : 'LOGISTICS');
-      setNewStartDate(TODAY_ISO);
-      setNewDueDate('2026-12-16');
-      setNewBranchId(state.activeBranchId === 'ALL' ? 'BR-EWR-01' : state.activeBranchId);
+      setNewStartDate(todayIso);
+      setNewDueDate(defaultDueIso);
+      setNewBranchId(
+        state.activeBranchId !== 'ALL' ? state.activeBranchId : (branches[0]?.id ?? ''),
+      );
       setNewLinkedEntity('');
       setNewEstimatedHours('4');
-      setNewAssignees([state.staff[0]?.id ?? 'STF-001']);
+      setNewAssignees(staff[0]?.id ? [staff[0].id] : []);
       setAssignSheetOpen(true);
     },
-    [state.activeBranchId, state.staff],
+    [state.activeBranchId, branches, staff, todayIso, defaultDueIso],
   );
 
-  const toggleMember = (list: string[], id: string, setter: (next: string[]) => void) => {
-    if (list.includes(id)) {
-      if (list.length === 1) return; // keep at least 1 assignee
-      setter(list.filter((x) => x !== id));
-    } else {
-      setter([...list, id]);
-    }
-  };
-
-  const handleAssignTask = (e: React.FormEvent) => {
+  const handleAssignTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
     const resolvedProject =
       newProject === '__custom__' ? newCustomProject.trim() || 'Warehouse Ops' : newProject;
     const resolvedDue = newDueDate.localeCompare(newStartDate) < 0 ? newStartDate : newDueDate;
-    const id = `TSK-${Math.floor(310 + Math.random() * 600)}`;
-    dispatch({
-      type: 'CREATE_TASK',
-      task: {
-        id,
-        title: newTitle.trim(),
-        description: newDescription.trim() || 'Operational workflow task.',
-        project: resolvedProject,
-        sectionLabel: newSectionLabel.trim().toUpperCase() || 'LOGISTICS',
-        priority: newPriority,
-        status: newStatus,
-        startDate: newStartDate,
-        dueDate: resolvedDue,
-        estimatedHours: Number.parseFloat(newEstimatedHours) || undefined,
-        createdAt: 'Dec 13, 2026 09:00 AM',
-        progress: newStatus === 'Completed' ? 100 : 0,
-        assigneeIds: newAssignees,
-        branchId: newBranchId,
-        linkedEntity: newLinkedEntity.trim() || undefined,
-        attachments: [],
-        subtasks: [],
-        comments: [],
-      },
-    });
-    setAssignSheetOpen(false);
-    toast.success(`Created task ${id}`, {
-      description: newTitle.trim(),
-    });
+    const section = newSectionLabel.trim().toUpperCase() || 'LOGISTICS';
+
+    setSubmitting(true);
+    try {
+      const created = await createWorkItemTask(
+        session,
+        {
+          title: newTitle.trim(),
+          description: newDescription.trim() || null,
+          priority: mapUiPriorityToApiWorkItem(newPriority),
+          locationId: newBranchId || null,
+          assignedStaffId: newAssignees[0] ?? null,
+          tags: [section],
+          estimatedMinutes: Math.max(
+            15,
+            Math.round((Number.parseFloat(newEstimatedHours) || 4) * 60),
+          ),
+          scheduledStartAt: `${newStartDate}T08:00:00.000Z`,
+          dueAt: `${resolvedDue}T17:00:00.000Z`,
+          metadata: {
+            project: resolvedProject,
+            sectionLabel: section,
+            linkedEntity: newLinkedEntity.trim() || undefined,
+          },
+        },
+        organization?.id,
+      );
+
+      if (newStatus !== 'To Do') {
+        await updateWorkItemTaskStatus(
+          session,
+          created.id,
+          mapUiStatusToApiWorkItem(newStatus),
+          organization?.id,
+        );
+      }
+
+      setAssignSheetOpen(false);
+      toast.success(`Created task ${created.itemNumber}`, {
+        description: newTitle.trim(),
+      });
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to create task.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSaveTaskEdits = (e: React.FormEvent) => {
+  const handleSaveTaskEdits = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTask || !editTitle.trim()) return;
     const resolvedProject =
       editProject === '__custom__' ? editCustomProject.trim() || 'Warehouse Ops' : editProject;
     const clampedDue = editDueDate.localeCompare(editStartDate) < 0 ? editStartDate : editDueDate;
-    dispatch({
-      type: 'UPDATE_TASK',
-      taskId: activeTask.id,
-      patch: {
-        title: editTitle.trim(),
-        description: editDescription.trim() || activeTask.description,
-        project: resolvedProject,
-        sectionLabel: editSectionLabel.trim().toUpperCase() || 'LOGISTICS',
-        startDate: editStartDate,
-        dueDate: clampedDue,
-        branchId: editBranchId,
-        linkedEntity: editLinkedEntity.trim() || undefined,
-        estimatedHours: Number.parseFloat(editEstimatedHours) || undefined,
-        progress: Math.max(0, Math.min(100, editProgress)),
-        assigneeIds: editAssignees,
-      },
-    });
-    setIsEditingTask(false);
-    toast.success(`Saved changes to ${activeTask.id}`);
-  };
+    const section = editSectionLabel.trim().toUpperCase() || 'LOGISTICS';
 
-  const handleAddSubtask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeTask || !newSubtaskTitle.trim()) return;
-    dispatch({
-      type: 'ADD_SUBTASK',
-      taskId: activeTask.id,
-      subtask: {
-        id: `SUB-${Date.now()}`,
-        title: newSubtaskTitle.trim(),
-        completed: false,
-        assigneeName: newSubtaskAssignee,
-        dueDate: newSubtaskDue.trim() || 'Dec 16, 2026',
-      },
-    });
-    setNewSubtaskTitle('');
-  };
+    setSubmitting(true);
+    try {
+      await updateWorkItemTask(
+        session,
+        activeTask.id,
+        {
+          title: editTitle.trim(),
+          description: editDescription.trim() || null,
+          locationId: editBranchId && editBranchId !== 'ALL' ? editBranchId : null,
+          tags: [section],
+          estimatedMinutes: Math.max(
+            15,
+            Math.round((Number.parseFloat(editEstimatedHours) || 4) * 60),
+          ),
+          scheduledStartAt: `${editStartDate}T08:00:00.000Z`,
+          dueAt: `${clampedDue}T17:00:00.000Z`,
+          metadata: {
+            project: resolvedProject,
+            sectionLabel: section,
+            linkedEntity: editLinkedEntity.trim() || undefined,
+          },
+        },
+        organization?.id,
+      );
 
-  const handleAddComment = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeTask || !commentDraft.trim()) return;
-    dispatch({
-      type: 'ADD_TASK_COMMENT',
-      taskId: activeTask.id,
-      author: 'Alex Morgan',
-      text: commentDraft.trim(),
-    });
-    setCommentDraft('');
-  };
+      const nextStaff = editAssignees[0] ?? null;
+      const prevStaff = activeTask.assigneeIds[0] ?? null;
+      if (nextStaff !== prevStaff) {
+        await assignWorkItemTask(session, activeTask.id, nextStaff, organization?.id);
+      }
 
-  const handleMoveTaskColumn = (task: ErpTask, targetCol: string) => {
-    if (boardConfig.groupBy === 'status') {
-      const nextStatus = targetCol as TaskStatus;
-      if (task.status === nextStatus) return;
-      dispatch({
-        type: 'UPDATE_TASK',
-        taskId: task.id,
-        patch: { status: nextStatus },
-      });
-      toast.success(`Moved ${task.id} to ${nextStatus}`);
-    } else if (boardConfig.groupBy === 'priority') {
-      const nextPriority = targetCol as TaskPriority;
-      if (task.priority === nextPriority) return;
-      dispatch({
-        type: 'UPDATE_TASK',
-        taskId: task.id,
-        patch: { priority: nextPriority },
-      });
-      toast.success(`Updated ${task.id} priority to ${nextPriority}`);
-    } else {
-      if (task.project === targetCol) return;
-      dispatch({
-        type: 'UPDATE_TASK',
-        taskId: task.id,
-        patch: { project: targetCol },
-      });
-      toast.success(`Moved ${task.id} to ${targetCol}`);
+      setIsEditingTask(false);
+      toast.success(`Saved changes to ${activeTask.itemNumber}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to update task.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleDuplicateTask = (task: ErpTask) => {
-    const id = `TSK-${Math.floor(400 + Math.random() * 599)}`;
-    dispatch({
-      type: 'CREATE_TASK',
-      task: {
-        ...task,
-        id,
-        title: `${task.title} (Copy)`,
-        status: 'To Do',
-        progress: 0,
-        createdAt: 'Dec 13, 2026 09:00 AM',
-        subtasks: task.subtasks.map((sub, i) => ({
-          ...sub,
-          id: `SUB-${Date.now()}-${i}`,
-          completed: false,
-        })),
-        comments: [],
+  const handleQuickPatchTask = async (
+    task: ErpTaskView,
+    patch: {
+      status?: TaskStatus;
+      priority?: TaskPriority;
+      project?: string;
+      startDate?: string;
+      dueDate?: string;
+    },
+  ) => {
+    setSubmitting(true);
+    try {
+      if (patch.status && patch.status !== task.status) {
+        await updateWorkItemTaskStatus(
+          session,
+          task.id,
+          mapUiStatusToApiWorkItem(patch.status),
+          organization?.id,
+        );
+      }
+      if (patch.priority || patch.project || patch.startDate || patch.dueDate) {
+        await updateWorkItemTask(
+          session,
+          task.id,
+          {
+            priority: patch.priority ? mapUiPriorityToApiWorkItem(patch.priority) : undefined,
+            scheduledStartAt: patch.startDate ? `${patch.startDate}T08:00:00.000Z` : undefined,
+            dueAt: patch.dueDate ? `${patch.dueDate}T17:00:00.000Z` : undefined,
+            metadata: patch.project
+              ? {
+                  project: patch.project,
+                  sectionLabel: task.sectionLabel,
+                  linkedEntity: task.linkedEntity,
+                }
+              : undefined,
+          },
+          organization?.id,
+        );
+      }
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to update task.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAddSubtask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !newSubtaskTitle.trim()) return;
+    const nextSubtasks = [
+      ...activeTask.subtasks,
+      {
+        id: `CHK-${Date.now()}`,
+        title: newSubtaskTitle.trim(),
+        completed: false,
+        assigneeName: staff.find((m) => m.id === activeTask.assigneeIds[0])?.name ?? 'Team',
+        dueDate: activeTask.dueDate,
       },
-    });
+    ];
+    setSubmitting(true);
+    try {
+      await saveTaskSubtasksChecklist(session, activeTask.id, nextSubtasks, organization?.id);
+      setNewSubtaskTitle('');
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to add checklist step.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleSubtask = async (task: ErpTaskView, subtaskId: string) => {
+    const nextSubtasks = task.subtasks.map((s) =>
+      s.id === subtaskId ? { ...s, completed: !s.completed } : s,
+    );
+    try {
+      await saveTaskSubtasksChecklist(session, task.id, nextSubtasks, organization?.id);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to update checklist step.'));
+    }
+  };
+
+  const handleDeleteSubtask = async (task: ErpTaskView, subtaskId: string) => {
+    const nextSubtasks = task.subtasks.filter((s) => s.id !== subtaskId);
+    try {
+      await saveTaskSubtasksChecklist(session, task.id, nextSubtasks, organization?.id);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to remove checklist step.'));
+    }
+  };
+
+  const handleAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !commentDraft.trim()) return;
+    setSubmitting(true);
+    try {
+      await addWorkItemTaskComment(session, activeTask.id, commentDraft.trim(), organization?.id);
+      setCommentDraft('');
+      const refreshed = await fetchWorkItemComments(session, activeTask.id, organization?.id);
+      setActiveComments(refreshed);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to post comment.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMoveTaskColumn = async (task: ErpTaskView, targetCol: string) => {
+    if (boardConfig.groupBy === 'status') {
+      const nextStatus = targetCol as TaskStatus;
+      if (task.status === nextStatus) return;
+      await handleQuickPatchTask(task, { status: nextStatus });
+      toast.success(`Moved ${task.itemNumber} to ${nextStatus}`);
+    } else if (boardConfig.groupBy === 'priority') {
+      const nextPriority = targetCol as TaskPriority;
+      if (task.priority === nextPriority) return;
+      await handleQuickPatchTask(task, { priority: nextPriority });
+      toast.success(`Updated ${task.itemNumber} priority to ${nextPriority}`);
+    } else {
+      if (task.project === targetCol) return;
+      await handleQuickPatchTask(task, { project: targetCol });
+      toast.success(`Moved ${task.itemNumber} to ${targetCol}`);
+    }
+  };
+
+  const handleDuplicateTask = async (task: ErpTaskView) => {
+    setSubmitting(true);
+    try {
+      const created = await createWorkItemTask(
+        session,
+        {
+          title: `${task.title} (Copy)`,
+          description: task.description || null,
+          priority: task.apiPriority,
+          locationId: task.branchId !== 'ALL' ? task.branchId : null,
+          assignedStaffId: task.assigneeIds[0] ?? null,
+          tags: [task.sectionLabel],
+          estimatedMinutes: task.estimatedMinutes || 60,
+          scheduledStartAt: `${task.startDate || todayIso}T08:00:00.000Z`,
+          dueAt: `${task.dueDate || defaultDueIso}T17:00:00.000Z`,
+          checklist: task.subtasks.map((s, idx) => ({
+            id: `CHK-${Date.now()}-${idx}`,
+            label: s.title,
+            done: false,
+          })),
+          metadata: {
+            project: task.project,
+            sectionLabel: task.sectionLabel,
+            linkedEntity: task.linkedEntity,
+          },
+        },
+        organization?.id,
+      );
+      toast.success(`Duplicated as ${created.itemNumber}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to duplicate task.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteTask = async (task: ErpTaskView) => {
+    setSubmitting(true);
+    try {
+      await updateWorkItemTaskStatus(session, task.id, 'CANCELLED', organization?.id);
+      if (activeTaskId === task.id) setActiveTaskId(null);
+      setConfirmDeleteId(null);
+      toast.success(`Removed ${task.itemNumber}`);
+      await loadData();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Unable to delete task.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const renderAssignees = (ids: string[]) => (
     <div className="flex items-center -space-x-1.5">
       {ids.slice(0, 2).map((id) => {
-        const person = state.staff.find((s) => s.id === id);
+        const person = staff.find((s) => s.id === id);
         if (!person) return null;
         return (
           <div
@@ -465,16 +674,17 @@ export function StaffTasksPage() {
           </div>
         );
       })}
-      {ids.length > 0 && (
+      {ids.length > 0 ? (
         <span className="pl-2.5 text-xs text-foreground truncate">
-          {state.staff.find((s) => s.id === ids[0])?.name}
+          {staff.find((s) => s.id === ids[0])?.name ?? 'Assigned'}
           {ids.length > 1 ? ` +${ids.length - 1}` : ''}
         </span>
+      ) : (
+        <span className="text-xs text-muted-foreground">Unassigned</span>
       )}
     </div>
   );
 
-  // Kanban columns derived from boardConfig.groupBy
   const kanbanColumns = React.useMemo(() => {
     if (boardConfig.groupBy === 'status') {
       return STATUS_COLUMNS.map((status) => ({
@@ -500,10 +710,9 @@ export function StaffTasksPage() {
     }));
   }, [boardConfig.groupBy, boardConfig.wipLimits, scopedTasks, allProjects]);
 
-  // Timeline days list
   const timelineDays = React.useMemo(() => {
-    const start = parseIsoDate(timelineStartIso) ?? new Date(2026, 11, 5);
-    const rawEnd = parseIsoDate(timelineEndIso) ?? new Date(2026, 11, 21);
+    const start = parseIsoDate(timelineStartIso) ?? new Date();
+    const rawEnd = parseIsoDate(timelineEndIso) ?? addDays(start, 14);
     const end = rawEnd < start ? addDays(start, 6) : rawEnd;
     const totalDays = Math.min(45, Math.max(5, differenceInCalendarDays(end, start) + 1));
     return Array.from({ length: totalDays }, (_, i) => {
@@ -516,10 +725,10 @@ export function StaffTasksPage() {
         weekday: format(date, 'EEE'),
         monthLabel: format(date, 'MMM'),
         isWeekend: dow === 0 || dow === 6,
-        isToday: iso === TODAY_ISO,
+        isToday: iso === todayIso,
       };
     });
-  }, [timelineStartIso, timelineEndIso]);
+  }, [timelineStartIso, timelineEndIso, todayIso]);
 
   const timelineGroups = React.useMemo(() => {
     const sorted = [...scopedTasks].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -546,6 +755,16 @@ export function StaffTasksPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            onClick={() => void loadData()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            <span>Refresh</span>
+          </Button>
           {viewMode === 'kanban' && (
             <Popover>
               <PopoverTrigger
@@ -615,8 +834,14 @@ export function StaffTasksPage() {
                     <div className="grid grid-cols-2 gap-2">
                       {STATUS_COLUMNS.map((col) => (
                         <div key={col} className="space-y-1">
-                          <Label className="text-[11px] text-muted-foreground">{col}</Label>
+                          <Label
+                            htmlFor={`wip-${col}`}
+                            className="text-[11px] text-muted-foreground"
+                          >
+                            {col}
+                          </Label>
                           <Input
+                            id={`wip-${col}`}
                             type="number"
                             min={0}
                             max={50}
@@ -648,6 +873,18 @@ export function StaffTasksPage() {
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-4 py-3 text-xs text-status-error-fg flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{error}</span>
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void loadData()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Priority & Volume Strip */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -776,7 +1013,7 @@ export function StaffTasksPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="All">All Assignees</SelectItem>
-              {state.staff.map((m) => (
+              {staff.map((m) => (
                 <SelectItem key={m.id} value={m.id}>
                   {m.name}
                 </SelectItem>
@@ -786,7 +1023,12 @@ export function StaffTasksPage() {
         </div>
       </section>
 
-      {viewMode === 'list' && (
+      {loading && tasks.length === 0 ? (
+        <section className="bg-card border border-border rounded-[6px] py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>Loading operational tasks...</span>
+        </section>
+      ) : viewMode === 'list' ? (
         <section className="bg-card border border-border rounded-[6px] overflow-hidden">
           <Table>
             <TableHeader>
@@ -821,7 +1063,7 @@ export function StaffTasksPage() {
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11px] text-muted-foreground">
-                          {task.id}
+                          {task.itemNumber}
                         </span>
                         <span className="text-xs font-semibold text-foreground">{task.title}</span>
                         {task.subtasks.length > 0 && (
@@ -868,9 +1110,7 @@ export function StaffTasksPage() {
             </TableBody>
           </Table>
         </section>
-      )}
-
-      {viewMode === 'kanban' && (
+      ) : viewMode === 'kanban' ? (
         <section
           className={cn(
             'grid grid-cols-1 md:grid-cols-2 gap-4',
@@ -900,9 +1140,9 @@ export function StaffTasksPage() {
                   const taskId = e.dataTransfer.getData('text/plain') || draggingTaskId;
                   setDragOverCol(null);
                   setDraggingTaskId(null);
-                  const droppedTask = state.tasks.find((t) => t.id === taskId);
+                  const droppedTask = tasks.find((t) => t.id === taskId);
                   if (droppedTask) {
-                    handleMoveTaskColumn(droppedTask, col.key);
+                    void handleMoveTaskColumn(droppedTask, col.key);
                   }
                 }}
                 className={cn(
@@ -963,6 +1203,7 @@ export function StaffTasksPage() {
                 ) : (
                   col.tasks.map((task) => {
                     const completedSubtasks = task.subtasks.filter((s) => s.completed).length;
+                    const bCode = branchCodeById.get(task.branchId) ?? task.branchId;
                     return (
                       <ContextMenu key={task.id}>
                         <ContextMenuTrigger
@@ -974,11 +1215,6 @@ export function StaffTasksPage() {
                                 e.dataTransfer.setData('text/plain', task.id);
                                 e.dataTransfer.effectAllowed = 'move';
                                 setDraggingTaskId(task.id);
-                                const el = e.currentTarget as HTMLElement;
-                                if (e.dataTransfer.setDragImage) {
-                                  const rect = el.getBoundingClientRect();
-                                  e.dataTransfer.setDragImage(el, rect.width / 2, rect.height / 2);
-                                }
                               }}
                               onDragEnd={() => {
                                 setDraggingTaskId(null);
@@ -1000,7 +1236,7 @@ export function StaffTasksPage() {
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <GripVertical className="size-3 text-muted-foreground/60 shrink-0" />
                                 <span className="font-mono text-[11px] text-muted-foreground">
-                                  {task.id}
+                                  {task.itemNumber}
                                 </span>
                               </div>
                               <div className="flex items-center gap-1">
@@ -1046,7 +1282,7 @@ export function StaffTasksPage() {
                           <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1 border-t border-border/60">
                             {boardConfig.showBranchTag ? (
                               <span className="font-mono text-[10px] truncate">
-                                {task.branchId} · {task.sectionLabel}
+                                {bCode} · {task.sectionLabel}
                               </span>
                             ) : (
                               <span />
@@ -1065,10 +1301,10 @@ export function StaffTasksPage() {
                                       ? task.priority
                                       : task.project
                                 }
-                                onValueChange={(v) => v && handleMoveTaskColumn(task, v)}
+                                onValueChange={(v) => v && void handleMoveTaskColumn(task, v)}
                               >
                                 <SelectTrigger
-                                  aria-label={`Move ${task.id}`}
+                                  aria-label={`Move ${task.itemNumber}`}
                                   className="h-5 px-1.5 text-[10px] rounded-[3px] border-border/70 bg-surface-subtle w-auto gap-1"
                                 >
                                   <ArrowRight className="size-2.5" />
@@ -1087,12 +1323,12 @@ export function StaffTasksPage() {
 
                         <ContextMenuContent>
                           <ContextMenuGroup>
-                            <ContextMenuLabel>{task.id}</ContextMenuLabel>
+                            <ContextMenuLabel>{task.itemNumber}</ContextMenuLabel>
                             <ContextMenuItem onClick={() => openTaskInspector(task, true)}>
                               <Pencil />
                               <span>Edit Task & Custom Fields</span>
                             </ContextMenuItem>
-                            <ContextMenuItem onClick={() => handleDuplicateTask(task)}>
+                            <ContextMenuItem onClick={() => void handleDuplicateTask(task)}>
                               <Copy />
                               <span>Duplicate Task</span>
                             </ContextMenuItem>
@@ -1107,11 +1343,7 @@ export function StaffTasksPage() {
                               <ContextMenuRadioGroup
                                 value={task.status}
                                 onValueChange={(v) =>
-                                  dispatch({
-                                    type: 'UPDATE_TASK',
-                                    taskId: task.id,
-                                    patch: { status: v as TaskStatus },
-                                  })
+                                  void handleQuickPatchTask(task, { status: v as TaskStatus })
                                 }
                               >
                                 {STATUS_COLUMNS.map((s) => (
@@ -1124,10 +1356,8 @@ export function StaffTasksPage() {
                           </ContextMenuSub>
                           <ContextMenuItem
                             onClick={() =>
-                              dispatch({
-                                type: 'UPDATE_TASK',
-                                taskId: task.id,
-                                patch: { dueDate: shiftIsoDate(task.dueDate, 1) },
+                              void handleQuickPatchTask(task, {
+                                dueDate: shiftIsoDate(task.dueDate, 1),
                               })
                             }
                           >
@@ -1137,7 +1367,7 @@ export function StaffTasksPage() {
                           <ContextMenuSeparator />
                           <ContextMenuItem
                             variant="destructive"
-                            onClick={() => dispatch({ type: 'DELETE_TASK', taskId: task.id })}
+                            onClick={() => void handleDeleteTask(task)}
                           >
                             <Trash2 />
                             <span>Delete Task</span>
@@ -1168,11 +1398,8 @@ export function StaffTasksPage() {
             );
           })}
         </section>
-      )}
-
-      {viewMode === 'timeline' && (
+      ) : viewMode === 'timeline' ? (
         <section className="bg-card border border-border rounded-[6px] overflow-hidden flex flex-col">
-          {/* Timeline Window Controls */}
           <div className="border-b border-border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-surface-subtle/50">
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -1194,8 +1421,8 @@ export function StaffTasksPage() {
                 size="xs"
                 className="rounded-[4px] h-7 text-[11px]"
                 onClick={() => {
-                  setTimelineStartIso('2026-12-05');
-                  setTimelineEndIso('2026-12-21');
+                  setTimelineStartIso(shiftIsoDate(todayIso, -7));
+                  setTimelineEndIso(shiftIsoDate(todayIso, 10));
                 }}
               >
                 Reset Window
@@ -1244,7 +1471,7 @@ export function StaffTasksPage() {
                 <span>Group by workstream</span>
               </label>
               <div className="hidden sm:flex items-center gap-2 text-[11px] text-muted-foreground border-l border-border pl-3">
-                <span>Today: Dec 13</span>
+                <span>Today: {formatShortTimelineDate(todayIso)}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">{scopedTasks.length} tasks</span>
               </div>
@@ -1258,7 +1485,6 @@ export function StaffTasksPage() {
           ) : (
             <div className="overflow-x-auto">
               <div className="min-w-[960px]">
-                {/* Header row */}
                 <div className="flex border-b border-border bg-surface-subtle">
                   <div className="w-72 shrink-0 px-3 py-2 text-[11px] font-semibold uppercase text-muted-foreground border-r border-border">
                     Task & Owner
@@ -1288,7 +1514,6 @@ export function StaffTasksPage() {
                   </div>
                 </div>
 
-                {/* Task Rows */}
                 {timelineGroups.map((group) => (
                   <div key={group.label}>
                     {timelineGroupByProject && (
@@ -1312,15 +1537,15 @@ export function StaffTasksPage() {
                       const startOffset = Math.max(
                         0,
                         differenceInCalendarDays(
-                          parseIsoDate(span.startIso) ?? new Date(2026, 11, 13),
-                          parseIsoDate(windowStart) ?? new Date(2026, 11, 5),
+                          parseIsoDate(span.startIso) ?? new Date(),
+                          parseIsoDate(windowStart) ?? new Date(),
                         ),
                       );
                       const endOffset = Math.min(
                         timelineDays.length - 1,
                         differenceInCalendarDays(
-                          parseIsoDate(span.endIso) ?? new Date(2026, 11, 13),
-                          parseIsoDate(windowStart) ?? new Date(2026, 11, 5),
+                          parseIsoDate(span.endIso) ?? new Date(),
+                          parseIsoDate(windowStart) ?? new Date(),
                         ),
                       );
                       const spanCols = Math.max(1, endOffset - startOffset + 1);
@@ -1340,7 +1565,7 @@ export function StaffTasksPage() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-mono text-[10px] text-muted-foreground">
-                                  {task.id}
+                                  {task.itemNumber}
                                 </span>
                                 <span className="text-xs font-medium text-foreground truncate">
                                   {task.title}
@@ -1357,7 +1582,6 @@ export function StaffTasksPage() {
                           </button>
 
                           <div className="flex-1 relative py-2">
-                            {/* Background vertical day columns */}
                             <div
                               className="absolute inset-0 grid pointer-events-none"
                               style={{
@@ -1412,15 +1636,11 @@ export function StaffTasksPage() {
                                     <div className="relative z-10 flex items-center gap-1 shrink-0">
                                       <button
                                         type="button"
-                                        aria-label={`Move ${task.id} earlier by 1 day`}
+                                        aria-label={`Move ${task.itemNumber} earlier by 1 day`}
                                         onClick={() =>
-                                          dispatch({
-                                            type: 'UPDATE_TASK',
-                                            taskId: task.id,
-                                            patch: {
-                                              startDate: shiftIsoDate(span.startIso, -1),
-                                              dueDate: shiftIsoDate(span.endIso, -1),
-                                            },
+                                          void handleQuickPatchTask(task, {
+                                            startDate: shiftIsoDate(span.startIso, -1),
+                                            dueDate: shiftIsoDate(span.endIso, -1),
                                           })
                                         }
                                         className="opacity-0 group-hover/bar:opacity-100 size-4 rounded-[3px] bg-background/70 hover:bg-background flex items-center justify-center transition-opacity"
@@ -1434,15 +1654,11 @@ export function StaffTasksPage() {
                                       </span>
                                       <button
                                         type="button"
-                                        aria-label={`Move ${task.id} later by 1 day`}
+                                        aria-label={`Move ${task.itemNumber} later by 1 day`}
                                         onClick={() =>
-                                          dispatch({
-                                            type: 'UPDATE_TASK',
-                                            taskId: task.id,
-                                            patch: {
-                                              startDate: shiftIsoDate(span.startIso, 1),
-                                              dueDate: shiftIsoDate(span.endIso, 1),
-                                            },
+                                          void handleQuickPatchTask(task, {
+                                            startDate: shiftIsoDate(span.startIso, 1),
+                                            dueDate: shiftIsoDate(span.endIso, 1),
                                           })
                                         }
                                         className="opacity-0 group-hover/bar:opacity-100 size-4 rounded-[3px] bg-background/70 hover:bg-background flex items-center justify-center transition-opacity"
@@ -1454,7 +1670,9 @@ export function StaffTasksPage() {
 
                                   <ContextMenuContent>
                                     <ContextMenuGroup>
-                                      <ContextMenuLabel>{task.id} Schedule</ContextMenuLabel>
+                                      <ContextMenuLabel>
+                                        {task.itemNumber} Schedule
+                                      </ContextMenuLabel>
                                       <ContextMenuItem
                                         onClick={() => openTaskInspector(task, true)}
                                       >
@@ -1463,13 +1681,9 @@ export function StaffTasksPage() {
                                       </ContextMenuItem>
                                       <ContextMenuItem
                                         onClick={() =>
-                                          dispatch({
-                                            type: 'UPDATE_TASK',
-                                            taskId: task.id,
-                                            patch: {
-                                              startDate: shiftIsoDate(span.startIso, 1),
-                                              dueDate: shiftIsoDate(span.endIso, 1),
-                                            },
+                                          void handleQuickPatchTask(task, {
+                                            startDate: shiftIsoDate(span.startIso, 1),
+                                            dueDate: shiftIsoDate(span.endIso, 1),
                                           })
                                         }
                                       >
@@ -1478,13 +1692,9 @@ export function StaffTasksPage() {
                                       </ContextMenuItem>
                                       <ContextMenuItem
                                         onClick={() =>
-                                          dispatch({
-                                            type: 'UPDATE_TASK',
-                                            taskId: task.id,
-                                            patch: {
-                                              startDate: shiftIsoDate(span.startIso, -1),
-                                              dueDate: shiftIsoDate(span.endIso, -1),
-                                            },
+                                          void handleQuickPatchTask(task, {
+                                            startDate: shiftIsoDate(span.startIso, -1),
+                                            dueDate: shiftIsoDate(span.endIso, -1),
                                           })
                                         }
                                       >
@@ -1493,11 +1703,7 @@ export function StaffTasksPage() {
                                       </ContextMenuItem>
                                       <ContextMenuItem
                                         onClick={() =>
-                                          dispatch({
-                                            type: 'UPDATE_TASK',
-                                            taskId: task.id,
-                                            patch: { status: 'Completed', progress: 100 },
-                                          })
+                                          void handleQuickPatchTask(task, { status: 'Completed' })
                                         }
                                       >
                                         <CheckCircle2 />
@@ -1522,9 +1728,7 @@ export function StaffTasksPage() {
             </div>
           )}
         </section>
-      )}
-
-      {viewMode === 'overview' && (
+      ) : (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {allProjects.map((project) => {
             const groupTasks = scopedTasks.filter((t) => t.project === project);
@@ -1607,7 +1811,9 @@ export function StaffTasksPage() {
               <SheetHeader className="pb-0">
                 <div className="flex items-center justify-between gap-2 pr-6">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-muted-foreground">{activeTask.id}</span>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {activeTask.itemNumber}
+                    </span>
                     <span className="px-1.5 py-0.5 rounded-[3px] bg-surface-elevated border border-border font-mono text-[10px] text-muted-foreground">
                       {activeTask.project}
                     </span>
@@ -1639,10 +1845,16 @@ export function StaffTasksPage() {
               </SheetHeader>
 
               {isEditingTask ? (
-                <form onSubmit={handleSaveTaskEdits} className="space-y-3.5 px-4 text-xs">
+                <form
+                  onSubmit={(e) => void handleSaveTaskEdits(e)}
+                  className="space-y-3.5 px-4 text-xs"
+                >
                   <div className="space-y-1">
-                    <Label className="text-xs">Title *</Label>
+                    <Label htmlFor="edit-task-title" className="text-xs">
+                      Title *
+                    </Label>
                     <Input
+                      id="edit-task-title"
                       required
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
@@ -1652,9 +1864,14 @@ export function StaffTasksPage() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <Label className="text-xs">Workstream</Label>
+                      <Label htmlFor="edit-task-project" className="text-xs">
+                        Workstream
+                      </Label>
                       <Select value={editProject} onValueChange={(v) => v && setEditProject(v)}>
-                        <SelectTrigger className="h-8 rounded-[4px] text-xs w-full">
+                        <SelectTrigger
+                          id="edit-task-project"
+                          className="h-8 rounded-[4px] text-xs w-full"
+                        >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1668,8 +1885,11 @@ export function StaffTasksPage() {
                       </Select>
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Section Tag</Label>
+                      <Label htmlFor="edit-task-section" className="text-xs">
+                        Section Tag
+                      </Label>
                       <Input
+                        id="edit-task-section"
                         value={editSectionLabel}
                         onChange={(e) => setEditSectionLabel(e.target.value)}
                         list="section-tag-presets"
@@ -1686,8 +1906,11 @@ export function StaffTasksPage() {
 
                   {editProject === '__custom__' && (
                     <div className="space-y-1">
-                      <Label className="text-xs">Custom Workstream Name</Label>
+                      <Label htmlFor="edit-custom-project" className="text-xs">
+                        Custom Workstream Name
+                      </Label>
                       <Input
+                        id="edit-custom-project"
                         required
                         value={editCustomProject}
                         onChange={(e) => setEditCustomProject(e.target.value)}
@@ -1718,25 +1941,33 @@ export function StaffTasksPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <Label className="text-xs">Branch</Label>
+                      <Label htmlFor="edit-task-branch" className="text-xs">
+                        Branch
+                      </Label>
                       <Select value={editBranchId} onValueChange={(v) => v && setEditBranchId(v)}>
-                        <SelectTrigger className="h-8 rounded-[4px] text-xs w-full">
+                        <SelectTrigger
+                          id="edit-task-branch"
+                          className="h-8 rounded-[4px] text-xs w-full"
+                        >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {state.branches.map((b) => (
+                          {branches.map((b) => (
                             <SelectItem key={b.id} value={b.id}>
-                              {b.id}
+                              {b.code} — {b.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Est. Hours</Label>
+                      <Label htmlFor="edit-task-hours" className="text-xs">
+                        Est. Hours
+                      </Label>
                       <Input
+                        id="edit-task-hours"
                         type="number"
                         min={0.5}
                         step="0.5"
@@ -1745,26 +1976,14 @@ export function StaffTasksPage() {
                         className="h-8 rounded-[4px] font-mono text-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Progress %</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={editProgress}
-                        onChange={(e) =>
-                          setEditProgress(
-                            Math.max(0, Math.min(100, Number.parseInt(e.target.value, 10) || 0)),
-                          )
-                        }
-                        className="h-8 rounded-[4px] font-mono text-xs"
-                      />
-                    </div>
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs">Linked Record (PO, Transfer, Order)</Label>
+                    <Label htmlFor="edit-task-linked" className="text-xs">
+                      Linked Record (PO, Transfer, Order)
+                    </Label>
                     <Input
+                      id="edit-task-linked"
                       value={editLinkedEntity}
                       onChange={(e) => setEditLinkedEntity(e.target.value)}
                       placeholder="e.g. PO-8841 or TRF-2046"
@@ -1773,33 +1992,38 @@ export function StaffTasksPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Assignees</Label>
-                    <div className="grid grid-cols-2 gap-1.5 p-2 rounded-[4px] border border-border bg-surface-subtle">
-                      {state.staff.map((m) => {
-                        const checked = editAssignees.includes(m.id);
-                        return (
-                          <label
-                            key={m.id}
-                            htmlFor={`edit-assignee-${m.id}`}
-                            className="flex items-center gap-2 text-xs cursor-pointer py-0.5"
-                          >
-                            <Checkbox
-                              id={`edit-assignee-${m.id}`}
-                              checked={checked}
-                              onCheckedChange={() =>
-                                toggleMember(editAssignees, m.id, setEditAssignees)
-                              }
-                            />
-                            <span className="truncate">{m.name}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                    <Label htmlFor="edit-task-assignee" className="text-xs">
+                      Assigned Staff
+                    </Label>
+                    <Select
+                      value={editAssignees[0] ?? '__unassigned__'}
+                      onValueChange={(v) =>
+                        setEditAssignees(v === '__unassigned__' || !v ? [] : [v])
+                      }
+                    >
+                      <SelectTrigger
+                        id="edit-task-assignee"
+                        className="h-8 rounded-[4px] text-xs w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                        {staff.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>
+                            {m.name} ({m.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs">Instructions</Label>
+                    <Label htmlFor="edit-task-desc" className="text-xs">
+                      Instructions
+                    </Label>
                     <Textarea
+                      id="edit-task-desc"
                       rows={3}
                       value={editDescription}
                       onChange={(e) => setEditDescription(e.target.value)}
@@ -1816,7 +2040,8 @@ export function StaffTasksPage() {
                     >
                       Cancel
                     </Button>
-                    <Button type="submit" size="sm">
+                    <Button type="submit" size="sm" disabled={submitting}>
+                      {submitting && <Loader2 className="size-3.5 mr-1 animate-spin" />}
                       Save Task Changes
                     </Button>
                   </div>
@@ -1830,11 +2055,7 @@ export function StaffTasksPage() {
                         value={activeTask.priority}
                         onValueChange={(v) =>
                           v &&
-                          dispatch({
-                            type: 'UPDATE_TASK',
-                            taskId: activeTask.id,
-                            patch: { priority: v as TaskPriority },
-                          })
+                          void handleQuickPatchTask(activeTask, { priority: v as TaskPriority })
                         }
                       >
                         <SelectTrigger className="h-7 w-36 rounded-[4px] text-xs">
@@ -1856,12 +2077,7 @@ export function StaffTasksPage() {
                       <Select
                         value={activeTask.status}
                         onValueChange={(v) =>
-                          v &&
-                          dispatch({
-                            type: 'UPDATE_TASK',
-                            taskId: activeTask.id,
-                            patch: { status: v as TaskStatus },
-                          })
+                          v && void handleQuickPatchTask(activeTask, { status: v as TaskStatus })
                         }
                       >
                         <SelectTrigger className="h-7 w-36 rounded-[4px] text-xs">
@@ -1883,11 +2099,7 @@ export function StaffTasksPage() {
                       <DatePicker
                         value={resolveTaskDateSpan(activeTask).startIso}
                         onChange={(nextStart) =>
-                          dispatch({
-                            type: 'UPDATE_TASK',
-                            taskId: activeTask.id,
-                            patch: { startDate: nextStart },
-                          })
+                          void handleQuickPatchTask(activeTask, { startDate: nextStart })
                         }
                         ariaLabel="Update task start date"
                         className="h-7 w-32"
@@ -1896,11 +2108,7 @@ export function StaffTasksPage() {
                       <DatePicker
                         value={activeTask.dueDate}
                         onChange={(nextDate) =>
-                          dispatch({
-                            type: 'UPDATE_TASK',
-                            taskId: activeTask.id,
-                            patch: { dueDate: nextDate },
-                          })
+                          void handleQuickPatchTask(activeTask, { dueDate: nextDate })
                         }
                         ariaLabel="Update task due date"
                         className="h-7 w-32"
@@ -1917,39 +2125,13 @@ export function StaffTasksPage() {
                   </div>
 
                   <div className="grid grid-cols-3 items-center gap-2">
-                    <span className="text-muted-foreground">Assignees</span>
+                    <span className="text-muted-foreground">Assignee</span>
                     <div className="col-span-2">{renderAssignees(activeTask.assigneeIds)}</div>
                   </div>
 
                   <div className="p-3 rounded-[4px] bg-surface-subtle border border-border text-muted-foreground leading-relaxed">
-                    {activeTask.description}
+                    {activeTask.description || 'No additional instructions recorded.'}
                   </div>
-
-                  {activeTask.attachments.length > 0 && (
-                    <div className="space-y-2 pt-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Attachments
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {activeTask.attachments.map((att) => (
-                          <div
-                            key={att.id}
-                            className="p-2.5 rounded-[4px] bg-surface-subtle border border-border flex items-center gap-2.5"
-                          >
-                            <div className="size-8 rounded-[4px] bg-status-error-bg text-status-error-fg flex items-center justify-center font-mono text-[10px] font-bold shrink-0">
-                              {att.type}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium truncate">{att.name}</p>
-                              <p className="font-mono text-[10px] text-muted-foreground">
-                                {att.size}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   <Tabs defaultValue="subtasks" className="pt-2 gap-0">
                     <TabsList variant="line" className="gap-5">
@@ -1959,7 +2141,7 @@ export function StaffTasksPage() {
                       </TabsTrigger>
                       <TabsTrigger value="comments">
                         <span>Comments</span>
-                        <TabBadge>{activeTask.comments.length}</TabBadge>
+                        <TabBadge>{activeComments.length}</TabBadge>
                       </TabsTrigger>
                       <TabsTrigger value="activities">Activities</TabsTrigger>
                     </TabsList>
@@ -1980,13 +2162,7 @@ export function StaffTasksPage() {
                               <Checkbox
                                 id={sub.id}
                                 checked={sub.completed}
-                                onCheckedChange={() =>
-                                  dispatch({
-                                    type: 'TOGGLE_SUBTASK',
-                                    taskId: activeTask.id,
-                                    subtaskId: sub.id,
-                                  })
-                                }
+                                onCheckedChange={() => void handleToggleSubtask(activeTask, sub.id)}
                                 className="mt-0.5"
                               />
                               <div className="flex-1 min-w-0">
@@ -1998,9 +2174,6 @@ export function StaffTasksPage() {
                                 >
                                   {sub.title}
                                 </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  {sub.assigneeName} · {sub.dueDate}
-                                </p>
                               </div>
                             </label>
                             <Button
@@ -2009,13 +2182,7 @@ export function StaffTasksPage() {
                               size="xs"
                               aria-label={`Remove subtask ${sub.title}`}
                               className="size-6 p-0 text-muted-foreground hover:text-destructive shrink-0"
-                              onClick={() =>
-                                dispatch({
-                                  type: 'DELETE_SUBTASK',
-                                  taskId: activeTask.id,
-                                  subtaskId: sub.id,
-                                })
-                              }
+                              onClick={() => void handleDeleteSubtask(activeTask, sub.id)}
                             >
                               <Trash2 className="size-3" />
                             </Button>
@@ -2024,67 +2191,63 @@ export function StaffTasksPage() {
                       )}
 
                       <form
-                        onSubmit={handleAddSubtask}
-                        className="pt-2 border-t border-border space-y-2"
+                        onSubmit={(e) => void handleAddSubtask(e)}
+                        className="pt-2 border-t border-border flex gap-2"
                       >
-                        <div className="flex gap-2">
-                          <Input
-                            value={newSubtaskTitle}
-                            onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                            placeholder="Add new checklist step..."
-                            className="h-8 rounded-[4px] text-xs flex-1"
-                          />
-                          <Button type="submit" size="sm" className="h-8 rounded-[4px] text-xs">
-                            Add Step
-                          </Button>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <Select
-                            value={newSubtaskAssignee}
-                            onValueChange={(v) => v && setNewSubtaskAssignee(v)}
-                          >
-                            <SelectTrigger className="h-7 rounded-[4px] text-[11px]">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {state.staff.map((m) => (
-                                <SelectItem key={m.id} value={m.name}>
-                                  {m.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <Input
-                            value={newSubtaskDue}
-                            onChange={(e) => setNewSubtaskDue(e.target.value)}
-                            placeholder="Dec 16, 2026"
-                            className="h-7 rounded-[4px] font-mono text-[11px]"
-                          />
-                        </div>
+                        <Input
+                          value={newSubtaskTitle}
+                          onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                          placeholder="Add new checklist step..."
+                          className="h-8 rounded-[4px] text-xs flex-1"
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={submitting}
+                          className="h-8 rounded-[4px] text-xs"
+                        >
+                          Add Step
+                        </Button>
                       </form>
                     </TabsContent>
 
                     <TabsContent value="comments" className="mt-3 space-y-3">
-                      {activeTask.comments.map((cmt) => (
-                        <div
-                          key={cmt.id}
-                          className="p-2.5 rounded-[4px] bg-surface-subtle border border-border space-y-1"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-foreground">{cmt.author}</span>
-                            <span className="text-muted-foreground">{cmt.timestamp}</span>
-                          </div>
-                          <p className="text-xs text-muted-foreground">{cmt.text}</p>
+                      {commentsLoading ? (
+                        <div className="py-3 flex items-center gap-2 text-xs text-muted-foreground">
+                          <Loader2 className="size-3.5 animate-spin" />
+                          <span>Loading comments...</span>
                         </div>
-                      ))}
-                      <form onSubmit={handleAddComment} className="flex gap-2">
+                      ) : activeComments.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">
+                          No comments posted yet.
+                        </p>
+                      ) : (
+                        activeComments.map((cmt) => (
+                          <div
+                            key={cmt.id}
+                            className="p-2.5 rounded-[4px] bg-surface-subtle border border-border space-y-1"
+                          >
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold text-foreground">{cmt.author}</span>
+                              <span className="text-muted-foreground">{cmt.timestamp}</span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">{cmt.text}</p>
+                          </div>
+                        ))
+                      )}
+                      <form onSubmit={(e) => void handleAddComment(e)} className="flex gap-2">
                         <Input
                           value={commentDraft}
                           onChange={(e) => setCommentDraft(e.target.value)}
                           placeholder="Add operational update..."
                           className="h-8 rounded-[4px] text-xs"
                         />
-                        <Button type="submit" size="sm" className="h-8 rounded-[4px] gap-1">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={submitting}
+                          className="h-8 rounded-[4px] gap-1"
+                        >
                           <MessageSquare className="size-3" /> Post
                         </Button>
                       </form>
@@ -2094,7 +2257,10 @@ export function StaffTasksPage() {
                       <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border flex items-center gap-2 text-xs text-muted-foreground">
                         <FileText className="size-3.5 shrink-0" />
                         <span>
-                          Branch scope: <strong className="font-mono">{activeTask.branchId}</strong>
+                          Branch scope:{' '}
+                          <strong className="font-mono">
+                            {branchCodeById.get(activeTask.branchId) ?? activeTask.branchId}
+                          </strong>
                           {activeTask.estimatedHours ? ` · Est: ${activeTask.estimatedHours}h` : ''}
                           {activeTask.linkedEntity ? ` · Linked: ${activeTask.linkedEntity}` : ''}
                         </span>
@@ -2111,7 +2277,7 @@ export function StaffTasksPage() {
                       variant="outline"
                       size="xs"
                       className="rounded-[4px] gap-1 text-[11px]"
-                      onClick={() => handleDuplicateTask(activeTask)}
+                      onClick={() => void handleDuplicateTask(activeTask)}
                     >
                       <Copy className="size-3" />
                       <span>Duplicate</span>
@@ -2130,11 +2296,8 @@ export function StaffTasksPage() {
                           type="button"
                           variant="destructive"
                           size="xs"
-                          onClick={() => {
-                            dispatch({ type: 'DELETE_TASK', taskId: activeTask.id });
-                            setActiveTaskId(null);
-                            setConfirmDeleteId(null);
-                          }}
+                          disabled={submitting}
+                          onClick={() => void handleDeleteTask(activeTask)}
                         >
                           Confirm Delete
                         </Button>
@@ -2168,10 +2331,16 @@ export function StaffTasksPage() {
               Assign staff, set schedule span, and track branch operational deliverables.
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleAssignTask} className="flex flex-col gap-3.5 px-4 py-2">
+          <form
+            onSubmit={(e) => void handleAssignTask(e)}
+            className="flex flex-col gap-3.5 px-4 py-2"
+          >
             <div className="space-y-1.5">
-              <Label className="text-xs">Task Title *</Label>
+              <Label htmlFor="new-task-title" className="text-xs">
+                Task Title *
+              </Label>
               <Input
+                id="new-task-title"
                 required
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -2182,9 +2351,11 @@ export function StaffTasksPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Workstream</Label>
+                <Label htmlFor="new-task-project" className="text-xs">
+                  Workstream
+                </Label>
                 <Select value={newProject} onValueChange={(v) => v && setNewProject(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger id="new-task-project" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2198,8 +2369,11 @@ export function StaffTasksPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Section Tag</Label>
+                <Label htmlFor="new-task-section" className="text-xs">
+                  Section Tag
+                </Label>
                 <Input
+                  id="new-task-section"
                   value={newSectionLabel}
                   onChange={(e) => setNewSectionLabel(e.target.value)}
                   list="create-section-tags"
@@ -2215,8 +2389,11 @@ export function StaffTasksPage() {
 
             {newProject === '__custom__' && (
               <div className="space-y-1.5">
-                <Label className="text-xs">Custom Workstream Name</Label>
+                <Label htmlFor="new-custom-project" className="text-xs">
+                  Custom Workstream Name
+                </Label>
                 <Input
+                  id="new-custom-project"
                   required
                   value={newCustomProject}
                   onChange={(e) => setNewCustomProject(e.target.value)}
@@ -2228,9 +2405,11 @@ export function StaffTasksPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Status</Label>
+                <Label htmlFor="new-task-status" className="text-xs">
+                  Status
+                </Label>
                 <Select value={newStatus} onValueChange={(v) => v && setNewStatus(v as TaskStatus)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger id="new-task-status" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2243,12 +2422,17 @@ export function StaffTasksPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Priority</Label>
+                <Label htmlFor="new-task-priority" className="text-xs">
+                  Priority
+                </Label>
                 <Select
                   value={newPriority}
                   onValueChange={(v) => v && setNewPriority(v as TaskPriority)}
                 >
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger
+                    id="new-task-priority"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2282,23 +2466,28 @@ export function StaffTasksPage() {
 
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Branch</Label>
+                <Label htmlFor="new-task-branch" className="text-xs">
+                  Branch
+                </Label>
                 <Select value={newBranchId} onValueChange={(v) => v && setNewBranchId(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger id="new-task-branch" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {state.branches.map((b) => (
+                    {branches.map((b) => (
                       <SelectItem key={b.id} value={b.id}>
-                        {b.id}
+                        {b.code}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Est. Hours</Label>
+                <Label htmlFor="new-task-hours" className="text-xs">
+                  Est. Hours
+                </Label>
                 <Input
+                  id="new-task-hours"
                   type="number"
                   min={0.5}
                   step="0.5"
@@ -2308,8 +2497,11 @@ export function StaffTasksPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Linked ID</Label>
+                <Label htmlFor="new-task-linked" className="text-xs">
+                  Linked ID
+                </Label>
                 <Input
+                  id="new-task-linked"
                   value={newLinkedEntity}
                   onChange={(e) => setNewLinkedEntity(e.target.value)}
                   placeholder="PO-8841"
@@ -2319,28 +2511,33 @@ export function StaffTasksPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Assignees</Label>
-              <div className="grid grid-cols-2 gap-1.5 p-2 rounded-[4px] border border-border bg-surface-subtle">
-                {state.staff.map((m) => (
-                  <label
-                    key={m.id}
-                    htmlFor={`new-assignee-${m.id}`}
-                    className="flex items-center gap-2 text-xs cursor-pointer py-0.5"
-                  >
-                    <Checkbox
-                      id={`new-assignee-${m.id}`}
-                      checked={newAssignees.includes(m.id)}
-                      onCheckedChange={() => toggleMember(newAssignees, m.id, setNewAssignees)}
-                    />
-                    <span className="truncate">{m.name}</span>
-                  </label>
-                ))}
-              </div>
+              <Label htmlFor="new-task-assignee" className="text-xs">
+                Assignee
+              </Label>
+              <Select
+                value={newAssignees[0] ?? '__unassigned__'}
+                onValueChange={(v) => setNewAssignees(v === '__unassigned__' || !v ? [] : [v])}
+              >
+                <SelectTrigger id="new-task-assignee" className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                  {staff.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.name} ({m.role})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Instructions</Label>
+              <Label htmlFor="new-task-desc" className="text-xs">
+                Instructions
+              </Label>
               <Textarea
+                id="new-task-desc"
                 rows={3}
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
@@ -2352,7 +2549,10 @@ export function StaffTasksPage() {
               <Button type="button" variant="outline" onClick={() => setAssignSheetOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit">Create Task</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting && <Loader2 className="size-3.5 mr-1 animate-spin" />}
+                Create Task
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

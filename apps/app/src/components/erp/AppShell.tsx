@@ -50,11 +50,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
-import { getItemStock, getStockHealth } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { type AppShellLiveMetrics, fetchAppShellLiveMetrics } from '@/lib/workspace-api';
 
 interface NavEntry {
   to: string;
@@ -105,10 +106,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { state, dispatch } = useWorkspace();
   const { preference, setPreference } = useTheme();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { user, organization, organizations, signOut, switchOrganization } = useAuth();
+  const { session, user, organization, organizations, signOut, switchOrganization } = useAuth();
 
-  const displayName = user?.name || user?.email || 'Alex Morgan';
-  const displayRole = user?.role || 'Operations Lead';
+  const displayName = user?.name || user?.email || 'Scace Member';
+  const displayRole = user?.role || 'Operator';
   const initials =
     displayName
       .split(' ')
@@ -122,46 +123,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
+  const [metrics, setMetrics] = React.useState<AppShellLiveMetrics>({
+    branches: [],
+    openOrdersCount: 0,
+    activeTransfersCount: 0,
+    pendingReceptionsCount: 0,
+    openTasksCount: 0,
+    alerts: [],
+  });
 
-  const openOrdersCount = state.orders.filter(
-    (o) => o.status !== 'Fulfilled' && o.status !== 'Cancelled',
-  ).length;
-  const activeTransfersCount = state.transfers.filter((t) => t.status !== 'Completed').length;
-  const pendingReceptionsCount = state.purchaseOrders.filter((p) => p.status !== 'Received').length;
-  const openTasksCount = state.tasks.filter((t) => t.status !== 'Completed').length;
-
-  const alerts = React.useMemo(() => {
-    const lowItems = state.items
-      .filter((item) => {
-        if (item.type === 'service') return false;
-        const qty = getItemStock(item, state.activeBranchId);
-        const threshold =
-          state.activeBranchId === 'ALL' ? item.reorderPoint * 2 : item.reorderPoint;
-        return getStockHealth(qty, threshold) !== 'In Stock';
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!isSessionAuthenticated(session) || !organization?.id) {
+      return;
+    }
+    void fetchAppShellLiveMetrics(session, state.activeBranchId, organization.id)
+      .then((res) => {
+        if (!cancelled) {
+          setMetrics(res);
+          if (res.branches.length > 0 && state.branches.length === 0) {
+            dispatch({ type: 'SET_BRANCHES', branches: res.branches });
+          }
+        }
       })
-      .map((item) => ({
-        id: item.id,
-        title: `${item.id} · ${item.name}`,
-        meta: `${getItemStock(item, state.activeBranchId)} units left`,
-        to: `/items/${item.id}`,
-        severity: getItemStock(item, state.activeBranchId) === 0 ? 'Stockout' : 'Low Stock',
-      }));
+      .catch(() => undefined);
 
-    const overdueTasks = state.tasks
-      .filter((t) => t.status === 'Overdue')
-      .map((t) => ({
-        id: t.id,
-        title: `${t.id} · ${t.title}`,
-        meta: `Due ${t.dueDate}`,
-        to: '/tasks',
-        severity: 'Overdue',
-      }));
+    return () => {
+      cancelled = true;
+    };
+  }, [session, organization?.id, state.activeBranchId, state.branches.length, dispatch]);
 
-    return [...overdueTasks, ...lowItems].slice(0, 6);
-  }, [state.items, state.tasks, state.activeBranchId]);
-
-  const activeBranch = state.branches.find((b) => b.id === state.activeBranchId);
+  const branches = metrics.branches.length > 0 ? metrics.branches : state.branches;
+  const activeBranch = branches.find((b) => b.id === state.activeBranchId);
   const breadcrumb = getBreadcrumb(pathname);
+  const alerts = metrics.alerts;
 
   const navGroups: { title: string; items: NavEntry[] }[] = [
     {
@@ -173,18 +168,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       items: [
         { to: '/inventory', label: 'Inventory', icon: Package },
         { to: '/items', label: 'Items & Services', icon: Tag },
-        { to: '/orders', label: 'Orders', icon: ReceiptText, badge: openOrdersCount },
+        { to: '/orders', label: 'Orders', icon: ReceiptText, badge: metrics.openOrdersCount },
         {
           to: '/transfers',
           label: 'Stock Transfers',
           icon: ArrowLeftRight,
-          badge: activeTransfersCount,
+          badge: metrics.activeTransfersCount,
         },
         {
           to: '/reception',
           label: 'Goods Reception',
           icon: PackageCheck,
-          badge: pendingReceptionsCount,
+          badge: metrics.pendingReceptionsCount,
         },
         { to: '/suppliers', label: 'Suppliers', icon: Truck },
         { to: '/branches', label: 'Branches & Zones', icon: Building2 },
@@ -196,7 +191,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       items: [
         { to: '/staff', label: 'Staff & Roles', icon: Users },
         { to: '/shifts', label: 'Shift Coverage', icon: Clock },
-        { to: '/tasks', label: 'Tasks', icon: CheckSquare, badge: openTasksCount },
+        { to: '/tasks', label: 'Tasks', icon: CheckSquare, badge: metrics.openTasksCount },
         { to: '/calendar', label: 'Calendar', icon: CalendarDays },
       ],
     },
@@ -214,6 +209,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return pathname === to || pathname.startsWith(`${to}/`);
   };
 
+  const brandLabel = organization?.name || state.settings.companyName || 'Scace';
+
   const renderSidebarBody = (isMobile = false) => (
     <div className="flex h-full flex-col justify-between bg-surface-base">
       <div className="flex flex-col min-h-0 flex-1 overflow-y-auto">
@@ -224,14 +221,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex items-center gap-2 min-w-0"
           >
             <div className="size-7 shrink-0 rounded-[4px] bg-primary text-primary-foreground flex items-center justify-center font-headline text-sm font-bold">
-              S
+              {brandLabel.slice(0, 1).toUpperCase()}
             </div>
             {(!collapsed || isMobile) && (
               <>
-                <span className="font-headline text-[17px] font-semibold tracking-tight text-foreground">
-                  {state.settings.companyName}
+                <span className="font-headline text-[17px] font-semibold tracking-tight text-foreground truncate">
+                  {brandLabel}
                 </span>
-                <span className="px-1.5 py-0.5 rounded-[2px] bg-surface-elevated border border-border text-muted-foreground font-mono text-[10px] font-medium">
+                <span className="px-1.5 py-0.5 rounded-[2px] bg-surface-elevated border border-border text-muted-foreground font-mono text-[10px] font-medium shrink-0">
                   ERP
                 </span>
               </>
@@ -268,8 +265,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Store className="size-4 shrink-0 text-primary" />
                   <span className="text-xs font-medium text-foreground truncate">
                     {activeBranch
-                      ? `${activeBranch.id} · ${activeBranch.city}`
-                      : `All Branches (${state.branches.length})`}
+                      ? `${activeBranch.code ?? activeBranch.id} · ${activeBranch.city || activeBranch.name}`
+                      : `All Branches (${branches.length})`}
                   </span>
                 </div>
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -282,16 +279,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <DropdownMenuItem
                     onClick={() => dispatch({ type: 'SET_BRANCH', branchId: 'ALL' })}
                   >
-                    <span className="font-medium">All Branches ({state.branches.length})</span>
+                    <span className="font-medium">All Branches ({branches.length})</span>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                {state.branches.map((b) => (
+                {branches.map((b) => (
                   <DropdownMenuItem
                     key={b.id}
                     onClick={() => dispatch({ type: 'SET_BRANCH', branchId: b.id })}
                   >
-                    <span className="font-mono text-[11px] text-muted-foreground mr-2">{b.id}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground mr-2">
+                      {b.code ?? b.id.slice(0, 8)}
+                    </span>
                     <span className="truncate">{b.name}</span>
                   </DropdownMenuItem>
                 ))}
@@ -512,7 +511,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </h1>
               {activeBranch && (
                 <span className="ml-1 hidden md:inline-flex items-center px-2 py-0.5 rounded-[4px] bg-secondary text-secondary-foreground font-mono text-[11px]">
-                  {activeBranch.id}
+                  {activeBranch.code ?? activeBranch.name}
                 </span>
               )}
             </div>
@@ -680,8 +679,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="font-mono capitalize">{preference} (Default: System)</span>
             </div>
             <div className="flex items-center justify-between py-1.5">
-              <span className="text-muted-foreground">Local Persistence</span>
-              <span className="text-status-success-fg font-medium">Auto-saved in browser</span>
+              <span className="text-muted-foreground">Workspace Backend</span>
+              <span className="text-status-success-fg font-medium">Synced via Scace API</span>
             </div>
           </div>
         </DialogContent>

@@ -1,10 +1,9 @@
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, CheckCircle2, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Loader2, Plus, Save, Trash2, UserPlus } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DatePicker } from '@/components/ui/date-picker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -22,230 +21,214 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { calculateOrderTotals, formatCurrency, getItemStock } from '@/lib/erp-logic';
+import { isSessionAuthenticated } from '@/lib/auth';
+import { useAuth } from '@/lib/auth-context';
+import { formatCurrency, getItemStock } from '@/lib/erp-logic';
+import {
+  type ApiCustomerRecord,
+  createCustomerAccount,
+  createErpOrder,
+  fetchOrderCreateReference,
+  getApiErrorMessage,
+} from '@/lib/orders-api';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
-import type { OrderChannel, OrderLineItem } from '@/types/erp';
+import type { Branch, CatalogItem, OrderChannel, OrderLineItem } from '@/types/erp';
 
 export const Route = createFileRoute('/orders/new')({
   component: CreateOrderPage,
 });
 
-interface AccountPreset {
-  id: string;
-  label: string;
-  name: string;
-  email: string;
-  address: string;
-  poPrefix: string;
-}
-
-const ACCOUNT_PRESETS: AccountPreset[] = [
-  {
-    id: 'ACCT-108',
-    label: 'Mercer Collective LLC (ACCT-108)',
-    name: 'Mercer Collective LLC',
-    email: 'purchasing@mercercollective.com',
-    address: '142 Mercer St, Suite 4B, New York, NY 10012',
-    poPrefix: 'CPO-2026-884',
-  },
-  {
-    id: 'ACCT-114',
-    label: 'Harbor Mercantile Group (ACCT-114)',
-    name: 'Harbor Mercantile Group',
-    email: 'orders@harbormercantile.co',
-    address: '88 Pier Ave, Dock 3, Boston, MA 02110',
-    poPrefix: 'CPO-2026-891',
-  },
-  {
-    id: 'ACCT-129',
-    label: 'Northstar Apparel Co. (ACCT-129)',
-    name: 'Northstar Apparel Co.',
-    email: 'buying@northstarapparel.com',
-    address: '410 N Michigan Ave, Chicago, IL 60611',
-    poPrefix: 'CPO-2026-905',
-  },
-  {
-    id: 'ACCT-142',
-    label: 'Beacon Homewares (ACCT-142)',
-    name: 'Beacon Homewares',
-    email: 'supply@beaconhomewares.com',
-    address: '550 Jackson St, San Francisco, CA 94133',
-    poPrefix: 'CPO-2026-912',
-  },
-];
-
-function CreateOrderPage() {
-  const { state, dispatch } = useWorkspace();
+export function CreateOrderPage() {
+  const { state } = useWorkspace();
+  const { session, organization } = useAuth();
   const navigate = useNavigate();
 
-  const nextOrderId = React.useMemo(() => {
-    const maxNum = state.orders.reduce((max, o) => {
-      const n = Number.parseInt(o.id.replace('ORD-', ''), 10);
-      return Number.isFinite(n) && n > max ? n : max;
-    }, 9042);
-    return `ORD-${maxNum + 1}`;
-  }, [state.orders]);
+  const [loading, setLoading] = React.useState(true);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [branches, setBranches] = React.useState<Branch[]>([]);
+  const [catalogItems, setCatalogItems] = React.useState<CatalogItem[]>([]);
+  const [customers, setCustomers] = React.useState<ApiCustomerRecord[]>([]);
+  const [currency, setCurrency] = React.useState<string>(state.settings.currency || 'USD');
 
-  const [accountPresetId, setAccountPresetId] = React.useState<string>('ACCT-108');
-  const [customerName, setCustomerName] = React.useState(ACCOUNT_PRESETS[0].name);
-  const [customerEmail, setCustomerEmail] = React.useState(ACCOUNT_PRESETS[0].email);
+  const [selectedCustomerId, setSelectedCustomerId] = React.useState<string>('NEW');
+  const [newCustomerName, setNewCustomerName] = React.useState('');
+  const [newCustomerEmail, setNewCustomerEmail] = React.useState('');
+  const [newCustomerPhone, setNewCustomerPhone] = React.useState('');
+  const [newCustomerType, setNewCustomerType] = React.useState<'BUSINESS' | 'INDIVIDUAL'>(
+    'BUSINESS',
+  );
+
   const [channel, setChannel] = React.useState<OrderChannel>('Wholesale B2B');
-  const [customerPoRef, setCustomerPoRef] = React.useState('CPO-2026-884');
-  const [dueDate, setDueDate] = React.useState('2026-12-15');
-
-  const [branchId, setBranchId] = React.useState(
-    state.activeBranchId === 'ALL' ? (state.branches[0]?.id ?? 'BR-EWR-01') : state.activeBranchId,
-  );
-  const [fulfillmentMethod, setFulfillmentMethod] = React.useState('Freight Palletized');
-  const [carrier, setCarrier] = React.useState('FedEx Freight Priority');
-  const [destinationAddress, setDestinationAddress] = React.useState(ACCOUNT_PRESETS[0].address);
-  const [deliveryNotes, setDeliveryNotes] = React.useState(
-    'Liftgate required; receiving hours 08:00–16:00',
-  );
-
-  const [shippingFee, setShippingFee] = React.useState('185');
-  const [paymentTerms, setPaymentTerms] = React.useState('Net 30 (Credit Approved)');
-  const [reserveInventory, setReserveInventory] = React.useState(true);
-  const [applyVolumeDiscount, setApplyVolumeDiscount] = React.useState(true);
+  const [branchId, setBranchId] = React.useState('');
+  const [notes, setNotes] = React.useState('');
+  const [confirmImmediately, setConfirmImmediately] = React.useState(true);
+  const [taxRatePct, setTaxRatePct] = React.useState(String(state.settings.taxRatePct ?? 0));
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [lines, setLines] = React.useState<OrderLineItem[]>([]);
 
-  const [lines, setLines] = React.useState<OrderLineItem[]>(() => {
-    const physical = state.items.filter((i) => i.type !== 'service').slice(0, 3);
-    return physical.map((item, idx) => ({
-      itemId: item.id,
-      sku: item.sku,
-      name: item.name,
-      quantity: idx === 0 ? 30 : idx === 1 ? 20 : 25,
-      unitPrice: item.unitPrice,
-    }));
-  });
-
-  const handleAccountSelect = (presetId: string) => {
-    setAccountPresetId(presetId);
-    if (presetId === 'CUSTOM') {
-      setCustomerName('');
-      setCustomerEmail('');
-      setDestinationAddress('');
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!isSessionAuthenticated(session) || !organization?.id) {
+      setLoading(false);
       return;
     }
-    const preset = ACCOUNT_PRESETS.find((p) => p.id === presetId);
-    if (preset) {
-      setCustomerName(preset.name);
-      setCustomerEmail(preset.email);
-      setDestinationAddress(preset.address);
-      setCustomerPoRef(preset.poPrefix);
-    }
-  };
+    setLoading(true);
+    void fetchOrderCreateReference(session, organization.id)
+      .then((ref) => {
+        if (cancelled) return;
+        setBranches(ref.branches);
+        setCatalogItems(ref.items.filter((i) => i.status !== 'Archived'));
+        setCustomers(ref.customers);
+        setCurrency(ref.currency || state.settings.currency || 'USD');
 
-  const handleMethodChange = (method: string) => {
-    setFulfillmentMethod(method);
-    if (method === 'Branch Pickup') {
-      setShippingFee('0');
-    } else if (method === 'Freight Palletized') {
-      setShippingFee('185');
-    } else if (method === 'Standard Ground') {
-      setShippingFee('65');
-    } else if (method === 'Express Air') {
-      setShippingFee('120');
-    }
-  };
+        const preferredBranch =
+          state.activeBranchId !== 'ALL' && ref.branches.some((b) => b.id === state.activeBranchId)
+            ? state.activeBranchId
+            : (ref.branches[0]?.id ?? '');
+        setBranchId(preferredBranch);
 
-  const subtotalRaw = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+        if (ref.customers.length > 0) {
+          setSelectedCustomerId(ref.customers[0].id);
+        }
+
+        const firstSellable = ref.items.find((i) => i.status === 'Active') ?? ref.items[0];
+        if (firstSellable) {
+          setLines([
+            {
+              itemId: firstSellable.id,
+              sku: firstSellable.sku,
+              name: firstSellable.name,
+              quantity: 1,
+              unitPrice: firstSellable.unitPrice,
+            },
+          ]);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setErrorMsg(getApiErrorMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, organization?.id, state.activeBranchId, state.settings.currency]);
+
+  const activeCustomer = customers.find((c) => c.id === selectedCustomerId);
+  const subtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
   const totalUnits = lines.reduce((sum, l) => sum + l.quantity, 0);
-  const volumeDiscount =
-    channel === 'Wholesale B2B' && applyVolumeDiscount
-      ? Number((subtotalRaw * 0.05).toFixed(2))
-      : 0;
-  const parsedShipping = Math.max(0, Number.parseFloat(shippingFee) || 0);
-  const taxRate = state.settings.taxRatePct / 100;
-  const totals = calculateOrderTotals(lines, parsedShipping, taxRate, volumeDiscount);
+  const taxRateDecimal = Math.max(0, Number.parseFloat(taxRatePct) || 0) / 100;
+  const taxAmount = Number((subtotal * taxRateDecimal).toFixed(2));
+  const total = Number((subtotal + taxAmount).toFixed(2));
 
   const addLine = () => {
-    const unused = state.items.find((item) => !lines.some((l) => l.itemId === item.id));
-    const item = unused ?? state.items[lines.length % state.items.length];
+    if (catalogItems.length === 0) return;
+    const unused = catalogItems.find((item) => !lines.some((l) => l.itemId === item.id));
+    const item = unused ?? catalogItems[lines.length % catalogItems.length];
     if (!item) return;
     setLines((prev) => [
       ...prev,
-      { itemId: item.id, sku: item.sku, name: item.name, quantity: 10, unitPrice: item.unitPrice },
+      {
+        itemId: item.id,
+        sku: item.sku,
+        name: item.name,
+        quantity: 1,
+        unitPrice: item.unitPrice,
+      },
     ]);
   };
 
-  const createOrder = (asDraft: boolean) => {
-    if (!customerName.trim()) {
-      setErrorMsg('Please provide a customer or account name.');
+  const submitOrder = async (asDraft: boolean) => {
+    if (!branchId) {
+      setErrorMsg('Please select a fulfilling branch location.');
       return;
     }
     if (lines.length === 0) {
       setErrorMsg('Add at least one SKU line item to create this order.');
       return;
     }
-    setErrorMsg(null);
-    const shouldReserve = !asDraft && reserveInventory;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const createdAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-
-    const packedMap: Record<string, number> = {};
-    for (const line of lines) {
-      packedMap[line.itemId] = 0;
+    if (channel === 'Wholesale B2B' && selectedCustomerId === 'NEW' && !newCustomerName.trim()) {
+      setErrorMsg('Select a customer or provide a name to register a new B2B customer.');
+      return;
     }
 
-    dispatch({
-      type: 'CREATE_ORDER',
-      order: {
-        id: nextOrderId,
-        customerName: customerName.trim(),
-        customerEmail: customerEmail.trim() || 'orders@client.co',
-        channel,
-        branchId,
-        status: 'Pending',
-        createdAt,
-        dueDate: dueDate || '2026-12-15',
-        carrier,
-        trackingCode: 'Pending Assignment',
-        items: lines,
-        shippingFee: parsedShipping,
-        taxRate,
-        customerPoRef: customerPoRef.trim() || undefined,
-        fulfillmentMethod,
-        dispatchDock: `${branchId} — Bay 4`,
-        destinationAddress: destinationAddress.trim() || undefined,
-        deliveryNotes: deliveryNotes.trim() || undefined,
-        liftgateRequired: deliveryNotes.toLowerCase().includes('liftgate'),
-        paymentTerms,
-        discountAmount: volumeDiscount,
-        reserveInventory: shouldReserve,
-        packedQtyByItemId: packedMap,
-        timeline: [
+    setSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      let customerId: string | null =
+        selectedCustomerId !== 'NEW' && selectedCustomerId !== 'WALKIN' ? selectedCustomerId : null;
+
+      if (selectedCustomerId === 'NEW' && newCustomerName.trim()) {
+        const createdCustomer = await createCustomerAccount(
+          session,
           {
-            id: `TL-${Date.now()}`,
-            label: asDraft
-              ? 'Draft order saved (pending stock allocation)'
-              : shouldReserve
-                ? 'Order submitted & inventory reserved'
-                : 'Order submitted (manual stock allocation)',
-            actor: `${customerPoRef.trim() || 'Direct'} • ${paymentTerms.split(' ')[0]}`,
-            timestamp: createdAt,
-            status: 'current',
+            name: newCustomerName.trim(),
+            companyName: newCustomerType === 'BUSINESS' ? newCustomerName.trim() : null,
+            type: newCustomerType,
+            email: newCustomerEmail.trim() || null,
+            phone: newCustomerPhone.trim() || null,
+            currency,
           },
-        ],
-      },
-    });
-    toast.success(`${asDraft ? 'Saved draft' : 'Created'} order ${nextOrderId}`, {
-      description: `${customerName.trim()} · ${lines.length} SKU${lines.length > 1 ? 's' : ''} (${totalUnits} units)`,
-    });
-    void navigate({ to: '/orders/$orderId', params: { orderId: nextOrderId } });
+          organization?.id,
+        );
+        customerId = createdCustomer.id;
+      }
+
+      const mode =
+        channel === 'Retail POS'
+          ? asDraft
+            ? 'POS_HOLD'
+            : 'POS_CASH'
+          : customerId
+            ? 'B2B'
+            : 'POS_HOLD';
+
+      const created = await createErpOrder(
+        session,
+        {
+          mode,
+          locationId: branchId,
+          customerId,
+          currency,
+          taxCents: Math.round(taxAmount * 100),
+          cashTenderedCents: mode === 'POS_CASH' ? Math.round(total * 100) : undefined,
+          notes: notes.trim() || null,
+          confirmImmediately: !asDraft && confirmImmediately,
+          lines: lines.map((l) => ({
+            itemId: l.itemId,
+            quantity: Math.max(1, l.quantity),
+            overrideUnitPriceCents: Math.round(l.unitPrice * 100),
+          })),
+        },
+        organization?.id,
+      );
+
+      toast.success(`${asDraft ? 'Saved draft' : 'Created'} order ${created.orderNumber}`);
+      void navigate({ to: '/orders/$orderId', params: { orderId: created.id } });
+    } catch (err) {
+      const msg = getApiErrorMessage(err);
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    createOrder(false);
-  };
+  if (loading) {
+    return (
+      <div className="bg-card border border-border rounded-[6px] p-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        <span>Loading catalog, branches, and customer directory...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Contextual Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Button
@@ -257,10 +240,11 @@ function CreateOrderPage() {
             <ArrowLeft className="size-3.5" />
             <span>Orders</span>
           </Button>
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-mono text-primary font-semibold">{nextOrderId}</span>
-            <span className="text-muted-foreground">/</span>
-            <h1 className="font-headline text-lg font-bold tracking-tight">Create Order</h1>
+          <div>
+            <h2 className="font-headline text-2xl font-bold tracking-tight">Create Order</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Create a live B2B allocation or POS order synced with inventory balances
+            </p>
           </div>
         </div>
 
@@ -269,8 +253,9 @@ function CreateOrderPage() {
             type="button"
             variant="outline"
             size="sm"
+            disabled={submitting}
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => createOrder(true)}
+            onClick={() => void submitOrder(true)}
           >
             <Save className="size-3.5" />
             <span>Save Draft</span>
@@ -278,11 +263,12 @@ function CreateOrderPage() {
           <Button
             type="button"
             size="sm"
+            disabled={submitting}
             className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => createOrder(false)}
+            onClick={() => void submitOrder(false)}
           >
             <CheckCircle2 className="size-3.5" />
-            <span>Submit Order</span>
+            <span>{submitting ? 'Submitting...' : 'Submit & Confirm Order'}</span>
           </Button>
         </div>
       </div>
@@ -293,395 +279,380 @@ function CreateOrderPage() {
         </div>
       ) : null}
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-        {/* Left 2 Columns: Customer, Line Items, Shipping */}
-        <div className="lg:col-span-2 flex flex-col gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-8 flex flex-col gap-5">
           {/* Customer & Channel */}
-          <section className="bg-card border border-border rounded-[6px] p-5 flex flex-col gap-4">
-            <h2 className="text-sm font-semibold">Customer & Channel</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <section className="bg-card border border-border rounded-[6px] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <h3 className="text-sm font-semibold">1. Customer & Channel</h3>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {customers.length} active customer{customers.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs">Customer / Account *</Label>
-                <Select value={accountPresetId} onValueChange={(v) => v && handleAccountSelect(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                <Label htmlFor="order-customer-select" className="text-xs">
+                  Customer Account
+                </Label>
+                <Select
+                  value={selectedCustomerId}
+                  onValueChange={(v) => v && setSelectedCustomerId(v)}
+                >
+                  <SelectTrigger
+                    id="order-customer-select"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
+                    <SelectValue placeholder="Select customer..." />
                   </SelectTrigger>
                   <SelectContent>
-                    {ACCOUNT_PRESETS.map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id}>
-                        {preset.label}
+                    {customers.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.companyName || c.name} ({c.code})
                       </SelectItem>
                     ))}
-                    <SelectItem value="CUSTOM">Custom / New Customer Account...</SelectItem>
+                    <SelectItem value="NEW">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-primary">
+                        <UserPlus className="size-3.5" /> Register New Customer
+                      </span>
+                    </SelectItem>
+                    {channel === 'Retail POS' && (
+                      <SelectItem value="WALKIN">Walk-in / Anonymous POS</SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs">Sales Channel</Label>
+                <Label htmlFor="order-channel-select" className="text-xs">
+                  Sales Channel
+                </Label>
                 <Select value={channel} onValueChange={(v) => v && setChannel(v as OrderChannel)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger
+                    id="order-channel-select"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Wholesale B2B">Wholesale B2B</SelectItem>
-                    <SelectItem value="Online">Online</SelectItem>
                     <SelectItem value="Retail POS">Retail POS</SelectItem>
+                    <SelectItem value="Online">Online Portal</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
+            </div>
 
-              {accountPresetId === 'CUSTOM' ? (
-                <div className="space-y-1.5">
-                  <Label className="text-xs">Account Name *</Label>
+            {selectedCustomerId === 'NEW' ? (
+              <div className="p-3.5 rounded-[4px] bg-surface-subtle border border-border grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="new-cust-name" className="text-xs">
+                    Customer / Company Name *
+                  </Label>
                   <Input
-                    required
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="e.g. Crosby Street Goods"
-                    className="h-9 rounded-[4px] text-xs"
+                    id="new-cust-name"
+                    value={newCustomerName}
+                    onChange={(e) => setNewCustomerName(e.target.value)}
+                    placeholder="e.g. Mercer Collective LLC"
+                    className="h-8 rounded-[4px] text-xs bg-card"
                   />
                 </div>
-              ) : null}
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Contact Email</Label>
-                <Input
-                  type="email"
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder="buying@account.co"
-                  className="h-9 rounded-[4px] text-xs"
-                />
+                <div className="space-y-1">
+                  <Label htmlFor="new-cust-type" className="text-xs">
+                    Account Type
+                  </Label>
+                  <Select
+                    value={newCustomerType}
+                    onValueChange={(v) => v && setNewCustomerType(v as 'BUSINESS' | 'INDIVIDUAL')}
+                  >
+                    <SelectTrigger id="new-cust-type" className="h-8 rounded-[4px] text-xs bg-card">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="BUSINESS">Business / B2B</SelectItem>
+                      <SelectItem value="INDIVIDUAL">Individual</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="new-cust-email" className="text-xs">
+                    Email
+                  </Label>
+                  <Input
+                    id="new-cust-email"
+                    type="email"
+                    value={newCustomerEmail}
+                    onChange={(e) => setNewCustomerEmail(e.target.value)}
+                    placeholder="purchasing@company.com"
+                    className="h-8 rounded-[4px] text-xs bg-card"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="new-cust-phone" className="text-xs">
+                    Phone
+                  </Label>
+                  <Input
+                    id="new-cust-phone"
+                    value={newCustomerPhone}
+                    onChange={(e) => setNewCustomerPhone(e.target.value)}
+                    placeholder="+1 555-0100"
+                    className="h-8 rounded-[4px] text-xs bg-card"
+                  />
+                </div>
               </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Customer PO Reference</Label>
-                <Input
-                  value={customerPoRef}
-                  onChange={(e) => setCustomerPoRef(e.target.value)}
-                  placeholder="CPO-2026-884"
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
+            ) : activeCustomer ? (
+              <div className="p-3 rounded-[4px] bg-surface-subtle border border-border text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-foreground">
+                    {activeCustomer.companyName || activeCustomer.name}
+                  </span>
+                  <span className="text-muted-foreground ml-2">
+                    {activeCustomer.email || activeCustomer.phone || activeCustomer.code}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  Net {activeCustomer.paymentTermsDays} days
+                </span>
               </div>
+            ) : null}
+          </section>
 
-              <div
-                className={cn('space-y-1.5', accountPresetId === 'CUSTOM' ? '' : 'sm:col-span-2')}
-              >
-                <Label className="text-xs">Requested Delivery Date</Label>
-                <DatePicker
-                  value={dueDate}
-                  onChange={setDueDate}
-                  placeholder="Pick requested delivery date"
-                  className="h-9"
+          {/* Branch & Notes */}
+          <section className="bg-card border border-border rounded-[6px] p-5 space-y-4">
+            <h3 className="text-sm font-semibold border-b border-border pb-2.5">
+              2. Fulfilling Branch & Order Notes
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="order-branch-select" className="text-xs">
+                  Fulfilling Location
+                </Label>
+                <Select value={branchId} onValueChange={(v) => v && setBranchId(v)}>
+                  <SelectTrigger
+                    id="order-branch-select"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
+                    <SelectValue placeholder="Select branch..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.code ?? b.id.slice(0, 6)} — {b.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="order-tax-rate" className="text-xs">
+                  Tax Rate (%)
+                </Label>
+                <Input
+                  id="order-tax-rate"
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  value={taxRatePct}
+                  onChange={(e) => setTaxRatePct(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs font-mono"
                 />
               </div>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="order-notes" className="text-xs">
+                Dispatch / Customer Notes
+              </Label>
+              <Input
+                id="order-notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Delivery instructions, customer PO ref, dock bay..."
+                className="h-9 rounded-[4px] text-xs"
+              />
+            </div>
           </section>
 
-          {/* Order Line Items */}
+          {/* Line Items */}
           <section className="bg-card border border-border rounded-[6px] overflow-hidden">
-            <div className="p-4 border-b border-border flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold">Order Line Items</h2>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Live branch availability checked against {branchId}
-                </p>
-              </div>
+            <div className="px-5 py-3.5 border-b border-border flex items-center justify-between">
+              <h3 className="text-sm font-semibold">3. Order Line Items</h3>
               <Button
                 type="button"
                 variant="outline"
                 size="xs"
                 className="rounded-[4px] gap-1"
                 onClick={addLine}
+                disabled={catalogItems.length === 0}
               >
-                <Plus className="size-3" />
-                <span>Add SKU</span>
+                <Plus className="size-3.5" />
+                <span>Add Line</span>
               </Button>
             </div>
-
             <Table>
               <TableHeader>
                 <TableRow className="bg-surface-subtle">
-                  <TableHead className="text-[11px] uppercase">SKU / Product</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Available</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Qty</TableHead>
-                  <TableHead className="text-[11px] uppercase text-right">Unit Price</TableHead>
+                  <TableHead className="text-[11px] uppercase">Catalog Item</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right">Stock</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right w-24">Qty</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right w-28">
+                    Unit Price
+                  </TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Line Total</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {lines.map((line, idx) => {
-                  const catalogItem = state.items.find((i) => i.id === line.itemId);
-                  const available = catalogItem ? getItemStock(catalogItem, branchId) : 0;
-                  const isService = catalogItem?.type === 'service';
-                  const overAllocated = !isService && line.quantity > available;
-
-                  return (
-                    <TableRow key={`${line.itemId}-${idx}`}>
-                      <TableCell className="min-w-[220px]">
-                        <Select
-                          value={line.itemId}
-                          onValueChange={(val) => {
-                            const picked = state.items.find((i) => i.id === val);
-                            if (!picked) return;
-                            setLines((prev) =>
-                              prev.map((l, i) =>
-                                i === idx
-                                  ? {
-                                      ...l,
-                                      itemId: picked.id,
-                                      sku: picked.sku,
-                                      name: picked.name,
-                                      unitPrice: picked.unitPrice,
-                                    }
-                                  : l,
-                              ),
-                            );
-                          }}
-                        >
-                          <SelectTrigger className="h-8 rounded-[4px] text-xs w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {state.items.map((item) => (
-                              <SelectItem key={item.id} value={item.id}>
-                                {item.sku} · {item.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          'text-right font-mono text-xs tabular-nums whitespace-nowrap',
-                          overAllocated
-                            ? 'text-status-error-fg font-semibold'
-                            : available > 0
-                              ? 'text-status-success-fg'
-                              : 'text-status-warning-fg',
-                        )}
-                      >
-                        {isService ? 'Service' : available.toLocaleString()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Input
-                          type="number"
-                          min={1}
-                          value={line.quantity}
-                          aria-label={`Quantity for ${line.sku}`}
-                          onChange={(e) => {
-                            const qty = Math.max(1, Number.parseInt(e.target.value, 10) || 1);
-                            setLines((prev) =>
-                              prev.map((l, i) => (i === idx ? { ...l, quantity: qty } : l)),
-                            );
-                          }}
-                          className="h-8 w-20 ml-auto rounded-[4px] font-mono text-xs text-right tabular-nums"
-                        />
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {formatCurrency(line.unitPrice, state.settings.currency)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                        {formatCurrency(line.quantity * line.unitPrice, state.settings.currency)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <button
-                          type="button"
-                          onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1 text-muted-foreground hover:text-status-error-fg transition-colors cursor-pointer"
-                          aria-label={`Remove ${line.sku}`}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
                 {lines.length === 0 ? (
                   <TableRow>
                     <TableCell
                       colSpan={6}
-                      className="text-center text-xs text-muted-foreground py-6"
+                      className="h-24 text-center text-xs text-muted-foreground"
                     >
-                      No line items added yet. Click &ldquo;Add SKU&rdquo; to attach products.
+                      No catalog items added yet.
                     </TableCell>
                   </TableRow>
-                ) : null}
+                ) : (
+                  lines.map((line, index) => {
+                    const catalogItem = catalogItems.find((i) => i.id === line.itemId);
+                    const avail = catalogItem && branchId ? getItemStock(catalogItem, branchId) : 0;
+                    const short =
+                      catalogItem && catalogItem.type !== 'service' && line.quantity > avail;
+                    return (
+                      <TableRow key={`${line.itemId}-${index}`}>
+                        <TableCell>
+                          <Select
+                            value={line.itemId}
+                            onValueChange={(newItemId) => {
+                              if (!newItemId) return;
+                              const nextItem = catalogItems.find((i) => i.id === newItemId);
+                              if (!nextItem) return;
+                              setLines((prev) =>
+                                prev.map((l, i) =>
+                                  i === index
+                                    ? {
+                                        ...l,
+                                        itemId: nextItem.id,
+                                        sku: nextItem.sku,
+                                        name: nextItem.name,
+                                        unitPrice: nextItem.unitPrice,
+                                      }
+                                    : l,
+                                ),
+                              );
+                            }}
+                          >
+                            <SelectTrigger className="h-8 rounded-[4px] text-xs w-full max-w-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {catalogItems.map((ci) => (
+                                <SelectItem key={ci.id} value={ci.id}>
+                                  {ci.sku} — {ci.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                        <TableCell
+                          className={cn(
+                            'text-right font-mono text-xs tabular-nums',
+                            short
+                              ? 'text-status-warning-fg font-semibold'
+                              : 'text-muted-foreground',
+                          )}
+                        >
+                          {catalogItem?.type === 'service' ? '∞' : avail}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Input
+                            type="number"
+                            min={1}
+                            value={line.quantity}
+                            onChange={(e) => {
+                              const qty = Math.max(1, Number.parseInt(e.target.value, 10) || 1);
+                              setLines((prev) =>
+                                prev.map((l, i) => (i === index ? { ...l, quantity: qty } : l)),
+                              );
+                            }}
+                            className="h-8 text-right font-mono text-xs rounded-[4px]"
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Input
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            value={line.unitPrice}
+                            onChange={(e) => {
+                              const price = Math.max(0, Number.parseFloat(e.target.value) || 0);
+                              setLines((prev) =>
+                                prev.map((l, i) => (i === index ? { ...l, unitPrice: price } : l)),
+                              );
+                            }}
+                            className="h-8 text-right font-mono text-xs rounded-[4px]"
+                          />
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                          {formatCurrency(line.quantity * line.unitPrice, currency)}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label="Remove line"
+                            onClick={() => setLines((prev) => prev.filter((_, i) => i !== index))}
+                          >
+                            <Trash2 className="size-3.5 text-muted-foreground" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
               </TableBody>
             </Table>
           </section>
-
-          {/* Shipping & Fulfillment Options */}
-          <section className="bg-card border border-border rounded-[6px] p-5 flex flex-col gap-4">
-            <h2 className="text-sm font-semibold">Shipping & Fulfillment Options</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Fulfilling Branch</Label>
-                <Select value={branchId} onValueChange={(v) => v && setBranchId(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {state.branches.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.id} — {b.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Fulfillment Method</Label>
-                <Select value={fulfillmentMethod} onValueChange={(v) => v && handleMethodChange(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Freight Palletized">Freight Palletized</SelectItem>
-                    <SelectItem value="Standard Ground">Standard Ground</SelectItem>
-                    <SelectItem value="Express Air">Express Air</SelectItem>
-                    <SelectItem value="Branch Pickup">Branch Pickup</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs">Carrier</Label>
-                <Select value={carrier} onValueChange={(v) => v && setCarrier(v)}>
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="FedEx Freight Priority">FedEx Freight Priority</SelectItem>
-                    <SelectItem value="UPS Freight Priority">UPS Freight Priority</SelectItem>
-                    <SelectItem value="UPS Ground Commercial">UPS Ground Commercial</SelectItem>
-                    <SelectItem value="DHL Express Domestic">DHL Express Domestic</SelectItem>
-                    <SelectItem value="Scace Internal Fleet">Scace Internal Fleet</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Destination Address</Label>
-                <Input
-                  value={destinationAddress}
-                  onChange={(e) => setDestinationAddress(e.target.value)}
-                  placeholder="142 Mercer St, Suite 4B, New York, NY 10012"
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Dock / Delivery Instructions</Label>
-                <Input
-                  value={deliveryNotes}
-                  onChange={(e) => setDeliveryNotes(e.target.value)}
-                  placeholder="Liftgate required; receiving hours 08:00–16:00"
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-            </div>
-          </section>
         </div>
 
-        {/* Right Column: Order Summary & Payment */}
-        <aside className="bg-card border border-border rounded-[6px] p-5 flex flex-col gap-4 h-fit">
-          <h2 className="text-sm font-semibold">Order Summary</h2>
-
-          <div className="flex flex-col gap-2.5 pb-3 border-b border-border text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Subtotal ({totalUnits} units)</span>
+        {/* Summary Sidebar */}
+        <aside className="lg:col-span-4 bg-card border border-border rounded-[6px] p-5 space-y-4 sticky top-20">
+          <h3 className="text-sm font-semibold border-b border-border pb-2.5">Order Summary</h3>
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Lines / Units</span>
               <span className="font-mono tabular-nums">
-                {formatCurrency(totals.subtotal, state.settings.currency)}
+                {lines.length} SKUs · {totalUnits} units
               </span>
             </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Freight & Handling</span>
-              <Input
-                type="number"
-                min={0}
-                value={shippingFee}
-                aria-label="Freight and handling fee"
-                onChange={(e) => setShippingFee(e.target.value)}
-                className="h-7 w-24 rounded-[4px] font-mono text-xs text-right tabular-nums"
-              />
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Subtotal</span>
+              <span className="font-mono tabular-nums">{formatCurrency(subtotal, currency)}</span>
             </div>
-
-            {channel === 'Wholesale B2B' ? (
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-muted-foreground">
-                  <Checkbox
-                    id="order-volume-discount"
-                    checked={applyVolumeDiscount}
-                    onCheckedChange={(checked) => setApplyVolumeDiscount(Boolean(checked))}
-                  />
-                  <Label
-                    htmlFor="order-volume-discount"
-                    className="text-xs font-normal text-muted-foreground cursor-pointer"
-                  >
-                    B2B Volume Tier (5%)
-                  </Label>
-                </div>
-                <span className="font-mono tabular-nums text-status-success-fg">
-                  -{formatCurrency(volumeDiscount, state.settings.currency)}
-                </span>
-              </div>
-            ) : null}
-
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Tax ({state.settings.taxRatePct}%)</span>
-              <span className="font-mono tabular-nums">
-                {formatCurrency(totals.tax, state.settings.currency)}
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Tax ({taxRatePct || 0}%)</span>
+              <span className="font-mono tabular-nums">{formatCurrency(taxAmount, currency)}</span>
+            </div>
+            <div className="pt-2 border-t border-border flex justify-between text-sm font-semibold">
+              <span>Total</span>
+              <span className="font-headline font-bold tabular-nums">
+                {formatCurrency(total, currency)}
               </span>
             </div>
           </div>
 
-          <div className="flex items-baseline justify-between">
-            <span className="text-sm font-semibold">Estimated Total</span>
-            <span className="font-headline text-2xl font-bold tabular-nums">
-              {formatCurrency(totals.total, state.settings.currency)}
-            </span>
-          </div>
-
-          <div className="space-y-1.5 pt-3 border-t border-border">
-            <Label className="text-xs">Payment Terms</Label>
-            <Select value={paymentTerms} onValueChange={(v) => v && setPaymentTerms(v)}>
-              <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Net 30 (Credit Approved)">Net 30 (Credit Approved)</SelectItem>
-                <SelectItem value="Net 15">Net 15</SelectItem>
-                <SelectItem value="Due on Receipt">Due on Receipt</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
+          <div className="pt-2 border-t border-border flex items-center gap-2">
             <Checkbox
-              id="order-reserve-inventory"
-              checked={reserveInventory}
-              onCheckedChange={(checked) => setReserveInventory(Boolean(checked))}
+              id="confirm-immediately"
+              checked={confirmImmediately}
+              onCheckedChange={(v) => setConfirmImmediately(Boolean(v))}
             />
-            <Label
-              htmlFor="order-reserve-inventory"
-              className="text-xs font-normal text-muted-foreground cursor-pointer"
-            >
-              Reserve inventory immediately upon submit
+            <Label htmlFor="confirm-immediately" className="text-xs cursor-pointer">
+              Confirm order & reserve stock immediately on submit
             </Label>
           </div>
-
-          <Button type="submit" className="w-full rounded-[4px] gap-1.5 mt-1">
-            <CheckCircle2 className="size-4" />
-            <span>Submit Order</span>
-          </Button>
         </aside>
-      </form>
+      </div>
     </div>
   );
 }
