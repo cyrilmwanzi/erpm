@@ -1,5 +1,11 @@
 # @scace/docs
 
+## 1.2.4
+
+### Patch Changes
+
+- 47f3141: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.3
 
 ### Patch Changes
