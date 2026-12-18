@@ -39,9 +39,25 @@ const FIRST_PARTY_POS_WEB_CLIENT_ID = "scace_pos_web";
 const FIRST_PARTY_POS_DESKTOP_CLIENT_ID = "scace_pos_desktop";
 export const FIRST_PARTY_ANDROID_CLIENT_ID = "scace_android";
 export const FIRST_PARTY_ERP_CLIENT_ID = "scace_erp";
+export const DYNAMIC_MCP_CLIENT_PREFIX = "scace_dcr_";
 
 function isFirstPartyErpClientId(clientId: string): boolean {
   return clientId === FIRST_PARTY_ERP_CLIENT_ID || clientId === "scace-erp";
+}
+
+export function isDynamicRegisteredClientId(clientId: string): boolean {
+  if (!clientId.startsWith(DYNAMIC_MCP_CLIENT_PREFIX)) {
+    return false;
+  }
+  const suffix = clientId.slice(DYNAMIC_MCP_CLIENT_PREFIX.length);
+  return suffix.length >= 6 && !suffix.includes("_");
+}
+
+function buildDynamicOrgClientId(
+  dcrClientId: string,
+  organizationId: string,
+): string {
+  return `${dcrClientId}_${organizationId}`;
 }
 
 function buildFirstPartyPosOrgClientId(
@@ -155,11 +171,30 @@ interface EphemeralSigningKey {
   publicKeyPem: string;
 }
 
+interface DynamicOAuthClientRecord {
+  clientId: string;
+  clientName: string;
+  clientUri?: string | null;
+  logoUri?: string | null;
+  softwareId?: string | null;
+  softwareVersion?: string | null;
+  clientType: "PUBLIC_PKCE" | "CONFIDENTIAL";
+  authMethods: Array<"none" | "client_secret_basic" | "client_secret_post">;
+  allowedGrantTypes: Array<"authorization_code" | "refresh_token">;
+  redirectUris: string[];
+  allowedScopes: string[];
+  clientSecretHash: string | null;
+  clientSecretLast4: string | null;
+  preferredOrganizationId?: string | null;
+  createdAt: number;
+}
+
 @Injectable()
 export class OAuthProviderService {
   private fallbackSigningKey: EphemeralSigningKey | null = null;
   private readonly fallbackJtiReplay = new Map<string, number>();
   private readonly fallbackRevokedJti = new Map<string, number>();
+  private readonly fallbackDynamicClients = new Map<string, DynamicOAuthClientRecord>();
 
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
@@ -284,6 +319,7 @@ export class OAuthProviderService {
       issuer,
       authorization_endpoint: `${issuer}/api/v1/oauth/authorize`,
       token_endpoint: `${issuer}/api/v1/oauth/token`,
+      registration_endpoint: `${issuer}/api/v1/oauth/register`,
       device_authorization_endpoint: `${issuer}/api/v1/oauth/device/code`,
       introspection_endpoint: `${issuer}/api/v1/oauth/introspect`,
       revocation_endpoint: `${issuer}/api/v1/oauth/revoke`,
@@ -323,14 +359,356 @@ export class OAuthProviderService {
       throw new BadRequestException("Invalid protected resource metadata path.");
     }
     const resource = trimmedPath ? `${issuer}/${trimmedPath}` : issuer;
+    const isMcpResource =
+      trimmedPath === "mcp" || trimmedPath === "api/v1/mcp/rpc";
     return {
       resource,
       authorization_servers: [issuer],
       jwks_uri: `${issuer}/.well-known/jwks.json`,
       scopes_supported: [...ALL_SUPPORTED_OAUTH_SCOPES],
       bearer_methods_supported: ["header"],
-      resource_name: "Scace ERP API",
+      resource_name: isMcpResource ? "Scace ERP MCP Server" : "Scace ERP API",
     };
+  }
+
+  private isValidDynamicRedirectUri(rawUri: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUri);
+    } catch {
+      return false;
+    }
+    if (parsed.username || parsed.password || parsed.hash) {
+      return false;
+    }
+    const protocol = parsed.protocol.toLowerCase();
+    if (
+      protocol === "javascript:" ||
+      protocol === "data:" ||
+      protocol === "file:" ||
+      protocol === "vbscript:"
+    ) {
+      return false;
+    }
+    if (protocol === "http:") {
+      return (
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]"
+      );
+    }
+    return true;
+  }
+
+  private async saveDynamicClientRecord(
+    record: DynamicOAuthClientRecord,
+  ): Promise<void> {
+    this.fallbackDynamicClients.set(record.clientId, record);
+    try {
+      await this.redisService.setJson(
+        `oauth:dcr:${record.clientId}`,
+        record,
+        30 * 86400,
+      );
+    } catch {
+      // Fall back to process-local cache if Redis is unavailable
+    }
+  }
+
+  private async getDynamicClientRecord(
+    clientId: string,
+  ): Promise<DynamicOAuthClientRecord | null> {
+    try {
+      const fromRedis = await this.redisService.getJson<DynamicOAuthClientRecord>(
+        `oauth:dcr:${clientId}`,
+      );
+      if (fromRedis?.clientId === clientId) {
+        this.fallbackDynamicClients.set(clientId, fromRedis);
+        return fromRedis;
+      }
+    } catch {
+      // Ignore Redis read failures
+    }
+
+    const cached = this.fallbackDynamicClients.get(clientId);
+    if (cached) {
+      return cached;
+    }
+
+    try {
+      const boundClient = await this.prismaService.raw.oAuthClient.findFirst({
+        where: {
+          clientId: { startsWith: `${clientId}_` },
+          status: "ACTIVE",
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (boundClient) {
+        const reconstructed: DynamicOAuthClientRecord = {
+          clientId,
+          clientName: boundClient.name,
+          clientType:
+            boundClient.clientType === "CONFIDENTIAL"
+              ? "CONFIDENTIAL"
+              : "PUBLIC_PKCE",
+          authMethods: boundClient.authMethods.filter(
+            (m): m is "none" | "client_secret_basic" | "client_secret_post" =>
+              m === "none" ||
+              m === "client_secret_basic" ||
+              m === "client_secret_post",
+          ),
+          allowedGrantTypes: boundClient.allowedGrantTypes.filter(
+            (g): g is "authorization_code" | "refresh_token" =>
+              g === "authorization_code" || g === "refresh_token",
+          ),
+          redirectUris: boundClient.redirectUris,
+          allowedScopes: boundClient.allowedScopes,
+          clientSecretHash: boundClient.clientSecretHash,
+          clientSecretLast4: boundClient.clientSecretLast4,
+          preferredOrganizationId: boundClient.organizationId,
+          createdAt: Math.floor(boundClient.createdAt.getTime() / 1000),
+        };
+        this.fallbackDynamicClients.set(clientId, reconstructed);
+        return reconstructed;
+      }
+    } catch {
+      // Ignore DB lookup failures
+    }
+
+    return null;
+  }
+
+  async registerDynamicClient(
+    body: Record<string, unknown>,
+    preferredOrgIdentifier?: string | null,
+  ) {
+    const rawName =
+      typeof body.client_name === "string" && body.client_name.trim()
+        ? body.client_name.trim().slice(0, 120)
+        : "MCP OAuth Client";
+
+    const rawAuthMethod =
+      typeof body.token_endpoint_auth_method === "string"
+        ? body.token_endpoint_auth_method.trim()
+        : "none";
+    if (
+      rawAuthMethod !== "none" &&
+      rawAuthMethod !== "client_secret_basic" &&
+      rawAuthMethod !== "client_secret_post"
+    ) {
+      this.oauthError(
+        "invalid_client_metadata",
+        `Unsupported token_endpoint_auth_method "${rawAuthMethod}". Supported values: none, client_secret_basic, client_secret_post.`,
+      );
+    }
+
+    const rawGrants = Array.isArray(body.grant_types)
+      ? body.grant_types.filter((g): g is string => typeof g === "string")
+      : ["authorization_code", "refresh_token"];
+    const allowedGrantTypes: Array<"authorization_code" | "refresh_token"> = [];
+    for (const grant of rawGrants) {
+      if (grant === "authorization_code" || grant === "refresh_token") {
+        if (!allowedGrantTypes.includes(grant)) {
+          allowedGrantTypes.push(grant);
+        }
+      } else {
+        this.oauthError(
+          "invalid_client_metadata",
+          `Grant type "${grant}" is not permitted for dynamic client registration.`,
+        );
+      }
+    }
+    if (allowedGrantTypes.length === 0) {
+      allowedGrantTypes.push("authorization_code", "refresh_token");
+    }
+
+    const rawRedirects = Array.isArray(body.redirect_uris)
+      ? body.redirect_uris
+          .filter((u): u is string => typeof u === "string")
+          .map((u) => u.trim())
+          .filter(Boolean)
+      : [];
+    if (
+      allowedGrantTypes.includes("authorization_code") &&
+      rawRedirects.length === 0
+    ) {
+      this.oauthError(
+        "invalid_redirect_uri",
+        "At least one valid redirect_uri is required for authorization_code flow.",
+      );
+    }
+    if (rawRedirects.length > 20) {
+      this.oauthError(
+        "invalid_redirect_uri",
+        "Too many redirect_uris provided (maximum 20).",
+      );
+    }
+    for (const uri of rawRedirects) {
+      if (!this.isValidDynamicRedirectUri(uri)) {
+        this.oauthError(
+          "invalid_redirect_uri",
+          `Redirect URI "${uri}" must use https://, a custom native scheme, or localhost/127.0.0.1 HTTP.`,
+        );
+      }
+    }
+
+    let allowedScopes = [...ALL_SUPPORTED_OAUTH_SCOPES];
+    if (typeof body.scope === "string" && body.scope.trim().length > 0) {
+      const requestedScopes = normalizeScopesInput(body.scope);
+      for (const scope of requestedScopes) {
+        if (!isValidOAuthScope(scope)) {
+          this.oauthError(
+            "invalid_client_metadata",
+            `Unsupported scope "${scope}".`,
+          );
+        }
+      }
+      allowedScopes = requestedScopes;
+    }
+
+    let preferredOrganizationId: string | null = null;
+    if (preferredOrgIdentifier && preferredOrgIdentifier.trim().length > 0) {
+      const cleanOrg = preferredOrgIdentifier.trim();
+      const org = await this.prismaService.raw.organization.findFirst({
+        where: {
+          OR: [{ id: cleanOrg }, { slug: cleanOrg.toLowerCase() }],
+        },
+        select: { id: true },
+      });
+      if (org) {
+        preferredOrganizationId = org.id;
+      }
+    }
+
+    const suffix = generateRandomToken(12)
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .slice(0, 14);
+    const clientId = `${DYNAMIC_MCP_CLIENT_PREFIX}${suffix}`;
+    const isConfidential = rawAuthMethod !== "none";
+    const rawSecret = isConfidential
+      ? `scace_sec_${generateRandomToken(32)}`
+      : null;
+    const authMethods: Array<
+      "none" | "client_secret_basic" | "client_secret_post"
+    > = isConfidential
+      ? [rawAuthMethod as "client_secret_basic" | "client_secret_post"]
+      : ["none"];
+    const issuedAt = Math.floor(Date.now() / 1000);
+
+    const record: DynamicOAuthClientRecord = {
+      clientId,
+      clientName: rawName,
+      clientUri:
+        typeof body.client_uri === "string" ? body.client_uri.trim().slice(0, 500) : null,
+      logoUri:
+        typeof body.logo_uri === "string" ? body.logo_uri.trim().slice(0, 500) : null,
+      softwareId:
+        typeof body.software_id === "string" ? body.software_id.trim().slice(0, 120) : null,
+      softwareVersion:
+        typeof body.software_version === "string"
+          ? body.software_version.trim().slice(0, 64)
+          : null,
+      clientType: isConfidential ? "CONFIDENTIAL" : "PUBLIC_PKCE",
+      authMethods,
+      allowedGrantTypes,
+      redirectUris: Array.from(new Set(rawRedirects)),
+      allowedScopes,
+      clientSecretHash: rawSecret ? sha256Hex(rawSecret) : null,
+      clientSecretLast4: rawSecret ? rawSecret.slice(-4) : null,
+      preferredOrganizationId,
+      createdAt: issuedAt,
+    };
+
+    await this.saveDynamicClientRecord(record);
+
+    return {
+      client_id: record.clientId,
+      client_id_issued_at: record.createdAt,
+      client_name: record.clientName,
+      redirect_uris: record.redirectUris,
+      grant_types: record.allowedGrantTypes,
+      response_types: ["code"],
+      token_endpoint_auth_method: rawAuthMethod,
+      scope: record.allowedScopes.join(" "),
+      ...(record.clientUri ? { client_uri: record.clientUri } : {}),
+      ...(record.logoUri ? { logo_uri: record.logoUri } : {}),
+      ...(record.softwareId ? { software_id: record.softwareId } : {}),
+      ...(record.softwareVersion
+        ? { software_version: record.softwareVersion }
+        : {}),
+      ...(rawSecret
+        ? {
+            client_secret: rawSecret,
+            client_secret_expires_at: 0,
+          }
+        : {}),
+    };
+  }
+
+  private async ensureDynamicOrgClient(
+    dcr: DynamicOAuthClientRecord,
+    organizationId: string,
+    actorUserId?: string | null,
+  ): Promise<ClientAuthResult["client"]> {
+    const boundClientId = buildDynamicOrgClientId(dcr.clientId, organizationId);
+    const existing = await this.prismaService.raw.oAuthClient.findUnique({
+      where: { clientId: boundClientId },
+    });
+    if (existing) {
+      if (existing.status !== "ACTIVE") {
+        this.oauthError(
+          "unauthorized_client",
+          "Dynamically registered OAuth2 client is inactive for this organization.",
+        );
+      }
+      const mergedRedirects = Array.from(
+        new Set([...existing.redirectUris, ...dcr.redirectUris]),
+      );
+      if (mergedRedirects.length !== existing.redirectUris.length) {
+        return this.prismaService.raw.oAuthClient.update({
+          where: { id: existing.id },
+          data: { redirectUris: mergedRedirects },
+        });
+      }
+      return existing;
+    }
+
+    try {
+      return await this.prismaService.raw.oAuthClient.create({
+        data: {
+          organizationId,
+          clientId: boundClientId,
+          name: dcr.clientName,
+          description: dcr.softwareId
+            ? `Dynamically registered MCP client (${dcr.softwareId})`
+            : "Dynamically registered MCP OAuth 2.1 client",
+          clientType: dcr.clientType,
+          appCategory: "ERP_INTEGRATION",
+          status: "ACTIVE",
+          clientSecretHash: dcr.clientSecretHash,
+          clientSecretLast4: dcr.clientSecretLast4,
+          authMethods: dcr.authMethods,
+          allowedGrantTypes: dcr.allowedGrantTypes,
+          redirectUris: dcr.redirectUris,
+          allowedScopes: dcr.allowedScopes,
+          serviceRole: "member",
+          isFirstParty: false,
+          requireConsent: true,
+          createdByUserId: actorUserId ?? null,
+        },
+      });
+    } catch {
+      const raced = await this.prismaService.raw.oAuthClient.findUnique({
+        where: { clientId: boundClientId },
+      });
+      if (raced && raced.status === "ACTIVE") {
+        return raced;
+      }
+      this.oauthError(
+        "unauthorized_client",
+        "Unable to provision dynamically registered OAuth2 client.",
+      );
+    }
   }
 
   private validateResourceIndicator(rawResource: unknown): string | undefined {
@@ -599,9 +977,40 @@ export class OAuthProviderService {
     if (!client || client.status !== "ACTIVE") {
       this.oauthError("invalid_client", "Unknown or inactive OAuth2 client.", "unauthorized");
     }
+    return this.verifyResolvedClientCredentials(client, body, authorizationHeader, clientIp);
+  }
+
+  private extractBasicClientCredentials(authorizationHeader?: string): {
+    basicClientId?: string;
+    basicClientSecret?: string;
+  } {
+    if (authorizationHeader && authorizationHeader.startsWith("Basic ")) {
+      const encoded = authorizationHeader.slice(6).trim();
+      const decodedStr = Buffer.from(encoded, "base64").toString("utf8");
+      const sep = decodedStr.indexOf(":");
+      if (sep > 0) {
+        return {
+          basicClientId: decodeURIComponent(decodedStr.slice(0, sep)),
+          basicClientSecret: decodeURIComponent(decodedStr.slice(sep + 1)),
+        };
+      }
+    }
+    return {};
+  }
+
+  private verifyResolvedClientCredentials(
+    client: ClientAuthResult["client"],
+    body: Record<string, unknown>,
+    authorizationHeader?: string,
+    clientIp?: string,
+  ): ClientAuthResult {
     if (!matchesIpAllowlist(clientIp, client.ipAllowlist)) {
       this.oauthError("invalid_client", "Client IP is not in allowlist.", "unauthorized");
     }
+
+    const { basicClientSecret } = this.extractBasicClientCredentials(authorizationHeader);
+    const bodyClientSecret =
+      typeof body.client_secret === "string" ? body.client_secret : undefined;
 
     if (basicClientSecret !== undefined) {
       if (!client.authMethods.includes("client_secret_basic") || !client.clientSecretHash) {
@@ -1180,6 +1589,97 @@ export class OAuthProviderService {
       };
     }
 
+    if (isDynamicRegisteredClientId(input.clientId)) {
+      const dcr = await this.getDynamicClientRecord(input.clientId);
+      if (!dcr) {
+        this.oauthError(
+          "unauthorized_client",
+          "Dynamically registered OAuth2 client not found or expired.",
+        );
+      }
+      if (!dcr.redirectUris.includes(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri is not registered for this client.",
+        );
+      }
+      if (
+        input.codeChallenge &&
+        (input.codeChallengeMethod !== "S256" || input.codeChallenge.length < 43)
+      ) {
+        this.oauthError("invalid_request", "PKCE S256 code_challenge is required.");
+      }
+
+      const memberships = await this.prismaService.raw.member.findMany({
+        where: { userId: actor.userId },
+        include: {
+          organization: {
+            select: { id: true, name: true, slug: true },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
+      if (memberships.length === 0) {
+        this.oauthError(
+          "access_denied",
+          "Your account does not belong to any organization.",
+        );
+      }
+
+      const requestedMembership = input.organizationId
+        ? memberships.find((m) => m.organizationId === input.organizationId)
+        : undefined;
+      if (input.organizationId && !requestedMembership) {
+        this.oauthError(
+          "access_denied",
+          "You are not a member of the requested organization.",
+        );
+      }
+
+      const preferredMembership = dcr.preferredOrganizationId
+        ? memberships.find((m) => m.organizationId === dcr.preferredOrganizationId)
+        : undefined;
+      const activeOrgMembership = activeOrgId
+        ? memberships.find((m) => m.organizationId === activeOrgId)
+        : undefined;
+      const activeMembership =
+        requestedMembership ??
+        preferredMembership ??
+        activeOrgMembership ??
+        memberships[0]!;
+
+      const client = await this.ensureDynamicOrgClient(
+        dcr,
+        activeMembership.organizationId,
+        actor.userId,
+      );
+      const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
+
+      return {
+        client: {
+          clientId: dcr.clientId,
+          name: client.name,
+          description: client.description,
+          clientType: client.clientType,
+          appCategory: client.appCategory,
+          isFirstParty: client.isFirstParty,
+          requireConsent: client.requireConsent,
+        },
+        organization: activeMembership.organization,
+        organizations: memberships.map((m) => ({
+          id: m.organization.id,
+          name: m.organization.name,
+          slug: m.organization.slug,
+          role: m.role,
+        })),
+        activeOrganizationId: activeOrgId,
+        requiresOrganizationSwitch: activeOrgId !== activeMembership.organizationId,
+        redirectUri: input.redirectUri,
+        state: input.state ?? null,
+        scopes,
+      };
+    }
+
     const client = await this.prismaService.raw.oAuthClient.findUnique({
       where: { clientId: input.clientId },
     });
@@ -1311,6 +1811,25 @@ export class OAuthProviderService {
       client = await this.ensureFirstPartyErpClient(
         tenant.organizationId,
         input.redirectUri,
+      );
+    } else if (isDynamicRegisteredClientId(input.clientId)) {
+      const dcr = await this.getDynamicClientRecord(input.clientId);
+      if (!dcr) {
+        this.oauthError(
+          "unauthorized_client",
+          "Dynamically registered OAuth2 client not found or expired.",
+        );
+      }
+      if (!dcr.redirectUris.includes(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri is not registered for this client.",
+        );
+      }
+      client = await this.ensureDynamicOrgClient(
+        dcr,
+        tenant.organizationId,
+        tenant.userId,
       );
     } else {
       client = await this.prismaService.raw.oAuthClient.findUnique({
@@ -1780,6 +2299,76 @@ export class OAuthProviderService {
         }
         return { client: existingRefresh.oauthClient, authMethod: "none" };
       }
+    }
+
+    const { basicClientId } = this.extractBasicClientCredentials(authorizationHeader);
+    const effectiveRequestedClientId = (basicClientId ?? requestedClientId).trim();
+
+    if (isDynamicRegisteredClientId(effectiveRequestedClientId)) {
+      if (grantType === "authorization_code") {
+        const code = typeof body.code === "string" ? body.code : "";
+        if (!code) {
+          this.oauthError(
+            "invalid_request",
+            "code, redirect_uri, and code_verifier are required.",
+          );
+        }
+        const authCode = await this.prismaService.raw.oAuthAuthorizationCode.findUnique({
+          where: { codeHash: sha256Hex(code) },
+          include: { oauthClient: true },
+        });
+        if (
+          !authCode?.oauthClient ||
+          authCode.oauthClient.status !== "ACTIVE" ||
+          authCode.oauthClient.clientId !==
+            buildDynamicOrgClientId(
+              effectiveRequestedClientId,
+              authCode.oauthClient.organizationId,
+            )
+        ) {
+          this.oauthError("invalid_grant", "Invalid, consumed, or expired authorization code.");
+        }
+        return this.verifyResolvedClientCredentials(
+          authCode.oauthClient,
+          body,
+          authorizationHeader,
+          clientIp,
+        );
+      }
+
+      if (grantType === "refresh_token") {
+        const rawRefresh =
+          typeof body.refresh_token === "string" ? body.refresh_token : "";
+        if (!rawRefresh) {
+          this.oauthError("invalid_request", "refresh_token is required.");
+        }
+        const existingRefresh = await this.prismaService.raw.oAuthRefreshToken.findUnique({
+          where: { tokenHash: sha256Hex(rawRefresh) },
+          include: { oauthClient: true },
+        });
+        if (
+          !existingRefresh?.oauthClient ||
+          existingRefresh.oauthClient.status !== "ACTIVE" ||
+          existingRefresh.oauthClient.clientId !==
+            buildDynamicOrgClientId(
+              effectiveRequestedClientId,
+              existingRefresh.oauthClient.organizationId,
+            )
+        ) {
+          this.oauthError("invalid_grant", "Invalid refresh_token.");
+        }
+        return this.verifyResolvedClientCredentials(
+          existingRefresh.oauthClient,
+          body,
+          authorizationHeader,
+          clientIp,
+        );
+      }
+
+      this.oauthError(
+        "unauthorized_client",
+        `Grant type "${grantType}" is not enabled for dynamically registered clients.`,
+      );
     }
 
     return this.authenticateClient(body, authorizationHeader, clientIp);
@@ -2381,6 +2970,65 @@ export class OAuthProviderService {
           where: { familyId: refresh.familyId, revokedAt: null },
           data: { revokedAt: new Date(), revocationReason: "revoked_by_client" },
         });
+      }
+      return { revoked: true };
+    }
+
+    const { basicClientId } = this.extractBasicClientCredentials(authorizationHeader);
+    const effectiveClientId = (basicClientId ?? requestedClientId).trim();
+
+    if (isDynamicRegisteredClientId(effectiveClientId)) {
+      if (!token) {
+        return { revoked: true };
+      }
+      const expectedPrefix = `${effectiveClientId}_`;
+      const decoded = decodeJwt(token);
+      if (
+        decoded &&
+        typeof decoded.payload.jti === "string" &&
+        typeof decoded.payload.exp === "number" &&
+        typeof decoded.payload.client_id === "string" &&
+        decoded.payload.client_id.startsWith(expectedPrefix)
+      ) {
+        const boundClient = await this.prismaService.raw.oAuthClient.findUnique({
+          where: { clientId: decoded.payload.client_id },
+        });
+        if (!boundClient || boundClient.status !== "ACTIVE") {
+          this.oauthError("invalid_client", "Unknown or inactive OAuth2 client.", "unauthorized");
+        }
+        this.verifyResolvedClientCredentials(
+          boundClient,
+          body,
+          authorizationHeader,
+          clientIp,
+        );
+        const remaining = decoded.payload.exp - Math.floor(Date.now() / 1000);
+        if (remaining > 0) {
+          await this.markTokenJtiRevoked(decoded.payload.jti, remaining);
+        }
+        return { revoked: true };
+      }
+
+      const refresh = await this.prismaService.raw.oAuthRefreshToken.findUnique({
+        where: { tokenHash: sha256Hex(token) },
+        include: { oauthClient: true },
+      });
+      if (
+        refresh?.oauthClient &&
+        refresh.oauthClient.clientId.startsWith(expectedPrefix)
+      ) {
+        this.verifyResolvedClientCredentials(
+          refresh.oauthClient,
+          body,
+          authorizationHeader,
+          clientIp,
+        );
+        if (!refresh.revokedAt) {
+          await this.prismaService.raw.oAuthRefreshToken.updateMany({
+            where: { familyId: refresh.familyId, revokedAt: null },
+            data: { revokedAt: new Date(), revocationReason: "revoked_by_client" },
+          });
+        }
       }
       return { revoked: true };
     }

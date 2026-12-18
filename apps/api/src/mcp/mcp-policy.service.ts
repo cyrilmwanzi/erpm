@@ -30,6 +30,10 @@ const DEFAULT_HIGH_RISK_TOOLS = [
   "work_item_review",
   "manager_batch_decide_approvals",
   "timesheet_lock_period",
+  "inventory_adjust_stock",
+  "procurement_submit_purchase_order",
+  "procurement_cancel_purchase_order",
+  "procurement_receive_goods",
   "mcp_undo_action",
 ];
 

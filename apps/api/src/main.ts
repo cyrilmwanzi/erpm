@@ -71,6 +71,7 @@ async function bootstrap() {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: [
       "Content-Type",
+      "Accept",
       "Authorization",
       "X-Requested-With",
       "X-API-Key",
@@ -80,10 +81,15 @@ async function bootstrap() {
       "X-Location-Id",
       "X-Branch-Id",
       "X-Request-Id",
+      "Mcp-Session-Id",
+      "MCP-Protocol-Version",
+      "Last-Event-ID",
     ],
     exposedHeaders: [
       "X-Request-Id",
       "WWW-Authenticate",
+      "Mcp-Session-Id",
+      "MCP-Protocol-Version",
       "X-Scace-Billing-Status",
       "X-Scace-Grace-Ends-At",
       "X-Scace-Plan-Code",

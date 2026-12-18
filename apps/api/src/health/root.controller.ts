@@ -61,6 +61,7 @@ export class RootController {
         jwks: "/.well-known/jwks.json",
         assetLinks: "/.well-known/assetlinks.json",
         oauthAuthorize: "/api/v1/oauth/authorize",
+        oauthRegister: "/api/v1/oauth/register",
         oauthToken: "/api/v1/oauth/token",
         oauthDeviceCode: "/api/v1/oauth/device/code",
         oauthDeviceVerify: "/api/v1/oauth/device/verify",
@@ -72,6 +73,12 @@ export class RootController {
         passkeys: "/api/v1/auth/passkeys",
         ssoProviders: "/api/v1/auth/sso/providers",
         ssoConfig: "/api/v1/auth/sso/config",
+        mcp: "/mcp",
+        mcpRpc: "/api/v1/mcp/rpc",
+        mcpPolicy: "/api/v1/mcp/policy",
+        mcpClientRules: "/api/v1/mcp/client-rules",
+        mcpTools: "/api/v1/mcp/tools",
+        mcpActions: "/api/v1/mcp/actions",
       },
     };
   }

@@ -48,6 +48,10 @@ export default defineConfig(({ mode }) => {
           target: apiTarget,
           changeOrigin: true,
         },
+        "/mcp": {
+          target: apiTarget,
+          changeOrigin: true,
+        },
       },
     },
     preview: {
@@ -64,6 +68,10 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
         "/.well-known": {
+          target: apiTarget,
+          changeOrigin: true,
+        },
+        "/mcp": {
           target: apiTarget,
           changeOrigin: true,
         },

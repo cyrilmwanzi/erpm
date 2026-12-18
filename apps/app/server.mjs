@@ -216,7 +216,9 @@ function isProxiedApiPath(pathname) {
     pathname === '/api/auth' ||
     pathname.startsWith('/api/auth/') ||
     pathname === '/.well-known' ||
-    pathname.startsWith('/.well-known/')
+    pathname.startsWith('/.well-known/') ||
+    pathname === '/mcp' ||
+    pathname.startsWith('/mcp/')
   );
 }
 

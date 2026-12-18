@@ -152,12 +152,23 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
           cleanPath.startsWith("/api/v1/oauth/introspect") ||
           cleanPath.startsWith("/api/v1/oauth/revoke") ||
           cleanPath.startsWith("/api/v1/oauth/device/code");
-        const resourceMetadataUrl = `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource`;
+        const isMcpEndpoint =
+          cleanPath === "/mcp" ||
+          cleanPath.startsWith("/mcp/") ||
+          cleanPath.startsWith("/api/v1/mcp");
+        const resourceMetadataUrl =
+          cleanPath === "/api/v1/mcp/rpc"
+            ? `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource/api/v1/mcp/rpc`
+            : isMcpEndpoint
+              ? `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource/mcp`
+              : `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource`;
         reply.header(
           "WWW-Authenticate",
           isOAuthTokenEndpoint
             ? 'Basic realm="scace-oauth"'
-            : `Bearer resource_metadata="${resourceMetadataUrl}"`,
+            : isMcpEndpoint
+              ? `Bearer resource_metadata="${resourceMetadataUrl}", scope="mcp:read mcp:stageDraft mcp:execute"`
+              : `Bearer resource_metadata="${resourceMetadataUrl}"`,
         );
       }
 

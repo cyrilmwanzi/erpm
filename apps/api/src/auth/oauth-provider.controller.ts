@@ -106,6 +106,32 @@ export class OAuthProviderController {
     return this.oauthProviderService.getJwks();
   }
 
+  @Post("api/v1/oauth/register")
+  @AllowAnonymous()
+  @HttpCode(201)
+  async registerDynamicClient(
+    @Body() body: Record<string, unknown>,
+    @Req() req: FastifyRequest,
+  ) {
+    const rawOrgHeader =
+      req.headers["x-organization-id"] ?? req.headers["x-organization-slug"];
+    const headerOrg = Array.isArray(rawOrgHeader)
+      ? rawOrgHeader[0]?.trim()
+      : typeof rawOrgHeader === "string"
+        ? rawOrgHeader.trim()
+        : "";
+    const bodyOrg =
+      typeof body?.organization_id === "string" && body.organization_id.trim()
+        ? body.organization_id.trim()
+        : typeof body?.organization_slug === "string" && body.organization_slug.trim()
+          ? body.organization_slug.trim()
+          : "";
+    return this.oauthProviderService.registerDynamicClient(
+      body ?? {},
+      headerOrg || bodyOrg || null,
+    );
+  }
+
   @Get("api/v1/oauth/authorize/preview")
   async authorizePreview(
     @Req() req: OrganizationScopedRequest,

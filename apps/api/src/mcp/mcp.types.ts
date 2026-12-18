@@ -89,7 +89,9 @@ export interface McpToolDefinition {
     | "WORKFORCE_LOAD"
     | "ATTENDANCE_SWAPS"
     | "MANAGER_APPROVALS"
-    | "INVENTORY_TRANSFERS";
+    | "CATALOG_ITEMS"
+    | "INVENTORY_TRANSFERS"
+    | "PROCUREMENT";
   title: string;
   description: string;
   isMutation: boolean;

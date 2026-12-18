@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpException,
@@ -11,6 +12,7 @@ import {
   Req,
   Res,
 } from "@nestjs/common";
+import { McpActionStatus } from "@scace/db";
 import {
   MCP_SESSION_HEADER,
   PostHogMCPAnalyticsProperty,
@@ -69,7 +71,7 @@ function extractClientInfo(
   return name || version ? { name, version } : undefined;
 }
 
-@Controller("mcp")
+@Controller(["mcp", "api/v1/mcp/rpc"])
 @RequireActiveOrganization()
 export class McpProtocolController {
   constructor(
@@ -86,12 +88,18 @@ export class McpProtocolController {
   @RequiredOrgPermissions({ mcp: ["read"] })
   async getServerSummary(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const catalog = await this.mcpService.listTools(tenant);
-    return {
+    const summary = {
       protocol: "modelcontextprotocol",
       protocolVersion: MCP_PROTOCOL_VERSION,
       transport: "streamable-http",
+      endpoints: {
+        streamableHttp: "/mcp",
+        rpcAlias: "/api/v1/mcp/rpc",
+      },
       serverInfo: {
         name: MCP_SERVER_NAME,
         version: MCP_SERVER_VERSION,
@@ -100,6 +108,41 @@ export class McpProtocolController {
       effectiveExecutionMode: catalog.effectiveExecutionMode,
       effectiveDraftOnly: catalog.effectiveDraftOnly,
       availableToolCount: catalog.tools.length,
+    };
+
+    reply.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+    const existingSession = readSingleHeader(req.headers, MCP_SESSION_HEADER);
+    if (existingSession) {
+      reply.header(MCP_SESSION_HEADER, existingSession);
+    }
+
+    const accept = (readSingleHeader(req.headers, "accept") ?? "").toLowerCase();
+    if (accept.includes("text/event-stream") && !accept.includes("application/json")) {
+      reply.header("Content-Type", "text/event-stream; charset=utf-8");
+      reply.header("Cache-Control", "no-cache");
+      return `retry: 5000\nevent: ready\ndata: ${JSON.stringify(summary)}\n\n`;
+    }
+
+    return summary;
+  }
+
+  @Delete()
+  @HttpCode(200)
+  @RequiredOrgPermissions({ mcp: ["read"] })
+  async terminateSession(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const sessionId = readSingleHeader(req.headers, MCP_SESSION_HEADER) ?? null;
+    reply.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+    if (sessionId) {
+      reply.header(MCP_SESSION_HEADER, sessionId);
+    }
+    return {
+      terminated: true,
+      sessionId,
+      organizationId: tenant.organizationId,
     };
   }
 
@@ -111,6 +154,12 @@ export class McpProtocolController {
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    reply.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+    const incomingSessionId = readSingleHeader(req.headers, MCP_SESSION_HEADER);
+    if (incomingSessionId) {
+      reply.header(MCP_SESSION_HEADER, incomingSessionId);
+    }
+
     if (Array.isArray(body)) {
       const responses = [];
       for (const item of body) {
@@ -251,32 +300,33 @@ export class McpProtocolController {
             protocolVersion: MCP_PROTOCOL_VERSION,
             capabilities: {
               tools: { listChanged: false },
+              resources: { subscribe: false, listChanged: false },
             },
             serverInfo: {
               name: MCP_SERVER_NAME,
               version: MCP_SERVER_VERSION,
             },
             instructions:
-              "Scace ERP MCP server enforcing organization security policies, per-client allowlists, draft staging/publishing, undo snapshots, and workforce shift scheduling.",
+              "Scace ERP MCP server enforcing organization security policies, per-client allowlists, draft staging/publishing, undo snapshots, workforce scheduling, inventory management, and procurement.",
           };
 
+          const clientInfo = extractClientInfo(rpc.params);
+          const existingSessionHeader = readSingleHeader(
+            req.headers,
+            MCP_SESSION_HEADER,
+          );
+          const sessionHeader =
+            existingSessionHeader ??
+            encodeSessionId({
+              sessionId: newSessionId(),
+              clientName: clientInfo?.name,
+              clientVersion: clientInfo?.version,
+              protocolVersion: MCP_PROTOCOL_VERSION,
+            });
+          reply.header(MCP_SESSION_HEADER, sessionHeader);
+          reply.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+
           if (posthog) {
-            const clientInfo = extractClientInfo(rpc.params);
-            const existingSessionHeader = readSingleHeader(
-              req.headers,
-              MCP_SESSION_HEADER,
-            );
-            const sessionHeader =
-              existingSessionHeader ??
-              encodeSessionId({
-                sessionId: newSessionId(),
-                clientName: clientInfo?.name,
-                clientVersion: clientInfo?.version,
-                protocolVersion: MCP_PROTOCOL_VERSION,
-              });
-            if (!existingSessionHeader) {
-              reply.header(MCP_SESSION_HEADER, sessionHeader);
-            }
             const ctx = this.buildRequestAnalyticsFields(
               tenant,
               req,
@@ -419,6 +469,141 @@ export class McpProtocolController {
             id,
             result: {
               tools,
+            },
+          };
+        }
+
+        case "resources/list": {
+          const canReadResources =
+            hasOrganizationPermission(
+              tenant.role,
+              { mcp: ["read"] },
+              tenant.grantedScopes,
+            ) ||
+            hasOrganizationPermission(
+              tenant.role,
+              { mcp: ["execute"] },
+              tenant.grantedScopes,
+            );
+          if (!canReadResources) {
+            return {
+              jsonrpc: "2.0",
+              id,
+              error: {
+                code: -32003,
+                message: "Missing mcp:read or mcp:execute scope.",
+              },
+            };
+          }
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              resources: [
+                {
+                  uri: "scace://mcp/policy",
+                  name: "MCP Effective Caller Policy",
+                  description:
+                    "Organization MCP security policy, execution mode, and matched per-client rule overrides.",
+                  mimeType: "application/json",
+                },
+                {
+                  uri: "scace://mcp/tools",
+                  name: "Available MCP Tools Catalog",
+                  description:
+                    "MCP tools currently available to this authenticated caller in the active organization.",
+                  mimeType: "application/json",
+                },
+                {
+                  uri: "scace://mcp/actions/pending",
+                  name: "Pending & Draft MCP Actions",
+                  description:
+                    "Staged MCP drafts and approval-pending actions awaiting manager review or publish.",
+                  mimeType: "application/json",
+                },
+              ],
+            },
+          };
+        }
+
+        case "resources/read": {
+          const canReadResources =
+            hasOrganizationPermission(
+              tenant.role,
+              { mcp: ["read"] },
+              tenant.grantedScopes,
+            ) ||
+            hasOrganizationPermission(
+              tenant.role,
+              { mcp: ["execute"] },
+              tenant.grantedScopes,
+            );
+          if (!canReadResources) {
+            return {
+              jsonrpc: "2.0",
+              id,
+              error: {
+                code: -32003,
+                message: "Missing mcp:read or mcp:execute scope.",
+              },
+            };
+          }
+          const uri =
+            typeof rpc.params?.uri === "string" ? rpc.params.uri.trim() : "";
+          if (!uri) {
+            return {
+              jsonrpc: "2.0",
+              id,
+              error: {
+                code: -32602,
+                message: "resources/read requires params.uri as a non-empty string.",
+              },
+            };
+          }
+
+          let payload: unknown;
+          if (uri === "scace://mcp/policy") {
+            payload = await this.mcpService.getCallerPolicySummary(tenant);
+          } else if (uri === "scace://mcp/tools") {
+            payload = await this.mcpService.listTools(tenant);
+          } else if (uri === "scace://mcp/actions/pending") {
+            const [pendingApproval, drafts] = await Promise.all([
+              this.mcpService.listActions(tenant, {
+                status: McpActionStatus.PENDING_APPROVAL,
+                limit: 25,
+              }),
+              this.mcpService.listActions(tenant, {
+                status: McpActionStatus.DRAFT,
+                limit: 25,
+              }),
+            ]);
+            payload = {
+              organizationId: tenant.organizationId,
+              pendingApproval: pendingApproval.items,
+              drafts: drafts.items,
+            };
+          } else {
+            return {
+              jsonrpc: "2.0",
+              id,
+              error: {
+                code: -32602,
+                message: `Unknown MCP resource URI "${uri}".`,
+              },
+            };
+          }
+
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              contents: [
+                {
+                  uri,
+                  mimeType: "application/json",
+                  text: JSON.stringify(payload),
+                },
+              ],
             },
           };
         }

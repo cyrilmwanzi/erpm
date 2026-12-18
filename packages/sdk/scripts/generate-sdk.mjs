@@ -893,6 +893,20 @@ const OAUTH_BODY_OVERRIDES = {
 }`,
     optional: false,
   },
+  "OAuthProviderController.registerDynamicClient": {
+    typeName: "OAuthDynamicClientRegistrationRequest",
+    definition: `export interface OAuthDynamicClientRegistrationRequest {
+  client_name?: string;
+  redirect_uris: string[];
+  token_endpoint_auth_method?: "none" | "client_secret_basic" | "client_secret_post";
+  grant_types?: string[];
+  response_types?: string[];
+  scope?: string;
+  organization_id?: string;
+  organization_slug?: string;
+}`,
+    optional: false,
+  },
 };
 
 function canTypeBeOmitted(typeStr) {
@@ -985,7 +999,12 @@ function main() {
         const info = getDecoratorNameAndArgs(dec);
         if (!info) continue;
         if (info.name === "Controller") {
-          controllerPrefix = getStringLiteralValue(info.args[0]) ?? "";
+          const arg0 = info.args[0];
+          if (arg0 && isArrayLiteralExpression(arg0)) {
+            controllerPrefix = getStringLiteralValue(arg0.elements[0]) ?? "";
+          } else {
+            controllerPrefix = getStringLiteralValue(arg0) ?? "";
+          }
         } else if (info.name === "RequireActiveOrganization") {
           classRequiresOrganization = true;
         } else if (info.name === "AllowAnonymous" || info.name === "CustomerPublicRoute") {

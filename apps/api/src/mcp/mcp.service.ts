@@ -131,6 +131,28 @@ export class McpService {
     };
   }
 
+  async getCallerPolicySummary(tenant: AuthenticatedOrganization) {
+    const [organizationPolicy, effectivePolicy] = await Promise.all([
+      this.policyService.getSecurityPolicy(tenant),
+      this.policyService.resolveEffectivePolicy(tenant),
+    ]);
+    return {
+      organizationId: tenant.organizationId,
+      principal: {
+        userId: tenant.userId,
+        role: tenant.role,
+        authMethod: tenant.authMethod ?? "COOKIE_SESSION",
+        clientId: tenant.clientId ?? null,
+        oauthClientId: tenant.oauthClientId ?? null,
+        patId: tenant.patId ?? null,
+        isServicePrincipal: Boolean(tenant.isServicePrincipal),
+        grantedScopes: tenant.grantedScopes ?? null,
+      },
+      organizationPolicy,
+      effectivePolicy,
+    };
+  }
+
   async callTool(
     tenant: AuthenticatedOrganization,
     toolName: string,
@@ -169,6 +191,41 @@ export class McpService {
       }
     }
 
+    // Handle read-only governance tool mcp_get_policy
+    if (tool.name === "mcp_get_policy") {
+      const result = await this.getCallerPolicySummary(tenant);
+      if (effective.logReadTools) {
+        await this.prismaService.raw.mcpActionRecord.create({
+          data: {
+            organizationId,
+            actionNumber: generateActionNumber("MCP"),
+            toolName: tool.name,
+            category: tool.category,
+            isMutation: false,
+            status: McpActionStatus.EXECUTED,
+            executionMode: effective.executionMode,
+            authMethod: tenant.authMethod ?? "COOKIE_SESSION",
+            actorUserId: this.auditActorUserId(tenant),
+            oauthClientId: tenant.oauthClientId ?? null,
+            clientId: tenant.clientId ?? null,
+            patId: tenant.patId ?? null,
+            isServicePrincipal: Boolean(tenant.isServicePrincipal),
+            inputArgs: parsedArgs as Prisma.InputJsonValue,
+            resultSummary: {
+              executionMode: effective.executionMode,
+              effectiveDraftOnly: effective.effectiveDraftOnly,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+      }
+      return {
+        outcome: "EXECUTED",
+        toolName: tool.name,
+        result,
+      };
+    }
+
     // Handle read-only governance tool mcp_list_actions
     if (tool.name === "mcp_list_actions") {
       const result = await this.listActions(
@@ -194,6 +251,41 @@ export class McpService {
             inputArgs: parsedArgs as Prisma.InputJsonValue,
             resultSummary: {
               returnedCount: result.items.length,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+      }
+      return {
+        outcome: "EXECUTED",
+        toolName: tool.name,
+        result,
+      };
+    }
+
+    // Handle read-only governance tool mcp_get_action
+    if (tool.name === "mcp_get_action") {
+      const result = await this.getAction(tenant, String(parsedArgs.actionId));
+      if (effective.logReadTools) {
+        await this.prismaService.raw.mcpActionRecord.create({
+          data: {
+            organizationId,
+            actionNumber: generateActionNumber("MCP"),
+            toolName: tool.name,
+            category: tool.category,
+            isMutation: false,
+            status: McpActionStatus.EXECUTED,
+            executionMode: effective.executionMode,
+            authMethod: tenant.authMethod ?? "COOKIE_SESSION",
+            actorUserId: this.auditActorUserId(tenant),
+            oauthClientId: tenant.oauthClientId ?? null,
+            clientId: tenant.clientId ?? null,
+            patId: tenant.patId ?? null,
+            isServicePrincipal: Boolean(tenant.isServicePrincipal),
+            inputArgs: parsedArgs as Prisma.InputJsonValue,
+            resultSummary: {
+              actionId: result.id,
+              status: result.status,
             } as Prisma.InputJsonValue,
             ipAddress: ipAddress ?? null,
           },

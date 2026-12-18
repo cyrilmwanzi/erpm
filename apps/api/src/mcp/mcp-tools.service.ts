@@ -10,13 +10,20 @@ import {
 import {
   AttendanceApprovalStatus,
   AttendanceLogStatus,
+  ItemStatus,
+  ItemType,
+  LocationStatus,
+  LocationType,
   OrganizationContext,
   Prisma,
+  PurchaseOrderStatus,
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   StaffShiftStatus,
+  StockMovementType,
   StockTransferRequestStatus,
   StockTransferStatus,
+  SupplierStatus,
   TimesheetPeriodStatus,
   TransferPriority,
   TransferVarianceReason,
@@ -26,9 +33,13 @@ import {
 } from "@scace/db";
 import { z } from "zod";
 import { PrismaService } from "../database/prisma.service.js";
+import { ItemsService } from "../items/items.service.js";
 import { InventoryService } from "../locations/inventory.service.js";
+import { LocationsService } from "../locations/locations.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { OrderPlanningService } from "../order-planning/order-planning.service.js";
+import { PurchaseOrdersService } from "../procurement/purchase-orders.service.js";
+import { SuppliersService } from "../procurement/suppliers.service.js";
 import { AvailabilityService } from "../staff/availability.service.js";
 import { ManagerApprovalsService } from "../staff/manager-approvals.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
@@ -95,6 +106,18 @@ export class McpToolsService {
     @Optional()
     @Inject(InventoryService)
     private readonly inventoryService?: InventoryService,
+    @Optional()
+    @Inject(LocationsService)
+    private readonly locationsService?: LocationsService,
+    @Optional()
+    @Inject(ItemsService)
+    private readonly itemsService?: ItemsService,
+    @Optional()
+    @Inject(SuppliersService)
+    private readonly suppliersService?: SuppliersService,
+    @Optional()
+    @Inject(PurchaseOrdersService)
+    private readonly purchaseOrdersService?: PurchaseOrdersService,
   ) {
     this.registerAllTools();
   }
@@ -225,6 +248,58 @@ export class McpToolsService {
       execute: async () => {
         throw new BadRequestException(
           "mcp_undo_action must be dispatched through McpService.",
+        );
+      },
+    });
+
+    // 2b. Governance: mcp_get_policy
+    const getPolicySchema = z.object({});
+    this.register({
+      name: "mcp_get_policy",
+      category: "MCP_GOVERNANCE",
+      title: "Inspect Effective MCP Security Policy",
+      description:
+        "Inspect the organization MCP security policy and effective caller execution rules (draft mode, batch limits, allowlists/denylists).",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { mcp: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getPolicySchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getPolicySchema, raw, "mcp_get_policy") as Record<
+          string,
+          unknown
+        >,
+      preview: async () => ({ readOnly: true }),
+      execute: async () => {
+        throw new BadRequestException(
+          "mcp_get_policy must be dispatched through McpService.",
+        );
+      },
+    });
+
+    // 2c. Governance: mcp_get_action
+    const getActionSchema = z.object({
+      actionId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "mcp_get_action",
+      category: "MCP_GOVERNANCE",
+      title: "Get MCP Action Record",
+      description:
+        "Fetch full details, snapshots, and review/publish/undo status for a specific MCP action record.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { mcp: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getActionSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getActionSchema, raw, "mcp_get_action") as Record<
+          string,
+          unknown
+        >,
+      preview: async () => ({ readOnly: true }),
+      execute: async () => {
+        throw new BadRequestException(
+          "mcp_get_action must be dispatched through McpService.",
         );
       },
     });
@@ -2482,6 +2557,927 @@ export class McpToolsService {
         };
       },
     });
+
+    // =====================================================
+    // Locations, Catalog Items & Stock Visibility / Adjustments
+    // =====================================================
+
+    // location_list_locations
+    const listLocationsMcpSchema = z.object({
+      type: z
+        .enum([LocationType.WAREHOUSE, LocationType.RETAIL_STORE])
+        .optional(),
+      status: z
+        .enum([
+          LocationStatus.ACTIVE,
+          LocationStatus.INACTIVE,
+          LocationStatus.ARCHIVED,
+        ])
+        .optional(),
+      search: z.string().trim().max(160).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "location_list_locations",
+      category: "CATALOG_ITEMS",
+      title: "List Organization Locations & Branches",
+      description:
+        "List warehouses and retail branches/locations in the active organization.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { location: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listLocationsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listLocationsMcpSchema, raw, "location_list_locations"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.locationsService) {
+          throw new BadRequestException("LocationsService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.locationsService.listLocations(
+            tenant,
+            args as z.infer<typeof listLocationsMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // item_list_items
+    const listItemsMcpSchema = z.object({
+      type: z
+        .enum([
+          ItemType.SELLABLE,
+          ItemType.MERCH,
+          ItemType.RAW_MATERIAL,
+          ItemType.SERVICE,
+          ItemType.CONSUMABLE,
+        ])
+        .optional(),
+      status: z
+        .enum([ItemStatus.DRAFT, ItemStatus.ACTIVE, ItemStatus.ARCHIVED])
+        .optional(),
+      trackInventory: z.boolean().optional(),
+      includeTemplates: z.boolean().optional(),
+      tag: z.string().trim().min(1).optional(),
+      search: z.string().trim().max(160).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "item_list_items",
+      category: "CATALOG_ITEMS",
+      title: "List Catalog Items & SKUs",
+      description:
+        "Search and filter catalog items/SKUs by type, status, inventory tracking, tags, or SKU/name search.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { item: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listItemsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listItemsMcpSchema, raw, "item_list_items"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.itemsService.listItems(
+            tenant,
+            args as z.infer<typeof listItemsMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // item_get_item
+    const getItemMcpSchema = z.object({
+      itemId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "item_get_item",
+      category: "CATALOG_ITEMS",
+      title: "Get Catalog Item Details",
+      description:
+        "Fetch full catalog item metadata, pricing, variant attributes, add-ons, and engineering summary.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { item: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getItemMcpSchema, raw, "item_get_item"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.itemsService.getItem(
+            tenant,
+            (args as z.infer<typeof getItemMcpSchema>).itemId,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // item_create_item
+    const createItemMcpSchema = z.object({
+      sku: z.string().trim().min(1).max(120),
+      name: z.string().trim().min(1).max(200),
+      description: z.string().trim().max(2000).nullable().optional(),
+      type: z
+        .enum([
+          ItemType.SELLABLE,
+          ItemType.MERCH,
+          ItemType.RAW_MATERIAL,
+          ItemType.SERVICE,
+          ItemType.CONSUMABLE,
+        ])
+        .default(ItemType.SELLABLE),
+      status: z.enum(["DRAFT", "ACTIVE"]).optional(),
+      unitOfMeasure: z.string().trim().min(1).max(32).optional(),
+      currency: z.string().trim().min(3).max(8).optional(),
+      salePriceCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      costPriceCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      trackInventory: z.boolean().optional(),
+      allowNegativeStock: z.boolean().optional(),
+      reorderPoint: z.number().int().min(0).max(1_000_000).nullable().optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      reason: z.string().trim().max(500).optional(),
+    });
+    this.register({
+      name: "item_create_item",
+      category: "CATALOG_ITEMS",
+      title: "Create Catalog Item",
+      description:
+        "Create a new catalog item/SKU with initial pricing and inventory tracking configuration. Supports undo via archival.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { item: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(createItemMcpSchema, raw, "item_create_item"),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createItemMcpSchema>;
+        return {
+          targetEntityType: "Item",
+          sku: data.sku,
+          name: data.name,
+          type: data.type,
+          status: data.status ?? "ACTIVE",
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        const data = args as z.infer<typeof createItemMcpSchema>;
+        const res = await this.itemsService.createItem(tenant, data, ipAddress);
+        return {
+          targetEntityType: "Item",
+          targetEntityId: res.item.id,
+          targetEntityIds: [res.item.id],
+          rollbackStrategy: "ARCHIVE_CREATED_ITEM",
+          beforeSnapshot: null,
+          afterSnapshot: {
+            item: {
+              id: res.item.id,
+              sku: res.item.sku,
+              status: res.item.status,
+            },
+          },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // item_update_item
+    const updateItemMcpSchema = z.object({
+      itemId: z.string().trim().min(1),
+      sku: z.string().trim().min(1).max(120).optional(),
+      name: z.string().trim().min(1).max(200).optional(),
+      description: z.string().trim().max(2000).nullable().optional(),
+      status: z.enum(["DRAFT", "ACTIVE"]).optional(),
+      unitOfMeasure: z.string().trim().min(1).max(32).optional(),
+      currency: z.string().trim().min(3).max(8).optional(),
+      salePriceCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      costPriceCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      trackInventory: z.boolean().optional(),
+      allowNegativeStock: z.boolean().optional(),
+      reorderPoint: z.number().int().min(0).max(1_000_000).nullable().optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      expectedVersion: z.number().int().min(1).optional(),
+      reason: z.string().trim().max(500).optional(),
+    });
+    this.register({
+      name: "item_update_item",
+      category: "CATALOG_ITEMS",
+      title: "Update Catalog Item",
+      description:
+        "Update a catalog item's SKU, name, description, pricing, inventory flags, or tags. Supports optimistic locking and undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { item: ["update"] },
+      inputJsonSchema: zodToMcpJsonSchema(updateItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(updateItemMcpSchema, raw, "item_update_item"),
+      preview: async (tenant, args) => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        const data = args as z.infer<typeof updateItemMcpSchema>;
+        const existing = await this.itemsService.getItem(tenant, data.itemId);
+        return {
+          targetEntityType: "Item",
+          targetEntityId: existing.id,
+          sku: existing.sku,
+          currentVersion: existing.version,
+          proposedChanges: {
+            name: data.name ?? existing.name,
+            status: data.status ?? existing.status,
+            salePriceCents: data.salePriceCents ?? existing.salePriceCents,
+            costPriceCents: data.costPriceCents ?? existing.costPriceCents,
+          },
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const { itemId, ...payload } = args as z.infer<typeof updateItemMcpSchema>;
+        const before = await this.prismaService.raw.item.findFirst({
+          where: { id: itemId, organizationId },
+        });
+        if (!before) {
+          throw new NotFoundException("Catalog item was not found.");
+        }
+        const res = await this.itemsService.updateItem(
+          tenant,
+          itemId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "Item",
+          targetEntityId: res.item.id,
+          targetEntityIds: [res.item.id],
+          rollbackStrategy: "RESTORE_ITEM_FIELDS",
+          beforeSnapshot: {
+            item: {
+              id: before.id,
+              sku: before.sku,
+              name: before.name,
+              description: before.description,
+              status: before.status,
+              unitOfMeasure: before.unitOfMeasure,
+              currency: before.currency,
+              salePriceCents: before.salePriceCents,
+              costPriceCents: before.costPriceCents,
+              trackInventory: before.trackInventory,
+              allowNegativeStock: before.allowNegativeStock,
+              reorderPoint: before.reorderPoint,
+              tags: before.tags,
+              version: before.version,
+            },
+          },
+          afterSnapshot: {
+            item: {
+              id: res.item.id,
+              sku: res.item.sku,
+              status: res.item.status,
+              version: res.item.version,
+            },
+          },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_list_balances
+    const listBalancesMcpSchema = z.object({
+      locationId: z.string().trim().min(1).optional(),
+      itemId: z.string().trim().min(1).optional(),
+      lowStockOnly: z.boolean().optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "inventory_list_balances",
+      category: "INVENTORY_TRANSFERS",
+      title: "List Stock Balances Across Branches",
+      description:
+        "Inspect on-hand, reserved, and available stock balances filtered by branch/location, item, or low-stock status.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listBalancesMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listBalancesMcpSchema, raw, "inventory_list_balances"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.inventoryService.listBalances(
+            tenant,
+            args as z.infer<typeof listBalancesMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_list_movements
+    const listMovementsMcpSchema = z.object({
+      locationId: z.string().trim().min(1).optional(),
+      itemId: z.string().trim().min(1).optional(),
+      type: z
+        .enum([
+          StockMovementType.RECEIPT,
+          StockMovementType.ADJUSTMENT,
+          StockMovementType.TRANSFER_OUT,
+          StockMovementType.TRANSFER_IN,
+          StockMovementType.SALE,
+          StockMovementType.SALE_RETURN,
+          StockMovementType.PRODUCTION_CONSUMPTION,
+          StockMovementType.PRODUCTION_OUTPUT,
+          StockMovementType.EXPIRY_WRITEOFF,
+        ])
+        .optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "inventory_list_movements",
+      category: "INVENTORY_TRANSFERS",
+      title: "List Stock Movements Ledger",
+      description:
+        "Inspect chronological stock ledger movements across receipts, adjustments, branch transfers, sales, and production.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { inventory: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listMovementsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          listMovementsMcpSchema,
+          raw,
+          "inventory_list_movements",
+        ),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.inventoryService.listMovements(
+            tenant,
+            args as z.infer<typeof listMovementsMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // inventory_adjust_stock
+    const adjustStockMcpSchema = z.object({
+      itemId: z.string().trim().min(1),
+      locationId: z.string().trim().min(1),
+      quantityDelta: z
+        .number()
+        .int()
+        .refine((v) => v !== 0, {
+          message: "quantityDelta must be a non-zero integer.",
+        }),
+      reason: z.string().trim().min(1).max(500),
+    });
+    this.register({
+      name: "inventory_adjust_stock",
+      category: "INVENTORY_TRANSFERS",
+      title: "Adjust Inventory Stock Balance",
+      description:
+        "Apply a positive or negative stock adjustment at a location with an immutable StockMovement record. Supports compensating undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { inventory: ["adjust"] },
+      inputJsonSchema: zodToMcpJsonSchema(adjustStockMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(adjustStockMcpSchema, raw, "inventory_adjust_stock"),
+      preview: async (tenant, args) => {
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof adjustStockMcpSchema>;
+        const [item, location, balance] = await Promise.all([
+          this.prismaService.raw.item.findFirst({
+            where: { id: data.itemId, organizationId },
+            select: { id: true, sku: true, name: true },
+          }),
+          this.prismaService.raw.location.findFirst({
+            where: { id: data.locationId, organizationId },
+            select: { id: true, code: true, name: true },
+          }),
+          this.prismaService.raw.stockBalance.findUnique({
+            where: {
+              organizationId_itemId_locationId: {
+                organizationId,
+                itemId: data.itemId,
+                locationId: data.locationId,
+              },
+            },
+            select: { onHandQty: true, reservedQty: true },
+          }),
+        ]);
+        if (!item) throw new NotFoundException("Catalog item was not found.");
+        if (!location) throw new NotFoundException("Location was not found.");
+        const currentQty = balance?.onHandQty ?? 0;
+        return {
+          targetEntityType: "StockBalance",
+          itemId: item.id,
+          sku: item.sku,
+          locationId: location.id,
+          locationCode: location.code,
+          currentOnHandQty: currentQty,
+          quantityDelta: data.quantityDelta,
+          projectedOnHandQty: currentQty + data.quantityDelta,
+          reason: data.reason,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.inventoryService) {
+          throw new BadRequestException("InventoryService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof adjustStockMcpSchema>;
+        const prevBalance = await this.prismaService.raw.stockBalance.findUnique({
+          where: {
+            organizationId_itemId_locationId: {
+              organizationId,
+              itemId: data.itemId,
+              locationId: data.locationId,
+            },
+          },
+          select: { id: true, onHandQty: true },
+        });
+        const res = await this.inventoryService.adjustStock(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "StockBalance",
+          targetEntityId: res.balance.id,
+          targetEntityIds: [res.balance.id, res.movement.id],
+          rollbackStrategy: "REVERT_STOCK_ADJUSTMENT",
+          beforeSnapshot: {
+            adjustment: {
+              itemId: data.itemId,
+              locationId: data.locationId,
+              previousOnHandQty: prevBalance?.onHandQty ?? 0,
+              appliedDelta: data.quantityDelta,
+            },
+          },
+          afterSnapshot: {
+            adjustment: {
+              balanceId: res.balance.id,
+              movementId: res.movement.id,
+              onHandQtyAfter: res.balance.onHandQty,
+            },
+          },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // =====================================================
+    // Procurement, Suppliers, Purchase Orders & Goods Receipts
+    // =====================================================
+
+    // procurement_list_suppliers
+    const listSuppliersMcpSchema = z.object({
+      status: z
+        .enum([
+          SupplierStatus.ACTIVE,
+          SupplierStatus.INACTIVE,
+          SupplierStatus.ARCHIVED,
+        ])
+        .optional(),
+      search: z.string().trim().max(160).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "procurement_list_suppliers",
+      category: "PROCUREMENT",
+      title: "List Suppliers & Vendors",
+      description:
+        "List procurement suppliers filtered by status or search query across code, name, or email.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { supplier: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listSuppliersMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          listSuppliersMcpSchema,
+          raw,
+          "procurement_list_suppliers",
+        ),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.suppliersService) {
+          throw new BadRequestException("SuppliersService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.suppliersService.listSuppliers(
+            tenant,
+            args as z.infer<typeof listSuppliersMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_list_purchase_orders
+    const listPurchaseOrdersMcpSchema = z.object({
+      status: z
+        .enum([
+          PurchaseOrderStatus.DRAFT,
+          PurchaseOrderStatus.SUBMITTED,
+          PurchaseOrderStatus.PARTIALLY_RECEIVED,
+          PurchaseOrderStatus.RECEIVED,
+          PurchaseOrderStatus.CANCELLED,
+        ])
+        .optional(),
+      supplierId: z.string().trim().min(1).optional(),
+      locationId: z.string().trim().min(1).optional(),
+      search: z.string().trim().max(120).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "procurement_list_purchase_orders",
+      category: "PROCUREMENT",
+      title: "List Purchase Orders",
+      description:
+        "List purchase orders filtered by status, supplier, destination location, or PO number.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { purchaseOrder: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listPurchaseOrdersMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          listPurchaseOrdersMcpSchema,
+          raw,
+          "procurement_list_purchase_orders",
+        ),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.purchaseOrdersService.listPurchaseOrders(
+            tenant,
+            args as z.infer<typeof listPurchaseOrdersMcpSchema>,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_get_purchase_order
+    const getPurchaseOrderMcpSchema = z.object({
+      poId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "procurement_get_purchase_order",
+      category: "PROCUREMENT",
+      title: "Get Purchase Order Details",
+      description:
+        "Fetch full purchase order details including line open quantities, pack conversions, and goods receipts.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { purchaseOrder: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getPurchaseOrderMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          getPurchaseOrderMcpSchema,
+          raw,
+          "procurement_get_purchase_order",
+        ),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        return {
+          resultSummary: (await this.purchaseOrdersService.getPurchaseOrder(
+            tenant,
+            (args as z.infer<typeof getPurchaseOrderMcpSchema>).poId,
+          )) as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_create_purchase_order
+    const createPurchaseOrderMcpSchema = z.object({
+      poNumber: z.string().trim().min(1).max(64).optional(),
+      supplierId: z.string().trim().min(1),
+      locationId: z.string().trim().min(1),
+      currency: z.string().trim().min(3).max(8).optional(),
+      priceBookId: z.string().trim().min(1).nullable().optional(),
+      promoCodes: z.array(z.string().trim().min(1)).max(10).optional(),
+      taxCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      expectedAt: isoDateOrDatetime.nullable().optional(),
+      notes: z.string().trim().max(2000).nullable().optional(),
+      lines: z
+        .array(
+          z.object({
+            itemId: z.string().trim().min(1),
+            packId: z.string().trim().min(1).nullable().optional(),
+            orderedQty: z.number().int().min(1).max(1_000_000),
+            unitCostCents: z.number().int().min(0).max(1_000_000_000).optional(),
+            supplierSku: z.string().trim().max(120).nullable().optional(),
+            description: z.string().trim().max(500).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(100),
+    });
+    this.register({
+      name: "procurement_create_purchase_order",
+      category: "PROCUREMENT",
+      title: "Create Draft Purchase Order",
+      description:
+        "Create a new DRAFT purchase order for a supplier and destination location with contract pricing evaluation. Supports undo via cancellation.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { purchaseOrder: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createPurchaseOrderMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          createPurchaseOrderMcpSchema,
+          raw,
+          "procurement_create_purchase_order",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof createPurchaseOrderMcpSchema>).lines.length,
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createPurchaseOrderMcpSchema>;
+        return {
+          targetEntityType: "PurchaseOrder",
+          supplierId: data.supplierId,
+          locationId: data.locationId,
+          lineCount: data.lines.length,
+          expectedAt: data.expectedAt ?? null,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const data = args as z.infer<typeof createPurchaseOrderMcpSchema>;
+        const created = await this.purchaseOrdersService.createPurchaseOrder(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: created.id,
+          targetEntityIds: [created.id],
+          rollbackStrategy: "CANCEL_CREATED_PURCHASE_ORDER",
+          beforeSnapshot: null,
+          afterSnapshot: {
+            purchaseOrder: {
+              id: created.id,
+              poNumber: created.poNumber,
+              status: created.status,
+            },
+          },
+          resultSummary: created as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_submit_purchase_order
+    const submitPurchaseOrderMcpSchema = z.object({
+      poId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "procurement_submit_purchase_order",
+      category: "PROCUREMENT",
+      title: "Submit Draft Purchase Order",
+      description:
+        "Submit a DRAFT purchase order to the supplier so deliveries can be staged and received. Supports undo back to DRAFT before goods receipt.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { purchaseOrder: ["submit"] },
+      inputJsonSchema: zodToMcpJsonSchema(submitPurchaseOrderMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          submitPurchaseOrderMcpSchema,
+          raw,
+          "procurement_submit_purchase_order",
+        ),
+      preview: async (tenant, args) => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const po = await this.purchaseOrdersService.getPurchaseOrder(
+          tenant,
+          (args as z.infer<typeof submitPurchaseOrderMcpSchema>).poId,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: po.id,
+          poNumber: po.poNumber,
+          currentStatus: po.status,
+          targetStatus: PurchaseOrderStatus.SUBMITTED,
+          totalCents: po.totalCents,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const organizationId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof submitPurchaseOrderMcpSchema>;
+        const before = await this.prismaService.raw.purchaseOrder.findFirst({
+          where: { id: data.poId, organizationId },
+        });
+        if (!before) {
+          throw new NotFoundException("Purchase order was not found.");
+        }
+        const submitted = await this.purchaseOrdersService.submitPurchaseOrder(
+          tenant,
+          data.poId,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: submitted.id,
+          targetEntityIds: [submitted.id],
+          rollbackStrategy: "REVERT_SUBMITTED_PURCHASE_ORDER",
+          beforeSnapshot: {
+            purchaseOrder: {
+              id: before.id,
+              status: before.status,
+              submittedAt: before.submittedAt?.toISOString() ?? null,
+              submittedByUserId: before.submittedByUserId,
+            },
+          },
+          afterSnapshot: {
+            purchaseOrder: {
+              id: submitted.id,
+              status: submitted.status,
+            },
+          },
+          resultSummary: submitted as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_cancel_purchase_order
+    const cancelPurchaseOrderMcpSchema = z.object({
+      poId: z.string().trim().min(1),
+      reason: z.string().trim().max(500).optional(),
+    });
+    this.register({
+      name: "procurement_cancel_purchase_order",
+      category: "PROCUREMENT",
+      title: "Cancel Purchase Order",
+      description:
+        "Cancel a DRAFT or SUBMITTED purchase order that has no received goods.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { purchaseOrder: ["cancel"] },
+      inputJsonSchema: zodToMcpJsonSchema(cancelPurchaseOrderMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          cancelPurchaseOrderMcpSchema,
+          raw,
+          "procurement_cancel_purchase_order",
+        ),
+      preview: async (tenant, args) => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const data = args as z.infer<typeof cancelPurchaseOrderMcpSchema>;
+        const po = await this.purchaseOrdersService.getPurchaseOrder(
+          tenant,
+          data.poId,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: po.id,
+          poNumber: po.poNumber,
+          currentStatus: po.status,
+          reason: data.reason ?? null,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const data = args as z.infer<typeof cancelPurchaseOrderMcpSchema>;
+        const cancelled = await this.purchaseOrdersService.cancelPurchaseOrder(
+          tenant,
+          data.poId,
+          data.reason,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: cancelled.id,
+          targetEntityIds: [cancelled.id],
+          resultSummary: cancelled as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // procurement_receive_goods
+    const receiveGoodsMcpSchema = z.object({
+      poId: z.string().trim().min(1),
+      receiptNumber: z.string().trim().min(1).max(64).optional(),
+      locationId: z.string().trim().min(1).optional(),
+      carrier: z.string().trim().max(120).nullable().optional(),
+      trackingNumber: z.string().trim().max(120).nullable().optional(),
+      packingSlipNumber: z.string().trim().max(120).nullable().optional(),
+      notes: z.string().trim().max(1000).optional(),
+      lines: z
+        .array(
+          z.object({
+            purchaseOrderLineId: z.string().trim().min(1),
+            receivedQty: z.number().int().min(1).max(1_000_000).optional(),
+            packId: z.string().trim().min(1).nullable().optional(),
+            packQty: z.number().int().min(0).max(1_000_000).optional(),
+            looseBaseQty: z.number().int().min(0).max(1_000_000).optional(),
+            baseQty: z.number().int().min(1).max(1_000_000).optional(),
+            lotNumber: z.string().trim().max(120).nullable().optional(),
+            batchCode: z.string().trim().max(120).nullable().optional(),
+            manufacturedAt: isoDateOrDatetime.nullable().optional(),
+            expiresAt: isoDateOrDatetime.nullable().optional(),
+            serialNumbers: z.array(z.string().trim().min(1)).max(500).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(100),
+    });
+    this.register({
+      name: "procurement_receive_goods",
+      category: "PROCUREMENT",
+      title: "Record Purchase Order Goods Receipt",
+      description:
+        "Stage a delivery/goods receipt against a SUBMITTED or PARTIALLY_RECEIVED purchase order with lot, batch, and expiry metadata.",
+      isMutation: true,
+      reversible: false,
+      requiredPermissions: { purchaseOrder: ["receive"] },
+      inputJsonSchema: zodToMcpJsonSchema(receiveGoodsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          receiveGoodsMcpSchema,
+          raw,
+          "procurement_receive_goods",
+        ),
+      checkBatchSize: (args) =>
+        (args as z.infer<typeof receiveGoodsMcpSchema>).lines.length,
+      preview: async (tenant, args) => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const data = args as z.infer<typeof receiveGoodsMcpSchema>;
+        const po = await this.purchaseOrdersService.getPurchaseOrder(
+          tenant,
+          data.poId,
+        );
+        return {
+          targetEntityType: "PurchaseOrder",
+          targetEntityId: po.id,
+          poNumber: po.poNumber,
+          currentStatus: po.status,
+          receivedLineCount: data.lines.length,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.purchaseOrdersService) {
+          throw new BadRequestException("PurchaseOrdersService is unavailable.");
+        }
+        const { poId, ...payload } = args as z.infer<typeof receiveGoodsMcpSchema>;
+        const res = await this.purchaseOrdersService.receiveGoods(
+          tenant,
+          poId,
+          payload,
+          ipAddress,
+        );
+        const receiptId =
+          typeof res.receipt === "object" && res.receipt && "id" in res.receipt
+            ? String((res.receipt as { id: string }).id)
+            : null;
+        return {
+          targetEntityType: "GoodsReceipt",
+          targetEntityId: receiptId,
+          targetEntityIds: receiptId ? [receiptId, poId] : [poId],
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
   }
 
   private captureWorkItemReviewSnapshot(item: {
@@ -3148,6 +4144,246 @@ export class McpToolsService {
       return {
         rollbackStrategy: strategy,
         restoredRequestId: restored.id,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "ARCHIVE_CREATED_ITEM") {
+      const snap = params.afterSnapshot?.item as
+        | { id: string; sku?: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing afterSnapshot.item.id for rollback.");
+      }
+      const cur = await tx.item.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target catalog item no longer exists.");
+      }
+      if (cur.status !== ItemStatus.ARCHIVED) {
+        await tx.item.update({
+          where: { id: cur.id },
+          data: {
+            status: ItemStatus.ARCHIVED,
+            archivedAt: new Date(),
+            updatedByUserId: tenant.userId,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        archivedItemId: cur.id,
+        status: ItemStatus.ARCHIVED,
+      };
+    }
+
+    if (strategy === "RESTORE_ITEM_FIELDS") {
+      const snap = params.beforeSnapshot?.item as
+        | {
+            id: string;
+            sku: string;
+            name: string;
+            description: string | null;
+            status: ItemStatus;
+            unitOfMeasure: string;
+            currency: string;
+            salePriceCents: number;
+            costPriceCents: number;
+            trackInventory: boolean;
+            allowNegativeStock: boolean;
+            reorderPoint: number | null;
+            tags: string[];
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing beforeSnapshot.item for rollback.");
+      }
+      const cur = await tx.item.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target catalog item no longer exists.");
+      }
+      const restored = await tx.item.update({
+        where: { id: cur.id },
+        data: {
+          sku: snap.sku,
+          name: snap.name,
+          description: snap.description,
+          status: snap.status,
+          unitOfMeasure: snap.unitOfMeasure,
+          currency: snap.currency,
+          salePriceCents: snap.salePriceCents,
+          costPriceCents: snap.costPriceCents,
+          trackInventory: snap.trackInventory,
+          allowNegativeStock: snap.allowNegativeStock,
+          reorderPoint: snap.reorderPoint,
+          tags: snap.tags,
+          version: cur.version + 1,
+          updatedByUserId: tenant.userId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredItemId: restored.id,
+        restoredVersion: restored.version,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "REVERT_STOCK_ADJUSTMENT") {
+      const snap = params.beforeSnapshot?.adjustment as
+        | {
+            itemId: string;
+            locationId: string;
+            appliedDelta: number;
+          }
+        | undefined;
+      if (!snap?.itemId || !snap?.locationId || !snap?.appliedDelta) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.adjustment for rollback.",
+        );
+      }
+      const compensatingDelta = -snap.appliedDelta;
+      const [item, balance] = await Promise.all([
+        tx.item.findFirst({
+          where: { id: snap.itemId, organizationId: params.organizationId },
+        }),
+        tx.stockBalance.findUnique({
+          where: {
+            organizationId_itemId_locationId: {
+              organizationId: params.organizationId,
+              itemId: snap.itemId,
+              locationId: snap.locationId,
+            },
+          },
+        }),
+      ]);
+      if (!item || !balance) {
+        throw new NotFoundException(
+          "Target catalog item or stock balance no longer exists.",
+        );
+      }
+      const nextQty = balance.onHandQty + compensatingDelta;
+      if (nextQty < 0 && !item.allowNegativeStock && !params.force) {
+        throw new ConflictException(
+          `Cannot revert stock adjustment on SKU "${item.sku}": resulting stock (${nextQty}) would be negative.`,
+        );
+      }
+      const updatedBalance = await tx.stockBalance.update({
+        where: { id: balance.id },
+        data: { onHandQty: nextQty },
+      });
+      const movement = await tx.stockMovement.create({
+        data: {
+          organizationId: params.organizationId,
+          itemId: snap.itemId,
+          locationId: snap.locationId,
+          type: StockMovementType.ADJUSTMENT,
+          quantityDelta: compensatingDelta,
+          balanceAfter: updatedBalance.onHandQty,
+          referenceType: "McpActionUndo",
+          referenceId: params.actionId,
+          reason:
+            params.reason?.trim() || `Undone MCP action ${params.actionId}`,
+          actorUserId: tenant.userId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        balanceId: updatedBalance.id,
+        movementId: movement.id,
+        compensatingDelta,
+        onHandQtyAfter: updatedBalance.onHandQty,
+      };
+    }
+
+    if (strategy === "CANCEL_CREATED_PURCHASE_ORDER") {
+      const snap = params.afterSnapshot?.purchaseOrder as
+        | { id: string; poNumber?: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing afterSnapshot.purchaseOrder.id for rollback.",
+        );
+      }
+      const cur = await tx.purchaseOrder.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+        include: { lines: true },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target purchase order no longer exists.");
+      }
+      if (
+        !params.force &&
+        (cur.status !== PurchaseOrderStatus.DRAFT &&
+          cur.status !== PurchaseOrderStatus.SUBMITTED ||
+          cur.lines.some((l) => l.receivedQty > 0))
+      ) {
+        throw new ConflictException(
+          `Cannot undo created PO ${cur.poNumber}: already in status ${cur.status} or has receipts.`,
+        );
+      }
+      if (cur.status !== PurchaseOrderStatus.CANCELLED) {
+        await tx.purchaseOrder.update({
+          where: { id: cur.id },
+          data: {
+            status: PurchaseOrderStatus.CANCELLED,
+            cancelledAt: new Date(),
+            updatedByUserId: tenant.userId,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        cancelledPoId: cur.id,
+        status: PurchaseOrderStatus.CANCELLED,
+      };
+    }
+
+    if (strategy === "REVERT_SUBMITTED_PURCHASE_ORDER") {
+      const snap = params.beforeSnapshot?.purchaseOrder as
+        | {
+            id: string;
+            status: PurchaseOrderStatus;
+            submittedAt: string | null;
+            submittedByUserId: string | null;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.purchaseOrder for rollback.",
+        );
+      }
+      const cur = await tx.purchaseOrder.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+        include: { goodsReceipts: { select: { id: true } } },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target purchase order no longer exists.");
+      }
+      if (
+        !params.force &&
+        (cur.status !== PurchaseOrderStatus.SUBMITTED ||
+          cur.goodsReceipts.length > 0)
+      ) {
+        throw new ConflictException(
+          `Cannot revert PO ${cur.poNumber} back to DRAFT: status is ${cur.status} with ${cur.goodsReceipts.length} goods receipt(s).`,
+        );
+      }
+      const restored = await tx.purchaseOrder.update({
+        where: { id: cur.id },
+        data: {
+          status: snap.status,
+          submittedAt: snap.submittedAt ? new Date(snap.submittedAt) : null,
+          submittedByUserId: snap.submittedByUserId,
+          updatedByUserId: tenant.userId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredPoId: restored.id,
         restoredStatus: restored.status,
       };
     }
