@@ -11,6 +11,9 @@ data object SplashRoute : ScaceRoute
 data object SignInRoute : ScaceRoute
 
 @Serializable
+data object HomeRoute : ScaceRoute
+
+@Serializable
 data object ShiftsRoute : ScaceRoute
 
 @Serializable

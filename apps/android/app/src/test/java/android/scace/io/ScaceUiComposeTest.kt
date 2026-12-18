@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,11 +17,21 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import android.scace.io.auth.AuthUiState
 import android.scace.io.auth.EmailOtpPurpose
+import android.scace.io.data.local.ApprovalRequestEntity
+import android.scace.io.data.local.BranchEntity
 import android.scace.io.data.local.NotificationEntity
 import android.scace.io.data.local.ShiftEntity
 import android.scace.io.data.local.ShiftSwapRequestEntity
+import android.scace.io.data.local.TaskEntity
 import android.scace.io.data.preferences.UserPreferences
+import android.scace.io.ui.components.ScaceBottomBar
+import android.scace.io.ui.navigation.HomeRoute
+import android.scace.io.ui.navigation.ScaceRoute
+import android.scace.io.ui.navigation.ScheduleRoute
+import android.scace.io.ui.navigation.SettingsRoute
+import android.scace.io.ui.navigation.TasksRoute
 import android.scace.io.ui.screens.auth.SignInScreen
+import android.scace.io.ui.screens.home.HomeScreen
 import android.scace.io.ui.screens.notifications.NotificationDetailScreen
 import android.scace.io.ui.screens.schedule.ScheduleScreen
 import android.scace.io.ui.screens.settings.AppearanceScreen
@@ -328,5 +340,253 @@ class ScaceUiComposeTest {
         composeTestRule.waitForIdle()
 
         assertEquals("inv_42" to "INV-inv_42", accepted)
+    }
+
+    @Test
+    fun testCompactBottomBarRendersFourTabsAndExcludesShifts() {
+        var selectedRoute by mutableStateOf<ScaceRoute>(HomeRoute)
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                ScaceBottomBar(
+                    currentRoute = selectedRoute,
+                    onNavigateTab = { selectedRoute = it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("scace_bottom_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_home").assertIsDisplayed().assertIsSelected()
+        composeTestRule.onNodeWithTag("tab_schedule").assertIsDisplayed().assertIsNotSelected()
+        composeTestRule.onNodeWithTag("tab_tasks").assertIsDisplayed().assertIsNotSelected()
+        composeTestRule.onNodeWithTag("tab_settings").assertIsDisplayed().assertIsNotSelected()
+        composeTestRule.onNodeWithTag("tab_shifts").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("tab_tasks").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(TasksRoute, selectedRoute)
+        composeTestRule.onNodeWithTag("tab_tasks").assertIsSelected()
+        composeTestRule.onNodeWithTag("tab_home").assertIsNotSelected()
+
+        composeTestRule.onNodeWithTag("tab_schedule").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(ScheduleRoute, selectedRoute)
+
+        composeTestRule.onNodeWithTag("tab_settings").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(SettingsRoute, selectedRoute)
+    }
+
+    @Test
+    fun testHomeScreenStaffViewRendersBannerShortcutsAndActivity() {
+        var openedShifts = false
+        var openedCreateTask = false
+        var openedNotificationId: String? = null
+
+        val sampleShift = ShiftEntity(
+            id = "SHF-100",
+            title = "Morning Floor Ops",
+            dateLabel = "Today",
+            dayNumber = 18,
+            dayShort = "Fri",
+            timeRange = "08:00 – 16:00",
+            hoursLabel = "8.0h",
+            station = "Register 1",
+            branchName = "Central Hub",
+            supervisor = "Alex",
+            roleLabel = "Associate",
+            status = "On Duty",
+            isCurrentActive = true,
+            elapsedMinutes = 95
+        )
+        val sampleTask = TaskEntity(
+            id = "TSK-1",
+            title = "Restock Dairy Aisle",
+            description = "Check expiry tags",
+            priority = "High Priority",
+            dueTime = "10:00",
+            dueDate = "Today",
+            stationArea = "Cold Chain",
+            assignedBy = "Alex",
+            assignee = "Maya",
+            linkedShiftId = "SHF-100",
+            supervisorNote = "",
+            status = "Open"
+        )
+        val sampleNotif = NotificationEntity(
+            id = "NOTIF-1",
+            category = "Task",
+            filterBucket = "Tasks",
+            title = "New shift task assigned",
+            body = "Complete cold chain temperature check.",
+            fullMessage = "Complete cold chain temperature check.",
+            timeAgo = "5m ago",
+            timestampFull = "2026-12-18T08:00:00Z",
+            referenceId = "TSK-1",
+            referenceStation = "Cold Chain",
+            requestedBy = "Alex",
+            coveringStaff = "Maya",
+            isUnread = true,
+            isToday = true,
+            targetType = "TASK"
+        )
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                HomeScreen(
+                    preferences = UserPreferences(
+                        fullName = "Maya Lin",
+                        defaultBranchCode = "CHB",
+                        isSupervisorMode = false
+                    ),
+                    shifts = listOf(sampleShift),
+                    tasks = listOf(sampleTask),
+                    approvals = emptyList(),
+                    notifications = listOf(sampleNotif),
+                    branches = listOf(
+                        BranchEntity(
+                            code = "CHB",
+                            shortCode = "CHB",
+                            name = "Central Hub",
+                            address = "100 Main St",
+                            terminalsSummary = "4 POS",
+                            status = "Open",
+                            todaySalesAmount = 25000,
+                            activeStaffCount = 6,
+                            totalStaffCount = 8,
+                            latitude = 0.0,
+                            longitude = 0.0
+                        )
+                    ),
+                    canManageApprovals = false,
+                    onOpenShifts = { openedShifts = true },
+                    onOpenSchedule = {},
+                    onOpenTasks = {},
+                    onOpenCreateTask = { openedCreateTask = true },
+                    onOpenNotifications = {},
+                    onOpenNotification = { openedNotificationId = it.id },
+                    onOpenProfile = {},
+                    onOpenDefaultBranch = {},
+                    onOpenPasskeys = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Welcome, Maya").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_shift_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_kpi_strip").assertIsDisplayed()
+
+        // Staff shortcuts visible; supervisor-only shortcuts hidden
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_shifts"))
+        composeTestRule.onNodeWithTag("shortcut_shifts").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("shortcut_create_task").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("shortcut_approvals").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("shortcut_admin_hub").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("home_open_shifts_button"))
+        composeTestRule.onNodeWithTag("home_open_shifts_button").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(openedShifts)
+
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_create_task"))
+        composeTestRule.onNodeWithTag("shortcut_create_task").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(openedCreateTask)
+
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("home_activity_item_NOTIF-1"))
+        composeTestRule.onNodeWithTag("home_activity_item_NOTIF-1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("NOTIF-1", openedNotificationId)
+    }
+
+    @Test
+    fun testHomeScreenSupervisorShowsEnterpriseShortcuts() {
+        var openedApprovals = false
+        var openedAdminHub = false
+
+        val pendingApproval = ApprovalRequestEntity(
+            id = "APR-1",
+            title = "Leave Request",
+            subtitle = "1 day",
+            category = "Leave",
+            description = "Personal leave",
+            status = "Pending"
+        )
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                HomeScreen(
+                    preferences = UserPreferences(
+                        fullName = "Alex Morgan",
+                        isSupervisorMode = true
+                    ),
+                    shifts = emptyList(),
+                    tasks = emptyList(),
+                    approvals = listOf(pendingApproval),
+                    notifications = emptyList(),
+                    branches = emptyList(),
+                    canManageApprovals = true,
+                    onOpenShifts = {},
+                    onOpenSchedule = {},
+                    onOpenTasks = {},
+                    onOpenCreateTask = {},
+                    onOpenNotifications = {},
+                    onOpenNotification = {},
+                    onOpenProfile = {},
+                    onOpenDefaultBranch = {},
+                    onOpenPasskeys = {},
+                    onOpenApprovals = { openedApprovals = true },
+                    onOpenAdminHub = { openedAdminHub = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Supervisor").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_approvals"))
+        composeTestRule.onNodeWithTag("shortcut_approvals").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(openedApprovals)
+
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_admin_hub"))
+        composeTestRule.onNodeWithTag("shortcut_admin_hub").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(openedAdminHub)
+
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_branch_sales"))
+        composeTestRule.onNodeWithTag("shortcut_branch_sales").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("shortcut_branches"))
+        composeTestRule.onNodeWithTag("shortcut_branches").assertIsDisplayed()
+    }
+
+    @Test
+    fun testShiftsScreenOptionalBackButtonTriggersCallback() {
+        var backClicked = false
+
+        composeTestRule.setContent {
+            ScaceTheme {
+                ShiftsScreen(
+                    preferences = UserPreferences(),
+                    shifts = emptyList(),
+                    teamMembers = emptyList(),
+                    branches = emptyList(),
+                    openTasksCount = 0,
+                    unreadNotificationsCount = 0,
+                    geofenceStatus = null,
+                    bannerMessage = null,
+                    onClearBanner = {},
+                    onToggleBreak = {},
+                    onToggleClockInOut = { _, _ -> },
+                    onVerifyLocationGeofence = {},
+                    onOpenNotifications = {},
+                    onOpenProfile = {},
+                    onOpenFullRoster = {},
+                    onBack = { backClicked = true }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("shifts_back_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(backClicked)
     }
 }

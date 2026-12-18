@@ -51,6 +51,7 @@ import android.scace.io.ui.navigation.BranchSalesRoute
 import android.scace.io.ui.navigation.BranchesRoute
 import android.scace.io.ui.navigation.CreateTaskRoute
 import android.scace.io.ui.navigation.DefaultBranchRoute
+import android.scace.io.ui.navigation.HomeRoute
 import android.scace.io.ui.navigation.LanguageRegionRoute
 import android.scace.io.ui.navigation.NotificationDetailRoute
 import android.scace.io.ui.navigation.NotificationsRoute
@@ -72,6 +73,7 @@ import android.scace.io.ui.screens.admin.BranchSalesScreen
 import android.scace.io.ui.screens.admin.BranchesScreen
 import android.scace.io.ui.screens.admin.SaleDetailScreen
 import android.scace.io.ui.screens.auth.SignInScreen
+import android.scace.io.ui.screens.home.HomeScreen
 import android.scace.io.ui.screens.notifications.NotificationDetailScreen
 import android.scace.io.ui.screens.notifications.NotificationsScreen
 import android.scace.io.ui.screens.profile.ProfileScreen
@@ -195,7 +197,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
         val destination = backStackEntry?.destination
 
         val currentMainTab: ScaceRoute? = when {
-            destination?.hasRoute<ShiftsRoute>() == true -> ShiftsRoute
+            destination?.hasRoute<HomeRoute>() == true -> HomeRoute
             destination?.hasRoute<ScheduleRoute>() == true -> ScheduleRoute
             destination?.hasRoute<TasksRoute>() == true -> TasksRoute
             destination?.hasRoute<SettingsRoute>() == true -> SettingsRoute
@@ -205,6 +207,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
         val currentScreenName: String? = when {
             destination?.hasRoute<SplashRoute>() == true -> "splash"
             destination?.hasRoute<SignInRoute>() == true -> "sign_in"
+            destination?.hasRoute<HomeRoute>() == true -> "home"
             destination?.hasRoute<ShiftsRoute>() == true -> "shifts"
             destination?.hasRoute<ScheduleRoute>() == true -> "schedule"
             destination?.hasRoute<TasksRoute>() == true -> "tasks"
@@ -245,7 +248,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                 return@LaunchedEffect
             }
             if (preferences.isLoggedIn && destination?.hasRoute<SignInRoute>() == true) {
-                navController.navigate(ShiftsRoute) {
+                navController.navigate(HomeRoute) {
                     popUpTo<SignInRoute> { inclusive = true }
                     launchSingleTop = true
                 }
@@ -259,7 +262,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
 
         val navigateTab: (ScaceRoute) -> Unit = { route ->
             navController.navigate(route) {
-                popUpTo<ShiftsRoute> { saveState = true }
+                popUpTo<HomeRoute> { saveState = true }
                 launchSingleTop = true
                 restoreState = true
             }
@@ -306,7 +309,11 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                         }
                     }
                 }
-                target.targetType == "SHIFT" || target.targetType == "HANDOVER" -> navigateTab(ShiftsRoute)
+                target.targetType == "SHIFT" || target.targetType == "HANDOVER" -> {
+                    navController.navigate(ShiftsRoute) {
+                        launchSingleTop = true
+                    }
+                }
                 else -> {
                     navController.navigate(NotificationsRoute) {
                         launchSingleTop = true
@@ -387,7 +394,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 isSessionRestored = isSessionRestored,
                                 onSplashComplete = {
                                     if (preferences.isLoggedIn) {
-                                        navController.navigate(ShiftsRoute) {
+                                        navController.navigate(HomeRoute) {
                                             popUpTo<SplashRoute> { inclusive = true }
                                             launchSingleTop = true
                                         }
@@ -411,14 +418,14 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                     viewModel.signInWithEmailOtp(
                                         email = email,
                                         otp = otp,
-                                        onSuccess = { navController.navigateToShiftsAfterSignIn() }
+                                        onSuccess = { navController.navigateToHomeAfterSignIn() }
                                     )
                                 },
                                 onSignInPasskey = { activityCtx, emailHint, onError ->
                                     viewModel.signInWithPasskey(
                                         activityContext = activityCtx,
                                         emailHint = emailHint,
-                                        onSuccess = { navController.navigateToShiftsAfterSignIn() },
+                                        onSuccess = { navController.navigateToHomeAfterSignIn() },
                                         onError = onError
                                     )
                                 },
@@ -427,7 +434,7 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                         email = email,
                                         password = password,
                                         keepSignedIn = keepSignedIn,
-                                        onSuccess = { navController.navigateToShiftsAfterSignIn() }
+                                        onSuccess = { navController.navigateToHomeAfterSignIn() }
                                     )
                                 },
                                 onVerifyEmailOtp = viewModel::verifyEmailOtp,
@@ -438,6 +445,52 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onDismissVerificationPrompt = viewModel::dismissVerificationPrompt,
                                 onResetOtpPrompt = viewModel::resetOtpPrompt,
                                 onClearAuthMessages = viewModel::clearAuthMessages
+                            )
+                        }
+
+                        composable<HomeRoute> {
+                            LaunchedEffect(canManageApprovals, preferences.isSupervisorMode) {
+                                if (canManageApprovals || preferences.isSupervisorMode) {
+                                    viewModel.loadSalesSummary()
+                                }
+                            }
+                            HomeScreen(
+                                preferences = preferences,
+                                shifts = shifts,
+                                tasks = tasks,
+                                approvals = approvals,
+                                notifications = notifications,
+                                branches = branches,
+                                teamMembers = teamMembers,
+                                shiftSwaps = shiftSwaps,
+                                canManageApprovals = canManageApprovals,
+                                passkeyCount = effectivePasskeyCount,
+                                shiftWorkspace = shiftWorkspace,
+                                deviceCheckIn = deviceCheckIn,
+                                geofenceStatus = geofenceStatus,
+                                salesSummary = salesSummary,
+                                bannerMessage = bannerMessage,
+                                onClearBanner = viewModel::clearBanner,
+                                onOpenShifts = {
+                                    navController.navigate(ShiftsRoute) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenSchedule = { navigateTab(ScheduleRoute) },
+                                onOpenTasks = { navigateTab(TasksRoute) },
+                                onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
+                                onOpenNotifications = { navController.navigate(NotificationsRoute) },
+                                onOpenNotification = { item ->
+                                    viewModel.markNotificationRead(item)
+                                    navController.navigate(NotificationDetailRoute(item.id))
+                                },
+                                onOpenProfile = { navController.navigate(ProfileRoute) },
+                                onOpenDefaultBranch = { navController.navigate(DefaultBranchRoute) },
+                                onOpenPasskeys = { navController.navigate(PasskeysRoute) },
+                                onOpenApprovals = { navController.navigate(ApprovalsRoute) },
+                                onOpenAdminHub = { navController.navigate(AdminHubRoute) },
+                                onOpenBranches = { navController.navigate(BranchesRoute) },
+                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) }
                             )
                         }
 
@@ -466,7 +519,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onCheckOutDevice = viewModel::checkOutDevice,
                                 onDismissClockOutDialog = viewModel::dismissClockOutDialog,
                                 onSubmitClockOutWithHandover = viewModel::submitClockOutWithHandover,
-                                onAcknowledgeHandover = { handoverId -> viewModel.acknowledgeHandover(handoverId) }
+                                onAcknowledgeHandover = { handoverId -> viewModel.acknowledgeHandover(handoverId) },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -569,7 +623,11 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                     navController.popBackStack()
                                 },
                                 onOpenSchedule = { navigateTab(ScheduleRoute) },
-                                onOpenShifts = { navigateTab(ShiftsRoute) },
+                                onOpenShifts = {
+                                    navController.navigate(ShiftsRoute) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onAcknowledgeHandover = { handoverId, notificationId ->
                                     viewModel.acknowledgeHandover(
                                         handoverId = handoverId,
@@ -796,8 +854,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     }
 }
 
-private fun NavHostController.navigateToShiftsAfterSignIn() {
-    navigate(ShiftsRoute) {
+private fun NavHostController.navigateToHomeAfterSignIn() {
+    navigate(HomeRoute) {
         popUpTo<SignInRoute> { inclusive = true }
         launchSingleTop = true
     }
