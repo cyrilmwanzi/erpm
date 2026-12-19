@@ -78,6 +78,39 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     }
   });
 
+  it('routes default API URL through same-origin proxy on non-Scace preview hosts', () => {
+    const prevLocation = window.location;
+    const win = window as unknown as { __SCACE_RUNTIME_CONFIG__?: Record<string, string> };
+    win.__SCACE_RUNTIME_CONFIG__ = {
+      apiUrl: 'https://api.scace.io',
+      publicApiUrl: 'https://api.scace.io',
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+      tenantAppDomain: 'app.scace.io',
+    };
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...prevLocation,
+        hostname: 'ais-dev-preview.europe-west3.run.app',
+        host: 'ais-dev-preview.europe-west3.run.app',
+        origin: 'https://ais-dev-preview.europe-west3.run.app',
+        protocol: 'https:',
+      },
+    });
+    try {
+      expect(getApiBaseUrl()).toBe('https://ais-dev-preview.europe-west3.run.app');
+      expect(getPublicApiBaseUrl()).toBe('https://ais-dev-preview.europe-west3.run.app');
+      expect(getRuntimeConfig().apiUrl).toBe('https://api.scace.io');
+    } finally {
+      delete win.__SCACE_RUNTIME_CONFIG__;
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: prevLocation,
+      });
+    }
+  });
+
   it('resolves runtime domains from server process.env after build without rebuild', () => {
     const prevEnv = {
       SCACE_API_URL: process.env.SCACE_API_URL,
@@ -654,12 +687,13 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     await signOut(cookieSession, mockFetch);
 
     expect(requests.length).toBeGreaterThanOrEqual(2);
-    const setActiveReq = requests[0]!;
-    expect(setActiveReq.credentials).toBe('include');
-    expect(setActiveReq.headers.get('X-Organization-Id')).toBe('org_beta');
-    expect(setActiveReq.headers.get('X-Organization-Slug')).toBe('beta-hub');
-    expect(setActiveReq.headers.get('X-Requested-With')).toBe('ScaceSdk');
-    expect(setActiveReq.headers.get('Authorization')).toBeNull();
+    const setActiveReq = requests[0];
+    expect(setActiveReq).toBeDefined();
+    expect(setActiveReq?.credentials).toBe('include');
+    expect(setActiveReq?.headers.get('X-Organization-Id')).toBe('org_beta');
+    expect(setActiveReq?.headers.get('X-Organization-Slug')).toBe('beta-hub');
+    expect(setActiveReq?.headers.get('X-Requested-With')).toBe('ScaceSdk');
+    expect(setActiveReq?.headers.get('Authorization')).toBeNull();
 
     const signOutReq = requests.find((req) => req.url.includes('/api/auth/sign-out'));
     expect(signOutReq).toBeDefined();

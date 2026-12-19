@@ -62,7 +62,6 @@ import {
   assignStaffWorkSchedule,
   createDepartmentInline,
   createStaffTimeOffRequest,
-  EMPLOYMENT_TYPE_LABELS,
   fetchStaffDetailData,
   getApiErrorMessage,
   ORG_ROLE_LABELS,

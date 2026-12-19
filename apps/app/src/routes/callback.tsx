@@ -15,14 +15,22 @@ function OAuthCallbackPage() {
   const [status, setStatus] = React.useState<'processing' | 'success' | 'error'>('processing');
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
 
+  const exchangePromiseRef = React.useRef<Promise<{
+    session: Awaited<ReturnType<typeof handleOAuthCallback>>['session'];
+    returnPath: string;
+  }> | null>(null);
+
   React.useEffect(() => {
     let active = true;
 
     async function processCallback() {
       try {
-        const search = typeof window !== 'undefined' ? window.location.search : '';
-        const searchParams = new URLSearchParams(search);
-        const { session, returnPath } = await handleOAuthCallback(searchParams);
+        if (!exchangePromiseRef.current) {
+          const search = typeof window !== 'undefined' ? window.location.search : '';
+          const searchParams = new URLSearchParams(search);
+          exchangePromiseRef.current = handleOAuthCallback(searchParams);
+        }
+        const { session, returnPath } = await exchangePromiseRef.current;
 
         if (!active) return;
         setSession(session);

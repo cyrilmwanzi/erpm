@@ -73,11 +73,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       let activeSession = stored;
+      let refreshedOnStartup = false;
 
       if (isSessionExpired(stored)) {
         if (stored.tokens?.refreshToken) {
           try {
             activeSession = await refreshSession(stored);
+            refreshedOnStartup = true;
           } catch (err) {
             console.warn('Session refresh failed on startup:', err);
             clearStoredSession();
@@ -100,17 +102,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         activeSession = await syncSessionProfile(activeSession);
       } catch (err) {
-        const isAuthFailure =
-          isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403);
-        if (isAuthFailure) {
+        const statusCode = isScaceApiError(err) ? err.statusCode : undefined;
+        if (statusCode === 401 && !refreshedOnStartup && activeSession.tokens?.refreshToken) {
+          try {
+            const refreshed = await refreshSession(activeSession);
+            activeSession = await syncSessionProfile(refreshed);
+          } catch (retryErr) {
+            console.warn('Session refresh & retry failed after 401 on startup:', retryErr);
+            clearStoredSession();
+            if (isMounted) {
+              setSessionState(null);
+              setIsLoading(false);
+            }
+            return;
+          }
+        } else if (statusCode === 401 || statusCode === 403) {
           clearStoredSession();
           if (isMounted) {
             setSessionState(null);
             setIsLoading(false);
           }
           return;
+        } else {
+          console.warn(
+            'Could not sync /api/v1/me on startup, continuing with stored session:',
+            err,
+          );
         }
-        console.warn('Could not sync /api/v1/me on startup, continuing with stored session:', err);
       }
 
       if (isMounted) {
@@ -189,20 +207,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const updated = await switchSessionOrganization(session, targetOrg.id);
         setSessionState(updated);
+        setIsLoading(false);
         return;
       } catch (err) {
         console.warn(
           'In-place OAuth2 organization switch failed on apex host, falling back to OAuth re-authorization:',
           err,
         );
-      } finally {
-        setIsLoading(false);
       }
 
-      await signIn({
-        organizationId: targetOrg.id,
-        destinationPath,
-      });
+      try {
+        await signIn({
+          organizationId: targetOrg.id,
+          destinationPath,
+        });
+      } catch (err) {
+        setIsLoading(false);
+        throw err;
+      }
     },
     [session, signIn],
   );

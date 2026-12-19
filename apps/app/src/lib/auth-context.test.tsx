@@ -159,7 +159,7 @@ describe('AuthProvider session verification and org switching', () => {
     }
   });
 
-  it('clears stored session on startup when /api/v1/me responds 401', async () => {
+  it('clears stored session on startup when /api/v1/me responds 401 and refresh fails', async () => {
     authLib.saveStoredSession(baseSession);
     vi.spyOn(authLib, 'syncSessionProfile').mockRejectedValueOnce(
       new ScaceApiError({
@@ -175,6 +175,7 @@ describe('AuthProvider session verification and org switching', () => {
         },
       }),
     );
+    vi.spyOn(authLib, 'refreshSession').mockRejectedValueOnce(new Error('Refresh token revoked'));
 
     render(
       <AuthProvider>
@@ -186,6 +187,54 @@ describe('AuthProvider session verification and org switching', () => {
       expect(screen.getByTestId('auth-status')).toHaveTextContent('signed-out');
     });
     expect(authLib.getStoredSession()).toBeNull();
+  });
+
+  it('recovers from startup 401 by refreshing tokens once and retrying /api/v1/me', async () => {
+    authLib.saveStoredSession(baseSession);
+    const refreshedSession: authLib.AuthSession = {
+      ...baseSession,
+      tokens: {
+        accessToken: 'tok_refreshed',
+        refreshToken: 'ref_123',
+        expiresAt: Date.now() + 3600_000,
+        tokenType: 'Bearer',
+        scope: 'openid offline_access',
+      },
+    };
+    const syncSpy = vi
+      .spyOn(authLib, 'syncSessionProfile')
+      .mockRejectedValueOnce(
+        new ScaceApiError({
+          envelope: {
+            statusCode: 401,
+            error: 'Unauthorized',
+            code: 'UNAUTHORIZED',
+            message: 'Token expired',
+            requestId: null,
+            sentryEventId: null,
+            timestamp: new Date().toISOString(),
+            path: '/api/v1/me',
+          },
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...refreshedSession,
+        user: { ...refreshedSession.user, role: 'owner' },
+      });
+    const refreshSpy = vi.spyOn(authLib, 'refreshSession').mockResolvedValueOnce(refreshedSession);
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('user-role')).toHaveTextContent('owner');
   });
 
   it('auto-authenticates using Better Auth cookie session when localStorage has no OAuth session', async () => {

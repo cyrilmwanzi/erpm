@@ -95,10 +95,14 @@ export function workspaceReducer(
   }
 }
 
-function readStoredBranchId(): string {
+function getBranchStorageKey(organizationId?: string | null): string {
+  return organizationId ? `${BRANCH_STORAGE_KEY}:${organizationId}` : BRANCH_STORAGE_KEY;
+}
+
+function readStoredBranchId(organizationId?: string | null): string {
   if (typeof window === 'undefined') return 'ALL';
   try {
-    return window.localStorage.getItem(BRANCH_STORAGE_KEY) || 'ALL';
+    return window.localStorage.getItem(getBranchStorageKey(organizationId)) || 'ALL';
   } catch {
     return 'ALL';
   }
@@ -177,6 +181,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const branches = locRes ? (locRes.items ?? []).map((loc) => mapLocationToBranch(loc)) : [];
       if (locRes) {
         dispatch({ type: 'SET_BRANCHES', branches });
+        const storedForOrg = readStoredBranchId(organizationId);
+        if (storedForOrg !== 'ALL' && !branches.some((b) => b.id === storedForOrg)) {
+          dispatch({ type: 'SET_BRANCH', branchId: 'ALL' });
+        }
       }
 
       if (orgData) {
@@ -213,12 +221,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [isAuthenticated, session, organizationId]);
 
   React.useEffect(() => {
-    const storedBranch = readStoredBranchId();
+    const storedBranch = readStoredBranchId(organizationId);
     const localPrefs = readOrgOperationalPrefs(organizationId);
     dispatch({
       type: 'HYDRATE_STATE',
       state: {
         activeBranchId: storedBranch,
+        branches: [],
         settings: {
           ...DEFAULT_SETTINGS,
           companyName: organization?.name || DEFAULT_SETTINGS.companyName,
@@ -237,12 +246,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (typeof window !== 'undefined' && hydrated) {
       try {
-        window.localStorage.setItem(BRANCH_STORAGE_KEY, state.activeBranchId);
+        window.localStorage.setItem(getBranchStorageKey(organizationId), state.activeBranchId);
       } catch (error) {
         captureAppError(error, { source: 'workspace_branch.write' });
       }
     }
-  }, [state.activeBranchId, hydrated]);
+  }, [organizationId, state.activeBranchId, hydrated]);
 
   React.useEffect(() => {
     setTelemetryContext({

@@ -160,6 +160,35 @@ function normalizeDomainHost(raw: string | undefined | null, fallback: string): 
   );
 }
 
+function shouldUseSameOriginProxy(configuredApiBaseUrl: string, tenantAppDomain: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) {
+    return false;
+  }
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  const origin = window.location.origin;
+  if (!hostname || !/^https?:\/\//i.test(origin)) {
+    return false;
+  }
+  // Keep direct default behavior for loopback/jsdom tests and real Scace tenant hosts.
+  if (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === tenantAppDomain ||
+    hostname.endsWith(`.${tenantAppDomain}`) ||
+    hostname === 'scace.io' ||
+    hostname.endsWith('.scace.io')
+  ) {
+    return false;
+  }
+  try {
+    const apiHost = new URL(configuredApiBaseUrl).hostname.toLowerCase();
+    return apiHost !== hostname;
+  } catch {
+    return false;
+  }
+}
+
 export function getRuntimeConfig(): ErpRuntimeConfig {
   const metaEnv =
     typeof import.meta !== 'undefined'
@@ -214,10 +243,15 @@ export function getRuntimeConfig(): ErpRuntimeConfig {
         `https://${tenantAppDomain}`,
       );
 
+      const resolvedApiBaseUrl =
+        publicApiUrl === DEFAULT_API_URL && shouldUseSameOriginProxy(publicApiUrl, tenantAppDomain)
+          ? window.location.origin
+          : publicApiUrl;
+
       return {
         apiUrl,
-        publicApiUrl,
-        apiBaseUrl: publicApiUrl,
+        publicApiUrl: resolvedApiBaseUrl,
+        apiBaseUrl: resolvedApiBaseUrl,
         authPortalUrl: normalizeServiceUrl(
           winCfg.authPortalUrl || metaEnv.VITE_SCACE_AUTH_URL || metaEnv.VITE_AUTH_PORTAL_URL,
           DEFAULT_AUTH_PORTAL_URL,
@@ -959,7 +993,20 @@ export async function handleOAuthCallback(
     const meRes = (await client.auth.me()) as RawMeResponse;
     identity = hydrateIdentityFromMe(meRes, { tenantSlug });
   } catch (err) {
-    console.warn('Could not fetch /api/v1/me after token exchange, using token identity:', err);
+    if (isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403)) {
+      throw new Error(
+        err.message || 'Sign-in succeeded, but the API rejected the session profile lookup.',
+      );
+    }
+    try {
+      const retryMeRes = (await client.auth.me()) as RawMeResponse;
+      identity = hydrateIdentityFromMe(retryMeRes, { tenantSlug });
+    } catch (retryErr) {
+      console.warn(
+        'Could not fetch /api/v1/me after token exchange, using token identity:',
+        retryErr,
+      );
+    }
   }
 
   const session: AuthSession = {
