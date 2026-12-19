@@ -803,8 +803,7 @@ export async function switchSessionOrganization(
 
   const tenantSlug = getCurrentTenantSlug();
   const meRes = (await client.auth.me()) as RawMeResponse;
-  const latestSession =
-    session.authMethod === 'cookie' ? session : (getStoredSession() ?? session);
+  const latestSession = session.authMethod === 'cookie' ? session : (getStoredSession() ?? session);
   const identity = hydrateIdentityFromMe(meRes, {
     tenantSlug,
     fallback: {
