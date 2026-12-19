@@ -1,5 +1,11 @@
 # @scace/sdk
 
+## 1.2.5
+
+### Patch Changes
+
+- f01f49c: Bump version (patch release) across workspace packages
+
 ## 1.2.4
 
 ### Patch Changes

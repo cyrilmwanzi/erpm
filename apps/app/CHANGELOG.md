@@ -1,5 +1,13 @@
 # app
 
+## 0.1.3
+
+### Patch Changes
+
+- f01f49c: Bump version (patch release) across workspace packages
+- Updated dependencies [f01f49c]
+  - @scace/sdk@1.2.5
+
 ## 0.1.2
 
 ### Patch Changes
