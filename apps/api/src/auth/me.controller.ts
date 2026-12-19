@@ -231,6 +231,13 @@ export class MeController {
           userSession.session?.activeOrganizationId ??
           null);
 
+    const orderedMemberships = effectiveActiveOrganizationId
+      ? [
+          ...memberships.filter((m) => m.organization.id === effectiveActiveOrganizationId),
+          ...memberships.filter((m) => m.organization.id !== effectiveActiveOrganizationId),
+        ]
+      : memberships;
+
     return {
       user: {
         ...userSession.user,
@@ -244,7 +251,7 @@ export class MeController {
       ...(requestedOrganization ? { requestedOrganization } : {}),
       authContext: authContext ?? null,
       crmPlatformConfigured,
-      organizations: memberships.map((m) => {
+      organizations: orderedMemberships.map((m) => {
         const crm = crmByOrg.get(m.organization.id);
         return {
           memberId: m.id,

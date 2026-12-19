@@ -744,6 +744,8 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const updated = await switchCookieOrganization(cookieSession, 'org_2', mockFetch);
     expect(updated.authMethod).toBe('cookie');
     expect(updated.organization?.id).toBe('org_2');
+    expect(updated.organizations[0]?.id).toBe('org_2');
+    expect(updated.organizations[1]?.id).toBe('org_1');
     expect(captured.length).toBeGreaterThanOrEqual(2);
 
     const setActiveReq = captured[0];
@@ -805,6 +807,8 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const updated = await switchSessionOrganization(oauthSession, 'org_2', mockFetch);
     expect(updated.authMethod).toBe('oauth2');
     expect(updated.organization?.id).toBe('org_2');
+    expect(updated.organizations[0]?.id).toBe('org_2');
+    expect(updated.organizations[1]?.id).toBe('org_1');
     expect(updated.tokens?.accessToken).toBe('acc_token_1');
     expect(updated.tokens?.refreshToken).toBe('ref_token_1');
     expect(getStoredSession()?.organization?.id).toBe('org_2');

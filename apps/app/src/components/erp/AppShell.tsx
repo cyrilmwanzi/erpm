@@ -50,7 +50,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { isSessionAuthenticated } from '@/lib/auth';
+import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
@@ -107,6 +107,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { preference, setPreference } = useTheme();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { session, user, organization, organizations, signOut, switchOrganization } = useAuth();
+  const orderedOrganizations = React.useMemo(
+    () => prioritizeActiveOrganization(organizations, organization),
+    [organizations, organization],
+  );
 
   const displayName = user?.name || user?.email || 'Scace Member';
   const displayRole = user?.role || 'Operator';
@@ -430,27 +434,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </DropdownMenuLabel>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              {organizations.length > 1 && (
+              {orderedOrganizations.length > 0 && (
                 <>
                   <DropdownMenuGroup>
                     <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
-                      Switch Organization
+                      {orderedOrganizations.length > 1
+                        ? 'Active & Switch Organization'
+                        : 'Active Organization'}
                     </DropdownMenuLabel>
-                    {organizations.map((org) => (
-                      <DropdownMenuItem
-                        key={org.id}
-                        onClick={() => switchOrganization(org.id)}
-                        className={cn(
-                          'text-xs justify-between',
-                          organization?.id === org.id && 'font-semibold text-primary',
-                        )}
-                      >
-                        <span className="truncate">{org.name}</span>
-                        {organization?.id === org.id && (
-                          <span className="size-1.5 rounded-full bg-primary shrink-0" />
-                        )}
-                      </DropdownMenuItem>
-                    ))}
+                    {orderedOrganizations.map((org) => {
+                      const isActiveOrg = organization?.id === org.id;
+                      return (
+                        <DropdownMenuItem
+                          key={org.id}
+                          onClick={() => {
+                            if (!isActiveOrg) {
+                              void switchOrganization(org.id);
+                            }
+                          }}
+                          className={cn(
+                            'text-xs justify-between gap-2',
+                            isActiveOrg && 'font-semibold text-primary',
+                          )}
+                        >
+                          <span className="truncate">{org.name}</span>
+                          {isActiveOrg && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-primary shrink-0">
+                              <span className="size-1.5 rounded-full bg-primary" />
+                              Active
+                            </span>
+                          )}
+                        </DropdownMenuItem>
+                      );
+                    })}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                 </>
@@ -617,27 +633,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                {organizations.length > 1 && (
+                {orderedOrganizations.length > 0 && (
                   <>
                     <DropdownMenuGroup>
                       <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
-                        Switch Organization
+                        {orderedOrganizations.length > 1
+                          ? 'Active & Switch Organization'
+                          : 'Active Organization'}
                       </DropdownMenuLabel>
-                      {organizations.map((org) => (
-                        <DropdownMenuItem
-                          key={org.id}
-                          onClick={() => switchOrganization(org.id)}
-                          className={cn(
-                            'text-xs justify-between',
-                            organization?.id === org.id && 'font-semibold text-primary',
-                          )}
-                        >
-                          <span className="truncate">{org.name}</span>
-                          {organization?.id === org.id && (
-                            <span className="size-1.5 rounded-full bg-primary shrink-0" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
+                      {orderedOrganizations.map((org) => {
+                        const isActiveOrg = organization?.id === org.id;
+                        return (
+                          <DropdownMenuItem
+                            key={org.id}
+                            onClick={() => {
+                              if (!isActiveOrg) {
+                                void switchOrganization(org.id);
+                              }
+                            }}
+                            className={cn(
+                              'text-xs justify-between gap-2',
+                              isActiveOrg && 'font-semibold text-primary',
+                            )}
+                          >
+                            <span className="truncate">{org.name}</span>
+                            {isActiveOrg && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-primary shrink-0">
+                                <span className="size-1.5 rounded-full bg-primary" />
+                                Active
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })}
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                   </>

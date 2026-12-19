@@ -644,6 +644,18 @@ interface RawMeResponse {
   }>;
 }
 
+export function prioritizeActiveOrganization(
+  organizations: AuthOrganization[],
+  activeOrganization: AuthOrganization | null | undefined,
+): AuthOrganization[] {
+  if (!activeOrganization?.id) {
+    return organizations;
+  }
+  const activeEntry =
+    organizations.find((org) => org.id === activeOrganization.id) ?? activeOrganization;
+  return [activeEntry, ...organizations.filter((org) => org.id !== activeOrganization.id)];
+}
+
 function hydrateIdentityFromMe(
   meRes: RawMeResponse | null | undefined,
   options?: {
@@ -761,10 +773,12 @@ function hydrateIdentityFromMe(
         email: '',
       });
 
+  const orderedOrgs = prioritizeActiveOrganization(orgList, activeOrg);
+
   return {
     user: userProfile,
     organization: activeOrg,
-    organizations: orgList,
+    organizations: orderedOrgs,
     tenantAccessError,
     emailVerificationRequired,
   };
