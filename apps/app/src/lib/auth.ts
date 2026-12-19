@@ -787,21 +787,52 @@ export async function probeCookieSession(options?: {
   }
 }
 
+export async function switchSessionOrganization(
+  session: AuthSession,
+  organizationId: string,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<AuthSession> {
+  const targetOrg = session.organizations.find((o) => o.id === organizationId) ?? null;
+  const targetSession: AuthSession = {
+    ...session,
+    organization: targetOrg,
+    tenantAccessError: null,
+  };
+  const client = createAuthenticatedScaceClient(targetSession, fetchFn);
+  await client.auth.setActiveOrganization({ organizationId });
+
+  const tenantSlug = getCurrentTenantSlug();
+  const meRes = (await client.auth.me()) as RawMeResponse;
+  const latestSession =
+    session.authMethod === 'cookie' ? session : (getStoredSession() ?? session);
+  const identity = hydrateIdentityFromMe(meRes, {
+    tenantSlug,
+    fallback: {
+      user: latestSession.user,
+      organization: targetOrg ?? latestSession.organization,
+      organizations: latestSession.organizations,
+    },
+  });
+
+  const updated: AuthSession = {
+    ...latestSession,
+    authMethod: session.authMethod,
+    user: identity.user,
+    organization: identity.organization,
+    organizations: identity.organizations,
+    tenantAccessError: identity.tenantAccessError,
+    emailVerificationRequired: identity.emailVerificationRequired,
+  };
+  saveStoredSession(updated);
+  return updated;
+}
+
 export async function switchCookieOrganization(
   session: AuthSession,
   organizationId: string,
   fetchFn?: typeof globalThis.fetch,
 ): Promise<AuthSession> {
-  const client = createAuthenticatedScaceClient(session, fetchFn);
-  await client.auth.setActiveOrganization({ organizationId });
-  const targetOrg = session.organizations.find((o) => o.id === organizationId) ?? null;
-  const nextSession: AuthSession = {
-    ...session,
-    authMethod: 'cookie',
-    organization: targetOrg ?? session.organization,
-    tenantAccessError: null,
-  };
-  return syncSessionProfile(nextSession, fetchFn);
+  return switchSessionOrganization({ ...session, authMethod: 'cookie' }, organizationId, fetchFn);
 }
 
 export async function initiateOAuthSignIn(options?: {

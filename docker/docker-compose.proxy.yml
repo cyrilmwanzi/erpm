@@ -1,0 +1,18 @@
+# Optional overlay to attach scace-app to an existing host reverse-proxy network
+# (for example: PROXY_NETWORK=coolify or PROXY_NETWORK=dokploy-network).
+# Usage:
+#   PROXY_NETWORK=coolify docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml up -d
+#   PROXY_NETWORK=dokploy-network docker compose -f docker/docker-compose.full.yml -f docker/docker-compose.proxy.yml up -d
+
+services:
+  app:
+    networks:
+      - scace-network
+      - proxy-network
+    labels:
+      traefik.docker.network: "${TRAEFIK_NETWORK:-${PROXY_NETWORK:-dokploy-network}}"
+
+networks:
+  proxy-network:
+    name: ${PROXY_NETWORK:-dokploy-network}
+    external: true

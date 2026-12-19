@@ -27,6 +27,8 @@ import {
   saveStoredSession,
   signOut,
   subscribeAuthSessionChanges,
+  switchCookieOrganization,
+  switchSessionOrganization,
   syncSessionProfile,
 } from './auth';
 
@@ -663,5 +665,114 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(signOutReq).toBeDefined();
     expect(signOutReq?.method).toBe('POST');
     expect(signOutReq?.credentials).toBe('include');
+  });
+
+  it('sends target organization headers without stale prior org headers when switching cookie organizations', async () => {
+    const cookieSession: AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_cookie', name: 'Cookie User', email: 'cookie@scace.io' },
+      organization: { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      organizations: [
+        { id: 'org_1', name: 'Org One', slug: 'org-1' },
+        { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      ],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const captured: Array<{ url: string; headers: Headers }> = [];
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      captured.push({ url, headers: new Headers(init?.headers) });
+      if (url.includes('/api/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_cookie',
+              name: 'Cookie User',
+              email: 'cookie@scace.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: 'org_2',
+            organizations: [
+              { id: 'org_1', name: 'Org One', slug: 'org-1', role: 'owner' },
+              { id: 'org_2', name: 'Org Two', slug: 'org-2', role: 'admin' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ status: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const updated = await switchCookieOrganization(cookieSession, 'org_2', mockFetch);
+    expect(updated.authMethod).toBe('cookie');
+    expect(updated.organization?.id).toBe('org_2');
+    expect(captured.length).toBeGreaterThanOrEqual(2);
+
+    const setActiveReq = captured[0];
+    expect(setActiveReq?.headers.get('X-Organization-Id')).toBe('org_2');
+    expect(setActiveReq?.headers.get('X-Organization-Slug')).toBe('org-2');
+    expect(setActiveReq?.headers.get('X-Organization-Id')).not.toBe('org_1');
+
+    const meReq = captured.find((req) => req.url.includes('/api/v1/me'));
+    expect(meReq?.headers.get('X-Organization-Id')).toBe('org_2');
+    expect(meReq?.headers.get('X-Organization-Slug')).toBe('org-2');
+  });
+
+  it('switches organizations in-place for OAuth2 sessions while preserving tokens', async () => {
+    const oauthSession: AuthSession = {
+      authMethod: 'oauth2',
+      user: { id: 'u_oauth', name: 'OAuth User', email: 'oauth@scace.io' },
+      tokens: {
+        accessToken: 'acc_token_1',
+        refreshToken: 'ref_token_1',
+        expiresAt: Date.now() + 3600_000,
+        tokenType: 'Bearer',
+        scope: 'openid profile email offline_access',
+      },
+      organization: { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      organizations: [
+        { id: 'org_1', name: 'Org One', slug: 'org-1' },
+        { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      ],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+    saveStoredSession(oauthSession);
+
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_oauth',
+              name: 'OAuth User',
+              email: 'oauth@scace.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: 'org_2',
+            organizations: [
+              { id: 'org_1', name: 'Org One', slug: 'org-1', role: 'member' },
+              { id: 'org_2', name: 'Org Two', slug: 'org-2', role: 'owner' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ status: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const updated = await switchSessionOrganization(oauthSession, 'org_2', mockFetch);
+    expect(updated.authMethod).toBe('oauth2');
+    expect(updated.organization?.id).toBe('org_2');
+    expect(updated.tokens?.accessToken).toBe('acc_token_1');
+    expect(updated.tokens?.refreshToken).toBe('ref_token_1');
+    expect(getStoredSession()?.organization?.id).toBe('org_2');
   });
 });

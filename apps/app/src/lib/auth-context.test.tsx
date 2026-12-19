@@ -57,6 +57,9 @@ describe('AuthProvider session verification and org switching', () => {
       user: { ...baseSession.user, role: 'admin' },
     };
     const syncSpy = vi.spyOn(authLib, 'syncSessionProfile').mockResolvedValueOnce(updatedSession);
+    const switchSpy = vi
+      .spyOn(authLib, 'switchSessionOrganization')
+      .mockRejectedValueOnce(new Error('Re-authorization required'));
     const initiateSpy = vi
       .spyOn(authLib, 'initiateOAuthSignIn')
       .mockResolvedValueOnce('https://auth.scace.io/oauth/consent?organization_id=org_2');
@@ -89,6 +92,7 @@ describe('AuthProvider session verification and org switching', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch to Org 2' }));
 
     await waitFor(() => {
+      expect(switchSpy).toHaveBeenCalledWith(updatedSession, 'org_2');
       expect(initiateSpy).toHaveBeenCalledWith({
         organizationId: 'org_2',
         destinationPath: '/items',
@@ -97,6 +101,62 @@ describe('AuthProvider session verification and org switching', () => {
         'https://auth.scace.io/oauth/consent?organization_id=org_2',
       );
     });
+  });
+
+  it('switches organizations in-place on apex app.scace.io for OAuth2 sessions without redirecting', async () => {
+    const oauthSession: authLib.AuthSession = {
+      ...baseSession,
+      authMethod: 'oauth2',
+    };
+    authLib.saveStoredSession(oauthSession);
+
+    const prevLocation = window.location;
+    const assignMock = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...prevLocation,
+        hostname: 'app.scace.io',
+        host: 'app.scace.io',
+        origin: 'https://app.scace.io',
+        pathname: '/items',
+        search: '',
+        assign: assignMock,
+      },
+    });
+
+    try {
+      vi.spyOn(authLib, 'syncSessionProfile').mockResolvedValueOnce(oauthSession);
+      const switchSpy = vi.spyOn(authLib, 'switchSessionOrganization').mockResolvedValueOnce({
+        ...oauthSession,
+        organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      });
+      const initiateSpy = vi.spyOn(authLib, 'initiateOAuthSignIn');
+
+      render(
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to Org 2' }));
+
+      await waitFor(() => {
+        expect(switchSpy).toHaveBeenCalledWith(oauthSession, 'org_2');
+        expect(screen.getByTestId('active-org')).toHaveTextContent('org_2');
+      });
+      expect(initiateSpy).not.toHaveBeenCalled();
+      expect(assignMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: prevLocation,
+      });
+    }
   });
 
   it('clears stored session on startup when /api/v1/me responds 401', async () => {

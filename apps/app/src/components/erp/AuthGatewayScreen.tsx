@@ -21,9 +21,18 @@ import {
 import { useAuth } from '@/lib/auth-context';
 
 export function AuthGatewayScreen() {
-  const { session, organizations, tenantSlug, signIn, signOut, retryCookieSession } = useAuth();
+  const {
+    session,
+    organizations,
+    tenantSlug,
+    signIn,
+    signOut,
+    switchOrganization,
+    retryCookieSession,
+  } = useAuth();
   const [submitting, setSubmitting] = React.useState(false);
   const [checkingCookie, setCheckingCookie] = React.useState(false);
+  const [switchingOrgId, setSwitchingOrgId] = React.useState<string | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const authPortalUrl = getAuthPortalUrl();
   const tenantAppDomain = getTenantAppDomain();
@@ -68,6 +77,18 @@ export function AuthGatewayScreen() {
       setAuthError(err instanceof Error ? err.message : 'Unable to verify cookie session.');
     } finally {
       setCheckingCookie(false);
+    }
+  };
+
+  const handleSelectWorkspace = async (orgId: string) => {
+    setAuthError(null);
+    setSwitchingOrgId(orgId);
+    try {
+      await switchOrganization(orgId);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to switch active workspace.');
+    } finally {
+      setSwitchingOrgId(null);
     }
   };
 
@@ -132,22 +153,49 @@ export function AuthGatewayScreen() {
                   Your Authorized Workspaces
                 </p>
                 <div className="space-y-2">
-                  {organizations.map((org) => (
-                    <a
-                      key={org.id}
-                      href={buildTenantAppUrl(org.slug)}
-                      className="flex items-center justify-between gap-3 p-3 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-foreground truncate">{org.name}</p>
-                        <p className="text-[11px] font-mono text-muted-foreground truncate">
-                          {org.slug}.{tenantAppDomain}
-                        </p>
-                      </div>
-                      <ExternalLink className="size-3.5 text-primary shrink-0" />
-                    </a>
-                  ))}
+                  {organizations.map((org) =>
+                    tenantSlug ? (
+                      <a
+                        key={org.id}
+                        href={buildTenantAppUrl(org.slug)}
+                        className="flex items-center justify-between gap-3 p-3 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            {org.name}
+                          </p>
+                          <p className="text-[11px] font-mono text-muted-foreground truncate">
+                            {org.slug}.{tenantAppDomain}
+                          </p>
+                        </div>
+                        <ExternalLink className="size-3.5 text-primary shrink-0" />
+                      </a>
+                    ) : (
+                      <button
+                        key={org.id}
+                        type="button"
+                        disabled={switchingOrgId === org.id}
+                        onClick={() => void handleSelectWorkspace(org.id)}
+                        className="w-full text-left flex items-center justify-between gap-3 p-3 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong transition-colors disabled:opacity-60"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            {org.name}
+                          </p>
+                          <p className="text-[11px] font-mono text-muted-foreground truncate">
+                            {org.slug}
+                          </p>
+                        </div>
+                        <ArrowRight className="size-3.5 text-primary shrink-0" />
+                      </button>
+                    ),
+                  )}
                 </div>
+                {authError ? (
+                  <div className="p-3 rounded-[4px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs">
+                    {authError}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 

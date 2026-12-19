@@ -17,6 +17,7 @@ import {
   saveStoredSession,
   subscribeAuthSessionChanges,
   switchCookieOrganization,
+  switchSessionOrganization,
   syncSessionProfile,
 } from '@/lib/auth';
 
@@ -182,6 +183,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setIsLoading(false);
         }
         return;
+      }
+
+      setIsLoading(true);
+      try {
+        const updated = await switchSessionOrganization(session, targetOrg.id);
+        setSessionState(updated);
+        return;
+      } catch (err) {
+        console.warn(
+          'In-place OAuth2 organization switch failed on apex host, falling back to OAuth re-authorization:',
+          err,
+        );
+      } finally {
+        setIsLoading(false);
       }
 
       await signIn({

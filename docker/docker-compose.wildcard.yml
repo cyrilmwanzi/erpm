@@ -1,0 +1,13 @@
+# Optional overlay enabling wildcard tenant subdomain routing ([slug].app.scace.io)
+# and Let's Encrypt DNS-01 wildcard TLS certificates (*.app.scace.io).
+# Usage:
+#   docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml -f docker/docker-compose.wildcard.yml up -d
+#   docker compose -f docker/docker-compose.full.yml -f docker/docker-compose.wildcard.yml --profile traefik up -d
+
+services:
+  app:
+    labels:
+      traefik.http.routers.scace-app.rule: "Host(`${TENANT_APP_DOMAIN:-app.scace.io}`) || HostRegexp(`^[a-z0-9-]+\\.${TENANT_APP_DOMAIN:-app.scace.io}$$`)"
+      traefik.http.routers.scace-app.tls.certresolver: "${TRAEFIK_WILDCARD_CERTRESOLVER:-${TRAEFIK_CERTRESOLVER:-letsencrypt-dns}}"
+      traefik.http.routers.scace-app.tls.domains[0].main: "${TENANT_APP_DOMAIN:-app.scace.io}"
+      traefik.http.routers.scace-app.tls.domains[0].sans: "*.${TENANT_APP_DOMAIN:-app.scace.io}"

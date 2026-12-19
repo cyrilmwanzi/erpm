@@ -4,6 +4,7 @@ import { AuthGatewayScreen } from './AuthGatewayScreen';
 
 const mockSignIn = vi.fn();
 const mockSignOut = vi.fn();
+const mockSwitchOrganization = vi.fn();
 const mockRetryCookieSession = vi.fn();
 
 const mockAuthState: Record<string, unknown> = {
@@ -17,7 +18,7 @@ const mockAuthState: Record<string, unknown> = {
   isAuthenticated: false,
   signOut: mockSignOut,
   setSession: vi.fn(),
-  switchOrganization: vi.fn(),
+  switchOrganization: mockSwitchOrganization,
   retryCookieSession: mockRetryCookieSession,
 };
 
@@ -29,6 +30,7 @@ describe('AuthGatewayScreen Component', () => {
   beforeEach(() => {
     mockSignIn.mockClear();
     mockSignOut.mockClear();
+    mockSwitchOrganization.mockClear();
     mockRetryCookieSession.mockClear();
     mockAuthState.session = null;
     mockAuthState.user = null;
@@ -97,5 +99,28 @@ describe('AuthGatewayScreen Component', () => {
     const orgLink = screen.getByRole('link', { name: /Acme Retail/i });
     expect(orgLink).toHaveAttribute('href', 'https://acme-retail.app.scace.io/');
     expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
+  });
+
+  it('switches authorized workspaces in-place on apex app.scace.io instead of linking to subdomains', () => {
+    mockAuthState.tenantSlug = null;
+    mockAuthState.organizations = [{ id: 'org_1', name: 'Acme Retail', slug: 'acme-retail' }];
+    mockAuthState.session = {
+      authMethod: 'oauth2',
+      user: { id: 'u1', name: 'Morgan', email: 'morgan@scace.io', emailVerified: false },
+      organization: null,
+      organizations: mockAuthState.organizations,
+      emailVerificationRequired: true,
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+    mockSwitchOrganization.mockResolvedValueOnce(undefined);
+
+    render(<AuthGatewayScreen />);
+
+    const workspaceButton = screen.getByRole('button', { name: /Acme Retail/i });
+    expect(screen.queryByRole('link', { name: /Acme Retail/i })).not.toBeInTheDocument();
+    fireEvent.click(workspaceButton);
+
+    expect(mockSwitchOrganization).toHaveBeenCalledWith('org_1');
   });
 });
