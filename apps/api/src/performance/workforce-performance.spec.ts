@@ -1511,11 +1511,16 @@ describe("Staff Scheduling, Work Items, Production Capacity & Performance Valuat
       clockOutAt: "2026-12-01T16:00:00.000Z",
     });
 
+    const futureDueDate = new Date(Date.now() + 2 * 86_400_000);
+    const kpiToDate = new Date(Date.now() + 3 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
     const wi = await h.workItemsService.createWorkItem(admin, {
       title: "Roast Quality Checklist",
       assignedStaffId: "staff_1",
       estimatedMinutes: 60,
-      dueAt: "2026-12-14T17:00:00.000Z",
+      dueAt: futureDueDate.toISOString(),
     });
     await h.workItemsService.logTime(admin, wi.id, {
       staffId: "staff_1",
@@ -1558,7 +1563,7 @@ describe("Staff Scheduling, Work Items, Production Capacity & Performance Valuat
       "staff_1",
       {
         from: "2026-12-01",
-        to: "2026-12-15",
+        to: kpiToDate,
       },
     );
     assert.equal(kpi.scores.attendanceScore, 100);
@@ -1569,7 +1574,7 @@ describe("Staff Scheduling, Work Items, Production Capacity & Performance Valuat
 
     const leaderboard = await h.performanceService.getTeamLeaderboard(admin, {
       from: "2026-12-01",
-      to: "2026-12-15",
+      to: kpiToDate,
     });
     assert.ok(leaderboard.staffCount >= 1);
     assert.equal(leaderboard.leaderboard[0]?.staff.id, "staff_1");
@@ -1580,7 +1585,7 @@ describe("Staff Scheduling, Work Items, Production Capacity & Performance Valuat
       name: "Q4 2026 Production Valuation",
       frequency: ReviewCycleFrequency.QUARTERLY,
       periodStart: "2026-12-01",
-      periodEnd: "2026-12-15",
+      periodEnd: kpiToDate,
     });
     assert.equal(cycle.status, ReviewCycleStatus.DRAFT);
 

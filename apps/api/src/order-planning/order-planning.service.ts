@@ -3425,8 +3425,11 @@ export class OrderPlanningService implements OnModuleInit {
     });
 
     void this.temporalService
-      ?.cancelPreorderProductionWorkflow(organizationId, orderId, reason)
-      .catch(() => undefined);
+      ?.cancelPreorderProductionWorkflow?.(organizationId, orderId, reason)
+      ?.catch?.(() => undefined);
+    void this.temporalService
+      ?.cancelOrderFulfillmentWorkflow?.(organizationId, orderId, reason)
+      ?.catch?.(() => undefined);
 
     return this.getOrderTrackingTimeline(tenant, orderId);
   }

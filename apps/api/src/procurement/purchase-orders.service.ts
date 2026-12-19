@@ -839,6 +839,10 @@ export class PurchaseOrdersService {
       },
     });
 
+    void this.temporalService
+      ?.cancelProcurementWorkflow?.(organizationId, cancelled.id, reason)
+      ?.catch?.(() => undefined);
+
     return cancelled;
   }
 

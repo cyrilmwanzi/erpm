@@ -1592,9 +1592,11 @@ export class ProductionService {
       },
     });
 
-    void this.temporalService
-      ?.signalProductionBatchCompleted(organizationId, result.id)
-      .catch(() => undefined);
+    if (result.status === ProductionBatchStatus.COMPLETED) {
+      void this.temporalService
+        ?.signalProductionBatchCompleted(organizationId, result.id)
+        .catch(() => undefined);
+    }
 
     if (
       linkedOrderSync?.planningStatus === OrderPlanningStatus.READY &&
@@ -1620,7 +1622,7 @@ export class ProductionService {
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.productionBatch.findFirst({
         where: { id: batchId, organizationId },
         include: {
@@ -1697,6 +1699,12 @@ export class ProductionService {
 
       return this.formatBatchResponse(cancelled);
     });
+
+    void this.temporalService
+      ?.cancelProductionBatchWorkflow?.(organizationId, result.id, reason)
+      ?.catch?.(() => undefined);
+
+    return result;
   }
 
   async getBatchTraceability(tenant: AuthenticatedOrganization, batchId: string) {

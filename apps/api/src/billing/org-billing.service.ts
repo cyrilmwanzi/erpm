@@ -390,6 +390,19 @@ export class OrgBillingService {
           res.subscription.id,
         )
         .catch(() => undefined);
+      const invoiceId =
+        "invoice" in res &&
+        res.invoice &&
+        typeof res.invoice === "object" &&
+        "id" in res.invoice &&
+        typeof res.invoice.id === "string"
+          ? res.invoice.id
+          : null;
+      if (invoiceId && invoiceId !== res.subscription.id) {
+        void this.temporalService
+          ?.signalBillingPaymentReceived(organizationId, invoiceId)
+          .catch(() => undefined);
+      }
     }
     return res;
   }
@@ -421,6 +434,19 @@ export class OrgBillingService {
           res.subscription.id,
         )
         .catch(() => undefined);
+      const invoiceId =
+        "invoice" in res &&
+        res.invoice &&
+        typeof res.invoice === "object" &&
+        "id" in res.invoice &&
+        typeof res.invoice.id === "string"
+          ? res.invoice.id
+          : null;
+      if (invoiceId && invoiceId !== res.subscription.id) {
+        void this.temporalService
+          ?.signalBillingPaymentReceived(organizationId, invoiceId)
+          .catch(() => undefined);
+      }
     }
     return res;
   }

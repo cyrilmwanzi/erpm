@@ -2444,6 +2444,26 @@ export class ProductionExecutionService {
         .catch(() => undefined);
     }
 
+    if (result.status === ProductionBatchStatus.COMPLETED) {
+      void this.temporalService
+        ?.signalProductionQcPassed?.(organizationId, result.id)
+        ?.catch?.(() => undefined);
+      void this.temporalService
+        ?.signalProductionBatchCompleted?.(organizationId, result.id)
+        ?.catch?.(() => undefined);
+    } else if (
+      input.disposition === "SCRAP" &&
+      result.status === ProductionBatchStatus.CANCELLED
+    ) {
+      void this.temporalService
+        ?.cancelProductionBatchWorkflow?.(
+          organizationId,
+          result.id,
+          input.notes ?? "Scrapped during QC disposition",
+        )
+        ?.catch?.(() => undefined);
+    }
+
     if (
       linkedOrderSync?.planningStatus === OrderPlanningStatus.READY &&
       linkedOrderSync.orderId

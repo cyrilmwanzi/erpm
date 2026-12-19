@@ -2030,6 +2030,19 @@ export class TemporalService {
     );
   }
 
+  cancelOrderFulfillmentWorkflow(
+    organizationId: string,
+    orderId: string,
+    reason?: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "ORDER_FULFILLMENT", orderId),
+      "cancelOrderWorkflow",
+      { reason },
+    );
+  }
+
   startProcurementWorkflow(input: ProcurementLifecycleWorkflowInput) {
     return this.startOrganizationWorkflow<ProcurementLifecycleWorkflowInput>({
       organizationId: input.organizationId,
@@ -2063,6 +2076,23 @@ export class TemporalService {
     );
   }
 
+  cancelProcurementWorkflow(
+    organizationId: string,
+    purchaseOrderId: string,
+    reason?: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(
+        organizationId,
+        "PROCUREMENT_LIFECYCLE",
+        purchaseOrderId,
+      ),
+      "cancelProcurementWorkflow",
+      { reason },
+    );
+  }
+
   startProductionBatchWorkflow(input: ProductionBatchWorkflowInput) {
     return this.startOrganizationWorkflow<ProductionBatchWorkflowInput>({
       organizationId: input.organizationId,
@@ -2092,11 +2122,32 @@ export class TemporalService {
     );
   }
 
+  signalProductionQcPassed(organizationId: string, batchId: string) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PRODUCTION_BATCH", batchId),
+      "qcPassed",
+    );
+  }
+
   signalProductionBatchCompleted(organizationId: string, batchId: string) {
     return this.signalOrganizationWorkflow(
       organizationId,
       buildOrgWorkflowId(organizationId, "PRODUCTION_BATCH", batchId),
       "batchCompleted",
+    );
+  }
+
+  cancelProductionBatchWorkflow(
+    organizationId: string,
+    batchId: string,
+    reason?: string,
+  ) {
+    return this.signalOrganizationWorkflow(
+      organizationId,
+      buildOrgWorkflowId(organizationId, "PRODUCTION_BATCH", batchId),
+      "cancelProductionWorkflow",
+      { reason },
     );
   }
 
