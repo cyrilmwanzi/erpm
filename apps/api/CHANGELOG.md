@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.2.8
+
+### Patch Changes
+
+- b957a2b: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [b957a2b]
+  - @scace/db@1.2.8
+
 ## 1.2.7
 
 ### Patch Changes
