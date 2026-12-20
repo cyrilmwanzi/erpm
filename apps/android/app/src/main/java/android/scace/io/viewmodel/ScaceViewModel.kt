@@ -1870,13 +1870,13 @@ class ScaceViewModel(
             if (notifsRes is ApiCallResult.Success) {
                 val invitationsList = (authCoordinator.listMyInvitations() as? ApiCallResult.Success)?.data.orEmpty()
                 val swapsList = (authCoordinator.listShiftSwaps() as? ApiCallResult.Success)?.data.orEmpty()
-                val handoversList = (authCoordinator.listHandovers() as? ApiCallResult.Success)?.data.orEmpty()
+                val handoversList = (authCoordinator.listShiftHandovers() as? ApiCallResult.Success)?.data.orEmpty()
                 repository.reconcileNotificationsFromServer(
                     invitations = invitationsList,
                     outboxEvents = emptyList(),
                     handovers = handoversList,
                     swaps = swapsList,
-                    myStaffId = _shiftWorkspace.value?.staffId,
+                    myStaffId = _shiftWorkspace.value?.staff?.id,
                     staffNotifications = notifsRes.data.items
                 )
             }

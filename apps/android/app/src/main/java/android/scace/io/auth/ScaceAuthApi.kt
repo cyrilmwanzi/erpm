@@ -3270,7 +3270,7 @@ class ScaceAuthApi(
         val (code, body) = executeRaw(req)
         if (code in 200..299) {
             val arr = extractArray(body, "items", "templates", "data")
-            ApiCallResult.Success(buildList {
+            ApiCallResult.Success(buildList<ShiftTemplateDto> {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { obj ->
                         val skillsArr = obj.optJSONArray("requiredSkills") ?: JSONArray()
@@ -3507,7 +3507,7 @@ class ScaceAuthApi(
         val (code, body) = executeRaw(req)
         if (code in 200..299) {
             val arr = extractArray(body, "exceptions", "items", "data")
-            ApiCallResult.Success(buildList {
+            ApiCallResult.Success(buildList<AttendanceExceptionDto> {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { obj ->
                         val staff = obj.optJSONObject("staff")
@@ -3543,7 +3543,7 @@ class ScaceAuthApi(
         val (code, body) = executeRaw(req)
         if (code in 200..299) {
             val arr = extractArray(body, "items", "periods", "data")
-            ApiCallResult.Success(buildList {
+            ApiCallResult.Success(buildList<TimesheetPeriodDto> {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { obj ->
                         add(
@@ -3623,7 +3623,7 @@ class ScaceAuthApi(
         val (code, body) = executeRaw(req)
         if (code in 200..299) {
             val arr = extractArray(body, "items", "holidays", "data")
-            ApiCallResult.Success(buildList {
+            ApiCallResult.Success(buildList<HolidayDto> {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { obj ->
                         add(

@@ -11,6 +11,7 @@ import android.scace.io.auth.RemoteApprovalDto
 import android.scace.io.auth.ShiftHandoverDto
 import android.scace.io.auth.ShiftSwapDto
 import android.scace.io.auth.ShiftWorkspaceDto
+import android.scace.io.auth.StaffNotificationDto
 import android.scace.io.auth.StaffProfileDto
 import android.scace.io.auth.TimeOffDto
 import android.scace.io.auth.WorkItemDto

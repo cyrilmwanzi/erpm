@@ -546,11 +546,11 @@ fun TaskDetailScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = dep.title.ifBlank { dep.dependsOnWorkItemId },
+                                            text = dep.dependsOnTitle.ifBlank { dep.dependsOnItemNumber.ifBlank { dep.dependsOnWorkItemId } },
                                             style = MaterialTheme.typography.bodyMedium
                                         )
                                         Text(
-                                            text = "${dep.dependencyType} · ${dep.status}",
+                                            text = "${dep.type} · ${dep.dependsOnStatus}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
