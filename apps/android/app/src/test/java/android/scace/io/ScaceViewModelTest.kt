@@ -1098,6 +1098,22 @@ class ScaceViewModelTest {
     fun testIssueRefundCallsCancelOrderAndUpdatesCache(): Unit = runBlocking {
         var cancelCalled = false
         installLiveApiDispatcher(
+            ordersJson = """
+                {
+                  "items": [
+                    {
+                      "id": "ord_vm_01",
+                      "orderNumber": "ORD-VM-01",
+                      "channel": "POS",
+                      "status": "COMPLETED",
+                      "locationId": "BR-VM-01",
+                      "currency": "KES",
+                      "totalCents": 500000,
+                      "itemCount": 1
+                    }
+                  ]
+                }
+            """.trimIndent(),
             customHandler = { path, method, _ ->
                 if (path == "/api/v1/orders/ord_vm_01/cancel" && method == "POST") {
                     cancelCalled = true
@@ -1107,28 +1123,13 @@ class ScaceViewModelTest {
         )
 
         viewModel.signInWithEmailPassword("test.lead@scace.io", "ScacePass2026!", keepSignedIn = true)
-        withTimeout(5000) {
+        val sale = withTimeout(5000) {
             prefsRepository.preferencesFlow.first { it.isLoggedIn }
             viewModel.isWorkspaceSyncing.first { !it }
+            database.scaceDao().observeSales().first { list ->
+                list.any { it.id == "ord_vm_01" }
+            }.first { it.id == "ord_vm_01" }
         }
-
-        val sale = SaleEntity(
-            id = "ord_vm_01",
-            orderNumber = "ORD-VM-01",
-            branchCode = "BR-VM-01",
-            branchName = "Nairobi Branch",
-            posTerminal = "POS #01",
-            cashier = "Amina",
-            customer = "Retail Buyer",
-            paymentMethod = "M-Pesa",
-            paymentRef = "REF123",
-            timestampLabel = "Today",
-            timeShort = "10:00",
-            totalAmount = 5000,
-            itemCount = 1,
-            status = "Completed"
-        )
-        database.scaceDao().insertSales(listOf(sale))
 
         viewModel.issueRefund(sale)
         val refunded = withTimeout(5000) {

@@ -6,6 +6,7 @@ import com.google.firebase.messaging.RemoteMessage
 
 class ScaceMessagingService : FirebaseMessagingService() {
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         runCatching {

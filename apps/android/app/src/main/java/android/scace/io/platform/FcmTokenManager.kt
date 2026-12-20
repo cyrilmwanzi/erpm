@@ -49,6 +49,7 @@ object FcmTokenManager {
         _inboxRefreshEvents.tryEmit(Unit)
     }
 
+    @Suppress("DEPRECATION")
     suspend fun fetchToken(context: Context): String? {
         if (!isAvailable(context)) {
             return null
