@@ -6,6 +6,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
+import { resolvePublicOAuthIssuer } from "../auth/oauth-issuer.util.js";
 import { getEnv } from "../config/env.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
 import { AnalyticsService } from "./analytics.service.js";
@@ -156,12 +157,13 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
           cleanPath === "/mcp" ||
           cleanPath.startsWith("/mcp/") ||
           cleanPath.startsWith("/api/v1/mcp");
+        const oauthIssuer = resolvePublicOAuthIssuer(request);
         const resourceMetadataUrl =
           cleanPath === "/api/v1/mcp/rpc"
-            ? `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource/api/v1/mcp/rpc`
+            ? `${oauthIssuer}/.well-known/oauth-protected-resource/api/v1/mcp/rpc`
             : isMcpEndpoint
-              ? `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource/mcp`
-              : `${env.OAUTH_ISSUER_URL}/.well-known/oauth-protected-resource`;
+              ? `${oauthIssuer}/.well-known/oauth-protected-resource/mcp`
+              : `${oauthIssuer}/.well-known/oauth-protected-resource`;
         reply.header(
           "WWW-Authenticate",
           isOAuthTokenEndpoint

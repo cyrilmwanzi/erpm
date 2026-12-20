@@ -23,6 +23,9 @@ import { Route as ValuationRouteImport } from './routes/valuation'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as BranchesIndexRouteImport } from './routes/branches/index'
 import { Route as BranchesBranchIdRouteImport } from './routes/branches/$branchId'
+import { Route as InvoicesIndexRouteImport } from './routes/invoices/index'
+import { Route as InvoicesInvoiceIdRouteImport } from './routes/invoices/$invoiceId'
+import { Route as InvoicesNewRouteImport } from './routes/invoices/new'
 import { Route as ItemsIndexRouteImport } from './routes/items/index'
 import { Route as ItemsItemIdRouteImport } from './routes/items/$itemId'
 import { Route as ItemsNewRouteImport } from './routes/items/new'
@@ -106,6 +109,21 @@ const BranchesIndexRoute = BranchesIndexRouteImport.update({
 const BranchesBranchIdRoute = BranchesBranchIdRouteImport.update({
   id: '/branches/$branchId',
   path: '/branches/$branchId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvoicesIndexRoute = InvoicesIndexRouteImport.update({
+  id: '/invoices/',
+  path: '/invoices/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvoicesInvoiceIdRoute = InvoicesInvoiceIdRouteImport.update({
+  id: '/invoices/$invoiceId',
+  path: '/invoices/$invoiceId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InvoicesNewRoute = InvoicesNewRouteImport.update({
+  id: '/invoices/new',
+  path: '/invoices/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ItemsIndexRoute = ItemsIndexRouteImport.update({
@@ -193,6 +211,8 @@ export interface FileRoutesByFullPath {
   '/valuation': typeof ValuationRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
+  '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
+  '/invoices/new': typeof InvoicesNewRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
   '/manifests/$manifestId': typeof ManifestsManifestIdRoute
@@ -204,6 +224,7 @@ export interface FileRoutesByFullPath {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/suppliers/$supplierId': typeof SuppliersSupplierIdRoute
   '/branches/': typeof BranchesIndexRoute
+  '/invoices/': typeof InvoicesIndexRoute
   '/items/': typeof ItemsIndexRoute
   '/orders/': typeof OrdersIndexRoute
   '/staff/': typeof StaffIndexRoute
@@ -223,6 +244,8 @@ export interface FileRoutesByTo {
   '/valuation': typeof ValuationRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
+  '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
+  '/invoices/new': typeof InvoicesNewRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
   '/manifests/$manifestId': typeof ManifestsManifestIdRoute
@@ -234,6 +257,7 @@ export interface FileRoutesByTo {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/suppliers/$supplierId': typeof SuppliersSupplierIdRoute
   '/branches': typeof BranchesIndexRoute
+  '/invoices': typeof InvoicesIndexRoute
   '/items': typeof ItemsIndexRoute
   '/orders': typeof OrdersIndexRoute
   '/staff': typeof StaffIndexRoute
@@ -254,6 +278,8 @@ export interface FileRoutesById {
   '/valuation': typeof ValuationRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
+  '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
+  '/invoices/new': typeof InvoicesNewRoute
   '/items/$itemId': typeof ItemsItemIdRoute
   '/items/new': typeof ItemsNewRoute
   '/manifests/$manifestId': typeof ManifestsManifestIdRoute
@@ -265,6 +291,7 @@ export interface FileRoutesById {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/suppliers/$supplierId': typeof SuppliersSupplierIdRoute
   '/branches/': typeof BranchesIndexRoute
+  '/invoices/': typeof InvoicesIndexRoute
   '/items/': typeof ItemsIndexRoute
   '/orders/': typeof OrdersIndexRoute
   '/staff/': typeof StaffIndexRoute
@@ -286,6 +313,8 @@ export interface FileRouteTypes {
     | '/valuation'
     | '/workflows'
     | '/branches/$branchId'
+    | '/invoices/$invoiceId'
+    | '/invoices/new'
     | '/items/$itemId'
     | '/items/new'
     | '/manifests/$manifestId'
@@ -297,6 +326,7 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/suppliers/$supplierId'
     | '/branches/'
+    | '/invoices/'
     | '/items/'
     | '/orders/'
     | '/staff/'
@@ -316,6 +346,8 @@ export interface FileRouteTypes {
     | '/valuation'
     | '/workflows'
     | '/branches/$branchId'
+    | '/invoices/$invoiceId'
+    | '/invoices/new'
     | '/items/$itemId'
     | '/items/new'
     | '/manifests/$manifestId'
@@ -327,6 +359,7 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/suppliers/$supplierId'
     | '/branches'
+    | '/invoices'
     | '/items'
     | '/orders'
     | '/staff'
@@ -346,6 +379,8 @@ export interface FileRouteTypes {
     | '/valuation'
     | '/workflows'
     | '/branches/$branchId'
+    | '/invoices/$invoiceId'
+    | '/invoices/new'
     | '/items/$itemId'
     | '/items/new'
     | '/manifests/$manifestId'
@@ -357,6 +392,7 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/suppliers/$supplierId'
     | '/branches/'
+    | '/invoices/'
     | '/items/'
     | '/orders/'
     | '/staff/'
@@ -377,6 +413,8 @@ export interface RootRouteChildren {
   ValuationRoute: typeof ValuationRoute
   WorkflowsRoute: typeof WorkflowsRoute
   BranchesBranchIdRoute: typeof BranchesBranchIdRoute
+  InvoicesInvoiceIdRoute: typeof InvoicesInvoiceIdRoute
+  InvoicesNewRoute: typeof InvoicesNewRoute
   ItemsItemIdRoute: typeof ItemsItemIdRoute
   ItemsNewRoute: typeof ItemsNewRoute
   ManifestsManifestIdRoute: typeof ManifestsManifestIdRoute
@@ -388,6 +426,7 @@ export interface RootRouteChildren {
   StaffStaffIdRoute: typeof StaffStaffIdRoute
   SuppliersSupplierIdRoute: typeof SuppliersSupplierIdRoute
   BranchesIndexRoute: typeof BranchesIndexRoute
+  InvoicesIndexRoute: typeof InvoicesIndexRoute
   ItemsIndexRoute: typeof ItemsIndexRoute
   OrdersIndexRoute: typeof OrdersIndexRoute
   StaffIndexRoute: typeof StaffIndexRoute
@@ -492,6 +531,27 @@ declare module '@tanstack/react-router' {
       path: '/branches/$branchId'
       fullPath: '/branches/$branchId'
       preLoaderRoute: typeof BranchesBranchIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invoices/': {
+      id: '/invoices/'
+      path: '/invoices'
+      fullPath: '/invoices/'
+      preLoaderRoute: typeof InvoicesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invoices/$invoiceId': {
+      id: '/invoices/$invoiceId'
+      path: '/invoices/$invoiceId'
+      fullPath: '/invoices/$invoiceId'
+      preLoaderRoute: typeof InvoicesInvoiceIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invoices/new': {
+      id: '/invoices/new'
+      path: '/invoices/new'
+      fullPath: '/invoices/new'
+      preLoaderRoute: typeof InvoicesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/items/': {
@@ -609,6 +669,8 @@ const rootRouteChildren: RootRouteChildren = {
   ValuationRoute: ValuationRoute,
   WorkflowsRoute: WorkflowsRoute,
   BranchesBranchIdRoute: BranchesBranchIdRoute,
+  InvoicesInvoiceIdRoute: InvoicesInvoiceIdRoute,
+  InvoicesNewRoute: InvoicesNewRoute,
   ItemsItemIdRoute: ItemsItemIdRoute,
   ItemsNewRoute: ItemsNewRoute,
   ManifestsManifestIdRoute: ManifestsManifestIdRoute,
@@ -620,6 +682,7 @@ const rootRouteChildren: RootRouteChildren = {
   StaffStaffIdRoute: StaffStaffIdRoute,
   SuppliersSupplierIdRoute: SuppliersSupplierIdRoute,
   BranchesIndexRoute: BranchesIndexRoute,
+  InvoicesIndexRoute: InvoicesIndexRoute,
   ItemsIndexRoute: ItemsIndexRoute,
   OrdersIndexRoute: OrdersIndexRoute,
   StaffIndexRoute: StaffIndexRoute,
@@ -628,12 +691,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

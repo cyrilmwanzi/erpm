@@ -40,6 +40,9 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Settled':
     case 'Verified':
     case 'Approved':
+    case 'Paid':
+    case 'Delivered':
+    case 'Ready':
       return 'success';
     case 'Low Stock':
     case 'Pending':
@@ -62,6 +65,8 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Open':
     case 'Expiring Soon':
     case 'On Leave':
+    case 'Attempt Failed':
+    case 'Rescheduled':
       return 'warning';
     case 'Out of Stock':
     case 'Overdue':
@@ -73,6 +78,7 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Failed':
     case 'Quarantined':
     case 'Returned to Supplier':
+    case 'Returned':
     case 'Scrapped':
     case 'Claimed':
     case 'High':
@@ -80,10 +86,14 @@ export function getToneForStatus(status: string): StatusTone {
     case 'Suspended':
     case 'QA Hold':
     case 'Expired':
+    case 'Void':
+    case 'Voided':
       return 'error';
     case 'Processing':
     case 'Shipped':
     case 'Draft':
+    case 'Issued':
+    case 'Out for Delivery':
     case 'QC Completed':
     case 'To Do':
     case 'Invited':

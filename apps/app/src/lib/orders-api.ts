@@ -2,13 +2,30 @@ import type {
   CustomersCreateCustomerInput,
   CustomersListCustomersResponse,
   FulfillmentsCreateFulfillmentInput,
+  FulfillmentsGetDeliveryTimelineResponse,
+  FulfillmentsGetFulfillmentResponse,
+  FulfillmentsInitiateFulfillmentMpesaStkPushInput,
   FulfillmentsListFulfillmentsResponse,
+  FulfillmentsMarkDeliveredInput,
+  FulfillmentsMarkOutForDeliveryInput,
+  FulfillmentsRecordCashPaymentInput,
+  FulfillmentsRecordFailedAttemptInput,
+  FulfillmentsRecordProofOfDeliveryInput,
+  FulfillmentsRescheduleDeliveryInput,
+  FulfillmentsTransitionStatusInput,
+  FulfillmentsUpdateFulfillmentInput,
   InvoicesListInvoicesResponse,
   OrdersCreateB2bOrderInput,
+  OrdersCreateInvoiceFromOrderInput,
   OrdersGetOrderResponse,
   OrdersHoldPosOrderInput,
+  OrdersInitiateOrderMpesaStkPushInput,
   OrdersListOrdersResponse,
   OrdersPosCheckoutInput,
+  OrdersUpdateDraftB2bOrderInput,
+  OrdersUpdateHeldPosOrderInput,
+  PaymentsListPaymentsResponse,
+  ReceiptsListReceiptsResponse,
   ScaceSdk,
 } from '@scace/sdk';
 import {
@@ -24,8 +41,12 @@ export { getApiErrorMessage };
 export type ApiOrderRecord = OrdersListOrdersResponse['items'][number];
 export type ApiOrderDetail = OrdersGetOrderResponse;
 export type ApiCustomerRecord = CustomersListCustomersResponse['items'][number];
-export type ApiFulfillmentRecord = FulfillmentsListFulfillmentsResponse['items'][number];
+export type ApiFulfillmentRecord =
+  FulfillmentsListFulfillmentsResponse['items'][number] | FulfillmentsGetFulfillmentResponse;
+export type ApiDeliveryTimeline = FulfillmentsGetDeliveryTimelineResponse;
 export type ApiInvoiceRecord = InvoicesListInvoicesResponse['items'][number];
+export type ApiOrderPaymentRecord = PaymentsListPaymentsResponse['items'][number];
+export type ApiOrderReceiptRecord = ReceiptsListReceiptsResponse['items'][number];
 
 export interface ErpOrderView extends Order {
   orderNumber: string;
@@ -79,7 +100,22 @@ export interface OrderDetailData {
   branches: Branch[];
   fulfillments: ApiFulfillmentRecord[];
   invoices: ApiInvoiceRecord[];
+  payments: ApiOrderPaymentRecord[];
+  receipts: ApiOrderReceiptRecord[];
   currency: string;
+}
+
+export interface CreateErpOrderResult {
+  id: string;
+  orderNumber: string;
+  confirmed: boolean;
+  fulfillmentId: string | null;
+  fulfillmentNumber: string | null;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  mpesaMessage: string | null;
+  mpesaSimulated: boolean;
+  warnings: string[];
 }
 
 function requireClientForOrganization(
@@ -88,6 +124,7 @@ function requireClientForOrganization(
 ): {
   sdk: ScaceSdk;
   organizationId: string;
+  effectiveSession: AuthSession;
 } {
   if (!isSessionAuthenticated(session) || !session) {
     throw new Error('Authentication required. Please sign in to Scace ERP.');
@@ -110,6 +147,7 @@ function requireClientForOrganization(
   return {
     sdk: createAuthenticatedScaceClient(effectiveSession),
     organizationId,
+    effectiveSession,
   };
 }
 
@@ -323,9 +361,9 @@ export async function fetchOrderCreateReference(
   session: AuthSession | null,
   organizationId?: string,
 ): Promise<OrderCreateReferenceData> {
-  const { sdk } = requireClientForOrganization(session, organizationId);
+  const { sdk, effectiveSession } = requireClientForOrganization(session, organizationId);
   const [catalogData, customersRes, orgRes] = await Promise.all([
-    fetchCatalogListData(session),
+    fetchCatalogListData(effectiveSession),
     sdk.customers.listCustomers({ status: 'ACTIVE', limit: 100 }),
     sdk.organizations.getCurrentOrganization().catch(() => null),
   ]);
@@ -359,14 +397,28 @@ export async function createCustomerAccount(
 export async function createErpOrder(
   session: AuthSession | null,
   input: {
-    mode: 'B2B' | 'POS_HOLD' | 'POS_CASH';
+    mode: 'B2B' | 'POS_HOLD' | 'POS_CASH' | 'POS_MPESA';
     locationId: string;
     customerId?: string | null;
+    customerPoRef?: string | null;
     currency?: string;
     taxCents?: number;
     cashTenderedCents?: number;
+    mpesaPhoneNumber?: string | null;
+    mpesaAccountReference?: string | null;
+    mpesaTransactionDesc?: string | null;
+    heldOrderId?: string | null;
     notes?: string | null;
     confirmImmediately?: boolean;
+    invoice?: {
+      create: boolean;
+      status: 'DRAFT' | 'ISSUED';
+      invoiceNumber?: string;
+      taxCents?: number;
+      dueAt?: string | null;
+      notes?: string | null;
+    } | null;
+    fulfillment?: Omit<FulfillmentsCreateFulfillmentInput, 'orderId'> | null;
     lines: Array<{
       itemId: string;
       quantity: number;
@@ -375,53 +427,154 @@ export async function createErpOrder(
     }>;
   },
   organizationId?: string,
-): Promise<{ id: string; orderNumber: string }> {
+): Promise<CreateErpOrderResult> {
   const { sdk } = requireClientForOrganization(session, organizationId);
+  const trimmedPo = input.customerPoRef?.trim() || '';
+  const mergedNotes =
+    [trimmedPo ? `PO: ${trimmedPo}` : '', input.notes?.trim() || ''].filter(Boolean).join('\n') ||
+    null;
 
-  if (input.mode === 'POS_CASH') {
+  let orderId: string;
+  let orderNumber: string;
+  let confirmed = false;
+  let mpesaMessage: string | null = null;
+  let mpesaSimulated = false;
+  let invoiceId: string | null = null;
+  let invoiceNumber: string | null = null;
+  let fulfillmentId: string | null = null;
+  let fulfillmentNumber: string | null = null;
+  const warnings: string[] = [];
+
+  if (input.mode === 'POS_CASH' || input.mode === 'POS_MPESA') {
+    const isMpesa = input.mode === 'POS_MPESA';
     const posBody: OrdersPosCheckoutInput = {
       locationId: input.locationId,
       customerId: input.customerId ?? null,
       currency: input.currency,
       taxCents: input.taxCents,
-      paymentMethod: 'CASH',
-      manualPayment: true,
-      paymentChannel: 'CASH',
-      cashTenderedCents: input.cashTenderedCents,
-      notes: input.notes ?? null,
+      paymentMethod: isMpesa ? 'MPESA' : 'CASH',
+      manualPayment: !isMpesa,
+      paymentChannel: isMpesa ? 'MPESA_STK' : 'CASH',
+      cashTenderedCents: isMpesa ? undefined : input.cashTenderedCents,
+      mpesaPhoneNumber: isMpesa ? input.mpesaPhoneNumber?.trim() || null : undefined,
+      mpesaAccountReference: isMpesa ? input.mpesaAccountReference?.trim() || null : undefined,
+      mpesaTransactionDesc: isMpesa ? input.mpesaTransactionDesc?.trim() || null : undefined,
+      heldOrderId: input.heldOrderId ?? null,
+      notes: mergedNotes,
       lines: input.lines,
     };
     const res = await sdk.orders.posCheckout(posBody);
-    return { id: res.order.id, orderNumber: res.order.orderNumber };
-  }
-
-  if (input.mode === 'POS_HOLD' || !input.customerId) {
+    orderId = res.order.id;
+    orderNumber = res.order.orderNumber;
+    confirmed = true;
+    if (isMpesa && 'stkResponse' in res && res.stkResponse) {
+      mpesaMessage = res.stkResponse.customerMessage || res.stkResponse.responseDescription || null;
+      mpesaSimulated = Boolean(res.stkResponse.simulated);
+    }
+  } else if (input.mode === 'POS_HOLD' || !input.customerId) {
     const holdBody: OrdersHoldPosOrderInput = {
       locationId: input.locationId,
       customerId: input.customerId ?? null,
       currency: input.currency,
       taxCents: input.taxCents,
-      notes: input.notes ?? null,
+      notes: mergedNotes,
       lines: input.lines,
     };
     const held = await sdk.orders.holdPosOrder(holdBody);
-    return { id: held.id, orderNumber: held.orderNumber };
+    orderId = held.id;
+    orderNumber = held.orderNumber;
+  } else {
+    const b2bBody: OrdersCreateB2bOrderInput = {
+      locationId: input.locationId,
+      customerId: input.customerId,
+      currency: input.currency,
+      taxCents: input.taxCents,
+      notes: mergedNotes,
+      lines: input.lines,
+    };
+    const created = await sdk.orders.createB2bOrder(b2bBody);
+    orderId = created.id;
+    orderNumber = created.orderNumber;
+
+    const wantsIssuedInvoiceViaConfirm =
+      Boolean(input.confirmImmediately) &&
+      Boolean(input.invoice?.create) &&
+      input.invoice?.status === 'ISSUED' &&
+      !input.invoice.invoiceNumber &&
+      input.invoice.taxCents === undefined;
+
+    if (input.confirmImmediately) {
+      try {
+        const res = await sdk.orders.confirmB2bOrder(orderId, {
+          issueInvoice: wantsIssuedInvoiceViaConfirm,
+          invoiceDueAt: wantsIssuedInvoiceViaConfirm ? (input.invoice?.dueAt ?? null) : undefined,
+          invoiceNotes: wantsIssuedInvoiceViaConfirm ? (input.invoice?.notes ?? null) : undefined,
+        });
+        confirmed = true;
+        orderNumber = res.orderNumber || orderNumber;
+        if (wantsIssuedInvoiceViaConfirm && 'invoices' in res && Array.isArray(res.invoices)) {
+          const latest = res.invoices[0];
+          if (latest && typeof latest === 'object' && 'id' in latest) {
+            invoiceId = String(latest.id);
+            invoiceNumber = 'invoiceNumber' in latest ? String(latest.invoiceNumber) : null;
+          }
+        }
+      } catch (err) {
+        warnings.push(
+          `Order ${orderNumber} created as draft, but confirmation failed: ${getApiErrorMessage(err)}`,
+        );
+      }
+    }
   }
 
-  const b2bBody: OrdersCreateB2bOrderInput = {
-    locationId: input.locationId,
-    customerId: input.customerId,
-    currency: input.currency,
-    taxCents: input.taxCents,
-    notes: input.notes ?? null,
-    lines: input.lines,
-  };
-  const created = await sdk.orders.createB2bOrder(b2bBody);
-  if (input.confirmImmediately) {
-    const confirmed = await sdk.orders.confirmB2bOrder(created.id, { issueInvoice: false });
-    return { id: confirmed.id, orderNumber: confirmed.orderNumber };
+  // Create optional fulfillment linked to the newly created order.
+  if (input.fulfillment) {
+    try {
+      const createdFulfillment = await sdk.fulfillments.createFulfillment({
+        ...input.fulfillment,
+        orderId,
+      });
+      fulfillmentId = createdFulfillment.id;
+      fulfillmentNumber = createdFulfillment.fulfillmentNumber;
+    } catch (err) {
+      warnings.push(
+        `Order ${orderNumber} saved, but scheduling fulfillment failed: ${getApiErrorMessage(err)}`,
+      );
+    }
   }
-  return { id: created.id, orderNumber: created.orderNumber };
+
+  // Create optional invoice if requested and not already created during confirmation.
+  if (input.invoice?.create && !invoiceId) {
+    try {
+      const invoiceBody: OrdersCreateInvoiceFromOrderInput = {
+        status: input.invoice.status,
+        invoiceNumber: input.invoice.invoiceNumber?.trim() || undefined,
+        taxCents: input.invoice.taxCents,
+        dueAt: input.invoice.dueAt ?? null,
+        notes: input.invoice.notes?.trim() || null,
+      };
+      const createdInv = await sdk.orders.createInvoiceFromOrder(orderId, invoiceBody);
+      invoiceId = createdInv.id;
+      invoiceNumber = createdInv.invoiceNumber;
+    } catch (err) {
+      warnings.push(
+        `Order ${orderNumber} saved, but invoice creation failed: ${getApiErrorMessage(err)}`,
+      );
+    }
+  }
+
+  return {
+    id: orderId,
+    orderNumber,
+    confirmed,
+    fulfillmentId,
+    fulfillmentNumber,
+    invoiceId,
+    invoiceNumber,
+    mpesaMessage,
+    mpesaSimulated,
+    warnings,
+  };
 }
 
 export async function fetchOrderDetailData(
@@ -430,26 +583,59 @@ export async function fetchOrderDetailData(
   organizationId?: string,
 ): Promise<OrderDetailData> {
   const { sdk } = requireClientForOrganization(session, organizationId);
-  const [rawOrder, locationsRes, fulfillmentsRes, invoicesRes] = await Promise.all([
+  const [rawOrder, locationsRes, invoicesRes, paymentsRes, receiptsRes] = await Promise.all([
     sdk.orders.getOrder(orderId),
     sdk.locations.listLocations({ limit: 100 }),
-    sdk.fulfillments.listFulfillments({ search: undefined, limit: 50 }).catch(() => ({
-      items: [] as ApiFulfillmentRecord[],
-    })),
     sdk.invoices.listInvoices({ orderId, limit: 50 }).catch(() => ({
       items: [] as ApiInvoiceRecord[],
     })),
+    sdk.payments.listPayments({ orderId, limit: 100 }).catch(() => ({
+      items: [] as ApiOrderPaymentRecord[],
+    })),
+    sdk.receipts.listReceipts({ orderId, limit: 100 }).catch(() => ({
+      items: [] as ApiOrderReceiptRecord[],
+    })),
   ]);
 
-  const orderFulfillments = (fulfillmentsRes.items ?? []).filter((f) => f.orderId === rawOrder.id);
+  // Targeted fulfillment resolution: fetch directly by linked fulfillment ID
+  // plus search by orderNumber so older orders are never truncated by a global limit.
+  const linkedFulfillmentId =
+    'fulfillment' in rawOrder &&
+    rawOrder.fulfillment &&
+    typeof rawOrder.fulfillment === 'object' &&
+    'id' in rawOrder.fulfillment &&
+    typeof rawOrder.fulfillment.id === 'string'
+      ? rawOrder.fulfillment.id
+      : null;
+  const [directFulfillment, searchFulfillmentsRes] = await Promise.all([
+    linkedFulfillmentId
+      ? sdk.fulfillments.getFulfillment(linkedFulfillmentId).catch(() => null)
+      : Promise.resolve(null),
+    sdk.fulfillments
+      .listFulfillments({ search: rawOrder.orderNumber, limit: 50 })
+      .catch(() => ({ items: [] as FulfillmentsListFulfillmentsResponse['items'] })),
+  ]);
+
+  const fulfillmentMap = new Map<string, ApiFulfillmentRecord>();
+  if (directFulfillment) {
+    fulfillmentMap.set(directFulfillment.id, directFulfillment);
+  }
+  for (const item of searchFulfillmentsRes.items ?? []) {
+    if (item.orderId === rawOrder.id && !fulfillmentMap.has(item.id)) {
+      fulfillmentMap.set(item.id, item);
+    }
+  }
+
   const currency = rawOrder.currency || 'USD';
 
   return {
     order: mapApiOrderToView(rawOrder, currency),
     rawOrder,
     branches: (locationsRes.items ?? []).map((loc) => mapLocationToBranch(loc)),
-    fulfillments: orderFulfillments,
+    fulfillments: Array.from(fulfillmentMap.values()),
     invoices: invoicesRes.items ?? rawOrder.invoices ?? [],
+    payments: paymentsRes.items ?? [],
+    receipts: receiptsRes.items ?? [],
     currency,
   };
 }
@@ -497,6 +683,45 @@ export async function updateOrderDraftNotes(
   return sdk.orders.updateDraftB2bOrder(orderId, { notes });
 }
 
+export async function updateDraftOrderFull(
+  session: AuthSession | null,
+  orderId: string,
+  input: OrdersUpdateDraftB2bOrderInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.orders.updateDraftB2bOrder(orderId, input);
+}
+
+export async function updateHeldPosOrderFull(
+  session: AuthSession | null,
+  orderId: string,
+  input: OrdersUpdateHeldPosOrderInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.orders.updateHeldPosOrder(orderId, input);
+}
+
+export async function checkoutHeldPosOrder(
+  session: AuthSession | null,
+  input: OrdersPosCheckoutInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.orders.posCheckout(input);
+}
+
+export async function initiateOrderMpesa(
+  session: AuthSession | null,
+  orderId: string,
+  input: OrdersInitiateOrderMpesaStkPushInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.orders.initiateOrderMpesaStkPush(orderId, input);
+}
+
 export async function createOrderInvoiceAndFetchPdf(
   session: AuthSession | null,
   orderId: string,
@@ -534,6 +759,146 @@ export async function createOrderFulfillment(
 ) {
   const { sdk } = requireClientForOrganization(session, organizationId);
   return sdk.fulfillments.createFulfillment(input);
+}
+
+export async function updateOrderFulfillment(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsUpdateFulfillmentInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.updateFulfillment(fulfillmentId, input);
+}
+
+export async function transitionOrderFulfillmentStatus(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  status: FulfillmentsTransitionStatusInput['status'],
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.transitionStatus(fulfillmentId, { status });
+}
+
+export async function cancelOrderFulfillment(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  reason?: string,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.cancelFulfillment(fulfillmentId, {
+    reason: reason?.trim() || 'Cancelled from Scace ERP',
+  });
+}
+
+export async function recordFulfillmentDepositCash(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsRecordCashPaymentInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.recordCashPayment(fulfillmentId, { method: 'CASH', ...input });
+}
+
+export async function initiateFulfillmentDepositMpesa(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsInitiateFulfillmentMpesaStkPushInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.initiateFulfillmentMpesaStkPush(fulfillmentId, input);
+}
+
+export async function confirmFulfillmentPickupHandoff(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  notes?: string | null,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.confirmPickupHandoff(fulfillmentId, { notes: notes ?? null });
+}
+
+export async function markFulfillmentOutForDelivery(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsMarkOutForDeliveryInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.markOutForDelivery(fulfillmentId, input);
+}
+
+export async function issueFulfillmentDeliveryOtp(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.issueDeliveryOtp(fulfillmentId);
+}
+
+export async function recordFulfillmentPod(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsRecordProofOfDeliveryInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.recordProofOfDelivery(fulfillmentId, input);
+}
+
+export async function markFulfillmentDelivered(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsMarkDeliveredInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.markDelivered(fulfillmentId, input);
+}
+
+export async function recordFulfillmentFailedAttempt(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsRecordFailedAttemptInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.recordFailedAttempt(fulfillmentId, input);
+}
+
+export async function rescheduleFulfillmentDelivery(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  input: FulfillmentsRescheduleDeliveryInput,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.rescheduleDelivery(fulfillmentId, input);
+}
+
+export async function markFulfillmentReturned(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  reason?: string | null,
+  organizationId?: string,
+) {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.markReturned(fulfillmentId, { reason: reason ?? null });
+}
+
+export async function fetchFulfillmentDeliveryTimeline(
+  session: AuthSession | null,
+  fulfillmentId: string,
+  organizationId?: string,
+): Promise<ApiDeliveryTimeline> {
+  const { sdk } = requireClientForOrganization(session, organizationId);
+  return sdk.fulfillments.getDeliveryTimeline(fulfillmentId);
 }
 
 export async function advanceFulfillmentStage(

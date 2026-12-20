@@ -32,6 +32,7 @@ import {
   isValidOAuthScope,
   normalizeScopesInput,
 } from "./permissions.js";
+import { resolveEffectiveIssuer } from "./oauth-issuer.util.js";
 import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
 import { extractTenantAppSlugFromHost } from "../customer-auth/customer-auth.utils.js";
 
@@ -312,9 +313,8 @@ export class OAuthProviderService {
     return { keys: [primary.publicJwk] };
   }
 
-  getOpenIdConfiguration() {
-    const env = getEnv();
-    const issuer = env.OAUTH_ISSUER_URL;
+  getOpenIdConfiguration(issuerOverride?: string) {
+    const issuer = resolveEffectiveIssuer(issuerOverride);
     return {
       issuer,
       authorization_endpoint: `${issuer}/api/v1/oauth/authorize`,
@@ -348,9 +348,8 @@ export class OAuthProviderService {
     };
   }
 
-  getProtectedResourceMetadata(resourcePath?: string) {
-    const env = getEnv();
-    const issuer = env.OAUTH_ISSUER_URL;
+  getProtectedResourceMetadata(resourcePath?: string, issuerOverride?: string) {
+    const issuer = resolveEffectiveIssuer(issuerOverride);
     const trimmedPath = resourcePath?.replace(/^\/+|\/+$/g, "") ?? "";
     if (
       trimmedPath &&
@@ -711,7 +710,10 @@ export class OAuthProviderService {
     }
   }
 
-  private validateResourceIndicator(rawResource: unknown): string | undefined {
+  private validateResourceIndicator(
+    rawResource: unknown,
+    issuerOverride?: string,
+  ): string | undefined {
     if (rawResource === undefined || rawResource === null || rawResource === "") {
       return undefined;
     }
@@ -728,9 +730,15 @@ export class OAuthProviderService {
       this.oauthError("invalid_target", "resource parameter must not include a fragment.");
     }
     const env = getEnv();
+    const effectiveIssuer = resolveEffectiveIssuer(issuerOverride);
     const allowedOrigins = new Set<string>();
     try {
       allowedOrigins.add(new URL(env.OAUTH_ISSUER_URL).origin);
+    } catch {
+      // ignore
+    }
+    try {
+      allowedOrigins.add(new URL(effectiveIssuer).origin);
     } catch {
       // ignore
     }
@@ -805,6 +813,7 @@ export class OAuthProviderService {
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ): Promise<ClientAuthResult> {
     let basicClientId: string | undefined;
     let basicClientSecret: string | undefined;
@@ -882,9 +891,12 @@ export class OAuthProviderService {
       }
 
       const env = getEnv();
+      const effectiveIssuer = resolveEffectiveIssuer(issuerOverride);
       const validAudiences = new Set([
         env.OAUTH_ISSUER_URL,
         `${env.OAUTH_ISSUER_URL}/api/v1/oauth/token`,
+        effectiveIssuer,
+        `${effectiveIssuer}/api/v1/oauth/token`,
         `${env.APP_URL}/api/v1/oauth/token`,
         env.APP_URL,
       ]);
@@ -1085,19 +1097,21 @@ export class OAuthProviderService {
     registeredDeviceId?: string | null;
     existingFamilyId?: string;
     issueRefreshToken: boolean;
+    issuerOverride?: string;
   }) {
     const env = getEnv();
+    const issuer = resolveEffectiveIssuer(params.issuerOverride);
     const signingKey = await this.getOrCreatePrimarySigningKey();
     const nowSec = Math.floor(Date.now() / 1000);
     const accessTtl = params.client.accessTokenTtlSeconds || env.OAUTH_ACCESS_TOKEN_TTL_SECONDS;
     const jti = `scace_at_${generateRandomToken(18)}`;
     const audience =
-      params.resource && params.resource !== env.OAUTH_ISSUER_URL
-        ? [env.OAUTH_ISSUER_URL, params.resource]
-        : env.OAUTH_ISSUER_URL;
+      params.resource && params.resource !== issuer
+        ? [issuer, params.resource]
+        : issuer;
 
     const accessPayload: Record<string, unknown> = {
-      iss: env.OAUTH_ISSUER_URL,
+      iss: issuer,
       sub: params.sub,
       aud: audience,
       iat: nowSec,
@@ -1148,7 +1162,7 @@ export class OAuthProviderService {
     if (params.principalType === "USER" && params.scopes.includes("openid")) {
       idToken = signJwt({
         payload: {
-          iss: env.OAUTH_ISSUER_URL,
+          iss: issuer,
           sub: params.sub,
           aud: params.client.clientId,
           iat: nowSec,
@@ -1770,12 +1784,13 @@ export class OAuthProviderService {
       deviceOsVersion?: string;
       deviceAppVersion?: string;
     },
+    issuerOverride?: string,
   ) {
     if (tenant.isServicePrincipal) {
       throw new ForbiddenException("Service principals cannot authorize interactive PKCE flows.");
     }
 
-    this.validateResourceIndicator(input.resource);
+    this.validateResourceIndicator(input.resource, issuerOverride);
 
     let client: ClientAuthResult["client"] | null = null;
     if (input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID) {
@@ -1872,13 +1887,13 @@ export class OAuthProviderService {
       },
     });
 
-    const env = getEnv();
+    const issuer = resolveEffectiveIssuer(issuerOverride);
     const redirectUrl = new URL(input.redirectUri);
     redirectUrl.searchParams.set("code", rawCode);
     if (input.state) {
       redirectUrl.searchParams.set("state", input.state);
     }
-    redirectUrl.searchParams.set("iss", env.OAUTH_ISSUER_URL);
+    redirectUrl.searchParams.set("iss", issuer);
 
     await this.recordAudit({
       organizationId: tenant.organizationId,
@@ -1896,7 +1911,7 @@ export class OAuthProviderService {
     return {
       code: rawCode,
       state: input.state ?? null,
-      iss: env.OAUTH_ISSUER_URL,
+      iss: issuer,
       scopes,
       redirectTo: redirectUrl.toString(),
       expiresIn: 300,
@@ -2179,6 +2194,7 @@ export class OAuthProviderService {
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ): Promise<ClientAuthResult> {
     const requestedClientId =
       typeof body.client_id === "string" ? body.client_id.trim() : "";
@@ -2371,13 +2387,14 @@ export class OAuthProviderService {
       );
     }
 
-    return this.authenticateClient(body, authorizationHeader, clientIp);
+    return this.authenticateClient(body, authorizationHeader, clientIp, issuerOverride);
   }
 
   async exchangeToken(
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ) {
     const grantType = typeof body.grant_type === "string" ? body.grant_type : "";
     if (!grantType) {
@@ -2389,6 +2406,7 @@ export class OAuthProviderService {
       body,
       authorizationHeader,
       clientIp,
+      issuerOverride,
     );
     const { client, authMethod } = authResult;
 
@@ -2399,7 +2417,7 @@ export class OAuthProviderService {
       );
     }
 
-    const validatedResource = this.validateResourceIndicator(body.resource);
+    const validatedResource = this.validateResourceIndicator(body.resource, issuerOverride);
 
     if (grantType === "client_credentials") {
       if (authMethod === "none") {
@@ -2420,6 +2438,7 @@ export class OAuthProviderService {
         scopes,
         resource: validatedResource,
         issueRefreshToken: false,
+        issuerOverride,
       });
 
       await this.recordAudit({
@@ -2513,6 +2532,7 @@ export class OAuthProviderService {
         resource: validatedResource,
         registeredDeviceId,
         issueRefreshToken: true,
+        issuerOverride,
       });
 
       await this.recordAudit({
@@ -2597,6 +2617,7 @@ export class OAuthProviderService {
         resource: validatedResource,
         registeredDeviceId: device.id,
         issueRefreshToken: true,
+        issuerOverride,
       });
 
       await this.recordAudit({
@@ -2709,6 +2730,7 @@ export class OAuthProviderService {
         registeredDeviceId: existingToken.registeredDeviceId,
         existingFamilyId: existingToken.familyId,
         issueRefreshToken: true,
+        issuerOverride,
       });
     }
 
@@ -2718,6 +2740,7 @@ export class OAuthProviderService {
   async verifyAccessToken(
     rawToken: string,
     clientIp?: string,
+    issuerOverride?: string,
   ): Promise<VerifiedOAuthAccessToken | null> {
     const decoded = decodeJwt(rawToken);
     if (!decoded) {
@@ -2725,7 +2748,12 @@ export class OAuthProviderService {
     }
 
     const env = getEnv();
-    if (decoded.payload.iss !== env.OAUTH_ISSUER_URL) {
+    const effectiveIssuer = resolveEffectiveIssuer(issuerOverride);
+    const allowedIssuers = new Set([env.OAUTH_ISSUER_URL, effectiveIssuer]);
+    if (
+      typeof decoded.payload.iss !== "string" ||
+      !allowedIssuers.has(decoded.payload.iss.replace(/\/+$/, ""))
+    ) {
       return null;
     }
 
@@ -2739,7 +2767,7 @@ export class OAuthProviderService {
       !audList.some(
         (a) =>
           typeof a === "string" &&
-          a.replace(/\/+$/, "") === env.OAUTH_ISSUER_URL,
+          allowedIssuers.has(a.replace(/\/+$/, "")),
       )
     ) {
       return null;
@@ -2871,14 +2899,15 @@ export class OAuthProviderService {
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ) {
-    await this.authenticateClient(body, authorizationHeader, clientIp);
+    await this.authenticateClient(body, authorizationHeader, clientIp, issuerOverride);
     const token = typeof body.token === "string" ? body.token : "";
     if (!token) {
       return { active: false };
     }
 
-    const verifiedJwt = await this.verifyAccessToken(token, clientIp);
+    const verifiedJwt = await this.verifyAccessToken(token, clientIp, issuerOverride);
     if (verifiedJwt) {
       return {
         active: true,

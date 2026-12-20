@@ -24,6 +24,7 @@ import { PatController } from "./pat.controller.js";
 import { PatService } from "./pat.service.js";
 import { ALL_ERP_SCOPES } from "./permissions.js";
 import { UnifiedAuthGuard } from "./unified-auth.guard.js";
+import { getEnv, resetEnvCacheForTesting } from "../config/env.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { RootController } from "../health/root.controller.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
@@ -179,6 +180,7 @@ function createInMemoryAuthStore() {
     }
     if (table === "oAuthAuthorizationCode") {
       copy.user = users.get(copy.userId) ?? null;
+      copy.oauthClient = oauthClients.get(copy.oauthClientId) ?? null;
     }
     if (table === "oAuthRefreshToken") {
       copy.user = copy.userId ? (users.get(copy.userId) ?? null) : null;
@@ -855,5 +857,217 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
     assert.ok(ALL_ERP_SCOPES.includes("invoice:issue"));
     assert.ok(ALL_ERP_SCOPES.includes("customerPo:create"));
     assert.ok(sha256Hex("abc").length === 64);
+  });
+
+  it("uses trusted forwarded public origin for discovery, WWW-Authenticate, DCR auth, and tokens when OAUTH_ISSUER_URL is loopback", async () => {
+    const prevIssuer = process.env.OAUTH_ISSUER_URL;
+    const prevAppUrl = process.env.APP_URL;
+    const prevBetterAuthUrl = process.env.BETTER_AUTH_URL;
+    const prevAuthPortalUrl = process.env.AUTH_PORTAL_URL;
+    const prevTenantDomain = process.env.TENANT_APP_DOMAIN;
+
+    try {
+      process.env.OAUTH_ISSUER_URL = "http://localhost:3002";
+      process.env.APP_URL = "http://localhost:3002";
+      process.env.BETTER_AUTH_URL = "http://localhost:3002";
+      process.env.AUTH_PORTAL_URL = "https://auth.scace.io";
+      process.env.TENANT_APP_DOMAIN = "app.scace.io";
+      resetEnvCacheForTesting();
+
+      const forwardedHeaders = {
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": "api.scace.io",
+      };
+
+      const asRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/oauth-authorization-server",
+        headers: forwardedHeaders,
+      });
+      assert.equal(asRes.statusCode, 200);
+      const asMeta = asRes.json();
+      assert.equal(asMeta.issuer, "https://api.scace.io");
+      assert.equal(
+        asMeta.registration_endpoint,
+        "https://api.scace.io/api/v1/oauth/register",
+      );
+      assert.equal(
+        asMeta.authorization_endpoint,
+        "https://api.scace.io/api/v1/oauth/authorize",
+      );
+      assert.equal(
+        asMeta.token_endpoint,
+        "https://api.scace.io/api/v1/oauth/token",
+      );
+      assert.equal(
+        asMeta.jwks_uri,
+        "https://api.scace.io/.well-known/jwks.json",
+      );
+
+      const oidcRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/openid-configuration",
+        headers: forwardedHeaders,
+      });
+      assert.equal(oidcRes.statusCode, 200);
+      assert.equal(oidcRes.json().issuer, "https://api.scace.io");
+
+      const prRootRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/oauth-protected-resource",
+        headers: forwardedHeaders,
+      });
+      assert.equal(prRootRes.statusCode, 200);
+      assert.equal(prRootRes.json().resource, "https://api.scace.io");
+      assert.deepEqual(prRootRes.json().authorization_servers, [
+        "https://api.scace.io",
+      ]);
+
+      const prMcpRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/oauth-protected-resource/mcp",
+        headers: forwardedHeaders,
+      });
+      assert.equal(prMcpRes.statusCode, 200);
+      assert.equal(prMcpRes.json().resource, "https://api.scace.io/mcp");
+      assert.deepEqual(prMcpRes.json().authorization_servers, [
+        "https://api.scace.io",
+      ]);
+
+      const unauthRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/mcp-test-items",
+        headers: forwardedHeaders,
+      });
+      assert.equal(unauthRes.statusCode, 401);
+      const wwwAuth = String(unauthRes.headers["www-authenticate"] ?? "");
+      assert.ok(
+        wwwAuth.includes(
+          'resource_metadata="https://api.scace.io/.well-known/oauth-protected-resource/mcp"',
+        ),
+        `Expected public resource_metadata URL in WWW-Authenticate, got: ${wwwAuth}`,
+      );
+
+      // Full DCR -> authorize -> token -> protected call flow under resolved public issuer
+      const dcrRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/register",
+        headers: { ...forwardedHeaders, "content-type": "application/json" },
+        payload: {
+          client_name: "Claude MCP Cloud",
+          redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+          token_endpoint_auth_method: "none",
+        },
+      });
+      assert.equal(dcrRes.statusCode, 201);
+      const dcrClient = dcrRes.json();
+
+      const verifier = "proxy_fallback_pkce_verifier_0123456789abcdefghijkl";
+      const challenge = sha256Base64Url(verifier);
+      const authzRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/authorize",
+        headers: {
+          ...forwardedHeaders,
+          authorization: "Bearer sess_owner_token",
+          "content-type": "application/json",
+        },
+        payload: {
+          client_id: dcrClient.client_id,
+          redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          scope: "openid item:read",
+          resource: "https://api.scace.io/mcp",
+        },
+      });
+      assert.equal(authzRes.statusCode, 201);
+      const authzJson = authzRes.json();
+      assert.equal(authzJson.iss, "https://api.scace.io");
+      assert.equal(
+        new URL(authzJson.redirectTo).searchParams.get("iss"),
+        "https://api.scace.io",
+      );
+
+      const tokRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/token",
+        headers: {
+          ...forwardedHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        payload: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: dcrClient.client_id,
+          code: authzJson.code,
+          redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+          code_verifier: verifier,
+          resource: "https://api.scace.io/mcp",
+        }).toString(),
+      });
+      assert.equal(tokRes.statusCode, 200);
+      const accessToken = tokRes.json().access_token;
+      const decoded = decodeJwt(accessToken)!;
+      assert.equal(decoded.payload.iss, "https://api.scace.io");
+      assert.ok(
+        Array.isArray(decoded.payload.aud) &&
+          decoded.payload.aud.includes("https://api.scace.io/mcp"),
+      );
+
+      const protectedRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/mcp-test-items",
+        headers: {
+          ...forwardedHeaders,
+          authorization: `Bearer ${accessToken}`,
+        },
+      });
+      assert.equal(protectedRes.statusCode, 200);
+
+      // Untrusted or malformed forwarded hosts must fall back safely to configured issuer
+      for (const badHeaders of [
+        { "x-forwarded-proto": "https", "x-forwarded-host": "evil.example.com" },
+        { "x-forwarded-proto": "javascript", "x-forwarded-host": "api.scace.io" },
+        { "x-forwarded-proto": "https", "x-forwarded-host": "api.scace.io/evil" },
+        { "x-forwarded-proto": "https", "x-forwarded-host": "user@api.scace.io" },
+      ]) {
+        const res = await app.inject({
+          method: "GET",
+          url: "/.well-known/oauth-authorization-server",
+          headers: badHeaders,
+        });
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.json().issuer, "http://localhost:3002");
+      }
+
+      // Explicit non-loopback OAUTH_ISSUER_URL always takes precedence over forwarded headers
+      process.env.OAUTH_ISSUER_URL = "https://auth.example.com";
+      resetEnvCacheForTesting();
+      assert.equal(getEnv().OAUTH_ISSUER_URL, "https://auth.example.com");
+
+      const explicitRes = await app.inject({
+        method: "GET",
+        url: "/.well-known/oauth-authorization-server",
+        headers: forwardedHeaders,
+      });
+      assert.equal(explicitRes.statusCode, 200);
+      assert.equal(explicitRes.json().issuer, "https://auth.example.com");
+      assert.equal(
+        explicitRes.json().registration_endpoint,
+        "https://auth.example.com/api/v1/oauth/register",
+      );
+    } finally {
+      if (prevIssuer === undefined) delete process.env.OAUTH_ISSUER_URL;
+      else process.env.OAUTH_ISSUER_URL = prevIssuer;
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
+      if (prevAuthPortalUrl === undefined) delete process.env.AUTH_PORTAL_URL;
+      else process.env.AUTH_PORTAL_URL = prevAuthPortalUrl;
+      if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
+      else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
+      resetEnvCacheForTesting();
+    }
   });
 });

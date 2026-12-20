@@ -1,21 +1,43 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  Ban,
   CheckCircle2,
   Clock,
   CreditCard,
   Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FilePlus2,
   FileText,
   Loader2,
   Mail,
   MapPin,
   Package,
+  RotateCcw,
+  Send,
+  Smartphone,
   Truck,
+  Wallet,
   Warehouse,
   XCircle,
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { HtmlDocumentPreviewDialog } from '@/components/erp/HtmlDocumentPreviewDialog';
+import {
+  CreateOrderInvoiceDialog,
+  EditDraftOrderDialog,
+  PartialFulfillDialog,
+  ReasonConfirmDialog,
+} from '@/components/erp/OrderActionDialogs';
+import { OrderFulfillmentPanel } from '@/components/erp/OrderFulfillmentPanel';
+import {
+  CashPaymentDialog,
+  MpesaStkDialog,
+  RefundReceiptDialog,
+} from '@/components/erp/PaymentDialogs';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,20 +53,39 @@ import {
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
+import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';
 import { formatCurrency } from '@/lib/erp-logic';
 import {
-  advanceFulfillmentStage,
+  createOrderErpInvoice,
+  fetchInvoiceHtmlPreview,
+  fetchInvoicePdfBinary,
+  fetchReceiptHtmlPreview,
+  fetchReceiptPdfBinary,
+  formatInvoiceStatusLabel,
+  initiateInvoiceMpesa,
+  issueErpInvoice,
+  recordInvoiceCashPaymentFull,
+  refundErpReceipt,
+  voidErpInvoice,
+} from '@/lib/invoices-api';
+import {
+  type ApiCustomerRecord,
+  type ApiInvoiceRecord,
+  type ApiOrderReceiptRecord,
   cancelErpOrder,
+  checkoutHeldPosOrder,
   confirmErpOrder,
-  createOrderFulfillment,
-  createOrderInvoiceAndFetchPdf,
+  fetchOrderCreateReference,
   fetchOrderDetailData,
   fulfillErpOrder,
   getApiErrorMessage,
+  initiateOrderMpesa,
   type OrderDetailData,
-  recordInvoiceCashPayment,
+  updateDraftOrderFull,
+  updateHeldPosOrderFull,
   updateOrderDraftNotes,
 } from '@/lib/orders-api';
+import type { CatalogItem } from '@/types/erp';
 
 export const Route = createFileRoute('/orders/$orderId')({
   component: OrderDetailPage,
@@ -70,8 +111,54 @@ export function OrderDetailPage() {
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [notesDraft, setNotesDraft] = React.useState('');
-  const [deliveryAddress, setDeliveryAddress] = React.useState('');
-  const [paymentAmount, setPaymentAmount] = React.useState('');
+
+  // Draft / Held order editor
+  const [editOpen, setEditOpen] = React.useState(false);
+  const [refLoading, setRefLoading] = React.useState(false);
+  const [refCustomers, setRefCustomers] = React.useState<ApiCustomerRecord[]>([]);
+  const [refCatalog, setRefCatalog] = React.useState<CatalogItem[]>([]);
+
+  // Order dialogs
+  const [cancelOrderOpen, setCancelOrderOpen] = React.useState(false);
+  const [fulfillOpen, setFulfillOpen] = React.useState(false);
+  const [createInvoiceOpen, setCreateInvoiceOpen] = React.useState(false);
+  const [orderMpesaOpen, setOrderMpesaOpen] = React.useState(false);
+  const [posCashCheckoutOpen, setPosCashCheckoutOpen] = React.useState(false);
+
+  // Invoice dialogs
+  const [activeInvoice, setActiveInvoice] = React.useState<ApiInvoiceRecord | null>(null);
+  const [invCashOpen, setInvCashOpen] = React.useState(false);
+  const [invMpesaOpen, setInvMpesaOpen] = React.useState(false);
+  const [invVoidOpen, setInvVoidOpen] = React.useState(false);
+
+  // Receipt refund dialog
+  const [activeReceipt, setActiveReceipt] = React.useState<ApiOrderReceiptRecord | null>(null);
+  const [refundOpen, setRefundOpen] = React.useState(false);
+
+  // Shared HTML preview state (invoice or receipt)
+  const [previewState, setPreviewState] = React.useState<{
+    open: boolean;
+    kind: 'invoice' | 'receipt';
+    id: string;
+    title: string;
+    subtitle: string;
+    fallbackFilename: string;
+    html: string | null;
+    loading: boolean;
+    error: string | null;
+    downloadingPdf: boolean;
+  }>({
+    open: false,
+    kind: 'invoice',
+    id: '',
+    title: '',
+    subtitle: '',
+    fallbackFilename: 'document.pdf',
+    html: null,
+    loading: false,
+    error: null,
+    downloadingPdf: false,
+  });
 
   const loadOrder = React.useCallback(async () => {
     if (!isSessionAuthenticated(session) || !organization?.id) {
@@ -84,15 +171,6 @@ export function OrderDetailPage() {
       const data = await fetchOrderDetailData(session, orderId, organization.id);
       setDetail(data);
       setNotesDraft(data.rawOrder.notes ?? '');
-      const cust = data.rawOrder.customer;
-      const addrParts = [
-        cust?.shippingAddressLine1 || cust?.billingAddressLine1,
-        cust?.shippingCity || cust?.billingCity,
-        cust?.shippingPostalCode || cust?.billingPostalCode,
-      ].filter(Boolean);
-      setDeliveryAddress(addrParts.join(', '));
-      const balanceDueCents = Math.max(0, data.rawOrder.totalCents - data.rawOrder.paidAmountCents);
-      setPaymentAmount((balanceDueCents / 100).toFixed(2));
     } catch (err) {
       setErrorMsg(getApiErrorMessage(err));
     } finally {
@@ -103,6 +181,78 @@ export function OrderDetailPage() {
   React.useEffect(() => {
     void loadOrder();
   }, [loadOrder]);
+
+  const openDraftEditor = async () => {
+    setEditOpen(true);
+    if (refCatalog.length > 0 && refCustomers.length > 0) return;
+    setRefLoading(true);
+    try {
+      const ref = await fetchOrderCreateReference(session, organization?.id);
+      setRefCustomers(ref.customers);
+      setRefCatalog(ref.items.filter((i) => i.status !== 'Archived'));
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setRefLoading(false);
+    }
+  };
+
+  const openHtmlPreview = async (
+    kind: 'invoice' | 'receipt',
+    id: string,
+    title: string,
+    subtitle: string,
+    fallbackFilename: string,
+  ) => {
+    setPreviewState({
+      open: true,
+      kind,
+      id,
+      title,
+      subtitle,
+      fallbackFilename,
+      html: null,
+      loading: true,
+      error: null,
+      downloadingPdf: false,
+    });
+    try {
+      const html =
+        kind === 'invoice'
+          ? await fetchInvoiceHtmlPreview(session, id, organization?.id)
+          : await fetchReceiptHtmlPreview(session, id, organization?.id);
+      setPreviewState((prev) => ({ ...prev, html, loading: false, error: null }));
+    } catch (err) {
+      setPreviewState((prev) => ({
+        ...prev,
+        loading: false,
+        error: getApiErrorMessage(err),
+      }));
+    }
+  };
+
+  const downloadPdf = async (kind: 'invoice' | 'receipt', id: string, fallbackFilename: string) => {
+    const key = `pdf-${kind}-${id}`;
+    setBusyAction(key);
+    setPreviewState((prev) =>
+      prev.open && prev.id === id ? { ...prev, downloadingPdf: true } : prev,
+    );
+    try {
+      const binary =
+        kind === 'invoice'
+          ? await fetchInvoicePdfBinary(session, id, organization?.id)
+          : await fetchReceiptPdfBinary(session, id, organization?.id);
+      const savedName = triggerBinaryPdfDownload(binary, fallbackFilename);
+      toast.success(`Downloaded ${savedName}`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setBusyAction(null);
+      setPreviewState((prev) =>
+        prev.open && prev.id === id ? { ...prev, downloadingPdf: false } : prev,
+      );
+    }
+  };
 
   if (loading && !detail) {
     return (
@@ -124,15 +274,20 @@ export function OrderDetailPage() {
     );
   }
 
-  const { order, rawOrder, branches, fulfillments, invoices, currency } = detail;
+  const { order, rawOrder, branches, fulfillments, invoices, payments, receipts, currency } =
+    detail;
   const branch = branches.find((b) => b.id === order.branchId);
   const totalUnits = order.lineDetails.reduce((s, l) => s + l.quantity, 0);
   const fulfilledUnits = order.lineDetails.reduce((s, l) => s + l.fulfilledQty, 0);
   const packPct =
     totalUnits > 0 ? Math.min(100, Math.round((fulfilledUnits / totalUnits) * 100)) : 0;
-  const activeInvoice = invoices[0] ?? null;
   const activeFulfillment = fulfillments[0] ?? null;
   const balanceDueCents = Math.max(0, rawOrder.totalCents - rawOrder.paidAmountCents);
+  const isDraft = order.apiStatus === 'DRAFT';
+  const isHeldPos = isDraft && order.apiChannel === 'POS';
+  const canFulfill = order.apiStatus === 'CONFIRMED' || order.apiStatus === 'PARTIALLY_FULFILLED';
+  const canCancel =
+    isDraft || order.apiStatus === 'CONFIRMED' || order.apiStatus === 'PARTIALLY_FULFILLED';
 
   const runAction = async (key: string, fn: () => Promise<void>, successMessage: string) => {
     setBusyAction(key);
@@ -162,34 +317,6 @@ export function OrderDetailPage() {
     ].join('\n');
     downloadTextDocument(`packing-slip-${order.orderNumber}.txt`, lines);
     toast.success(`Generated packing slip for ${order.orderNumber}`);
-  };
-
-  const handleDownloadInvoice = async () => {
-    setBusyAction('invoice');
-    try {
-      const { binary } = await createOrderInvoiceAndFetchPdf(
-        session,
-        order.id,
-        activeInvoice?.id,
-        organization?.id,
-      );
-      if (typeof window !== 'undefined') {
-        const blob = binary.blob();
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        const matchedFilename = /filename="?([^";]+)"?/i.exec(binary.contentDisposition ?? '')?.[1];
-        anchor.href = url;
-        anchor.download = matchedFilename || `invoice-${order.orderNumber}.pdf`;
-        anchor.click();
-        URL.revokeObjectURL(url);
-      }
-      toast.success(`Downloaded invoice PDF for ${order.orderNumber}`);
-      await loadOrder();
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setBusyAction(null);
-    }
   };
 
   return (
@@ -225,48 +352,74 @@ export function OrderDetailPage() {
             <span>Packing Slip</span>
           </Button>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busyAction !== null}
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => void handleDownloadInvoice()}
-          >
-            <Download className="size-3.5" />
-            <span>{activeInvoice ? 'Invoice PDF' : 'Issue Invoice PDF'}</span>
-          </Button>
+          {isDraft ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={busyAction !== null}
+              onClick={() => void openDraftEditor()}
+            >
+              <Edit3 className="size-3.5" />
+              <span>{isHeldPos ? 'Edit Held Cart' : 'Edit Draft'}</span>
+            </Button>
+          ) : null}
 
-          {(order.apiStatus === 'DRAFT' ||
-            order.apiStatus === 'CONFIRMED' ||
-            order.apiStatus === 'PARTIALLY_FULFILLED') && (
+          {balanceDueCents > 0 && order.apiStatus !== 'CANCELLED' ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={busyAction !== null}
+              onClick={() => setOrderMpesaOpen(true)}
+            >
+              <Smartphone className="size-3.5" />
+              <span>M-Pesa STK</span>
+            </Button>
+          ) : null}
+
+          {order.apiStatus !== 'CANCELLED' ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={busyAction !== null}
+              onClick={() => setCreateInvoiceOpen(true)}
+            >
+              <FilePlus2 className="size-3.5" />
+              <span>Create Invoice</span>
+            </Button>
+          ) : null}
+
+          {canCancel ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={busyAction !== null}
               className="rounded-[4px] h-8 gap-1.5 text-xs text-status-error-fg hover:text-status-error-fg"
-              onClick={() =>
-                void runAction(
-                  'cancel',
-                  async () => {
-                    await cancelErpOrder(
-                      session,
-                      order.id,
-                      'Cancelled by ERP operator',
-                      organization?.id,
-                    );
-                  },
-                  `Cancelled order ${order.orderNumber}`,
-                )
-              }
+              onClick={() => setCancelOrderOpen(true)}
             >
               <XCircle className="size-3.5" />
               <span>Cancel Order</span>
             </Button>
-          )}
+          ) : null}
 
-          {order.apiStatus === 'DRAFT' && (
+          {isHeldPos ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busyAction !== null}
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              onClick={() => setPosCashCheckoutOpen(true)}
+            >
+              <Wallet className="size-3.5" />
+              <span>Resume Cash Checkout</span>
+            </Button>
+          ) : isDraft ? (
             <Button
               type="button"
               size="sm"
@@ -279,7 +432,7 @@ export function OrderDetailPage() {
                     await confirmErpOrder(
                       session,
                       order.id,
-                      { issueInvoice: true },
+                      { issueInvoice: false },
                       organization?.id,
                     );
                   },
@@ -290,28 +443,20 @@ export function OrderDetailPage() {
               <CheckCircle2 className="size-3.5" />
               <span>{busyAction === 'confirm' ? 'Confirming...' : 'Confirm & Reserve'}</span>
             </Button>
-          )}
+          ) : null}
 
-          {(order.apiStatus === 'CONFIRMED' || order.apiStatus === 'PARTIALLY_FULFILLED') && (
+          {canFulfill ? (
             <Button
               type="button"
               size="sm"
               disabled={busyAction !== null}
               className="rounded-[4px] h-8 gap-1.5 text-xs"
-              onClick={() =>
-                void runAction(
-                  'fulfill',
-                  async () => {
-                    await fulfillErpOrder(session, order.id, {}, organization?.id);
-                  },
-                  `Fulfilled remaining lines on ${order.orderNumber}`,
-                )
-              }
+              onClick={() => setFulfillOpen(true)}
             >
               <Truck className="size-3.5" />
-              <span>{busyAction === 'fulfill' ? 'Fulfilling...' : 'Fulfill Remaining Lines'}</span>
+              <span>Fulfill Lines</span>
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -325,7 +470,7 @@ export function OrderDetailPage() {
             </span>
             <StatusBadge label={order.status} />
             <span className="font-mono text-[11px] text-muted-foreground">
-              API: {order.apiStatus}
+              {humanizeEnum(order.apiStatus)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
@@ -416,7 +561,13 @@ export function OrderDetailPage() {
               {activeFulfillment?.fulfillmentNumber ?? 'Unscheduled'}
             </p>
             <span className="text-[11px] text-muted-foreground">
-              {activeFulfillment?.deliveryStage ?? order.planningStatus}
+              {activeFulfillment
+                ? humanizeEnum(
+                    activeFulfillment.type === 'DELIVERY'
+                      ? activeFulfillment.deliveryStage
+                      : activeFulfillment.status,
+                  )
+                : humanizeEnum(order.planningStatus)}
             </span>
           </div>
         </article>
@@ -425,21 +576,26 @@ export function OrderDetailPage() {
       {/* Detail Tabs */}
       <section className="bg-card border border-border rounded-[6px] overflow-hidden">
         <Tabs defaultValue="items" className="w-full gap-0">
-          <TabsList variant="line" className="px-4 bg-card">
+          <TabsList variant="line" className="px-4 bg-card overflow-x-auto">
             <TabsTrigger value="items">
               <span>Line Items</span>
               <TabBadge>{order.lineDetails.length}</TabBadge>
             </TabsTrigger>
             <TabsTrigger value="fulfillment">
-              <span>Delivery & Dispatch</span>
+              <span>Deliveries & Pickups</span>
               <TabBadge>{fulfillments.length}</TabBadge>
             </TabsTrigger>
             <TabsTrigger value="invoices">
-              <span>Invoices & Payments</span>
+              <span>Invoices</span>
               <TabBadge>{invoices.length}</TabBadge>
+            </TabsTrigger>
+            <TabsTrigger value="receipts">
+              <span>Payments & Receipts</span>
+              <TabBadge>{receipts.length}</TabBadge>
             </TabsTrigger>
           </TabsList>
 
+          {/* Line Items */}
           <TabsContent value="items">
             <Table>
               <TableHeader>
@@ -449,32 +605,39 @@ export function OrderDetailPage() {
                   <TableHead className="text-[11px] uppercase text-right">Ordered</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Reserved</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Fulfilled</TableHead>
+                  <TableHead className="text-[11px] uppercase text-right">Remaining</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Unit Price</TableHead>
                   <TableHead className="text-[11px] uppercase text-right">Line Total</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {order.lineDetails.map((line) => (
-                  <TableRow key={line.id}>
-                    <TableCell className="font-mono text-xs">{line.sku}</TableCell>
-                    <TableCell className="text-xs font-medium">{line.name}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {line.quantity} {line.unitOfMeasure}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {line.reservedBaseQty}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {line.fulfilledQty}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">
-                      {formatCurrency(line.unitPriceCents / 100, currency)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                      {formatCurrency(line.lineTotalCents / 100, currency)}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {order.lineDetails.map((line) => {
+                  const remaining = Math.max(0, line.quantity - line.fulfilledQty);
+                  return (
+                    <TableRow key={line.id}>
+                      <TableCell className="font-mono text-xs">{line.sku}</TableCell>
+                      <TableCell className="text-xs font-medium">{line.name}</TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {line.quantity} {line.unitOfMeasure}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                        {line.reservedBaseQty}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {line.fulfilledQty}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {remaining}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {formatCurrency(line.unitPriceCents / 100, currency)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                        {formatCurrency(line.lineTotalCents / 100, currency)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
 
@@ -488,11 +651,11 @@ export function OrderDetailPage() {
                     id="draft-notes"
                     value={notesDraft}
                     onChange={(e) => setNotesDraft(e.target.value)}
-                    disabled={order.apiStatus !== 'DRAFT'}
+                    disabled={!isDraft || isHeldPos}
                     placeholder="Order instructions..."
                     className="h-8 text-xs rounded-[4px] bg-card"
                   />
-                  {order.apiStatus === 'DRAFT' && (
+                  {isDraft && !isHeldPos ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -515,7 +678,7 @@ export function OrderDetailPage() {
                     >
                       Save Notes
                     </Button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -526,14 +689,14 @@ export function OrderDetailPage() {
                     {formatCurrency(rawOrder.subtotalCents / 100, currency)}
                   </span>
                 </div>
-                {rawOrder.discountTotalCents > 0 && (
+                {rawOrder.discountTotalCents > 0 ? (
                   <div className="flex justify-between gap-6 text-status-success-fg">
                     <span>Discount</span>
                     <span className="font-mono tabular-nums">
                       -{formatCurrency(rawOrder.discountTotalCents / 100, currency)}
                     </span>
                   </div>
-                )}
+                ) : null}
                 <div className="flex justify-between gap-6">
                   <span className="text-muted-foreground">Tax</span>
                   <span className="font-mono tabular-nums">
@@ -550,182 +713,68 @@ export function OrderDetailPage() {
             </div>
           </TabsContent>
 
-          <TabsContent value="fulfillment" className="p-5 space-y-4">
-            {fulfillments.length === 0 ? (
-              <div className="space-y-4 max-w-lg">
-                <p className="text-xs text-muted-foreground">
-                  No delivery or pickup fulfillment record is attached to this order yet.
-                </p>
-                {order.apiStatus !== 'CANCELLED' && (
-                  <div className="space-y-3 p-4 rounded-[6px] border border-border bg-surface-subtle">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="fulfillment-addr" className="text-xs">
-                        Delivery Destination Address
-                      </Label>
-                      <Input
-                        id="fulfillment-addr"
-                        value={deliveryAddress}
-                        onChange={(e) => setDeliveryAddress(e.target.value)}
-                        placeholder="Street address, dock, city"
-                        className="h-8 text-xs rounded-[4px] bg-card"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busyAction !== null}
-                      onClick={() =>
-                        void runAction(
-                          'createFulfillment',
-                          async () => {
-                            await createOrderFulfillment(
-                              session,
-                              {
-                                type: 'DELIVERY',
-                                orderId: order.id,
-                                deliveryMode: 'IN_HOUSE',
-                                deliveryAddressLine1: deliveryAddress.trim() || null,
-                                confirmImmediately: order.apiStatus !== 'DRAFT',
-                              },
-                              organization?.id,
-                            );
-                          },
-                          `Created delivery fulfillment for ${order.orderNumber}`,
-                        )
-                      }
-                    >
-                      Create Delivery Fulfillment
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {fulfillments.map((f) => (
-                  <div
-                    key={f.id}
-                    className="p-4 rounded-[6px] border border-border bg-surface-subtle flex flex-wrap items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-primary">
-                          {f.fulfillmentNumber}
-                        </span>
-                        <StatusBadge label={f.status} />
-                        <span className="text-[11px] font-mono text-muted-foreground">
-                          Stage: {f.deliveryStage}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {f.type} · {f.deliveryAddressLine1 || 'Location pickup / standard dispatch'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {f.status === 'PENDING' && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busyAction !== null}
-                          onClick={() =>
-                            void runAction(
-                              `confirm-${f.id}`,
-                              async () => {
-                                await advanceFulfillmentStage(
-                                  session,
-                                  f.id,
-                                  'confirm',
-                                  organization?.id,
-                                );
-                              },
-                              `Confirmed fulfillment ${f.fulfillmentNumber}`,
-                            )
-                          }
-                        >
-                          Confirm Dispatch
-                        </Button>
-                      )}
-                      {f.type === 'DELIVERY' &&
-                        f.status !== 'COMPLETED' &&
-                        f.status !== 'CANCELLED' &&
-                        f.deliveryStage !== 'OUT_FOR_DELIVERY' &&
-                        f.deliveryStage !== 'DELIVERED' && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              void runAction(
-                                `ofd-${f.id}`,
-                                async () => {
-                                  await advanceFulfillmentStage(
-                                    session,
-                                    f.id,
-                                    'out_for_delivery',
-                                    organization?.id,
-                                  );
-                                },
-                                `${f.fulfillmentNumber} marked Out for Delivery`,
-                              )
-                            }
-                          >
-                            Out for Delivery
-                          </Button>
-                        )}
-                      {f.type === 'DELIVERY' &&
-                        f.status !== 'COMPLETED' &&
-                        f.status !== 'CANCELLED' && (
-                          <Button
-                            size="xs"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              void runAction(
-                                `del-${f.id}`,
-                                async () => {
-                                  await advanceFulfillmentStage(
-                                    session,
-                                    f.id,
-                                    'delivered',
-                                    organization?.id,
-                                  );
-                                },
-                                `${f.fulfillmentNumber} marked Delivered`,
-                              )
-                            }
-                          >
-                            Mark Delivered
-                          </Button>
-                        )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+          {/* Deliveries & Pickups */}
+          <TabsContent value="fulfillment" className="p-5">
+            <OrderFulfillmentPanel
+              session={session}
+              organizationId={organization?.id}
+              orderId={order.id}
+              orderNumber={order.orderNumber}
+              orderStatus={order.apiStatus}
+              customerPhone={rawOrder.customer?.phone ?? ''}
+              defaultAddress={{
+                line1:
+                  rawOrder.customer?.shippingAddressLine1 || rawOrder.customer?.billingAddressLine1,
+                city: rawOrder.customer?.shippingCity || rawOrder.customer?.billingCity,
+                state: rawOrder.customer?.shippingState || rawOrder.customer?.billingState,
+                postalCode:
+                  rawOrder.customer?.shippingPostalCode || rawOrder.customer?.billingPostalCode,
+                country: rawOrder.customer?.shippingCountry || rawOrder.customer?.billingCountry,
+              }}
+              currency={currency}
+              fulfillments={fulfillments}
+              onRefresh={loadOrder}
+            />
           </TabsContent>
 
+          {/* Invoices */}
           <TabsContent value="invoices" className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <h3 className="text-sm font-semibold">Commercial Invoices & Cash Settlement</h3>
+              <div>
+                <h3 className="text-sm font-semibold">Commercial Invoices</h3>
                 <p className="text-xs text-muted-foreground">
-                  Generated from @scace/sdk invoices & payments ledger
+                  Issue, preview HTML, download PDF, collect Cash or M-Pesa, or void invoices
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busyAction !== null}
-                onClick={() => void handleDownloadInvoice()}
-              >
-                <Download className="size-3.5 mr-1.5" />
-                {activeInvoice ? 'Download Invoice PDF' : 'Generate & Download PDF'}
-              </Button>
+              {order.apiStatus !== 'CANCELLED' ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-[4px] h-8 gap-1.5 text-xs"
+                  disabled={busyAction !== null}
+                  onClick={() => setCreateInvoiceOpen(true)}
+                >
+                  <FilePlus2 className="size-3.5" />
+                  <span>Create Invoice</span>
+                </Button>
+              ) : null}
             </div>
 
             {invoices.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No invoices issued for this order yet.
-              </p>
+              <div className="rounded-[6px] border border-dashed border-border p-8 text-center space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  No invoices have been created for {order.orderNumber} yet.
+                </p>
+                {order.apiStatus !== 'CANCELLED' ? (
+                  <Button
+                    size="xs"
+                    className="rounded-[4px]"
+                    onClick={() => setCreateInvoiceOpen(true)}
+                  >
+                    Create First Invoice
+                  </Button>
+                ) : null}
+              </div>
             ) : (
               <div className="space-y-3">
                 {invoices.map((inv) => {
@@ -736,68 +785,274 @@ export function OrderDetailPage() {
                       className="p-4 rounded-[6px] border border-border bg-surface-subtle flex flex-wrap items-center justify-between gap-4"
                     >
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-primary">
-                            {inv.invoiceNumber}
-                          </span>
-                          <StatusBadge label={inv.status} />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to="/invoices/$invoiceId"
+                            params={{ invoiceId: inv.id }}
+                            className="font-mono text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>{inv.invoiceNumber}</span>
+                            <ExternalLink className="size-3" />
+                          </Link>
+                          <StatusBadge label={formatInvoiceStatusLabel(inv.status)} />
+                          {inv.dueAt ? (
+                            <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                              Due {inv.dueAt.slice(0, 10)}
+                            </span>
+                          ) : null}
                         </div>
-                        <p className="text-xs text-muted-foreground tabular-nums">
+                        <p className="text-xs text-muted-foreground font-mono tabular-nums">
                           Total {formatCurrency(inv.totalCents / 100, inv.currency)} · Paid{' '}
                           {formatCurrency(inv.paidAmountCents / 100, inv.currency)} · Due{' '}
                           {formatCurrency(invDue / 100, inv.currency)}
                         </p>
                       </div>
 
-                      {invDue > 0 && inv.status !== 'VOID' && (
-                        <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            min={0.01}
-                            step={0.01}
-                            value={paymentAmount}
-                            onChange={(e) => setPaymentAmount(e.target.value)}
-                            className="h-8 w-28 text-xs font-mono bg-card rounded-[4px]"
-                          />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          className="rounded-[4px] gap-1"
+                          onClick={() =>
+                            void openHtmlPreview(
+                              'invoice',
+                              inv.id,
+                              `Invoice ${inv.invoiceNumber}`,
+                              `Order ${order.orderNumber} · ${order.customerName}`,
+                              `invoice-${inv.invoiceNumber}.pdf`,
+                            )
+                          }
+                        >
+                          <Eye className="size-3" />
+                          <span>Preview</span>
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          className="rounded-[4px] gap-1"
+                          disabled={busyAction === `pdf-invoice-${inv.id}`}
+                          onClick={() =>
+                            void downloadPdf('invoice', inv.id, `invoice-${inv.invoiceNumber}.pdf`)
+                          }
+                        >
+                          <Download className="size-3" />
+                          <span>PDF</span>
+                        </Button>
+                        {inv.status === 'DRAFT' ? (
                           <Button
                             size="xs"
+                            className="rounded-[4px] gap-1"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              void runAction(
+                                `issue-${inv.id}`,
+                                async () => {
+                                  await issueErpInvoice(session, inv.id, {}, organization?.id);
+                                },
+                                `Issued invoice ${inv.invoiceNumber}`,
+                              )
+                            }
+                          >
+                            <Send className="size-3" />
+                            <span>Issue</span>
+                          </Button>
+                        ) : null}
+                        {invDue > 0 && inv.status !== 'VOID' && inv.status !== 'DRAFT' ? (
+                          <>
+                            <Button
+                              size="xs"
+                              className="rounded-[4px] gap-1"
+                              disabled={busyAction !== null}
+                              onClick={() => {
+                                setActiveInvoice(inv);
+                                setInvCashOpen(true);
+                              }}
+                            >
+                              <Wallet className="size-3" />
+                              <span>Cash Pay</span>
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              className="rounded-[4px] gap-1"
+                              disabled={busyAction !== null}
+                              onClick={() => {
+                                setActiveInvoice(inv);
+                                setInvMpesaOpen(true);
+                              }}
+                            >
+                              <Smartphone className="size-3" />
+                              <span>M-Pesa</span>
+                            </Button>
+                          </>
+                        ) : null}
+                        {inv.status !== 'VOID' && inv.status !== 'PAID' ? (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            className="rounded-[4px] gap-1 text-status-error-fg hover:text-status-error-fg"
                             disabled={busyAction !== null}
                             onClick={() => {
-                              const cents = Math.round(
-                                (Number.parseFloat(paymentAmount) || 0) * 100,
-                              );
-                              if (cents <= 0) {
-                                toast.error('Enter a valid positive payment amount');
-                                return;
-                              }
-                              void runAction(
-                                `pay-${inv.id}`,
-                                async () => {
-                                  await recordInvoiceCashPayment(
-                                    session,
-                                    inv.id,
-                                    cents,
-                                    `Recorded on order ${order.orderNumber}`,
-                                    organization?.id,
-                                  );
-                                },
-                                `Recorded ${formatCurrency(cents / 100, inv.currency)} payment`,
-                              );
+                              setActiveInvoice(inv);
+                              setInvVoidOpen(true);
                             }}
                           >
-                            Record Cash Payment
+                            <Ban className="size-3" />
+                            <span>Void</span>
                           </Button>
-                        </div>
-                      )}
+                        ) : null}
+                      </div>
                     </div>
                   );
                 })}
               </div>
             )}
+          </TabsContent>
+
+          {/* Payments & Receipts */}
+          <TabsContent value="receipts" className="p-5 space-y-6">
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold">Issued Receipts</h3>
+              {receipts.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No payment receipts issued for this order yet.
+                </p>
+              ) : (
+                <div className="rounded-[6px] border border-border overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-surface-subtle">
+                        <TableHead className="text-[11px] uppercase">Receipt #</TableHead>
+                        <TableHead className="text-[11px] uppercase">Method</TableHead>
+                        <TableHead className="text-[11px] uppercase">Status</TableHead>
+                        <TableHead className="text-[11px] uppercase text-right">Amount</TableHead>
+                        <TableHead className="text-[11px] uppercase">Issued</TableHead>
+                        <TableHead className="text-[11px] uppercase text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {receipts.map((rcpt) => {
+                        const isVoided = rcpt.payment.status === 'VOIDED';
+                        return (
+                          <TableRow key={rcpt.id}>
+                            <TableCell className="font-mono text-xs font-semibold text-primary">
+                              {rcpt.receiptNumber}
+                            </TableCell>
+                            <TableCell className="text-xs">{rcpt.payment.method}</TableCell>
+                            <TableCell>
+                              <StatusBadge label={humanizeEnum(rcpt.payment.status)} />
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                              {formatCurrency(rcpt.totalCents / 100, rcpt.currency)}
+                            </TableCell>
+                            <TableCell className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                              {formatShortDateTime(rcpt.issuedAt)}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  className="rounded-[4px] gap-1"
+                                  onClick={() =>
+                                    void openHtmlPreview(
+                                      'receipt',
+                                      rcpt.id,
+                                      `Receipt ${rcpt.receiptNumber}`,
+                                      `Order ${order.orderNumber} · ${rcpt.payment.method}`,
+                                      `receipt-${rcpt.receiptNumber}.pdf`,
+                                    )
+                                  }
+                                >
+                                  <Eye className="size-3" />
+                                  <span>Preview</span>
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  className="rounded-[4px] gap-1"
+                                  disabled={busyAction === `pdf-receipt-${rcpt.id}`}
+                                  onClick={() =>
+                                    void downloadPdf(
+                                      'receipt',
+                                      rcpt.id,
+                                      `receipt-${rcpt.receiptNumber}.pdf`,
+                                    )
+                                  }
+                                >
+                                  <Download className="size-3" />
+                                  <span>PDF</span>
+                                </Button>
+                                {!isVoided ? (
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    className="rounded-[4px] gap-1 text-status-error-fg hover:text-status-error-fg"
+                                    onClick={() => {
+                                      setActiveReceipt(rcpt);
+                                      setRefundOpen(true);
+                                    }}
+                                  >
+                                    <RotateCcw className="size-3" />
+                                    <span>Refund</span>
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-3 pt-2 border-t border-border">
+              <h3 className="text-sm font-semibold">Payments Ledger</h3>
+              {payments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No payments recorded yet.</p>
+              ) : (
+                <div className="rounded-[6px] border border-border overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-surface-subtle">
+                        <TableHead className="text-[11px] uppercase">Payment #</TableHead>
+                        <TableHead className="text-[11px] uppercase">Method</TableHead>
+                        <TableHead className="text-[11px] uppercase">Reference</TableHead>
+                        <TableHead className="text-[11px] uppercase">Status</TableHead>
+                        <TableHead className="text-[11px] uppercase text-right">Applied</TableHead>
+                        <TableHead className="text-[11px] uppercase">Received</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {payments.map((p) => (
+                        <TableRow key={p.id}>
+                          <TableCell className="font-mono text-xs">{p.paymentNumber}</TableCell>
+                          <TableCell className="text-xs">{p.method}</TableCell>
+                          <TableCell className="font-mono text-[11px] text-muted-foreground">
+                            {p.reference || '—'}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge label={humanizeEnum(p.status)} />
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatCurrency(p.amountAppliedCents / 100, p.currency)}
+                          </TableCell>
+                          <TableCell className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                            {formatShortDateTime(p.receivedAt)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
 
             <div className="pt-2 border-t border-border">
               <h4 className="text-xs font-semibold mb-2">Order Activity Timeline</h4>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {order.timeline.map((step) => (
                   <div
                     key={step.id}
@@ -807,7 +1062,7 @@ export function OrderDetailPage() {
                       <span className="font-medium text-foreground">{step.label}</span>
                       <span className="text-muted-foreground ml-2">({step.actor})</span>
                     </div>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                       {step.timestamp}
                     </span>
                   </div>
@@ -817,6 +1072,317 @@ export function OrderDetailPage() {
           </TabsContent>
         </Tabs>
       </section>
+
+      {/* Dialogs */}
+      <EditDraftOrderDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        rawOrder={rawOrder}
+        branches={branches}
+        customers={refCustomers}
+        catalogItems={refCatalog}
+        loadingRefs={refLoading}
+        submitting={busyAction === 'edit-draft'}
+        onSubmit={async (payload) => {
+          await runAction(
+            'edit-draft',
+            async () => {
+              if (isHeldPos) {
+                await updateHeldPosOrderFull(
+                  session,
+                  order.id,
+                  {
+                    locationId: payload.locationId,
+                    customerId: payload.customerId,
+                    taxCents: payload.taxCents,
+                    notes: payload.notes,
+                    lines: payload.lines,
+                  },
+                  organization?.id,
+                );
+              } else {
+                await updateDraftOrderFull(
+                  session,
+                  order.id,
+                  {
+                    locationId: payload.locationId,
+                    customerId: payload.customerId ?? undefined,
+                    taxCents: payload.taxCents,
+                    notes: payload.notes,
+                    lines: payload.lines,
+                  },
+                  organization?.id,
+                );
+              }
+              setEditOpen(false);
+            },
+            `Updated ${isHeldPos ? 'held POS' : 'draft'} order ${order.orderNumber}`,
+          );
+        }}
+      />
+
+      <PartialFulfillDialog
+        open={fulfillOpen}
+        onOpenChange={setFulfillOpen}
+        orderNumber={order.orderNumber}
+        lines={rawOrder.lines}
+        submitting={busyAction === 'fulfill'}
+        onSubmit={async (payload) => {
+          await runAction(
+            'fulfill',
+            async () => {
+              await fulfillErpOrder(session, order.id, payload, organization?.id);
+              setFulfillOpen(false);
+            },
+            `Fulfilled selected lines on ${order.orderNumber}`,
+          );
+        }}
+      />
+
+      <CreateOrderInvoiceDialog
+        open={createInvoiceOpen}
+        onOpenChange={setCreateInvoiceOpen}
+        orderNumber={order.orderNumber}
+        currency={currency}
+        defaultTaxCents={rawOrder.taxCents}
+        submitting={busyAction === 'create-invoice'}
+        onSubmit={async (payload) => {
+          await runAction(
+            'create-invoice',
+            async () => {
+              await createOrderErpInvoice(session, order.id, payload, organization?.id);
+              setCreateInvoiceOpen(false);
+            },
+            `${payload.status === 'ISSUED' ? 'Issued' : 'Created draft'} invoice for ${order.orderNumber}`,
+          );
+        }}
+      />
+
+      <ReasonConfirmDialog
+        open={cancelOrderOpen}
+        onOpenChange={setCancelOrderOpen}
+        title={`Cancel Order ${order.orderNumber}`}
+        description="Cancels this order and releases any reserved inventory allocations."
+        confirmLabel="Cancel Order"
+        placeholder="Reason for cancellation..."
+        required
+        destructive
+        submitting={busyAction === 'cancel-order'}
+        onSubmit={async (reason) => {
+          await runAction(
+            'cancel-order',
+            async () => {
+              await cancelErpOrder(session, order.id, reason, organization?.id);
+              setCancelOrderOpen(false);
+            },
+            `Cancelled order ${order.orderNumber}`,
+          );
+        }}
+      />
+
+      <CashPaymentDialog
+        open={posCashCheckoutOpen}
+        onOpenChange={setPosCashCheckoutOpen}
+        title={`Complete Held POS Order — ${order.orderNumber}`}
+        currency={currency}
+        defaultAmountCents={rawOrder.totalCents}
+        allowPartial={false}
+        submitting={busyAction === 'pos-checkout'}
+        onSubmit={async (payload) => {
+          await runAction(
+            'pos-checkout',
+            async () => {
+              await checkoutHeldPosOrder(
+                session,
+                {
+                  locationId: rawOrder.locationId,
+                  customerId: rawOrder.customerId,
+                  currency,
+                  taxCents: rawOrder.taxCents,
+                  paymentMethod: 'CASH',
+                  manualPayment: true,
+                  paymentChannel: 'CASH',
+                  cashTenderedCents: payload.cashTenderedCents ?? payload.amountCents,
+                  reference: payload.reference,
+                  notes: payload.notes ?? rawOrder.notes,
+                  heldOrderId: rawOrder.id,
+                  lines: rawOrder.lines.map((l) => ({
+                    itemId: l.itemId,
+                    quantity: l.quantity,
+                    overrideUnitPriceCents: l.unitPriceCents,
+                    description: l.description,
+                  })),
+                },
+                organization?.id,
+              );
+              setPosCashCheckoutOpen(false);
+            },
+            `Completed POS checkout for ${order.orderNumber}`,
+          );
+        }}
+      />
+
+      <MpesaStkDialog
+        open={orderMpesaOpen}
+        onOpenChange={setOrderMpesaOpen}
+        title={`M-Pesa Payment — ${order.orderNumber}`}
+        currency={currency}
+        defaultAmountCents={balanceDueCents}
+        defaultPhone={rawOrder.customer?.phone ?? ''}
+        defaultAccountReference={order.orderNumber}
+        submitting={busyAction === 'order-mpesa'}
+        onSubmit={async (payload) => {
+          setBusyAction('order-mpesa');
+          try {
+            const res = await initiateOrderMpesa(session, order.id, payload, organization?.id);
+            toast.success(`M-Pesa STK Push sent for ${order.orderNumber}`);
+            await loadOrder();
+            return {
+              customerMessage: res.stkResponse.customerMessage,
+              checkoutRequestId: res.stkResponse.checkoutRequestId,
+              simulated: res.stkResponse.simulated,
+            };
+          } catch (err) {
+            toast.error(getApiErrorMessage(err));
+            return null;
+          } finally {
+            setBusyAction(null);
+          }
+        }}
+      />
+
+      <CashPaymentDialog
+        open={invCashOpen}
+        onOpenChange={setInvCashOpen}
+        title={`Record Cash Payment — ${activeInvoice?.invoiceNumber ?? ''}`}
+        currency={activeInvoice?.currency || currency}
+        defaultAmountCents={
+          activeInvoice ? Math.max(0, activeInvoice.totalCents - activeInvoice.paidAmountCents) : 0
+        }
+        submitting={busyAction === 'inv-cash'}
+        onSubmit={async (payload) => {
+          if (!activeInvoice) return;
+          await runAction(
+            'inv-cash',
+            async () => {
+              await recordInvoiceCashPaymentFull(
+                session,
+                activeInvoice.id,
+                payload,
+                organization?.id,
+              );
+              setInvCashOpen(false);
+            },
+            `Recorded cash payment on ${activeInvoice.invoiceNumber}`,
+          );
+        }}
+      />
+
+      <MpesaStkDialog
+        open={invMpesaOpen}
+        onOpenChange={setInvMpesaOpen}
+        title={`M-Pesa Payment — ${activeInvoice?.invoiceNumber ?? ''}`}
+        currency={activeInvoice?.currency || currency}
+        defaultAmountCents={
+          activeInvoice ? Math.max(0, activeInvoice.totalCents - activeInvoice.paidAmountCents) : 0
+        }
+        defaultPhone={rawOrder.customer?.phone ?? ''}
+        defaultAccountReference={activeInvoice?.invoiceNumber ?? order.orderNumber}
+        submitting={busyAction === 'inv-mpesa'}
+        onSubmit={async (payload) => {
+          if (!activeInvoice) return null;
+          setBusyAction('inv-mpesa');
+          try {
+            const res = await initiateInvoiceMpesa(
+              session,
+              activeInvoice.id,
+              payload,
+              organization?.id,
+            );
+            toast.success(`M-Pesa STK Push sent for ${activeInvoice.invoiceNumber}`);
+            await loadOrder();
+            return {
+              customerMessage: res.stkResponse.customerMessage,
+              checkoutRequestId: res.stkResponse.checkoutRequestId,
+              simulated: res.stkResponse.simulated,
+            };
+          } catch (err) {
+            toast.error(getApiErrorMessage(err));
+            return null;
+          } finally {
+            setBusyAction(null);
+          }
+        }}
+      />
+
+      <ReasonConfirmDialog
+        open={invVoidOpen}
+        onOpenChange={setInvVoidOpen}
+        title={`Void Invoice ${activeInvoice?.invoiceNumber ?? ''}`}
+        description="Voids this invoice permanently so it can no longer collect payments."
+        confirmLabel="Void Invoice"
+        placeholder="Reason for voiding invoice..."
+        required
+        destructive
+        submitting={busyAction === 'inv-void'}
+        onSubmit={async (reason) => {
+          if (!activeInvoice) return;
+          await runAction(
+            'inv-void',
+            async () => {
+              await voidErpInvoice(session, activeInvoice.id, reason, organization?.id);
+              setInvVoidOpen(false);
+            },
+            `Voided invoice ${activeInvoice.invoiceNumber}`,
+          );
+        }}
+      />
+
+      <RefundReceiptDialog
+        open={refundOpen}
+        onOpenChange={setRefundOpen}
+        receiptNumber={activeReceipt?.receiptNumber ?? ''}
+        amountLabel={
+          activeReceipt
+            ? formatCurrency(activeReceipt.totalCents / 100, activeReceipt.currency)
+            : ''
+        }
+        submitting={busyAction === 'refund-receipt'}
+        onSubmit={async (payload) => {
+          if (!activeReceipt) return;
+          await runAction(
+            'refund-receipt',
+            async () => {
+              await refundErpReceipt(session, activeReceipt.id, payload, organization?.id);
+              setRefundOpen(false);
+            },
+            `Refunded receipt ${activeReceipt.receiptNumber}`,
+          );
+        }}
+      />
+
+      <HtmlDocumentPreviewDialog
+        open={previewState.open}
+        onOpenChange={(open) => setPreviewState((prev) => ({ ...prev, open }))}
+        title={previewState.title}
+        subtitle={previewState.subtitle}
+        html={previewState.html}
+        loading={previewState.loading}
+        error={previewState.error}
+        downloadingPdf={previewState.downloadingPdf}
+        onRetry={() =>
+          void openHtmlPreview(
+            previewState.kind,
+            previewState.id,
+            previewState.title,
+            previewState.subtitle,
+            previewState.fallbackFilename,
+          )
+        }
+        onDownloadPdf={() =>
+          void downloadPdf(previewState.kind, previewState.id, previewState.fallbackFilename)
+        }
+      />
     </div>
   );
 }

@@ -24,6 +24,7 @@ import {
   type AuthenticatedOrganization,
   type OrganizationScopedRequest,
 } from "../organizations/organization.decorators.js";
+import { resolvePublicOAuthIssuer } from "./oauth-issuer.util.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { isValidOrganizationRole } from "./permissions.js";
 
@@ -74,20 +75,27 @@ export class OAuthProviderController {
 
   @Get(".well-known/openid-configuration")
   @AllowAnonymous()
-  getOpenIdConfig() {
-    return this.oauthProviderService.getOpenIdConfiguration();
+  getOpenIdConfig(@Req() req: FastifyRequest) {
+    return this.oauthProviderService.getOpenIdConfiguration(
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   @Get(".well-known/oauth-authorization-server")
   @AllowAnonymous()
-  getOAuthServerMetadata() {
-    return this.oauthProviderService.getOpenIdConfiguration();
+  getOAuthServerMetadata(@Req() req: FastifyRequest) {
+    return this.oauthProviderService.getOpenIdConfiguration(
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   @Get(".well-known/oauth-protected-resource")
   @AllowAnonymous()
-  getProtectedResourceMetadata() {
-    return this.oauthProviderService.getProtectedResourceMetadata();
+  getProtectedResourceMetadata(@Req() req: FastifyRequest) {
+    return this.oauthProviderService.getProtectedResourceMetadata(
+      undefined,
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   @Get(".well-known/oauth-protected-resource/*")
@@ -97,7 +105,10 @@ export class OAuthProviderController {
       /^\/?\.well-known\/oauth-protected-resource\/?/,
       "",
     );
-    return this.oauthProviderService.getProtectedResourceMetadata(cleanPath);
+    return this.oauthProviderService.getProtectedResourceMetadata(
+      cleanPath,
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   @Get(".well-known/jwks.json")
@@ -251,17 +262,30 @@ export class OAuthProviderController {
       isServicePrincipal: req.authContext?.isServicePrincipal ?? false,
     };
 
-    return this.handleAuthorize(tenant, query, reply, "redirect");
+    return this.handleAuthorize(
+      tenant,
+      query,
+      reply,
+      "redirect",
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   @Post("api/v1/oauth/authorize")
   @RequireActiveOrganization()
   async authorizePost(
+    @Req() req: FastifyRequest,
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    return this.handleAuthorize(tenant, body, reply, "json");
+    return this.handleAuthorize(
+      tenant,
+      body,
+      reply,
+      "json",
+      resolvePublicOAuthIssuer(req),
+    );
   }
 
   private async handleAuthorize(
@@ -269,6 +293,7 @@ export class OAuthProviderController {
     rawInput: unknown,
     reply: FastifyReply,
     defaultResponseMode: "json" | "redirect",
+    issuerOverride?: string,
   ) {
     const parsed = authorizeSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
@@ -291,20 +316,24 @@ export class OAuthProviderController {
       );
     }
 
-    const result = await this.oauthProviderService.authorizePkce(tenant, {
-      clientId,
-      redirectUri,
-      scope: d.scope,
-      state: d.state,
-      resource: d.resource,
-      codeChallenge,
-      codeChallengeMethod,
-      nonce: d.nonce,
-      deviceIdentifier: d.deviceIdentifier ?? d.device_identifier,
-      deviceName: d.deviceName ?? d.device_name,
-      deviceOsVersion: d.deviceOsVersion ?? d.device_os_version,
-      deviceAppVersion: d.deviceAppVersion ?? d.device_app_version,
-    });
+    const result = await this.oauthProviderService.authorizePkce(
+      tenant,
+      {
+        clientId,
+        redirectUri,
+        scope: d.scope,
+        state: d.state,
+        resource: d.resource,
+        codeChallenge,
+        codeChallengeMethod,
+        nonce: d.nonce,
+        deviceIdentifier: d.deviceIdentifier ?? d.device_identifier,
+        deviceName: d.deviceName ?? d.device_name,
+        deviceOsVersion: d.deviceOsVersion ?? d.device_os_version,
+        deviceAppVersion: d.deviceAppVersion ?? d.device_app_version,
+      },
+      issuerOverride,
+    );
 
     if (responseMode === "redirect") {
       reply.redirect(result.redirectTo, 302);
@@ -365,6 +394,7 @@ export class OAuthProviderController {
       body ?? {},
       req.headers.authorization,
       req.ip,
+      resolvePublicOAuthIssuer(req),
     );
   }
 
@@ -379,6 +409,7 @@ export class OAuthProviderController {
       body ?? {},
       req.headers.authorization,
       req.ip,
+      resolvePublicOAuthIssuer(req),
     );
   }
 

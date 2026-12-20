@@ -606,6 +606,27 @@ export function getEnv(): AppEnv {
     trimOptional(parsed.OAUTH_ISSUER_URL) ?? appUrl
   ).replace(/\/+$/, "");
 
+  if (parsed.NODE_ENV === "production") {
+    try {
+      const issuerHost = new URL(oauthIssuerUrl).hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "");
+      if (
+        issuerHost === "localhost" ||
+        issuerHost.endsWith(".localhost") ||
+        issuerHost === "127.0.0.1" ||
+        issuerHost === "::1" ||
+        issuerHost === "0.0.0.0"
+      ) {
+        console.warn(
+          `[AI Studio] OAUTH_ISSUER_URL resolves to loopback origin (${oauthIssuerUrl}) in production — set OAUTH_ISSUER_URL (e.g. https://api.scace.io) so OAuth/MCP clients can discover and register against your public API origin.`,
+        );
+      }
+    } catch {
+      // Zod already validates URL format above
+    }
+  }
+
   cachedEnv = {
     ...parsed,
     PORT: resolvedPort,

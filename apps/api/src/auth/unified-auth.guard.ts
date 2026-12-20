@@ -24,6 +24,7 @@ import { DevicesService } from "../devices/devices.service.js";
 import { CUSTOMER_ROUTE_KEY } from "../customer-auth/customer-auth.decorators.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
 import { auth, closeAuthConnections } from "./auth.config.js";
+import { resolvePublicOAuthIssuer } from "./oauth-issuer.util.js";
 import { OAuthProviderService } from "./oauth-provider.service.js";
 import { PatService } from "./pat.service.js";
 import { isOriginAllowedByTrustedEnv } from "./trusted-origins.utils.js";
@@ -360,6 +361,7 @@ export class UnifiedAuthGuard implements CanActivate, OnModuleDestroy {
         const oauthToken = await this.oauthProviderService.verifyAccessToken(
           bearer,
           request.ip,
+          resolvePublicOAuthIssuer(request),
         );
         if (oauthToken) {
           if (requestedOrgId && requestedOrgId !== oauthToken.organizationId) {

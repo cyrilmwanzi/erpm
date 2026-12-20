@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ChevronDown,
   Clock,
+  FileSpreadsheet,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -76,6 +77,9 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/orders/new')) return { section: 'Orders', page: 'Create Order' };
   if (pathname.startsWith('/orders/')) return { section: 'Orders', page: 'Order Detail' };
   if (pathname.startsWith('/orders')) return { section: 'Operations', page: 'Orders' };
+  if (pathname.startsWith('/invoices/new')) return { section: 'Invoices', page: 'Create Invoice' };
+  if (pathname.startsWith('/invoices/')) return { section: 'Invoices', page: 'Invoice Detail' };
+  if (pathname.startsWith('/invoices')) return { section: 'Operations', page: 'Invoices' };
   if (pathname.startsWith('/manifests/')) return { section: 'Logistics', page: 'Stock Manifest' };
   if (pathname.startsWith('/transfers')) return { section: 'Operations', page: 'Stock Transfers' };
   if (pathname.startsWith('/purchase-orders/new'))
@@ -173,6 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         { to: '/inventory', label: 'Inventory', icon: Package },
         { to: '/items', label: 'Items & Services', icon: Tag },
         { to: '/orders', label: 'Orders', icon: ReceiptText, badge: metrics.openOrdersCount },
+        { to: '/invoices', label: 'Invoices', icon: FileSpreadsheet },
         {
           to: '/transfers',
           label: 'Stock Transfers',
