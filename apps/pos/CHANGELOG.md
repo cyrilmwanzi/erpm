@@ -1,5 +1,13 @@
 # pos
 
+## 1.2.7
+
+### Patch Changes
+
+- 21e872b: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [21e872b]
+  - @scace/sdk@1.2.7
+
 ## 1.2.6
 
 ### Patch Changes
