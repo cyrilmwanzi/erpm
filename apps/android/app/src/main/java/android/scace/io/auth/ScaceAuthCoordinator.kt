@@ -1324,4 +1324,217 @@ class ScaceAuthCoordinator(
             activeOrganizationId = resolvedOrgId
         )
     }
+
+    // ==========================================
+    // Staff Notifications & FCM Push Tokens
+    // ==========================================
+
+    suspend fun listNotifications(
+        category: String? = null,
+        unreadOnly: Boolean = false,
+        limit: Int = 50,
+        cursor: String? = null
+    ): ApiCallResult<StaffNotificationPageDto> = withValidToken { token, orgId, checkIn ->
+        api.listNotifications(token, orgId, category, unreadOnly, limit, cursor, checkIn)
+    }
+
+    suspend fun markNotificationRead(notificationId: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.markNotificationRead(token, orgId, notificationId, checkIn)
+        }
+
+    suspend fun markAllNotificationsRead(): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.markAllNotificationsRead(token, orgId, checkIn)
+        }
+
+    suspend fun deleteNotification(notificationId: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.deleteNotification(token, orgId, notificationId, checkIn)
+        }
+
+    suspend fun getNotificationPreferences(): ApiCallResult<NotificationPreferencesDto> =
+        withValidToken { token, orgId, checkIn ->
+            api.getNotificationPreferences(token, orgId, checkIn)
+        }
+
+    suspend fun updateNotificationPreferences(
+        prefs: NotificationPreferencesDto
+    ): ApiCallResult<NotificationPreferencesDto> = withValidToken { token, orgId, checkIn ->
+        api.updateNotificationPreferences(token, orgId, prefs, checkIn)
+    }
+
+    suspend fun registerPushToken(
+        pushToken: String,
+        deviceLabel: String? = null,
+        appVersion: String? = null
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.registerPushToken(token, orgId, pushToken, deviceLabel, appVersion, checkIn)
+    }
+
+    suspend fun unregisterPushToken(pushToken: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.unregisterPushToken(token, orgId, pushToken, checkIn)
+        }
+
+    // ==========================================
+    // Full Scheduling, Holidays & Timesheets
+    // ==========================================
+
+    suspend fun listShiftTemplates(): ApiCallResult<List<ShiftTemplateDto>> =
+        withValidToken { token, orgId, checkIn ->
+            api.listShiftTemplates(token, orgId, checkIn)
+        }
+
+    suspend fun createShiftTemplate(
+        name: String,
+        startTime: String,
+        endTime: String,
+        breakMinutes: Int,
+        locationId: String? = null,
+        requiredSkills: List<String> = emptyList()
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.createShiftTemplate(token, orgId, name, startTime, endTime, breakMinutes, locationId, requiredSkills, checkIn)
+    }
+
+    suspend fun createWorkShift(
+        title: String?,
+        staffId: String?,
+        locationId: String?,
+        startAtIso: String,
+        endAtIso: String,
+        plannedBreakMinutes: Int = 30,
+        notes: String? = null,
+        publish: Boolean = false
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.createWorkShift(token, orgId, title, staffId, locationId, startAtIso, endAtIso, plannedBreakMinutes, notes, publish, checkIn)
+    }
+
+    suspend fun generateRoster(
+        from: String,
+        to: String,
+        shiftTemplateId: String? = null,
+        locationId: String? = null,
+        openSlotsPerDay: Int = 1,
+        publishImmediately: Boolean = false
+    ): ApiCallResult<Int> = withValidToken { token, orgId, checkIn ->
+        api.generateRoster(token, orgId, from, to, shiftTemplateId, locationId, openSlotsPerDay, publishImmediately, true, true, checkIn)
+    }
+
+    suspend fun publishShifts(
+        from: String? = null,
+        to: String? = null,
+        shiftIds: List<String> = emptyList()
+    ): ApiCallResult<Int> = withValidToken { token, orgId, checkIn ->
+        api.publishShifts(token, orgId, from, to, shiftIds, checkIn)
+    }
+
+    suspend fun reassignShift(
+        shiftId: String,
+        targetStaffId: String?,
+        reason: String? = null,
+        allowTimeOffOverride: Boolean = false,
+        allowHolidayOverride: Boolean = false,
+        allowSkillOverride: Boolean = false
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.reassignShift(token, orgId, shiftId, targetStaffId, reason, allowTimeOffOverride, allowHolidayOverride, allowSkillOverride, checkIn)
+    }
+
+    suspend fun cancelShift(shiftId: String, reason: String? = null): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.cancelShift(token, orgId, shiftId, reason, checkIn)
+        }
+
+    suspend fun reviewShiftSwap(swapId: String, approve: Boolean, note: String? = null): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.reviewShiftSwap(token, orgId, swapId, approve, note, checkIn)
+        }
+
+    suspend fun listAttendanceExceptions(): ApiCallResult<List<AttendanceExceptionDto>> =
+        withValidToken { token, orgId, checkIn ->
+            api.listAttendanceExceptions(token, orgId, checkIn)
+        }
+
+    suspend fun listTimesheetPeriods(): ApiCallResult<List<TimesheetPeriodDto>> =
+        withValidToken { token, orgId, checkIn ->
+            api.listTimesheetPeriods(token, orgId, checkIn)
+        }
+
+    suspend fun createTimesheetPeriod(name: String, fromDate: String, toDate: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.createTimesheetPeriod(token, orgId, name, fromDate, toDate, checkIn)
+        }
+
+    suspend fun transitionTimesheetPeriod(periodId: String, action: String, noteOrReason: String? = null): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.transitionTimesheetPeriod(token, orgId, periodId, action, noteOrReason, checkIn)
+        }
+
+    suspend fun listHolidays(): ApiCallResult<List<HolidayDto>> =
+        withValidToken { token, orgId, checkIn ->
+            api.listHolidays(token, orgId, checkIn)
+        }
+
+    suspend fun createHoliday(
+        name: String,
+        date: String,
+        isRecurringAnnual: Boolean = false,
+        isHalfDay: Boolean = false
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.createHoliday(token, orgId, name, date, isRecurringAnnual, isHalfDay, checkIn)
+    }
+
+    suspend fun deleteHoliday(holidayId: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.deleteHoliday(token, orgId, holidayId, checkIn)
+        }
+
+    // ==========================================
+    // Tasks: Assign, Dependencies, Manual Time, Comments & Workload
+    // ==========================================
+
+    suspend fun assignWorkItem(workItemId: String, assignedStaffId: String?): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.assignWorkItem(token, orgId, workItemId, assignedStaffId, checkIn)
+        }
+
+    suspend fun addWorkItemDependency(workItemId: String, dependsOnWorkItemId: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.addWorkItemDependency(token, orgId, workItemId, dependsOnWorkItemId, checkIn)
+        }
+
+    suspend fun removeWorkItemDependency(workItemId: String, dependsOnWorkItemId: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.removeWorkItemDependency(token, orgId, workItemId, dependsOnWorkItemId, checkIn)
+        }
+
+    suspend fun logWorkItemManualTime(workItemId: String, durationMinutes: Int, notes: String? = null): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.logWorkItemManualTime(token, orgId, workItemId, durationMinutes, notes, checkIn)
+        }
+
+    suspend fun addWorkItemComment(workItemId: String, commentBody: String): ApiCallResult<Unit> =
+        withValidToken { token, orgId, checkIn ->
+            api.addWorkItemComment(token, orgId, workItemId, commentBody, checkIn)
+        }
+
+    suspend fun fetchWorkItemMeta(workItemId: String): ApiCallResult<Pair<List<WorkItemDependencyDto>, List<WorkItemCommentDto>>> =
+        withValidToken { token, orgId, checkIn ->
+            api.fetchWorkItemMeta(token, orgId, workItemId, checkIn)
+        }
+
+    suspend fun fetchWorkloadBoard(locationId: String? = null): ApiCallResult<WorkloadBoardDto> =
+        withValidToken { token, orgId, checkIn ->
+            api.fetchWorkloadBoard(token, orgId, locationId, checkIn)
+        }
+
+    suspend fun assignBalancedWorkload(
+        workItemIds: List<String>,
+        preferredStaffId: String? = null,
+        overrideCapacity: Boolean = false,
+        overrideReason: String? = null
+    ): ApiCallResult<Unit> = withValidToken { token, orgId, checkIn ->
+        api.assignBalancedWorkload(token, orgId, workItemIds, preferredStaffId, overrideCapacity, overrideReason, checkIn)
+    }
 }
+

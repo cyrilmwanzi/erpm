@@ -35,6 +35,9 @@ model User {
   registeredDevices       RegisteredDevice[]
   platformBillingAudits   PlatformBillingAuditLog[]
   passkeys                Passkey[]
+  staffNotifications      StaffNotification[]
+  pushDeviceTokens        PushDeviceToken[]
+  notificationPreferences NotificationPreference[]
 
   @@map("user")
 }
@@ -256,6 +259,9 @@ model Organization {
   productionBatchAddons         ProductionBatchAddon[]
   productWorkflowProfiles       ProductWorkflowProfile[]
   productWorkflowOperations     ProductWorkflowOperation[]
+  staffNotifications            StaffNotification[]
+  pushDeviceTokens              PushDeviceToken[]
+  notificationPreferences       NotificationPreference[]
 
   @@map("organization")
 }
@@ -1528,6 +1534,8 @@ model StaffProfile {
   handoversSubmitted    ShiftHandover[]          @relation("HandoverSubmittedByStaff")
   handoversAcknowledged ShiftHandover[]          @relation("HandoverAcknowledgedByStaff")
   submittedWorkItems    WorkItem[]               @relation("WorkItemReviewSubmitter")
+  staffNotifications    StaffNotification[]      @relation("StaffNotificationStaff")
+  pushDeviceTokens      PushDeviceToken[]        @relation("PushDeviceTokenStaff")
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -6324,6 +6332,102 @@ model McpActionRecord {
   @@index([organizationId, patId])
   @@map("mcp_action_record")
 }
+
+// ==========================================
+// Staff Notifications & Push Devices (FCM)
+// ==========================================
+
+enum StaffNotificationCategory {
+  SHIFT
+  TASK
+  APPROVAL
+  LEAVE
+  HANDOVER
+  SYSTEM
+}
+
+enum NotificationSeverity {
+  INFO
+  SUCCESS
+  WARNING
+  CRITICAL
+}
+
+enum PushDevicePlatform {
+  ANDROID
+  IOS
+  WEB
+}
+
+model StaffNotification {
+  id             String                    @id @default(cuid())
+  organizationId String
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  staffId        String?
+  staff          StaffProfile?             @relation("StaffNotificationStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  category       StaffNotificationCategory @default(SYSTEM)
+  severity       NotificationSeverity      @default(INFO)
+  title          String
+  body           String
+  targetType     String?
+  referenceId    String?
+  metadata       Json?
+  readAt         DateTime?
+  dedupeKey      String?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+
+  @@unique([organizationId, userId, dedupeKey])
+  @@index([organizationId, userId, readAt, createdAt])
+  @@index([organizationId, userId, category, createdAt])
+  @@map("staff_notification")
+}
+
+model PushDeviceToken {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  staffId        String?
+  staff          StaffProfile?      @relation("PushDeviceTokenStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  token          String             @unique
+  platform       PushDevicePlatform @default(ANDROID)
+  deviceLabel    String?
+  appVersion     String?
+  enabled        Boolean            @default(true)
+  lastSeenAt     DateTime           @default(now())
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([organizationId, userId, enabled])
+  @@index([userId, enabled])
+  @@map("push_device_token")
+}
+
+model NotificationPreference {
+  id               String       @id @default(cuid())
+  organizationId   String
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shiftsEnabled    Boolean      @default(true)
+  tasksEnabled     Boolean      @default(true)
+  approvalsEnabled Boolean      @default(true)
+  leaveEnabled     Boolean      @default(true)
+  handoversEnabled Boolean      @default(true)
+  systemEnabled    Boolean      @default(true)
+  pushEnabled      Boolean      @default(true)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("notification_preference")
+}
+
 
 
 

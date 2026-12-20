@@ -21,9 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AssignmentLate
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -49,14 +52,16 @@ import android.scace.io.ui.components.ScaceSectionHeader
 import android.scace.io.ui.components.adaptiveContentWidth
 import android.scace.io.ui.theme.LocalScaceExtended
 
-private enum class NotificationFilter { ALL, UNREAD, SHIFTS, TASKS }
+private enum class NotificationFilter { ALL, UNREAD, SHIFTS, TASKS, APPROVALS }
 
 @Composable
 fun NotificationsScreen(
     notifications: List<NotificationEntity>,
     onBack: () -> Unit,
     onMarkAllRead: () -> Unit,
-    onOpenNotification: (NotificationEntity) -> Unit
+    onOpenNotification: (NotificationEntity) -> Unit,
+    onOpenPreferences: () -> Unit = {},
+    onDeleteNotification: (NotificationEntity) -> Unit = {}
 ) {
     var filter by remember { mutableStateOf(NotificationFilter.ALL) }
     val unreadCount = notifications.count { it.isUnread }
@@ -67,6 +72,11 @@ fun NotificationsScreen(
             NotificationFilter.UNREAD -> notifications.filter { it.isUnread }
             NotificationFilter.SHIFTS -> notifications.filter { it.filterBucket == "Shifts" }
             NotificationFilter.TASKS -> notifications.filter { it.filterBucket == "Tasks" }
+            NotificationFilter.APPROVALS -> notifications.filter {
+                it.category.equals("Approval", true) ||
+                    it.category.equals("Leave", true) ||
+                    it.category.equals("Shift Swap", true)
+            }
         }
     }
 
@@ -86,6 +96,9 @@ fun NotificationsScreen(
                         modifier = Modifier.testTag("mark_all_read_button")
                     ) {
                         Text("Mark all read", style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(onClick = onOpenPreferences) {
+                        Icon(Icons.Default.Settings, contentDescription = "Notification preferences")
                     }
                 }
             )
@@ -145,6 +158,15 @@ fun NotificationsScreen(
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             )
                         )
+                        FilterChip(
+                            selected = filter == NotificationFilter.APPROVALS,
+                            onClick = { filter = NotificationFilter.APPROVALS },
+                            label = { Text("Approvals") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
                     }
                 }
 
@@ -154,7 +176,8 @@ fun NotificationsScreen(
                             ScaceSectionHeader(title = "Today")
                             NotificationGroupCard(
                                 items = todayItems,
-                                onOpenNotification = onOpenNotification
+                                onOpenNotification = onOpenNotification,
+                                onDeleteNotification = onDeleteNotification
                             )
                         }
                     }
@@ -166,7 +189,8 @@ fun NotificationsScreen(
                             ScaceSectionHeader(title = "Earlier")
                             NotificationGroupCard(
                                 items = earlierItems,
-                                onOpenNotification = onOpenNotification
+                                onOpenNotification = onOpenNotification,
+                                onDeleteNotification = onDeleteNotification
                             )
                         }
                     }
@@ -196,7 +220,8 @@ fun NotificationsScreen(
 @Composable
 private fun NotificationGroupCard(
     items: List<NotificationEntity>,
-    onOpenNotification: (NotificationEntity) -> Unit
+    onOpenNotification: (NotificationEntity) -> Unit,
+    onDeleteNotification: (NotificationEntity) -> Unit
 ) {
     val ext = LocalScaceExtended.current
     Surface(
@@ -282,6 +307,17 @@ private fun NotificationGroupCard(
                             text = notif.body,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteNotification(notif) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "Delete notification",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

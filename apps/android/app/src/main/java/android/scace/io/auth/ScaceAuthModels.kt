@@ -569,3 +569,140 @@ data class SalesSummaryResponseDto(
     val organizationTotals: OrganizationSalesTotalsDto = OrganizationSalesTotalsDto(),
     val branches: List<BranchSalesBreakdownDto> = emptyList()
 )
+
+// ==========================================
+// Staff Notifications & FCM Push DTOs
+// ==========================================
+
+data class StaffNotificationDto(
+    val id: String,
+    val organizationId: String = "",
+    val userId: String = "",
+    val staffId: String? = null,
+    val category: String = "SYSTEM",
+    val severity: String = "INFO",
+    val title: String = "",
+    val body: String = "",
+    val targetType: String? = null,
+    val referenceId: String? = null,
+    val readAt: String? = null,
+    val createdAt: String = ""
+)
+
+data class StaffNotificationPageDto(
+    val items: List<StaffNotificationDto> = emptyList(),
+    val unreadCount: Int = 0,
+    val nextCursor: String? = null
+)
+
+data class NotificationPreferencesDto(
+    val shiftsEnabled: Boolean = true,
+    val tasksEnabled: Boolean = true,
+    val approvalsEnabled: Boolean = true,
+    val leaveEnabled: Boolean = true,
+    val handoversEnabled: Boolean = true,
+    val systemEnabled: Boolean = true,
+    val pushEnabled: Boolean = true,
+    val fcmConfigured: Boolean = false
+)
+
+// ==========================================
+// Full Scheduling, Templates, Holidays & Timesheets DTOs
+// ==========================================
+
+data class ShiftTemplateDto(
+    val id: String,
+    val name: String,
+    val code: String? = null,
+    val startTime: String = "09:00",
+    val endTime: String = "17:00",
+    val breakMinutes: Int = 30,
+    val locationId: String? = null,
+    val departmentId: String? = null,
+    val workCenterId: String? = null,
+    val requiredSkills: List<String> = emptyList(),
+    val isActive: Boolean = true
+)
+
+data class WorkScheduleDto(
+    val id: String,
+    val name: String,
+    val timezone: String = "UTC",
+    val weeklyCapacityMinutes: Int = 2400,
+    val isDefault: Boolean = false
+)
+
+data class HolidayDto(
+    val id: String,
+    val name: String,
+    val date: String = "",
+    val isRecurringAnnual: Boolean = false,
+    val isHalfDay: Boolean = false,
+    val locationId: String? = null
+)
+
+data class ShiftConflictItemDto(
+    val staffId: String,
+    val displayName: String = "",
+    val hasConflict: Boolean = false,
+    val summary: String = ""
+)
+
+data class AttendanceExceptionDto(
+    val id: String,
+    val shiftId: String? = null,
+    val staffId: String? = null,
+    val staffName: String = "",
+    val type: String = "EXCEPTION",
+    val message: String = "",
+    val severity: String = "WARNING"
+)
+
+data class TimesheetPeriodDto(
+    val id: String,
+    val name: String = "",
+    val startDate: String = "",
+    val endDate: String = "",
+    val status: String = "OPEN",
+    val totalMinutes: Int = 0,
+    val entryCount: Int = 0
+)
+
+// ==========================================
+// Task Comments, Dependencies & Workload DTOs
+// ==========================================
+
+data class WorkItemCommentDto(
+    val id: String,
+    val body: String = "",
+    val authorName: String = "",
+    val createdAt: String = ""
+)
+
+data class WorkItemDependencyDto(
+    val id: String,
+    val dependsOnWorkItemId: String,
+    val dependsOnItemNumber: String = "",
+    val dependsOnTitle: String = "",
+    val dependsOnStatus: String = "TODO",
+    val type: String = "BLOCKS"
+)
+
+data class WorkloadStaffItemDto(
+    val staffId: String,
+    val displayName: String,
+    val roleLabel: String = "",
+    val skills: List<String> = emptyList(),
+    val assignedMinutes: Int = 0,
+    val capacityMinutes: Int = 2400,
+    val utilizationPct: Int = 0,
+    val activeTaskCount: Int = 0,
+    val blockedTaskCount: Int = 0
+)
+
+data class WorkloadBoardDto(
+    val items: List<WorkloadStaffItemDto> = emptyList(),
+    val unassignedCount: Int = 0,
+    val windowDays: Int = 7
+)
+

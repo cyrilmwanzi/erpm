@@ -31,9 +31,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -44,8 +47,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import android.scace.io.auth.AttendanceExceptionDto
+import android.scace.io.auth.HolidayDto
+import android.scace.io.auth.ShiftTemplateDto
+import android.scace.io.auth.TimesheetPeriodDto
 import android.scace.io.data.local.ShiftEntity
 import android.scace.io.data.local.ShiftSwapRequestEntity
+import android.scace.io.data.local.TeamMemberEntity
 import android.scace.io.ui.components.KpiTile
 import android.scace.io.ui.components.ScaceCard
 import android.scace.io.ui.components.StatusPill
@@ -74,10 +82,33 @@ fun ScheduleScreen(
     onClaimShift: (ShiftEntity) -> Unit = {},
     shiftSwaps: List<ShiftSwapRequestEntity> = emptyList(),
     currentStaffId: String = "",
-    onRespondToShiftSwap: (swapId: String, accept: Boolean) -> Unit = { _, _ -> }
+    onRespondToShiftSwap: (swapId: String, accept: Boolean) -> Unit = { _, _ -> },
+    canManage: Boolean = false,
+    templates: List<ShiftTemplateDto> = emptyList(),
+    holidays: List<HolidayDto> = emptyList(),
+    timesheetPeriods: List<TimesheetPeriodDto> = emptyList(),
+    exceptions: List<AttendanceExceptionDto> = emptyList(),
+    teamMembers: List<TeamMemberEntity> = emptyList(),
+    onLoadExtras: () -> Unit = {},
+    onCreateShift: (title: String, staffId: String?, startAtIso: String, endAtIso: String, breakMinutes: Int, publish: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onCreateTemplate: (name: String, startTime: String, endTime: String, breakMinutes: Int) -> Unit = { _, _, _, _ -> },
+    onGenerateRoster: (from: String, to: String, templateId: String?, openSlotsPerDay: Int, publishImmediately: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onPublishDrafts: () -> Unit = {},
+    onReassignShift: (shiftId: String, targetStaffId: String?, allowOverride: Boolean) -> Unit = { _, _, _ -> },
+    onCancelShift: (shiftId: String, reason: String?) -> Unit = { _, _ -> },
+    onReviewSwap: (swapId: String, approve: Boolean, note: String?) -> Unit = { _, _, _ -> },
+    onCreateHoliday: (name: String, date: String, recurring: Boolean, halfDay: Boolean) -> Unit = { _, _, _, _ -> },
+    onDeleteHoliday: (String) -> Unit = {},
+    onCreateTimesheetPeriod: (name: String, fromDate: String, toDate: String) -> Unit = { _, _, _ -> },
+    onTransitionTimesheet: (periodId: String, action: String) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScaceExtended.current
     var weekOffset by remember { mutableIntStateOf(0) }
+    var activeTab by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(canManage) {
+        if (canManage) onLoadExtras()
+    }
 
     val weekBundle = remember(weekOffset, shifts) {
         val cal = Calendar.getInstance()
@@ -208,6 +239,28 @@ fun ScheduleScreen(
                         }
                     }
                 }
+                if (canManage) {
+                    TabRow(
+                        selectedTabIndex = activeTab,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        Tab(
+                            selected = activeTab == 0,
+                            onClick = { activeTab = 0 },
+                            text = { Text("My Schedule") }
+                        )
+                        Tab(
+                            selected = activeTab == 1,
+                            onClick = { activeTab = 1 },
+                            text = { Text("Manage") }
+                        )
+                        Tab(
+                            selected = activeTab == 2,
+                            onClick = { activeTab = 2 },
+                            text = { Text("Config") }
+                        )
+                    }
+                }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
@@ -223,6 +276,36 @@ fun ScheduleScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (canManage && activeTab == 1) {
+                    item {
+                        ScheduleManageSection(
+                            shifts = shifts,
+                            shiftSwaps = shiftSwaps,
+                            templates = templates,
+                            teamMembers = teamMembers,
+                            onCreateShift = onCreateShift,
+                            onGenerateRoster = onGenerateRoster,
+                            onPublishDrafts = onPublishDrafts,
+                            onReassignShift = onReassignShift,
+                            onCancelShift = onCancelShift,
+                            onReviewSwap = onReviewSwap
+                        )
+                    }
+                } else if (canManage && activeTab == 2) {
+                    item {
+                        ScheduleConfigSection(
+                            templates = templates,
+                            holidays = holidays,
+                            timesheetPeriods = timesheetPeriods,
+                            exceptions = exceptions,
+                            onCreateTemplate = onCreateTemplate,
+                            onCreateHoliday = onCreateHoliday,
+                            onDeleteHoliday = onDeleteHoliday,
+                            onCreateTimesheetPeriod = onCreateTimesheetPeriod,
+                            onTransitionTimesheet = onTransitionTimesheet
+                        )
+                    }
+                } else {
                 item {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -573,6 +656,7 @@ fun ScheduleScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

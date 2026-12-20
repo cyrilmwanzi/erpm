@@ -3,11 +3,13 @@ import {
   AttendanceApprovalStatus,
   ExpiryAlertSeverity,
   ExpiryAlertStatus,
+  NotificationSeverity,
   OrganizationContext,
   Prisma,
   PurchaseOrderStatus,
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
+  StaffNotificationCategory,
   StaffShiftStatus,
   WorkItemPriority,
   WorkItemSourceType,
@@ -23,6 +25,7 @@ import { PlatformCrmService } from "../crm/platform-crm.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { ExpiryService } from "../expiry/expiry.service.js";
+import { StaffNotificationsService } from "../notifications/staff-notifications.service.js";
 import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
 import { ReportsService } from "../reports/reports.service.js";
@@ -72,6 +75,9 @@ export class TemporalActivitiesService {
     @Optional()
     @Inject(PlatformCrmService)
     private readonly platformCrmService?: PlatformCrmService,
+    @Optional()
+    @Inject(StaffNotificationsService)
+    private readonly notificationsService?: StaffNotificationsService,
   ) {}
 
   createBoundActivities(): TemporalActivities {
@@ -346,11 +352,45 @@ export class TemporalActivitiesService {
         }
       }
 
+      const eventUpper = input.eventType.toUpperCase();
+      const category = eventUpper.includes("SHIFT")
+        ? StaffNotificationCategory.SHIFT
+        : eventUpper.includes("HANDOVER")
+          ? StaffNotificationCategory.HANDOVER
+          : eventUpper.includes("APPROVAL") || eventUpper.includes("ESCALATION")
+            ? StaffNotificationCategory.APPROVAL
+            : eventUpper.includes("WORK_ITEM") || eventUpper.includes("TASK")
+              ? StaffNotificationCategory.TASK
+              : eventUpper.includes("LEAVE") || eventUpper.includes("TIME_OFF")
+                ? StaffNotificationCategory.LEAVE
+                : StaffNotificationCategory.SYSTEM;
+
+      const pushResult = await this.notificationsService
+        ?.notifyUsers({
+          organizationId: input.organizationId,
+          roles,
+          category,
+          severity: eventUpper.includes("BREACH") || eventUpper.includes("CRITICAL") || eventUpper.includes("ESCALATION")
+            ? NotificationSeverity.WARNING
+            : NotificationSeverity.INFO,
+          title: input.subject,
+          body: input.message,
+          targetType: input.entityType ?? null,
+          referenceId: input.entityId ?? null,
+          metadata: input.payload ?? null,
+        })
+        .catch(() => null);
+
       return {
         ok: true,
-        summary: `Recorded workflow notification ${input.eventType} (${sentCount} email(s)).`,
-        processedCount: sentCount,
-        details: { recipientsCount: recipients.length, sentCount },
+        summary: `Recorded workflow notification ${input.eventType} (${sentCount} email(s), ${pushResult?.createdCount ?? 0} in-app).`,
+        processedCount: sentCount + (pushResult?.createdCount ?? 0),
+        details: {
+          recipientsCount: recipients.length,
+          sentCount,
+          inAppCreatedCount: pushResult?.createdCount ?? 0,
+          pushSentCount: pushResult?.pushSentCount ?? 0,
+        },
       };
     });
   }

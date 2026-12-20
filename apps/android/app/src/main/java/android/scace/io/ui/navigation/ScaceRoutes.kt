@@ -72,3 +72,9 @@ data object AppearanceRoute : ScaceRoute
 
 @Serializable
 data object PasskeysRoute : ScaceRoute
+
+@Serializable
+data object NotificationPreferencesRoute : ScaceRoute
+
+@Serializable
+data object TeamWorkloadRoute : ScaceRoute

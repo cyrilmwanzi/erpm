@@ -9,11 +9,13 @@ import {
 } from "@nestjs/common";
 import {
   AttendanceLogStatus,
+  NotificationSeverity,
   OrganizationContext,
   Prisma,
   ProductionBatchStatus,
   ProductionOperationStatus,
   StaffJobStatus,
+  StaffNotificationCategory,
   StaffStatus,
   WorkItemDependencyType,
   WorkItemOutcome,
@@ -24,6 +26,7 @@ import {
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { StaffNotificationsService } from "../notifications/staff-notifications.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
@@ -248,6 +251,9 @@ export class WorkItemsService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(StaffNotificationsService)
+    private readonly notificationsService?: StaffNotificationsService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -1176,7 +1182,7 @@ export class WorkItemsService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const assigned = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.workItem.findFirst({
         where: { id: workItemId, organizationId },
       });
@@ -1261,6 +1267,24 @@ export class WorkItemsService {
 
       return this.getWorkItemTx(tx, organizationId, updated.id);
     });
+
+    if (input.assignedStaffId && assigned.assignedStaffId) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [assigned.assignedStaffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.TASK,
+          severity: NotificationSeverity.INFO,
+          title: "Task assigned to you",
+          body: `${assigned.itemNumber}: ${assigned.title}`,
+          targetType: "WorkItem",
+          referenceId: assigned.id,
+        })
+        .catch(() => undefined);
+    }
+
+    return assigned;
   }
 
   async updateWorkItemStatus(
@@ -1576,6 +1600,20 @@ export class WorkItemsService {
       })
       .catch(() => undefined);
 
+    void this.notificationsService
+      ?.notifyUsers({
+        organizationId,
+        roles: ["owner", "admin", "manager"],
+        excludeUserIds: [tenant.userId],
+        category: StaffNotificationCategory.APPROVAL,
+        severity: NotificationSeverity.INFO,
+        title: "Work item ready for review",
+        body: `${submittedItem.itemNumber}: ${submittedItem.title} has been submitted for review.`,
+        targetType: "WorkItem",
+        referenceId: submittedItem.id,
+      })
+      .catch(() => undefined);
+
     return submittedItem;
   }
 
@@ -1745,6 +1783,27 @@ export class WorkItemsService {
         updatedWorkItem.id,
       )
       .catch(() => undefined);
+
+    if (updatedWorkItem.assignedStaffId) {
+      const isApproved = updatedWorkItem.status === WorkItemStatus.DONE;
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [updatedWorkItem.assignedStaffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.TASK,
+          severity: isApproved
+            ? NotificationSeverity.SUCCESS
+            : NotificationSeverity.WARNING,
+          title: isApproved ? "Work item approved" : "Rework requested",
+          body: isApproved
+            ? `${updatedWorkItem.itemNumber}: ${updatedWorkItem.title} was approved.`
+            : `${updatedWorkItem.itemNumber}: ${updatedWorkItem.title} was returned for rework.${input.note ? ` Note: ${input.note}` : ""}`,
+          targetType: "WorkItem",
+          referenceId: updatedWorkItem.id,
+        })
+        .catch(() => undefined);
+    }
 
     return updatedWorkItem;
   }

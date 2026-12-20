@@ -316,6 +316,17 @@ const envSchema = z.object({
     .min(1)
     .max(500)
     .default(25),
+  FCM_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) =>
+      v === undefined || v.trim() === ""
+        ? undefined
+        : v.trim().toLowerCase() === "true" || v.trim() === "1",
+    ),
+  FCM_PROJECT_ID: z.string().optional(),
+  FCM_SERVICE_ACCOUNT_JSON: z.string().optional(),
+  FCM_SERVICE_ACCOUNT_PATH: z.string().optional(),
 });
 
 export type AppEnv = Omit<
@@ -384,6 +395,10 @@ export type AppEnv = Omit<
   | "TEMPORAL_ROOT_CA_PEM"
   | "TEMPORAL_ROOT_CA_PATH"
   | "TEMPORAL_EMBEDDED_WORKER_ENABLED"
+  | "FCM_ENABLED"
+  | "FCM_PROJECT_ID"
+  | "FCM_SERVICE_ACCOUNT_JSON"
+  | "FCM_SERVICE_ACCOUNT_PATH"
 > & {
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
@@ -456,6 +471,10 @@ export type AppEnv = Omit<
   TEMPORAL_CONNECT_TIMEOUT_MS: number;
   TEMPORAL_MAX_CONCURRENT_ACTIVITIES: number;
   TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: number;
+  FCM_ENABLED: boolean;
+  FCM_PROJECT_ID: string | null;
+  FCM_SERVICE_ACCOUNT_JSON: string | null;
+  FCM_SERVICE_ACCOUNT_PATH: string | null;
 };
 
 let cachedEnv: AppEnv | null = null;
@@ -706,6 +725,13 @@ export function getEnv(): AppEnv {
       parsed.TEMPORAL_MAX_CONCURRENT_ACTIVITIES,
     TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS:
       parsed.TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS,
+    FCM_ENABLED:
+      parsed.FCM_ENABLED ??
+      (trimOptional(parsed.FCM_SERVICE_ACCOUNT_JSON) !== null ||
+        trimOptional(parsed.FCM_SERVICE_ACCOUNT_PATH) !== null),
+    FCM_PROJECT_ID: trimOptional(parsed.FCM_PROJECT_ID),
+    FCM_SERVICE_ACCOUNT_JSON: trimOptional(parsed.FCM_SERVICE_ACCOUNT_JSON),
+    FCM_SERVICE_ACCOUNT_PATH: trimOptional(parsed.FCM_SERVICE_ACCOUNT_PATH),
   };
 
   return cachedEnv;

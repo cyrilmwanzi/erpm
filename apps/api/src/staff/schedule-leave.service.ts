@@ -5,16 +5,20 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   LeaveType,
   LocationStatus,
+  NotificationSeverity,
   Prisma,
+  StaffNotificationCategory,
   StaffStatus,
   TimeOffStatus,
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { StaffNotificationsService } from "../notifications/staff-notifications.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { StaffService } from "./staff.service.js";
 import {
@@ -84,6 +88,9 @@ export class ScheduleLeaveService {
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(StaffService) private readonly staffService: StaffService,
+    @Optional()
+    @Inject(StaffNotificationsService)
+    private readonly notificationsService?: StaffNotificationsService,
   ) {}
 
   async createSchedule(
@@ -487,7 +494,7 @@ export class ScheduleLeaveService {
       }
     }
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const requestResult = await this.prismaService.raw.$transaction(async (tx) => {
       const staff = await tx.staffProfile.findFirst({
         where: { id: targetStaffId, organizationId: tenant.organizationId },
         include: { workSchedule: true },
@@ -599,6 +606,22 @@ export class ScheduleLeaveService {
 
       return created;
     });
+
+    void this.notificationsService
+      ?.notifyUsers({
+        organizationId: tenant.organizationId,
+        roles: ["owner", "admin", "manager"],
+        excludeUserIds: [tenant.userId],
+        category: StaffNotificationCategory.LEAVE,
+        severity: NotificationSeverity.INFO,
+        title: "New time-off request",
+        body: `A ${requestResult.leaveType.toLowerCase()} leave request is awaiting review.`,
+        targetType: "TimeOffRequest",
+        referenceId: requestResult.id,
+      })
+      .catch(() => undefined);
+
+    return requestResult;
   }
 
   async listTimeOff(tenant: AuthenticatedOrganization, query: ListTimeOffQuery) {
@@ -663,7 +686,7 @@ export class ScheduleLeaveService {
   ) {
     const reviewer = await this.staffService.getOrCreateMyProfile(tenant);
 
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const reviewResult = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.timeOffRequest.findFirst({
         where: { id: requestId, organizationId: tenant.organizationId },
       });
@@ -718,6 +741,27 @@ export class ScheduleLeaveService {
 
       return updated;
     });
+
+    const isApproved = reviewResult.status === TimeOffStatus.APPROVED;
+    void this.notificationsService
+      ?.notifyUsers({
+        organizationId: tenant.organizationId,
+        staffIds: [reviewResult.staffId],
+        excludeUserIds: [tenant.userId],
+        category: StaffNotificationCategory.LEAVE,
+        severity: isApproved
+          ? NotificationSeverity.SUCCESS
+          : NotificationSeverity.WARNING,
+        title: isApproved ? "Time off approved" : "Time off declined",
+        body: isApproved
+          ? `Your ${reviewResult.leaveType.toLowerCase()} leave request was approved.`
+          : `Your ${reviewResult.leaveType.toLowerCase()} leave request was declined.${reviewResult.reviewNote ? ` Note: ${reviewResult.reviewNote}` : ""}`,
+        targetType: "TimeOffRequest",
+        referenceId: reviewResult.id,
+      })
+      .catch(() => undefined);
+
+    return reviewResult;
   }
 
   async cancelTimeOff(

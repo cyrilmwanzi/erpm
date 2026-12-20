@@ -3047,4 +3047,874 @@ class ScaceAuthApi(
             acknowledgedAt = optStringOrNull(obj, "acknowledgedAt")
         )
     }
+
+    // ==========================================
+    // Staff Notifications & FCM Push Tokens
+    // ==========================================
+
+    suspend fun listNotifications(
+        bearerToken: String,
+        organizationId: String?,
+        category: String? = null,
+        unreadOnly: Boolean = false,
+        limit: Int = 50,
+        cursor: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<StaffNotificationPageDto> = runCatching {
+        val params = mutableListOf("limit=$limit")
+        if (!category.isNullOrBlank()) params.add("category=${enc(category)}")
+        if (unreadOnly) params.add("unreadOnly=true")
+        if (!cursor.isNullOrBlank()) params.add("cursor=${enc(cursor)}")
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications?${params.joinToString("&")}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        add(
+                            StaffNotificationDto(
+                                id = obj.optString("id"),
+                                organizationId = obj.optString("organizationId"),
+                                userId = obj.optString("userId"),
+                                staffId = optStringOrNull(obj, "staffId"),
+                                category = obj.optString("category").ifBlank { "SYSTEM" },
+                                severity = obj.optString("severity").ifBlank { "INFO" },
+                                title = obj.optString("title"),
+                                body = obj.optString("body"),
+                                targetType = optStringOrNull(obj, "targetType"),
+                                referenceId = optStringOrNull(obj, "referenceId"),
+                                readAt = optStringOrNull(obj, "readAt"),
+                                createdAt = obj.optString("createdAt")
+                            )
+                        )
+                    }
+                }
+            }
+            ApiCallResult.Success(
+                StaffNotificationPageDto(
+                    items = items,
+                    unreadCount = root.optInt("unreadCount", items.count { it.readAt.isNullOrBlank() }),
+                    nextCursor = optStringOrNull(root, "nextCursor")
+                )
+            )
+        } else {
+            extractErrorResult(code, body, "Failed to load notifications (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading notifications.") }
+
+    suspend fun markNotificationRead(
+        bearerToken: String,
+        organizationId: String?,
+        notificationId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/${enc(notificationId)}/read"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to mark notification read (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error marking notification read.") }
+
+    suspend fun markAllNotificationsRead(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/read-all"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to mark all notifications read (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error marking all notifications read.") }
+
+    suspend fun deleteNotification(
+        bearerToken: String,
+        organizationId: String?,
+        notificationId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/${enc(notificationId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .delete()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to delete notification (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error deleting notification.") }
+
+    suspend fun getNotificationPreferences(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<NotificationPreferencesDto> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/preferences"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            ApiCallResult.Success(parseNotificationPreferences(JSONObject(body)))
+        } else {
+            extractErrorResult(code, body, "Failed to load notification preferences (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading notification preferences.") }
+
+    suspend fun updateNotificationPreferences(
+        bearerToken: String,
+        organizationId: String?,
+        prefs: NotificationPreferencesDto,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<NotificationPreferencesDto> = runCatching {
+        val payload = JSONObject().apply {
+            put("shiftsEnabled", prefs.shiftsEnabled)
+            put("tasksEnabled", prefs.tasksEnabled)
+            put("approvalsEnabled", prefs.approvalsEnabled)
+            put("leaveEnabled", prefs.leaveEnabled)
+            put("handoversEnabled", prefs.handoversEnabled)
+            put("systemEnabled", prefs.systemEnabled)
+            put("pushEnabled", prefs.pushEnabled)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/preferences"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .put(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            ApiCallResult.Success(parseNotificationPreferences(JSONObject(body)))
+        } else {
+            extractErrorResult(code, body, "Failed to update notification preferences (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating notification preferences.") }
+
+    suspend fun registerPushToken(
+        bearerToken: String,
+        organizationId: String?,
+        token: String,
+        deviceLabel: String? = null,
+        appVersion: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("token", token)
+            put("platform", "ANDROID")
+            if (!deviceLabel.isNullOrBlank()) put("deviceLabel", deviceLabel)
+            if (!appVersion.isNullOrBlank()) put("appVersion", appVersion)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/push-tokens"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to register push token (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error registering push token.") }
+
+    suspend fun unregisterPushToken(
+        bearerToken: String,
+        organizationId: String?,
+        token: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/notifications/push-tokens?token=${enc(token)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .delete()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to unregister push token (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error unregistering push token.") }
+
+    private fun parseNotificationPreferences(obj: JSONObject): NotificationPreferencesDto =
+        NotificationPreferencesDto(
+            shiftsEnabled = obj.optBoolean("shiftsEnabled", true),
+            tasksEnabled = obj.optBoolean("tasksEnabled", true),
+            approvalsEnabled = obj.optBoolean("approvalsEnabled", true),
+            leaveEnabled = obj.optBoolean("leaveEnabled", true),
+            handoversEnabled = obj.optBoolean("handoversEnabled", true),
+            systemEnabled = obj.optBoolean("systemEnabled", true),
+            pushEnabled = obj.optBoolean("pushEnabled", true),
+            fcmConfigured = obj.optBoolean("fcmConfigured", false)
+        )
+
+    // ==========================================
+    // Full Scheduling: Templates, Roster, Conflicts, Holidays, Timesheets
+    // ==========================================
+
+    suspend fun listShiftTemplates(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<ShiftTemplateDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/templates"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "templates", "data")
+            ApiCallResult.Success(buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        val skillsArr = obj.optJSONArray("requiredSkills") ?: JSONArray()
+                        add(
+                            ShiftTemplateDto(
+                                id = obj.optString("id"),
+                                name = obj.optString("name"),
+                                code = optStringOrNull(obj, "code"),
+                                startTime = obj.optString("startTime").ifBlank { "09:00" },
+                                endTime = obj.optString("endTime").ifBlank { "17:00" },
+                                breakMinutes = obj.optInt("breakMinutes", 30),
+                                locationId = optStringOrNull(obj, "locationId"),
+                                departmentId = optStringOrNull(obj, "departmentId"),
+                                workCenterId = optStringOrNull(obj, "workCenterId"),
+                                requiredSkills = List(skillsArr.length()) { skillsArr.optString(it) }.filter { it.isNotBlank() },
+                                isActive = obj.optBoolean("isActive", true)
+                            )
+                        )
+                    }
+                }
+            })
+        } else {
+            extractErrorResult(code, body, "Failed to load shift templates (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading shift templates.") }
+
+    suspend fun createShiftTemplate(
+        bearerToken: String,
+        organizationId: String?,
+        name: String,
+        startTime: String,
+        endTime: String,
+        breakMinutes: Int,
+        locationId: String? = null,
+        requiredSkills: List<String> = emptyList(),
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("name", name)
+            put("startTime", startTime)
+            put("endTime", endTime)
+            put("breakMinutes", breakMinutes)
+            if (!locationId.isNullOrBlank()) put("locationId", locationId)
+            if (requiredSkills.isNotEmpty()) put("requiredSkills", JSONArray(requiredSkills))
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/templates"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to create shift template (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error creating shift template.") }
+
+    suspend fun createWorkShift(
+        bearerToken: String,
+        organizationId: String?,
+        title: String?,
+        staffId: String?,
+        locationId: String?,
+        startAtIso: String,
+        endAtIso: String,
+        plannedBreakMinutes: Int = 30,
+        notes: String? = null,
+        publish: Boolean = false,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            if (!title.isNullOrBlank()) put("title", title)
+            if (!staffId.isNullOrBlank()) put("staffId", staffId)
+            if (!locationId.isNullOrBlank()) put("locationId", locationId)
+            put("startAt", startAtIso)
+            put("endAt", endAtIso)
+            put("plannedBreakMinutes", plannedBreakMinutes)
+            if (!notes.isNullOrBlank()) put("notes", notes)
+            put("publish", publish)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to create shift (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error creating shift.") }
+
+    suspend fun generateRoster(
+        bearerToken: String,
+        organizationId: String?,
+        from: String,
+        to: String,
+        shiftTemplateId: String? = null,
+        locationId: String? = null,
+        openSlotsPerDay: Int = 1,
+        publishImmediately: Boolean = false,
+        skipHolidays: Boolean = true,
+        skipApprovedTimeOff: Boolean = true,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Int> = runCatching {
+        val payload = JSONObject().apply {
+            put("from", from)
+            put("to", to)
+            if (!shiftTemplateId.isNullOrBlank()) put("shiftTemplateId", shiftTemplateId)
+            if (!locationId.isNullOrBlank()) put("locationId", locationId)
+            put("openSlotsPerDay", openSlotsPerDay)
+            put("publishImmediately", publishImmediately)
+            put("skipHolidays", skipHolidays)
+            put("skipApprovedTimeOff", skipApprovedTimeOff)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/generate-roster"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            val created = root.optInt("createdCount", root.optJSONArray("shifts")?.length() ?: 0)
+            ApiCallResult.Success(created)
+        } else {
+            extractErrorResult(code, body, "Failed to generate roster (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error generating roster.") }
+
+    suspend fun publishShifts(
+        bearerToken: String,
+        organizationId: String?,
+        from: String? = null,
+        to: String? = null,
+        shiftIds: List<String> = emptyList(),
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Int> = runCatching {
+        val payload = JSONObject().apply {
+            if (!from.isNullOrBlank()) put("from", from)
+            if (!to.isNullOrBlank()) put("to", to)
+            if (shiftIds.isNotEmpty()) put("shiftIds", JSONArray(shiftIds))
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/publish"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            ApiCallResult.Success(root.optInt("publishedCount", 0))
+        } else {
+            extractErrorResult(code, body, "Failed to publish shifts (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error publishing shifts.") }
+
+    suspend fun reassignShift(
+        bearerToken: String,
+        organizationId: String?,
+        shiftId: String,
+        targetStaffId: String?,
+        reason: String? = null,
+        allowTimeOffOverride: Boolean = false,
+        allowHolidayOverride: Boolean = false,
+        allowSkillOverride: Boolean = false,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("targetStaffId", targetStaffId ?: JSONObject.NULL)
+            if (!reason.isNullOrBlank()) put("reason", reason)
+            put("allowTimeOffOverride", allowTimeOffOverride)
+            put("allowHolidayOverride", allowHolidayOverride)
+            put("allowSkillOverride", allowSkillOverride)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/${enc(shiftId)}/reassign"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to reassign shift (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error reassigning shift.") }
+
+    suspend fun cancelShift(
+        bearerToken: String,
+        organizationId: String?,
+        shiftId: String,
+        reason: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            if (!reason.isNullOrBlank()) put("reason", reason)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/${enc(shiftId)}/cancel"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to cancel shift (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error cancelling shift.") }
+
+    suspend fun reviewShiftSwap(
+        bearerToken: String,
+        organizationId: String?,
+        swapId: String,
+        approve: Boolean,
+        note: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("approve", approve)
+            if (!note.isNullOrBlank()) put("note", note)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/swaps/${enc(swapId)}/review"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to review swap request (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error reviewing swap request.") }
+
+    suspend fun listAttendanceExceptions(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<AttendanceExceptionDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/attendance/exceptions"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "exceptions", "items", "data")
+            ApiCallResult.Success(buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        val staff = obj.optJSONObject("staff")
+                        add(
+                            AttendanceExceptionDto(
+                                id = obj.optString("id").ifBlank { "${obj.optString("shiftId")}-$i" },
+                                shiftId = optStringOrNull(obj, "shiftId"),
+                                staffId = optStringOrNull(obj, "staffId") ?: optStringOrNull(staff, "id"),
+                                staffName = optStringOrNull(staff, "displayName") ?: obj.optString("staffName"),
+                                type = obj.optString("type").ifBlank { obj.optString("exceptionType").ifBlank { "EXCEPTION" } },
+                                message = obj.optString("message").ifBlank { obj.optString("reason") },
+                                severity = obj.optString("severity").ifBlank { "WARNING" }
+                            )
+                        )
+                    }
+                }
+            })
+        } else {
+            extractErrorResult(code, body, "Failed to load attendance exceptions (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading attendance exceptions.") }
+
+    suspend fun listTimesheetPeriods(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<TimesheetPeriodDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/timesheet-periods?limit=30"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "periods", "data")
+            ApiCallResult.Success(buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        add(
+                            TimesheetPeriodDto(
+                                id = obj.optString("id"),
+                                name = obj.optString("name").ifBlank { obj.optString("code") },
+                                startDate = optStringOrNull(obj, "fromDate") ?: obj.optString("startDate"),
+                                endDate = optStringOrNull(obj, "toDate") ?: obj.optString("endDate"),
+                                status = obj.optString("status").ifBlank { "OPEN" },
+                                totalMinutes = obj.optInt("totalMinutes", 0),
+                                entryCount = obj.optInt("entryCount", 0)
+                            )
+                        )
+                    }
+                }
+            })
+        } else {
+            extractErrorResult(code, body, "Failed to load timesheet periods (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading timesheet periods.") }
+
+    suspend fun createTimesheetPeriod(
+        bearerToken: String,
+        organizationId: String?,
+        name: String,
+        fromDate: String,
+        toDate: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("name", name)
+            put("fromDate", fromDate)
+            put("toDate", toDate)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/timesheet-periods"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to create timesheet period (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error creating timesheet period.") }
+
+    suspend fun transitionTimesheetPeriod(
+        bearerToken: String,
+        organizationId: String?,
+        periodId: String,
+        action: String, // submit | approve | lock | unlock
+        noteOrReason: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            if (action == "unlock") put("reason", noteOrReason?.ifBlank { "Reopened by manager" } ?: "Reopened by manager")
+            else if (!noteOrReason.isNullOrBlank()) put("note", noteOrReason)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-shifts/timesheet-periods/${enc(periodId)}/$action"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to $action timesheet period (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error updating timesheet period.") }
+
+    suspend fun listHolidays(
+        bearerToken: String,
+        organizationId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<HolidayDto>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/holidays"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val arr = extractArray(body, "items", "holidays", "data")
+            ApiCallResult.Success(buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        add(
+                            HolidayDto(
+                                id = obj.optString("id"),
+                                name = obj.optString("name"),
+                                date = obj.optString("date").take(10),
+                                isRecurringAnnual = obj.optBoolean("isRecurringAnnual", false),
+                                isHalfDay = obj.optBoolean("isHalfDay", false),
+                                locationId = optStringOrNull(obj, "locationId")
+                            )
+                        )
+                    }
+                }
+            })
+        } else {
+            extractErrorResult(code, body, "Failed to load holidays (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading holidays.") }
+
+    suspend fun createHoliday(
+        bearerToken: String,
+        organizationId: String?,
+        name: String,
+        date: String,
+        isRecurringAnnual: Boolean = false,
+        isHalfDay: Boolean = false,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("name", name)
+            put("date", date)
+            put("isRecurringAnnual", isRecurringAnnual)
+            put("isHalfDay", isHalfDay)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/holidays"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to add holiday (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error adding holiday.") }
+
+    suspend fun deleteHoliday(
+        bearerToken: String,
+        organizationId: String?,
+        holidayId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/holidays/${enc(holidayId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .delete()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to delete holiday (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error deleting holiday.") }
+
+    // ==========================================
+    // Tasks: Assign, Dependencies, Manual Time, Comments & Workload
+    // ==========================================
+
+    suspend fun assignWorkItem(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        assignedStaffId: String?,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("assignedStaffId", assignedStaffId ?: JSONObject.NULL)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}/assign"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .patch(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to assign task (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error assigning task.") }
+
+    suspend fun addWorkItemDependency(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        dependsOnWorkItemId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("dependsOnWorkItemId", dependsOnWorkItemId)
+            put("dependencyType", "BLOCKS")
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}/dependencies"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to link dependency (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error linking dependency.") }
+
+    suspend fun removeWorkItemDependency(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        dependsOnWorkItemId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}/dependencies/${enc(dependsOnWorkItemId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .delete()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to remove dependency (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error removing dependency.") }
+
+    suspend fun logWorkItemManualTime(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        durationMinutes: Int,
+        notes: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("durationMinutes", durationMinutes)
+            if (!notes.isNullOrBlank()) put("notes", notes)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}/time-entries"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to log time entry (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error logging time entry.") }
+
+    suspend fun addWorkItemComment(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        commentBody: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("body", commentBody)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}/comments"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to post comment (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error posting comment.") }
+
+    suspend fun fetchWorkItemMeta(
+        bearerToken: String,
+        organizationId: String?,
+        workItemId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Pair<List<WorkItemDependencyDto>, List<WorkItemCommentDto>>> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/work-items/${enc(workItemId)}"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            val obj = root.optJSONObject("workItem") ?: root.optJSONObject("data") ?: root
+            val depsArr = obj.optJSONArray("dependencies") ?: JSONArray()
+            val deps = buildList {
+                for (i in 0 until depsArr.length()) {
+                    depsArr.optJSONObject(i)?.let { d ->
+                        val target = d.optJSONObject("dependsOnWorkItem")
+                        add(
+                            WorkItemDependencyDto(
+                                id = d.optString("id"),
+                                dependsOnWorkItemId = d.optString("dependsOnWorkItemId").ifBlank { target?.optString("id").orEmpty() },
+                                dependsOnItemNumber = target?.optString("itemNumber").orEmpty(),
+                                dependsOnTitle = target?.optString("title").orEmpty(),
+                                dependsOnStatus = target?.optString("status").orEmpty().ifBlank { "TODO" },
+                                type = d.optString("dependencyType").ifBlank { "BLOCKS" }
+                            )
+                        )
+                    }
+                }
+            }
+            val commentsArr = obj.optJSONArray("comments") ?: JSONArray()
+            val comments = buildList {
+                for (i in 0 until commentsArr.length()) {
+                    commentsArr.optJSONObject(i)?.let { c ->
+                        val staff = c.optJSONObject("authorStaff")
+                        add(
+                            WorkItemCommentDto(
+                                id = c.optString("id"),
+                                body = c.optString("body"),
+                                authorName = optStringOrNull(staff, "displayName") ?: c.optString("authorName").ifBlank { "Team Member" },
+                                createdAt = c.optString("createdAt")
+                            )
+                        )
+                    }
+                }
+            }
+            ApiCallResult.Success(deps to comments)
+        } else {
+            extractErrorResult(code, body, "Failed to load task details (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading task details.") }
+
+    suspend fun fetchWorkloadBoard(
+        bearerToken: String,
+        organizationId: String?,
+        locationId: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<WorkloadBoardDto> = runCatching {
+        val qs = if (!locationId.isNullOrBlank()) "?locationId=${enc(locationId)}" else ""
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/order-planning/workload$qs"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("staff") ?: root.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { s ->
+                        val skillsArr = s.optJSONArray("skills") ?: JSONArray()
+                        add(
+                            WorkloadStaffItemDto(
+                                staffId = s.optString("staffId").ifBlank { s.optString("id") },
+                                displayName = s.optString("displayName").ifBlank { s.optString("name") },
+                                roleLabel = s.optString("jobTitle").ifBlank { s.optString("role") },
+                                skills = List(skillsArr.length()) { skillsArr.optString(it) }.filter { it.isNotBlank() },
+                                assignedMinutes = s.optInt("assignedMinutes", s.optInt("scheduledMinutes", 0)),
+                                capacityMinutes = s.optInt("capacityMinutes", 2400),
+                                utilizationPct = s.optInt("utilizationPct", 0),
+                                activeTaskCount = s.optInt("activeWorkItems", s.optInt("activeTaskCount", 0)),
+                                blockedTaskCount = s.optInt("blockedWorkItems", s.optInt("blockedTaskCount", 0))
+                            )
+                        )
+                    }
+                }
+            }
+            ApiCallResult.Success(
+                WorkloadBoardDto(
+                    items = items,
+                    unassignedCount = root.optInt("unassignedCount", 0),
+                    windowDays = root.optInt("windowDays", 7)
+                )
+            )
+        } else {
+            extractErrorResult(code, body, "Failed to load team workload (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading team workload.") }
+
+    suspend fun assignBalancedWorkload(
+        bearerToken: String,
+        organizationId: String?,
+        workItemIds: List<String>,
+        preferredStaffId: String? = null,
+        overrideCapacity: Boolean = false,
+        overrideReason: String? = null,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<Unit> = runCatching {
+        val payload = JSONObject().apply {
+            put("workItemIds", JSONArray(workItemIds))
+            if (!preferredStaffId.isNullOrBlank()) put("preferredStaffId", preferredStaffId)
+            put("overrideCapacity", overrideCapacity)
+            if (!overrideReason.isNullOrBlank()) put("overrideReason", overrideReason)
+        }.toString().toRequestBody(JSON_MEDIA)
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/order-planning/workload/assign"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .post(payload)
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) ApiCallResult.Success(Unit)
+        else extractErrorResult(code, body, "Failed to balance workload (HTTP $code).")
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error balancing workload.") }
 }
+

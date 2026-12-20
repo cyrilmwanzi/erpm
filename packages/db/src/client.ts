@@ -128,6 +128,9 @@ export const ORGANIZATION_SCOPED_MODELS = new Set<string>([
   "ItemAddonOptionOverride",
   "OrderLineAddon",
   "ProductionBatchAddon",
+  "StaffNotification",
+  "PushDeviceToken",
+  "NotificationPreference",
 ]);
 
 let sharedPool: Pool | null = null;

@@ -54,6 +54,7 @@ import android.scace.io.ui.navigation.DefaultBranchRoute
 import android.scace.io.ui.navigation.HomeRoute
 import android.scace.io.ui.navigation.LanguageRegionRoute
 import android.scace.io.ui.navigation.NotificationDetailRoute
+import android.scace.io.ui.navigation.NotificationPreferencesRoute
 import android.scace.io.ui.navigation.NotificationsRoute
 import android.scace.io.ui.navigation.PasskeysRoute
 import android.scace.io.ui.navigation.ProfileRoute
@@ -67,6 +68,7 @@ import android.scace.io.ui.navigation.SignInRoute
 import android.scace.io.ui.navigation.SplashRoute
 import android.scace.io.ui.navigation.TaskDetailRoute
 import android.scace.io.ui.navigation.TasksRoute
+import android.scace.io.ui.navigation.TeamWorkloadRoute
 import android.scace.io.ui.screens.admin.AdminHubScreen
 import android.scace.io.ui.screens.admin.ApprovalsScreen
 import android.scace.io.ui.screens.admin.BranchSalesScreen
@@ -75,6 +77,7 @@ import android.scace.io.ui.screens.admin.SaleDetailScreen
 import android.scace.io.ui.screens.auth.SignInScreen
 import android.scace.io.ui.screens.home.HomeScreen
 import android.scace.io.ui.screens.notifications.NotificationDetailScreen
+import android.scace.io.ui.screens.notifications.NotificationPreferencesScreen
 import android.scace.io.ui.screens.notifications.NotificationsScreen
 import android.scace.io.ui.screens.profile.ProfileScreen
 import android.scace.io.ui.screens.schedule.ScheduleScreen
@@ -90,6 +93,7 @@ import android.scace.io.ui.screens.splash.SplashScreen
 import android.scace.io.ui.screens.tasks.CreateTaskScreen
 import android.scace.io.ui.screens.tasks.TaskDetailScreen
 import android.scace.io.ui.screens.tasks.TasksScreen
+import android.scace.io.ui.screens.tasks.TeamWorkloadScreen
 import android.scace.io.ui.theme.ScaceTheme
 import android.scace.io.viewmodel.ScaceViewModel
 import io.sentry.compose.withSentryObservableEffect
@@ -162,6 +166,15 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val selectedSalesPeriod by viewModel.selectedSalesPeriod.collectAsStateWithLifecycle()
     val isSalesSummaryLoading by viewModel.isSalesSummaryLoading.collectAsStateWithLifecycle()
     val attendancePolicy by viewModel.attendancePolicy.collectAsStateWithLifecycle()
+    val notificationPreferences by viewModel.notificationPreferences.collectAsStateWithLifecycle()
+    val isFcmRegistered by viewModel.isFcmRegistered.collectAsStateWithLifecycle()
+    val shiftTemplates by viewModel.shiftTemplates.collectAsStateWithLifecycle()
+    val holidays by viewModel.holidays.collectAsStateWithLifecycle()
+    val timesheetPeriods by viewModel.timesheetPeriods.collectAsStateWithLifecycle()
+    val attendanceExceptions by viewModel.attendanceExceptions.collectAsStateWithLifecycle()
+    val workloadBoard by viewModel.workloadBoard.collectAsStateWithLifecycle()
+    val taskDependencies by viewModel.taskDependencies.collectAsStateWithLifecycle()
+    val taskComments by viewModel.taskComments.collectAsStateWithLifecycle()
     val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
     val pendingNotificationTarget by NotificationDeepLinkBus.pendingTarget.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -214,8 +227,10 @@ fun ScaceApp(viewModel: ScaceViewModel) {
             destination?.hasRoute<SettingsRoute>() == true -> "settings"
             destination?.hasRoute<ProfileRoute>() == true -> "profile"
             destination?.hasRoute<NotificationsRoute>() == true -> "notifications"
+            destination?.hasRoute<NotificationPreferencesRoute>() == true -> "notification_preferences"
             destination?.hasRoute<NotificationDetailRoute>() == true -> "notification_detail"
             destination?.hasRoute<TaskDetailRoute>() == true -> "task_detail"
+            destination?.hasRoute<TeamWorkloadRoute>() == true -> "team_workload"
             destination?.hasRoute<CreateTaskRoute>() == true -> "create_task"
             destination?.hasRoute<ShiftSwapRoute>() == true -> "shift_swap"
             destination?.hasRoute<AdminHubRoute>() == true -> "admin_hub"
@@ -537,6 +552,38 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 currentStaffId = preferences.staffId,
                                 onRespondToShiftSwap = { swapId, accept ->
                                     viewModel.respondToShiftSwap(swapId, accept)
+                                },
+                                canManage = canManageApprovals || canManageShiftPolicy || preferences.isSupervisorMode,
+                                templates = shiftTemplates,
+                                holidays = holidays,
+                                timesheetPeriods = timesheetPeriods,
+                                exceptions = attendanceExceptions,
+                                teamMembers = teamMembers,
+                                onLoadExtras = viewModel::loadSchedulingExtras,
+                                onCreateShift = { title, staffId, startAtIso, endAtIso, breakMinutes, publish ->
+                                    viewModel.createWorkShift(
+                                        title = title,
+                                        staffId = staffId,
+                                        locationId = preferences.defaultBranchCode.takeIf { it.isNotBlank() },
+                                        startAtIso = startAtIso,
+                                        endAtIso = endAtIso,
+                                        breakMinutes = breakMinutes,
+                                        publish = publish
+                                    )
+                                },
+                                onCreateTemplate = { name, startTime, endTime, breakMinutes ->
+                                    viewModel.createShiftTemplate(name, startTime, endTime, breakMinutes)
+                                },
+                                onGenerateRoster = viewModel::generateRosterFromTemplate,
+                                onPublishDrafts = { viewModel.publishDraftShifts() },
+                                onReassignShift = viewModel::reassignShift,
+                                onCancelShift = viewModel::cancelShift,
+                                onReviewSwap = viewModel::reviewShiftSwap,
+                                onCreateHoliday = viewModel::createHoliday,
+                                onDeleteHoliday = viewModel::deleteHoliday,
+                                onCreateTimesheetPeriod = viewModel::createTimesheetPeriod,
+                                onTransitionTimesheet = { periodId, action ->
+                                    viewModel.transitionTimesheetPeriod(periodId, action)
                                 }
                             )
                         }
@@ -548,7 +595,12 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenTaskDetail = { taskId ->
                                     navController.navigate(TaskDetailRoute(taskId))
                                 },
-                                onOpenCreateTask = { navController.navigate(CreateTaskRoute) }
+                                onOpenCreateTask = { navController.navigate(CreateTaskRoute) },
+                                canManage = canManageApprovals || preferences.isSupervisorMode,
+                                teamMembers = teamMembers,
+                                onOpenWorkload = { navController.navigate(TeamWorkloadRoute) },
+                                onBulkAssign = viewModel::bulkAssignTasks,
+                                onBulkUpdateStatus = viewModel::bulkUpdateTaskStatus
                             )
                         }
 
@@ -600,7 +652,20 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenNotification = { item ->
                                     viewModel.markNotificationRead(item)
                                     navController.navigate(NotificationDetailRoute(item.id))
-                                }
+                                },
+                                onOpenPreferences = { navController.navigate(NotificationPreferencesRoute) },
+                                onDeleteNotification = viewModel::deleteNotification
+                            )
+                        }
+
+                        composable<NotificationPreferencesRoute> {
+                            NotificationPreferencesScreen(
+                                preferences = notificationPreferences,
+                                isFcmRegistered = isFcmRegistered,
+                                onBack = { navController.popBackStack() },
+                                onLoadPreferences = viewModel::loadNotificationPreferences,
+                                onUpdatePreferences = viewModel::updateNotificationPreferences,
+                                onRetryPushRegistration = viewModel::syncFcmPushToken
                             )
                         }
 
@@ -653,7 +718,27 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onStartTimer = viewModel::startTaskTimer,
                                 onStopTimer = viewModel::stopTaskTimer,
                                 onSubmitForReview = viewModel::submitTaskForReview,
-                                onReviewWorkItem = viewModel::reviewWorkItem
+                                onReviewWorkItem = viewModel::reviewWorkItem,
+                                allTasks = tasks,
+                                teamMembers = teamMembers,
+                                dependencies = taskDependencies[route.taskId].orEmpty(),
+                                comments = taskComments[route.taskId].orEmpty(),
+                                onLoadMeta = viewModel::loadTaskMeta,
+                                onAssignTask = viewModel::assignTask,
+                                onAddDependency = viewModel::addTaskDependency,
+                                onRemoveDependency = viewModel::removeTaskDependency,
+                                onLogManualTime = viewModel::logManualTaskTime,
+                                onAddComment = viewModel::addTaskComment
+                            )
+                        }
+
+                        composable<TeamWorkloadRoute> {
+                            TeamWorkloadScreen(
+                                workload = workloadBoard,
+                                tasks = tasks,
+                                onBack = { navController.popBackStack() },
+                                onRefresh = viewModel::loadWorkloadBoard,
+                                onAssignBalanced = viewModel::assignBalancedWorkload
                             )
                         }
 

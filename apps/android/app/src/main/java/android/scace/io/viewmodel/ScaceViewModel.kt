@@ -46,6 +46,15 @@ import android.scace.io.data.local.TeamMemberEntity
 import android.scace.io.data.preferences.UserPreferences
 import android.scace.io.data.preferences.UserPreferencesRepository
 import android.scace.io.data.repository.ScaceRepository
+import android.scace.io.auth.AttendanceExceptionDto
+import android.scace.io.auth.HolidayDto
+import android.scace.io.auth.NotificationPreferencesDto
+import android.scace.io.auth.ShiftTemplateDto
+import android.scace.io.auth.TimesheetPeriodDto
+import android.scace.io.auth.WorkItemCommentDto
+import android.scace.io.auth.WorkItemDependencyDto
+import android.scace.io.auth.WorkloadBoardDto
+import android.scace.io.platform.FcmTokenManager
 import android.scace.io.platform.GeofenceCheckResult
 import android.scace.io.platform.LocationHelper
 import android.scace.io.platform.NotificationHelper
@@ -175,6 +184,33 @@ class ScaceViewModel(
     private val _attendancePolicy = MutableStateFlow<ShiftAttendancePolicyDto?>(null)
     val attendancePolicy: StateFlow<ShiftAttendancePolicyDto?> = _attendancePolicy.asStateFlow()
 
+    private val _notificationPreferences = MutableStateFlow(NotificationPreferencesDto())
+    val notificationPreferences: StateFlow<NotificationPreferencesDto> = _notificationPreferences.asStateFlow()
+
+    private val _isFcmRegistered = MutableStateFlow(false)
+    val isFcmRegistered: StateFlow<Boolean> = _isFcmRegistered.asStateFlow()
+
+    private val _shiftTemplates = MutableStateFlow<List<ShiftTemplateDto>>(emptyList())
+    val shiftTemplates: StateFlow<List<ShiftTemplateDto>> = _shiftTemplates.asStateFlow()
+
+    private val _holidays = MutableStateFlow<List<HolidayDto>>(emptyList())
+    val holidays: StateFlow<List<HolidayDto>> = _holidays.asStateFlow()
+
+    private val _timesheetPeriods = MutableStateFlow<List<TimesheetPeriodDto>>(emptyList())
+    val timesheetPeriods: StateFlow<List<TimesheetPeriodDto>> = _timesheetPeriods.asStateFlow()
+
+    private val _attendanceExceptions = MutableStateFlow<List<AttendanceExceptionDto>>(emptyList())
+    val attendanceExceptions: StateFlow<List<AttendanceExceptionDto>> = _attendanceExceptions.asStateFlow()
+
+    private val _workloadBoard = MutableStateFlow<WorkloadBoardDto?>(null)
+    val workloadBoard: StateFlow<WorkloadBoardDto?> = _workloadBoard.asStateFlow()
+
+    private val _taskDependencies = MutableStateFlow<Map<String, List<WorkItemDependencyDto>>>(emptyMap())
+    val taskDependencies: StateFlow<Map<String, List<WorkItemDependencyDto>>> = _taskDependencies.asStateFlow()
+
+    private val _taskComments = MutableStateFlow<Map<String, List<WorkItemCommentDto>>>(emptyMap())
+    val taskComments: StateFlow<Map<String, List<WorkItemCommentDto>>> = _taskComments.asStateFlow()
+
     val canManageApprovals: StateFlow<Boolean> = combine(preferences, authState) { prefs, auth ->
         isAdminAuthorized(prefs, auth)
     }.stateIn(
@@ -208,6 +244,26 @@ class ScaceViewModel(
         viewModelScope.launch(telemetryExceptionHandler) {
             repository.initialize()
             NotificationHelper.ensureChannels(getApplication())
+        }
+
+        viewModelScope.launch(telemetryExceptionHandler) {
+            FcmTokenManager.tokenEvents.collect { newToken ->
+                if (authCoordinator.getValidBearerSession() != null) {
+                    val res = authCoordinator.registerPushToken(
+                        pushToken = newToken,
+                        deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+                    )
+                    _isFcmRegistered.value = res is ApiCallResult.Success
+                }
+            }
+        }
+
+        viewModelScope.launch(telemetryExceptionHandler) {
+            FcmTokenManager.inboxRefreshEvents.collect {
+                if (authCoordinator.getValidBearerSession() != null) {
+                    refreshNotificationsOnly()
+                }
+            }
         }
 
         viewModelScope.launch(telemetryExceptionHandler) {
@@ -414,6 +470,12 @@ class ScaceViewModel(
             deliveredOsNotificationIds.clear()
             hasSyncedWorkItemsOnce = false
             lastWorkspaceSyncTimeMs = 0L
+            val currentPushToken = FcmTokenManager.currentToken.value
+            if (!currentPushToken.isNullOrBlank() && authCoordinator.getValidBearerSession() != null) {
+                runCatching { authCoordinator.unregisterPushToken(currentPushToken) }
+            }
+            FcmTokenManager.clearToken()
+            _isFcmRegistered.value = false
             val res = authCoordinator.signOut(revokeAllDevices = revokeAllDevices)
             repository.clearWorkspaceCache()
             prefsRepository.clearAuthenticatedUser()
@@ -424,6 +486,13 @@ class ScaceViewModel(
             _salesSummary.value = null
             _selectedSalesPeriod.value = "today"
             _attendancePolicy.value = null
+            _shiftTemplates.value = emptyList()
+            _holidays.value = emptyList()
+            _timesheetPeriods.value = emptyList()
+            _attendanceExceptions.value = emptyList()
+            _workloadBoard.value = null
+            _taskDependencies.value = emptyMap()
+            _taskComments.value = emptyMap()
             ScaceTelemetry.recordBreadcrumb("auth", "User signed out")
             ScaceTelemetry.clearUserContext()
             ScaceAnalytics.trackFeature("auth_sign_out", mapOf("all_devices" to revokeAllDevices))
@@ -1681,8 +1750,12 @@ class ScaceViewModel(
         viewModelScope.launch {
             val markingRead = notification.isUnread
             repository.toggleNotificationRead(notification)
-            if (markingRead && notification.id.startsWith("OUT-") && authCoordinator.getValidBearerSession() != null) {
-                authCoordinator.acknowledgeCommunicationOutbox(notification.referenceId)
+            if (markingRead && authCoordinator.getValidBearerSession() != null) {
+                if (notification.id.startsWith("NTF-")) {
+                    authCoordinator.markNotificationRead(notification.id.removePrefix("NTF-"))
+                } else if (notification.id.startsWith("OUT-")) {
+                    authCoordinator.acknowledgeCommunicationOutbox(notification.referenceId)
+                }
             }
             ScaceAnalytics.trackFeature(
                 eventName = "notification_read_toggled",
@@ -1695,8 +1768,12 @@ class ScaceViewModel(
         viewModelScope.launch {
             val wasUnread = notification.isUnread
             repository.markNotificationRead(notification)
-            if (wasUnread && notification.id.startsWith("OUT-") && authCoordinator.getValidBearerSession() != null) {
-                authCoordinator.acknowledgeCommunicationOutbox(notification.referenceId)
+            if (wasUnread && authCoordinator.getValidBearerSession() != null) {
+                if (notification.id.startsWith("NTF-")) {
+                    authCoordinator.markNotificationRead(notification.id.removePrefix("NTF-"))
+                } else if (notification.id.startsWith("OUT-")) {
+                    authCoordinator.acknowledgeCommunicationOutbox(notification.referenceId)
+                }
             }
             ScaceAnalytics.trackFeature(
                 eventName = "notification_opened",
@@ -1708,8 +1785,12 @@ class ScaceViewModel(
     fun markNotificationReadById(notificationId: String) {
         viewModelScope.launch {
             val existing = repository.markNotificationReadById(notificationId)
-            if (existing != null && existing.isUnread && existing.id.startsWith("OUT-") && authCoordinator.getValidBearerSession() != null) {
-                authCoordinator.acknowledgeCommunicationOutbox(existing.referenceId)
+            if (existing != null && existing.isUnread && authCoordinator.getValidBearerSession() != null) {
+                if (existing.id.startsWith("NTF-")) {
+                    authCoordinator.markNotificationRead(existing.id.removePrefix("NTF-"))
+                } else if (existing.id.startsWith("OUT-")) {
+                    authCoordinator.acknowledgeCommunicationOutbox(existing.referenceId)
+                }
             }
             if (existing != null) {
                 ScaceAnalytics.trackFeature(
@@ -1722,14 +1803,83 @@ class ScaceViewModel(
 
     fun markAllNotificationsRead() {
         viewModelScope.launch {
-            val outboxIds = notifications.value.ifEmpty { repository.notifications.first() }
-                .filter { it.isUnread && it.id.startsWith("OUT-") }
-                .map { it.referenceId }
+            val current = notifications.value.ifEmpty { repository.notifications.first() }
+            val outboxIds = current.filter { it.isUnread && it.id.startsWith("OUT-") }.map { it.referenceId }
+            val hasStaffNotifs = current.any { it.isUnread && it.id.startsWith("NTF-") }
             repository.markAllNotificationsRead()
-            if (outboxIds.isNotEmpty() && authCoordinator.getValidBearerSession() != null) {
+            if (authCoordinator.getValidBearerSession() != null) {
+                if (hasStaffNotifs) {
+                    authCoordinator.markAllNotificationsRead()
+                }
                 outboxIds.forEach { authCoordinator.acknowledgeCommunicationOutbox(it) }
             }
             ScaceAnalytics.trackFeature("notification_all_marked_read")
+        }
+    }
+
+    fun deleteNotification(notification: NotificationEntity) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            repository.deleteNotificationById(notification.id)
+            if (notification.id.startsWith("NTF-") && authCoordinator.getValidBearerSession() != null) {
+                authCoordinator.deleteNotification(notification.id.removePrefix("NTF-"))
+            }
+        }
+    }
+
+    fun loadNotificationPreferences() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            when (val res = authCoordinator.getNotificationPreferences()) {
+                is ApiCallResult.Success -> _notificationPreferences.value = res.data
+                else -> Unit
+            }
+        }
+    }
+
+    fun updateNotificationPreferences(updated: NotificationPreferencesDto) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            _notificationPreferences.value = updated
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.updateNotificationPreferences(updated)) {
+                is ApiCallResult.Success -> {
+                    _notificationPreferences.value = res.data
+                    _bannerMessage.value = "Notification preferences saved."
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun syncFcmPushToken() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            val token = FcmTokenManager.fetchToken(getApplication()) ?: return@launch
+            val res = authCoordinator.registerPushToken(
+                pushToken = token,
+                deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+            )
+            _isFcmRegistered.value = res is ApiCallResult.Success
+        }
+    }
+
+    fun refreshNotificationsOnly() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            val notifsRes = authCoordinator.listNotifications(limit = 50)
+            if (notifsRes is ApiCallResult.Success) {
+                val invitationsList = (authCoordinator.listMyInvitations() as? ApiCallResult.Success)?.data.orEmpty()
+                val swapsList = (authCoordinator.listShiftSwaps() as? ApiCallResult.Success)?.data.orEmpty()
+                val handoversList = (authCoordinator.listHandovers() as? ApiCallResult.Success)?.data.orEmpty()
+                repository.reconcileNotificationsFromServer(
+                    invitations = invitationsList,
+                    outboxEvents = emptyList(),
+                    handovers = handoversList,
+                    swaps = swapsList,
+                    myStaffId = _shiftWorkspace.value?.staffId,
+                    staffNotifications = notifsRes.data.items
+                )
+            }
         }
     }
 
@@ -2200,7 +2350,7 @@ class ScaceViewModel(
                 val orgOverviewDeferred = async { authCoordinator.getCurrentOrganization() }
                 val sessionsDeferred = async { authCoordinator.listAuthSessions() }
                 val invitationsDeferred = async { authCoordinator.listMyInvitations() }
-                val outboxDeferred = async { authCoordinator.listCommunicationOutbox() }
+                val notificationsDeferred = async { authCoordinator.listNotifications(limit = 50) }
                 val salesSummaryDeferred = async { authCoordinator.fetchSalesSummary(period = _selectedSalesPeriod.value) }
 
                 val staffMeRes = staffMeDeferred.await()
@@ -2219,7 +2369,7 @@ class ScaceViewModel(
                 val orgOverviewRes = orgOverviewDeferred.await()
                 val sessionsRes = sessionsDeferred.await()
                 val invitationsRes = invitationsDeferred.await()
-                val outboxRes = outboxDeferred.await()
+                val notificationsRes = notificationsDeferred.await()
                 val salesSummaryRes = salesSummaryDeferred.await()
 
                 val workspace = (workspaceRes as? ApiCallResult.Success)?.data
@@ -2309,14 +2459,16 @@ class ScaceViewModel(
                 }
                 val handoversList = (handoversRes as? ApiCallResult.Success)?.data ?: workspace?.incomingHandovers.orEmpty()
                 val invitationsList = (invitationsRes as? ApiCallResult.Success)?.data.orEmpty()
-                val outboxList = (outboxRes as? ApiCallResult.Success)?.data.orEmpty()
+                val staffNotificationsList = (notificationsRes as? ApiCallResult.Success)?.data?.items.orEmpty()
                 val newlyArrivedServerNotifs = repository.reconcileNotificationsFromServer(
                     invitations = invitationsList,
-                    outboxEvents = outboxList,
+                    outboxEvents = emptyList(),
                     handovers = handoversList,
                     swaps = swapsList,
-                    myStaffId = staffProfile?.id
+                    myStaffId = staffProfile?.id,
+                    staffNotifications = staffNotificationsList
                 )
+                syncFcmPushToken()
 
                 val latestPrefs = prefsRepository.preferencesFlow.first()
                 dispatchSyncedNotifications(
@@ -2546,6 +2698,343 @@ class ScaceViewModel(
             targetType = targetType,
             referenceId = referenceId
         )
+    }
+
+    // ==========================================
+    // Full Scheduling, Holidays & Timesheets Actions
+    // ==========================================
+
+    fun loadSchedulingExtras() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            coroutineScope {
+                val templatesJob = async { authCoordinator.listShiftTemplates() }
+                val holidaysJob = async { authCoordinator.listHolidays() }
+                val periodsJob = async { authCoordinator.listTimesheetPeriods() }
+                val exceptionsJob = async { authCoordinator.listAttendanceExceptions() }
+
+                (templatesJob.await() as? ApiCallResult.Success)?.let { _shiftTemplates.value = it.data }
+                (holidaysJob.await() as? ApiCallResult.Success)?.let { _holidays.value = it.data }
+                (periodsJob.await() as? ApiCallResult.Success)?.let { _timesheetPeriods.value = it.data }
+                (exceptionsJob.await() as? ApiCallResult.Success)?.let { _attendanceExceptions.value = it.data }
+            }
+        }
+    }
+
+    fun createShiftTemplate(
+        name: String,
+        startTime: String,
+        endTime: String,
+        breakMinutes: Int,
+        requiredSkills: List<String> = emptyList()
+    ) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.createShiftTemplate(name, startTime, endTime, breakMinutes, null, requiredSkills)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Shift template '$name' created."
+                    loadSchedulingExtras()
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun createWorkShift(
+        title: String,
+        staffId: String?,
+        locationId: String?,
+        startAtIso: String,
+        endAtIso: String,
+        breakMinutes: Int = 30,
+        notes: String? = null,
+        publish: Boolean = false
+    ) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.createWorkShift(title.ifBlank { null }, staffId, locationId, startAtIso, endAtIso, breakMinutes, notes, publish)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = if (publish) "Shift created and published." else "Draft shift created."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun generateRosterFromTemplate(
+        from: String,
+        to: String,
+        templateId: String?,
+        openSlotsPerDay: Int,
+        publishImmediately: Boolean
+    ) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.generateRoster(from, to, templateId, null, openSlotsPerDay, publishImmediately)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Generated ${res.data} shift(s)."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun publishDraftShifts(from: String? = null, to: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.publishShifts(from, to)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Published ${res.data} shift(s)."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun reassignShift(shiftId: String, targetStaffId: String?, allowOverride: Boolean = false) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.reassignShift(shiftId, targetStaffId, null, allowOverride, allowOverride, allowOverride)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Shift assignment updated."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun cancelShift(shiftId: String, reason: String?) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.cancelShift(shiftId, reason)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Shift cancelled."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun reviewShiftSwap(swapId: String, approve: Boolean, note: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.reviewShiftSwap(swapId, approve, note)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = if (approve) "Shift swap approved." else "Shift swap declined."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun createHoliday(name: String, date: String, isRecurringAnnual: Boolean, isHalfDay: Boolean) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.createHoliday(name, date, isRecurringAnnual, isHalfDay)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Holiday '$name' added."
+                    loadSchedulingExtras()
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun deleteHoliday(holidayId: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.deleteHoliday(holidayId)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Holiday removed."
+                    loadSchedulingExtras()
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun createTimesheetPeriod(name: String, fromDate: String, toDate: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.createTimesheetPeriod(name, fromDate, toDate)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Timesheet period '$name' created."
+                    loadSchedulingExtras()
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun transitionTimesheetPeriod(periodId: String, action: String, reason: String? = null) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.transitionTimesheetPeriod(periodId, action, reason)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Timesheet period ${action}ed."
+                    loadSchedulingExtras()
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    // ==========================================
+    // Tasks: Dependencies, Comments, Manual Time, Bulk & Workload Actions
+    // ==========================================
+
+    fun loadTaskMeta(taskId: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            when (val res = authCoordinator.fetchWorkItemMeta(taskId)) {
+                is ApiCallResult.Success -> {
+                    _taskDependencies.value = _taskDependencies.value + (taskId to res.data.first)
+                    _taskComments.value = _taskComments.value + (taskId to res.data.second)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun assignTask(taskId: String, staffId: String?) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.assignWorkItem(taskId, staffId)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Task assignee updated."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun bulkAssignTasks(taskIds: List<String>, staffId: String?) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            var success = 0
+            taskIds.forEach { id ->
+                if (authCoordinator.assignWorkItem(id, staffId) is ApiCallResult.Success) success++
+            }
+            _bannerMessage.value = "Assigned $success of ${taskIds.size} task(s)."
+            syncWorkspaceFromServer(showBannerOnSuccess = false)
+        }
+    }
+
+    fun bulkUpdateTaskStatus(taskIds: List<String>, status: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            var success = 0
+            taskIds.forEach { id ->
+                if (authCoordinator.updateWorkItemStatus(id, status) is ApiCallResult.Success) success++
+            }
+            _bannerMessage.value = "Updated $success of ${taskIds.size} task(s)."
+            syncWorkspaceFromServer(showBannerOnSuccess = false)
+        }
+    }
+
+    fun addTaskDependency(taskId: String, dependsOnTaskId: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.addWorkItemDependency(taskId, dependsOnTaskId)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Prerequisite task linked."
+                    loadTaskMeta(taskId)
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun removeTaskDependency(taskId: String, dependsOnTaskId: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.removeWorkItemDependency(taskId, dependsOnTaskId)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Prerequisite removed."
+                    loadTaskMeta(taskId)
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun logManualTaskTime(taskId: String, durationMinutes: Int, notes: String?) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.logWorkItemManualTime(taskId, durationMinutes, notes)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Logged ${durationMinutes}m."
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun addTaskComment(taskId: String, body: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.addWorkItemComment(taskId, body)) {
+                is ApiCallResult.Success -> loadTaskMeta(taskId)
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
+    }
+
+    fun loadWorkloadBoard() {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) return@launch
+            when (val res = authCoordinator.fetchWorkloadBoard()) {
+                is ApiCallResult.Success -> _workloadBoard.value = res.data
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                else -> Unit
+            }
+        }
+    }
+
+    fun assignBalancedWorkload(
+        workItemIds: List<String>,
+        preferredStaffId: String?,
+        overrideCapacity: Boolean = false,
+        overrideReason: String? = null
+    ) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (!requireActiveSession()) return@launch
+            when (val res = authCoordinator.assignBalancedWorkload(workItemIds, preferredStaffId, overrideCapacity, overrideReason)) {
+                is ApiCallResult.Success -> {
+                    _bannerMessage.value = "Workload balanced for ${workItemIds.size} task(s)."
+                    loadWorkloadBoard()
+                    syncWorkspaceFromServer(showBannerOnSuccess = false)
+                }
+                is ApiCallResult.Error -> _bannerMessage.value = res.message
+                is ApiCallResult.Unauthorized -> _bannerMessage.value = res.message
+            }
+        }
     }
 
     class Factory(private val application: Application) : ViewModelProvider.Factory {

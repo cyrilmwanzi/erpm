@@ -962,7 +962,8 @@ class ScaceRepository(
         outboxEvents: List<CommunicationOutboxEventDto>,
         handovers: List<ShiftHandoverDto>,
         swaps: List<ShiftSwapDto>,
-        myStaffId: String?
+        myStaffId: String?,
+        staffNotifications: List<StaffNotificationDto> = emptyList()
     ): List<NotificationEntity> {
         val existingAll = dao.getAllNotifications()
         val existingById = existingAll.associateBy { it.id }
@@ -1077,6 +1078,53 @@ class ScaceRepository(
             )
         }
 
+        staffNotifications.forEach { n ->
+            val id = "NTF-${n.id}"
+            val ts = parseIsoDate(n.createdAt)?.let { SALE_LABEL_FMT.format(it) } ?: "Today"
+            val categoryUpper = n.category.uppercase(Locale.US)
+            val bucket = when (categoryUpper) {
+                "SHIFT", "HANDOVER", "LEAVE" -> "Shifts"
+                "TASK" -> "Tasks"
+                "APPROVAL" -> "Shifts"
+                else -> "Tasks"
+            }
+            val displayCategory = when (categoryUpper) {
+                "SHIFT" -> "Shift"
+                "HANDOVER" -> "Handover"
+                "LEAVE" -> "Leave"
+                "TASK" -> if (n.severity.equals("CRITICAL", true) || n.severity.equals("WARNING", true)) "High Priority" else "Task"
+                "APPROVAL" -> "Approval"
+                else -> "System"
+            }
+            val resolvedTarget = when (n.targetType?.lowercase(Locale.US)) {
+                "staffshift", "shift" -> "SHIFT"
+                "shiftswaprequest", "swap" -> "SWAP"
+                "workitem", "task" -> "TASK"
+                "timeoffrequest", "leave", "approval" -> "APPROVALS"
+                "shifthandover", "handover" -> "HANDOVER"
+                else -> "NONE"
+            }
+            built.add(
+                NotificationEntity(
+                    id = id,
+                    category = displayCategory,
+                    filterBucket = bucket,
+                    title = n.title,
+                    body = n.body,
+                    fullMessage = n.body,
+                    timeAgo = if (n.readAt.isNullOrBlank()) "New" else "Read",
+                    timestampFull = ts,
+                    referenceId = n.referenceId ?: n.id,
+                    referenceStation = displayCategory,
+                    requestedBy = "Scace",
+                    coveringStaff = "",
+                    isUnread = n.readAt.isNullOrBlank(),
+                    isToday = true,
+                    targetType = resolvedTarget
+                )
+            )
+        }
+
         val newlyArrivedUnread = built.filter { it.isUnread && it.id !in existingById }
         dao.replaceNotifications(built + preservedLocal)
         return newlyArrivedUnread
@@ -1086,7 +1134,8 @@ class ScaceRepository(
         return id.startsWith("INV-") ||
             id.startsWith("SWP-") ||
             id.startsWith("HND-") ||
-            id.startsWith("OUT-")
+            id.startsWith("OUT-") ||
+            id.startsWith("NTF-")
     }
 
     private fun isShiftRelatedOutboxEvent(eventType: String): Boolean {

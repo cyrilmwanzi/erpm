@@ -12,6 +12,7 @@ import {
   AttendanceLogStatus,
   DeviceCheckInStatus,
   GeofenceEnforcementMode,
+  NotificationSeverity,
   OrganizationContext,
   Prisma,
   RegisteredDeviceStatus,
@@ -19,6 +20,7 @@ import {
   ShiftSwapRequestStatus,
   ShiftSwapRequestType,
   ShiftVerificationMethod,
+  StaffNotificationCategory,
   StaffShiftStatus,
   StaffStatus,
   TimeOffStatus,
@@ -28,6 +30,7 @@ import {
 } from "@scace/db";
 import { hasOrganizationPermission } from "../auth/permissions.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { StaffNotificationsService } from "../notifications/staff-notifications.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
@@ -417,6 +420,9 @@ export class ShiftSchedulingService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(StaffNotificationsService)
+    private readonly notificationsService?: StaffNotificationsService,
   ) {}
 
   private resolveVerifiedOrganizationId(tenant: AuthenticatedOrganization): string {
@@ -1474,6 +1480,28 @@ export class ShiftSchedulingService {
           triggerSource: "SHIFTS_PUBLISHED",
         })
         .catch(() => undefined);
+
+      const assignedStaffIds = Array.from(
+        new Set(
+          publishResult.shifts
+            .map((s) => s.staffId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (assignedStaffIds.length > 0) {
+        void this.notificationsService
+          ?.notifyUsers({
+            organizationId,
+            staffIds: assignedStaffIds,
+            category: StaffNotificationCategory.SHIFT,
+            severity: NotificationSeverity.INFO,
+            title: "Shifts published",
+            body: `Your upcoming schedule has been published (${publishResult.publishedCount} shift${publishResult.publishedCount === 1 ? "" : "s"}).`,
+            targetType: "StaffShift",
+            referenceId: publishResult.shifts[0]?.id ?? null,
+          })
+          .catch(() => undefined);
+      }
     }
 
     return publishResult;
@@ -1570,7 +1598,7 @@ export class ShiftSchedulingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const cancelled = await this.prismaService.raw.$transaction(async (tx) => {
       const existing = await tx.staffShift.findFirst({
         where: { id: shiftId, organizationId },
       });
@@ -1622,6 +1650,24 @@ export class ShiftSchedulingService {
 
       return updated;
     });
+
+    if (cancelled.staffId) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [cancelled.staffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.SHIFT,
+          severity: NotificationSeverity.WARNING,
+          title: "Shift cancelled",
+          body: `Shift ${cancelled.shiftNumber} has been cancelled.${reason ? ` Reason: ${reason}` : ""}`,
+          targetType: "StaffShift",
+          referenceId: cancelled.id,
+        })
+        .catch(() => undefined);
+    }
+
+    return cancelled;
   }
 
   // ==========================================
@@ -1635,7 +1681,7 @@ export class ShiftSchedulingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const createdSwap = await this.prismaService.raw.$transaction(async (tx) => {
       const shift = await tx.staffShift.findFirst({
         where: { id: shiftId, organizationId },
       });
@@ -1723,6 +1769,38 @@ export class ShiftSchedulingService {
 
       return swap;
     });
+
+    if (createdSwap.targetStaffId) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [createdSwap.targetStaffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.SHIFT,
+          severity: NotificationSeverity.INFO,
+          title: "Shift swap requested",
+          body: `${createdSwap.requesterStaff?.displayName ?? "A teammate"} requested a swap for shift ${createdSwap.shift?.shiftNumber ?? ""}.`.trim(),
+          targetType: "ShiftSwapRequest",
+          referenceId: createdSwap.id,
+        })
+        .catch(() => undefined);
+    } else {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          roles: ["owner", "admin", "manager"],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.APPROVAL,
+          severity: NotificationSeverity.INFO,
+          title: "Open shift offer pending approval",
+          body: `Shift ${createdSwap.shift?.shiftNumber ?? ""} has an open swap offer awaiting review.`,
+          targetType: "ShiftSwapRequest",
+          referenceId: createdSwap.id,
+        })
+        .catch(() => undefined);
+    }
+
+    return createdSwap;
   }
 
   async respondToSwapRequest(
@@ -1732,7 +1810,7 @@ export class ShiftSchedulingService {
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
-    return this.prismaService.raw.$transaction(async (tx) => {
+    const responded = await this.prismaService.raw.$transaction(async (tx) => {
       const swap = await tx.shiftSwapRequest.findFirst({
         where: { id: swapId, organizationId },
       });
@@ -1778,6 +1856,41 @@ export class ShiftSchedulingService {
 
       return updated;
     });
+
+    if (responded.status === ShiftSwapRequestStatus.PENDING_APPROVAL) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          roles: ["owner", "admin", "manager"],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.APPROVAL,
+          severity: NotificationSeverity.INFO,
+          title: "Shift swap ready for approval",
+          body: `A peer accepted a swap for shift ${responded.shift?.shiftNumber ?? ""}. Review required.`,
+          targetType: "ShiftSwapRequest",
+          referenceId: responded.id,
+        })
+        .catch(() => undefined);
+    }
+    void this.notificationsService
+      ?.notifyUsers({
+        organizationId,
+        staffIds: [responded.requesterStaffId],
+        excludeUserIds: [tenant.userId],
+        category: StaffNotificationCategory.SHIFT,
+        severity: input.accept
+          ? NotificationSeverity.SUCCESS
+          : NotificationSeverity.WARNING,
+        title: input.accept ? "Shift swap accepted" : "Shift swap declined",
+        body: input.accept
+          ? `${responded.targetStaff?.displayName ?? "Your teammate"} accepted your swap for ${responded.shift?.shiftNumber ?? "your shift"}. Awaiting manager approval.`
+          : `${responded.targetStaff?.displayName ?? "Your teammate"} declined your swap request.`,
+        targetType: "ShiftSwapRequest",
+        referenceId: responded.id,
+      })
+      .catch(() => undefined);
+
+    return responded;
   }
 
   async reviewSwapRequest(
@@ -1813,6 +1926,12 @@ export class ShiftSchedulingService {
             reviewedByUserId: tenant.userId,
             reviewedAt: now,
             reviewNote: input.note ?? null,
+          },
+          include: {
+            shift: true,
+            requesterStaff: { select: { id: true, displayName: true } },
+            targetStaff: { select: { id: true, displayName: true } },
+            targetShift: true,
           },
         });
         await tx.auditLog.create({
@@ -1909,6 +2028,31 @@ export class ShiftSchedulingService {
     void this.temporalService
       ?.signalApprovalResolved(organizationId, "SHIFT_SWAP", result.id)
       .catch(() => undefined);
+
+    const swapRecipients = [
+      result.requesterStaffId,
+      result.targetStaffId,
+    ].filter((id): id is string => Boolean(id));
+    if (swapRecipients.length > 0) {
+      const approved = result.status === ShiftSwapRequestStatus.APPROVED;
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: swapRecipients,
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.APPROVAL,
+          severity: approved
+            ? NotificationSeverity.SUCCESS
+            : NotificationSeverity.WARNING,
+          title: approved ? "Shift swap approved" : "Shift swap rejected",
+          body: approved
+            ? `Your shift swap request for ${result.shift?.shiftNumber ?? "your shift"} was approved.`
+            : `Your shift swap request for ${result.shift?.shiftNumber ?? "your shift"} was declined.${result.reviewNote ? ` Note: ${result.reviewNote}` : ""}`,
+          targetType: "ShiftSwapRequest",
+          referenceId: result.id,
+        })
+        .catch(() => undefined);
+    }
 
     return result;
   }
@@ -3499,6 +3643,37 @@ export class ShiftSchedulingService {
         conflictSummary: conflictCheck?.results[0] ?? null,
       };
     });
+
+    if (updated.targetStaffId && updated.targetStaffId !== updated.previousStaffId) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [updated.targetStaffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.SHIFT,
+          severity: NotificationSeverity.INFO,
+          title: "Shift assigned to you",
+          body: `You have been assigned to shift ${updated.shift.shiftNumber}.`,
+          targetType: "StaffShift",
+          referenceId: updated.shift.id,
+        })
+        .catch(() => undefined);
+    }
+    if (updated.previousStaffId && updated.previousStaffId !== updated.targetStaffId) {
+      void this.notificationsService
+        ?.notifyUsers({
+          organizationId,
+          staffIds: [updated.previousStaffId],
+          excludeUserIds: [tenant.userId],
+          category: StaffNotificationCategory.SHIFT,
+          severity: NotificationSeverity.WARNING,
+          title: "Shift reassigned",
+          body: `Shift ${updated.shift.shiftNumber} has been reassigned.`,
+          targetType: "StaffShift",
+          referenceId: updated.shift.id,
+        })
+        .catch(() => undefined);
+    }
 
     return updated;
   }

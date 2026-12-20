@@ -22,15 +22,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,32 +51,54 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import android.scace.io.data.local.TaskEntity
+import android.scace.io.data.local.TeamMemberEntity
 import android.scace.io.ui.components.StatusPill
 import android.scace.io.ui.components.StatusTone
 import android.scace.io.ui.components.adaptiveContentWidth
 import android.scace.io.ui.theme.LocalScaceExtended
 
-private enum class TaskFilter { ALL, DUE_TODAY, COMPLETED }
+private enum class TaskFilter { ALL, DUE_TODAY, IN_REVIEW, BLOCKED, COMPLETED }
 
 @Composable
 fun TasksScreen(
     tasks: List<TaskEntity>,
     onToggleTask: (TaskEntity, Boolean) -> Unit,
     onOpenTaskDetail: (String) -> Unit,
-    onOpenCreateTask: () -> Unit
+    onOpenCreateTask: () -> Unit,
+    canManage: Boolean = false,
+    teamMembers: List<TeamMemberEntity> = emptyList(),
+    onOpenWorkload: () -> Unit = {},
+    onBulkAssign: (List<String>, String?) -> Unit = { _, _ -> },
+    onBulkUpdateStatus: (List<String>, String) -> Unit = { _, _ -> }
 ) {
     val ext = LocalScaceExtended.current
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+    var bulkMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkAssignDialog by remember { mutableStateOf(false) }
 
     val openCount = tasks.count { it.status != "Completed" }
     val dueTodayCount = tasks.count { it.isDueToday && it.status != "Completed" }
+    val inReviewCount = tasks.count { it.status == "In Review" || it.status == "Rework" }
+    val blockedCount = tasks.count { it.status.equals("Blocked", ignoreCase = true) }
     val completedCount = tasks.count { it.status == "Completed" }
 
-    val filteredTasks = remember(tasks, filter) {
-        when (filter) {
+    val filteredTasks = remember(tasks, filter, searchQuery) {
+        val byFilter = when (filter) {
             TaskFilter.ALL -> tasks
             TaskFilter.DUE_TODAY -> tasks.filter { it.isDueToday && it.status != "Completed" }
+            TaskFilter.IN_REVIEW -> tasks.filter { it.status == "In Review" || it.status == "Rework" }
+            TaskFilter.BLOCKED -> tasks.filter { it.status.equals("Blocked", ignoreCase = true) }
             TaskFilter.COMPLETED -> tasks.filter { it.status == "Completed" }
+        }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) byFilter
+        else byFilter.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.itemNumber.contains(q, ignoreCase = true) ||
+                it.stationArea.contains(q, ignoreCase = true) ||
+                it.assignee.contains(q, ignoreCase = true)
         }
     }
 
@@ -101,14 +132,39 @@ fun TasksScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Button(
-                        onClick = onOpenCreateTask,
-                        shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("new_task_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" New Task", style = MaterialTheme.typography.labelMedium)
+                        if (canManage) {
+                            IconButton(
+                                onClick = onOpenWorkload,
+                                modifier = Modifier.testTag("team_workload_button")
+                            ) {
+                                Icon(Icons.Default.BarChart, contentDescription = "Team workload")
+                            }
+                            IconButton(
+                                onClick = {
+                                    bulkMode = !bulkMode
+                                    if (!bulkMode) selectedIds = emptySet()
+                                },
+                                modifier = Modifier.testTag("bulk_mode_button")
+                            ) {
+                                Icon(
+                                    if (bulkMode) Icons.Default.Close else Icons.Default.CheckBox,
+                                    contentDescription = if (bulkMode) "Exit bulk select" else "Bulk select"
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenCreateTask,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("new_task_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" New Task", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -124,6 +180,26 @@ fun TasksScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search tasks, ID, station, or assignee") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotBlank()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("task_search_input")
+                    )
+                }
+
                 item {
                     Row(
                         modifier = Modifier
@@ -152,6 +228,26 @@ fun TasksScreen(
                             modifier = Modifier.testTag("filter_tasks_due")
                         )
                         FilterChip(
+                            selected = filter == TaskFilter.IN_REVIEW,
+                            onClick = { filter = TaskFilter.IN_REVIEW },
+                            label = { Text("In Review ($inReviewCount)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("filter_tasks_review")
+                        )
+                        FilterChip(
+                            selected = filter == TaskFilter.BLOCKED,
+                            onClick = { filter = TaskFilter.BLOCKED },
+                            label = { Text("Blocked ($blockedCount)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("filter_tasks_blocked")
+                        )
+                        FilterChip(
                             selected = filter == TaskFilter.COMPLETED,
                             onClick = { filter = TaskFilter.COMPLETED },
                             label = { Text("Completed ($completedCount)") },
@@ -161,6 +257,79 @@ fun TasksScreen(
                             ),
                             modifier = Modifier.testTag("filter_tasks_done")
                         )
+                    }
+                }
+
+                if (bulkMode) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${selectedIds.size} selected",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    TextButton(onClick = {
+                                        selectedIds = if (selectedIds.size == filteredTasks.size) {
+                                            emptySet()
+                                        } else {
+                                            filteredTasks.map { it.id }.toSet()
+                                        }
+                                    }) {
+                                        Text(if (selectedIds.size == filteredTasks.size && filteredTasks.isNotEmpty()) "Clear All" else "Select All")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        enabled = selectedIds.isNotEmpty(),
+                                        onClick = { showBulkAssignDialog = true },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Assign", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    OutlinedButton(
+                                        enabled = selectedIds.isNotEmpty(),
+                                        onClick = {
+                                            onBulkUpdateStatus(selectedIds.toList(), "IN_PROGRESS")
+                                            selectedIds = emptySet()
+                                            bulkMode = false
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("In Progress", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    Button(
+                                        enabled = selectedIds.isNotEmpty(),
+                                        onClick = {
+                                            onBulkUpdateStatus(selectedIds.toList(), "COMPLETED")
+                                            selectedIds = emptySet()
+                                            bulkMode = false
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Complete", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -196,10 +365,20 @@ fun TasksScreen(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (isDone) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            1.dp,
+                            if (bulkMode && task.id in selectedIds) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenTaskDetail(task.id) }
+                            .clickable {
+                                if (bulkMode) {
+                                    selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                                } else {
+                                    onOpenTaskDetail(task.id)
+                                }
+                            }
                             .testTag("task_card_${task.id}")
                     ) {
                         Row(
@@ -208,8 +387,14 @@ fun TasksScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Checkbox(
-                                checked = isDone,
-                                onCheckedChange = { checked -> onToggleTask(task, checked) },
+                                checked = if (bulkMode) task.id in selectedIds else isDone,
+                                onCheckedChange = { checked ->
+                                    if (bulkMode) {
+                                        selectedIds = if (checked) selectedIds + task.id else selectedIds - task.id
+                                    } else {
+                                        onToggleTask(task, checked)
+                                    }
+                                },
                                 modifier = Modifier.testTag("task_checkbox_${task.id}")
                             )
                             Column(
@@ -268,5 +453,44 @@ fun TasksScreen(
                 }
             }
         }
+    }
+
+    if (showBulkAssignDialog) {
+        var pickedStaffId by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showBulkAssignDialog = false },
+            title = { Text("Assign ${selectedIds.size} task(s)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = pickedStaffId == null,
+                            onCheckedChange = { if (it) pickedStaffId = null }
+                        )
+                        Text("Unassigned", style = MaterialTheme.typography.bodySmall)
+                    }
+                    teamMembers.take(8).forEach { member ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = pickedStaffId == member.id,
+                                onCheckedChange = { if (it) pickedStaffId = member.id }
+                            )
+                            Text(member.name, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onBulkAssign(selectedIds.toList(), pickedStaffId)
+                    selectedIds = emptySet()
+                    bulkMode = false
+                    showBulkAssignDialog = false
+                }) { Text("Assign") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkAssignDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
