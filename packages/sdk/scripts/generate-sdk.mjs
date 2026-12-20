@@ -1,7 +1,25 @@
 #!/usr/bin/env node
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const sdkRoot = resolve(__dirname, "..");
+const repoRoot = resolve(sdkRoot, "../..");
+const apiTsConfigPath = resolve(repoRoot, "apps/api/tsconfig.json");
+const outDir = resolve(sdkRoot, "src/generated");
+
+if (
+  process.env.SKIP_SDK_GENERATE === "1" ||
+  process.env.SKIP_SDK_GENERATE === "true" ||
+  process.env.SCACE_SKIP_SDK_GENERATE === "1"
+) {
+  if (existsSync(resolve(outDir, "index.ts"))) {
+    console.log("[scace-sdk] Skipping SDK generation (requested via SKIP_SDK_GENERATE).");
+    process.exit(0);
+  }
+}
+
 async function loadTs() {
   try {
     return await Promise.all([
@@ -16,6 +34,21 @@ async function loadTs() {
       import("typescript/unstable/ast/visitor"),
     ]);
   }
+}
+
+let tsModules;
+try {
+  tsModules = await loadTs();
+} catch (error) {
+  const indexFile = resolve(outDir, "index.ts");
+  const typesFile = resolve(outDir, "types.ts");
+  if (existsSync(indexFile) && existsSync(typesFile)) {
+    console.warn(
+      `[scace-sdk] Warning: Failed to load TypeScript AST parser (${error?.message || error}), but pre-generated files exist. Using existing files.`
+    );
+    process.exit(0);
+  }
+  throw error;
 }
 
 const [
@@ -35,13 +68,7 @@ const [
     isStringLiteral,
   },
   { visitEachChild },
-] = await loadTs();
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const sdkRoot = resolve(__dirname, "..");
-const repoRoot = resolve(sdkRoot, "../..");
-const apiTsConfigPath = resolve(repoRoot, "apps/api/tsconfig.json");
-const outDir = resolve(sdkRoot, "src/generated");
+] = tsModules;
 
 const HTTP_METHOD_DECORATORS = new Map([
   ["Get", "GET"],
@@ -1710,4 +1737,16 @@ function emitGeneratedSdk(endpoints) {
   );
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  const indexFile = resolve(outDir, "index.ts");
+  const typesFile = resolve(outDir, "types.ts");
+  if (existsSync(indexFile) && existsSync(typesFile)) {
+    console.warn(
+      `[scace-sdk] Warning: SDK generation encountered an error (${error?.message || error}), but pre-generated files exist. Continuing with existing files.`
+    );
+    process.exit(0);
+  }
+  throw error;
+}

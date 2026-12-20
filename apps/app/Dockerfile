@@ -1,9 +1,11 @@
-FROM oven/bun:1-alpine AS bun-bin
+# Build on host architecture ($BUILDPLATFORM) so multi-arch builds never run
+# Bun, Prisma, TypeScript 7, or Vite/Rolldown under slow QEMU arm64 emulation.
+FROM --platform=$BUILDPLATFORM oven/bun:1-alpine AS bun-bin
 
-FROM node:22-alpine AS base
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder-base
 COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 
-FROM base AS deps
+FROM builder-base AS deps
 WORKDIR /app
 
 COPY package.json bun.lock ./
@@ -16,7 +18,8 @@ COPY packages/db/package.json ./packages/db/package.json
 COPY packages/sdk/package.json ./packages/sdk/package.json
 COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
 
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,id=bun-app,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
 
 FROM deps AS builder
 WORKDIR /app
@@ -36,7 +39,7 @@ RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
     bun --filter @scace/sdk build && \
     bun --filter app build
 
-FROM base AS runner
+FROM node:22-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

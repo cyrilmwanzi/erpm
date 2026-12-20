@@ -25,7 +25,10 @@ WORKDIR /app
 
 COPY . .
 
-RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && bun --filter @scace/db db:generate && bun run build
+RUN rm -f *.tsbuildinfo apps/*/*.tsbuildinfo packages/*/*.tsbuildinfo && \
+    bun --filter @scace/db db:generate && \
+    bun --filter @scace/db build && \
+    bun --filter @scace/api build
 
 FROM base AS runner
 WORKDIR /app
