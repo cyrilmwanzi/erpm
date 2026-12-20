@@ -1,5 +1,11 @@
 # @scace/db
 
+## 1.2.6
+
+### Patch Changes
+
+- e358601: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.5
 
 ### Patch Changes
