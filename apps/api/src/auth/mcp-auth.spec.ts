@@ -1111,7 +1111,7 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
       const dcrClient = dcrRes.json();
 
       const verifier = "v".repeat(50);
-      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      const challenge = sha256Base64Url(verifier);
       const longState = "s".repeat(900);
 
       // 2) authorize/preview accepts proxied resource indicator, >500-char state, and RFC 8252 loopback port variance
