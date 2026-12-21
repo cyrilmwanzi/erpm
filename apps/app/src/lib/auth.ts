@@ -168,7 +168,11 @@ function isViteDevProxyRuntime(): boolean {
       : {};
   const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
   const isDev = metaEnv.DEV === true || metaEnv.DEV === 'true';
-  const isTest = Boolean(metaEnv.VITEST) || procEnv.NODE_ENV === 'test';
+  const isTest =
+    Boolean(metaEnv.VITEST) ||
+    metaEnv.MODE === 'test' ||
+    procEnv.NODE_ENV === 'test' ||
+    Boolean(procEnv.VITEST);
   return isDev && !isTest;
 }
 
@@ -822,6 +826,44 @@ export async function probeCookieSessionWithStatus(options?: {
   const authPortalUrl = options?.authPortalUrl || runtimeCfg.authPortalUrl;
   const tenantSlug =
     options?.tenantSlug !== undefined ? options.tenantSlug : getCurrentTenantSlug();
+  const fetchImpl = options?.fetchFn ?? globalThis.fetch;
+
+  // Check Better Auth's session endpoint first because it returns HTTP 200 (null)
+  // when signed out, avoiding a noisy HTTP 401 console error from /api/v1/me.
+  try {
+    const sessionRes = await fetchImpl(`${apiBaseUrl}/api/auth/get-session`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    });
+    if (sessionRes.status === 401 || sessionRes.status === 403) {
+      return { status: 'unauthenticated', session: null };
+    }
+    if (sessionRes.ok) {
+      if (sessionRes.status === 204) {
+        return { status: 'unauthenticated', session: null };
+      }
+      const sessionBody = (await sessionRes.json().catch(() => null)) as {
+        session?: { id?: string } | null;
+        user?: { id?: string } | null;
+      } | null;
+      if (!sessionBody?.user?.id && !sessionBody?.session?.id) {
+        return { status: 'unauthenticated', session: null };
+      }
+    } else if (sessionRes.status !== 404 && sessionRes.status !== 405) {
+      return {
+        status: 'error',
+        session: null,
+        error: new Error(`Session check returned HTTP ${sessionRes.status}`),
+      };
+    }
+  } catch (err) {
+    console.warn('Cookie SSO session probe did not establish a session:', err);
+    return { status: 'error', session: null, error: err };
+  }
 
   const client = createScaceClient({
     baseUrl: apiBaseUrl,

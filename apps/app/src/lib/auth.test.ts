@@ -573,11 +573,20 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
       expect(getCurrentTenantSlug()).toBe('beta-hub');
 
       const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-        expect(url).toBe('https://api.scace.io/api/v1/me');
         expect(init?.credentials).toBe('include');
         const headers = new Headers(init?.headers);
         expect(headers.get('X-Organization-Slug')).toBe('beta-hub');
         expect(headers.get('Authorization')).toBeNull();
+        if (url === 'https://api.scace.io/api/auth/get-session') {
+          return new Response(
+            JSON.stringify({
+              session: { id: 'sess_1' },
+              user: { id: 'u_cookie_1' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        expect(url).toBe('https://api.scace.io/api/v1/me');
         return new Response(
           JSON.stringify({
             user: {
@@ -620,25 +629,26 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
   });
 
   it('gates unauthorized or nonexistent [slug].app.scace.io tenants without falling back to another org', async () => {
-    const mockFetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          user: {
-            id: 'u_cookie_2',
-            name: 'Samira',
-            email: 'samira@scace.io',
-            emailVerified: true,
-          },
-          activeOrganizationId: 'org_alpha',
-          requestedOrganization: {
-            slug: 'secret-corp',
-            organizationId: null,
-            status: 'forbidden',
-          },
-          organizations: [{ id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'owner' }],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+    const mockFetch = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_cookie_2',
+              name: 'Samira',
+              email: 'samira@scace.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: 'org_alpha',
+            requestedOrganization: {
+              slug: 'secret-corp',
+              organizationId: null,
+              status: 'forbidden',
+            },
+            organizations: [{ id: 'org_alpha', name: 'Alpha HQ', slug: 'alpha-hq', role: 'owner' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
     );
 
     const session = await probeCookieSession({
@@ -865,8 +875,14 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
       authPortalUrl: 'https://auth.scace.io',
     });
 
-    const okFetch = vi.fn().mockResolvedValue(
-      new Response(
+    const okFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.endsWith('/api/auth/get-session')) {
+        return new Response(
+          JSON.stringify({ session: { id: 'sess_ok' }, user: { id: 'u_cookie' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
         JSON.stringify({
           user: { id: 'u_cookie', name: 'Cookie User', email: 'cookie@scace.io' },
           activeOrganizationId: 'org_2',
@@ -876,8 +892,8 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
           ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
+      );
+    });
 
     const okResult = await probeCookieSessionWithStatus({
       fetchFn: okFetch,
@@ -891,19 +907,16 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(localStorage.getItem(AUTH_STORAGE_KEYS.session)).toBeNull();
 
     const unauthFetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          statusCode: 401,
-          error: 'Unauthorized',
-          code: 'UNAUTHORIZED',
-          message: 'No session cookie',
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } },
-      ),
+      new Response(JSON.stringify({ session: null, user: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
     );
     const unauthResult = await probeCookieSessionWithStatus({ fetchFn: unauthFetch });
     expect(unauthResult.status).toBe('unauthenticated');
     expect(unauthResult.session).toBeNull();
+    expect(unauthFetch).toHaveBeenCalledTimes(1);
+    expect(String(unauthFetch.mock.calls[0]?.[0])).toContain('/api/auth/get-session');
 
     const errorFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     const errorResult = await probeCookieSessionWithStatus({ fetchFn: errorFetch });
