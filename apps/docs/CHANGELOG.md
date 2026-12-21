@@ -1,5 +1,11 @@
 # @scace/docs
 
+## 1.2.9
+
+### Patch Changes
+
+- fa9e6e0: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.8
 
 ### Patch Changes
