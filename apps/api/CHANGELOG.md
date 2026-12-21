@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.2.11
+
+### Patch Changes
+
+- bf965cc: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [bf965cc]
+  - @scace/db@1.2.11
+
 ## 1.2.10
 
 ### Patch Changes
