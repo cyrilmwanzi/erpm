@@ -1243,7 +1243,19 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
         }).toString(),
       });
       assert.equal(m2mPostOk.statusCode, 200);
-      assert.ok(m2mPostOk.json().access_token);
+      const m2mAccessToken = m2mPostOk.json().access_token;
+      assert.ok(m2mAccessToken);
+
+      // Verify GET /api/v1/me resolves successfully with access token even without forwarded headers
+      const meWithoutForwarded = await app.inject({
+        method: "GET",
+        url: "/api/v1/me",
+        headers: {
+          authorization: `Bearer ${m2mAccessToken}`,
+        },
+      });
+      assert.equal(meWithoutForwarded.statusCode, 200);
+      assert.equal(meWithoutForwarded.json().authContext?.authMethod, "OAUTH2_ACCESS_TOKEN");
     } finally {
       if (prevIssuer === undefined) delete process.env.OAUTH_ISSUER_URL;
       else process.env.OAUTH_ISSUER_URL = prevIssuer;

@@ -13,31 +13,54 @@ import * as Sentry from "@sentry/nestjs";
 import { Readable } from "node:stream";
 import { AppModule } from "./app.module.js";
 import {
+  API_CORS_ALLOWED_HEADERS,
+  API_CORS_EXPOSED_HEADERS,
+  API_CORS_METHODS,
+  isApiCorsOriginAllowed,
+} from "./auth/api-cors.utils.js";
+import {
   authRedisClient,
   normalizeForwardedProxyHeaders,
 } from "./auth/auth.config.js";
-import {
-  isOriginAllowedByConfiguredCors,
-  isOriginAllowedByTrustedEnv,
-} from "./auth/trusted-origins.utils.js";
 import { getEnv } from "./config/env.js";
-import {
-  isAllowedCustomerAuthOrigin,
-  isAllowedTenantAppOrigin,
-} from "./customer-auth/customer-auth.utils.js";
 import { sanitizeRequestId } from "./observability/scrubbing.utils.js";
+
+function isHealthCheckUrl(url?: string): boolean {
+  if (!url) return false;
+  const firstPart = url.split("?")[0];
+  const pathname = (firstPart ? firstPart.replace(/\/+$/, "") : "") || "/";
+  return (
+    pathname === "/api/v1/health" ||
+    pathname.startsWith("/api/v1/health/") ||
+    pathname === "/health" ||
+    pathname === "/healthz" ||
+    pathname === "/live" ||
+    pathname === "/ready" ||
+    pathname === "/api/auth/ok"
+  );
+}
 
 async function bootstrap() {
   const env = getEnv();
   const logger = new Logger("Bootstrap");
 
+  const fastifyAdapter = new FastifyAdapter({
+    logger: env.NODE_ENV !== "test",
+    trustProxy: true,
+    ignoreTrailingSlash: true,
+  });
+
+  const fastifyInstance = fastifyAdapter.getInstance();
+
+  fastifyInstance.addHook("onRoute", (routeOptions) => {
+    if (isHealthCheckUrl(routeOptions.url)) {
+      routeOptions.logLevel = "silent";
+    }
+  });
+
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({
-      logger: env.NODE_ENV !== "test",
-      trustProxy: true,
-      ignoreTrailingSlash: true,
-    }),
+    fastifyAdapter,
     {
       bodyParser: false,
     },
@@ -49,51 +72,16 @@ async function bootstrap() {
         callback(null, true);
         return;
       }
-      if (
-        isOriginAllowedByTrustedEnv(origin, env) ||
-        isOriginAllowedByConfiguredCors(origin, env.CORS_ALLOWED_ORIGINS) ||
-        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_CORS) ||
-        isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_TRUSTED_ORIGINS) ||
-        origin === env.AUTH_PORTAL_URL ||
-        origin === env.POS_APP_URL ||
-        origin === "https://app.scace.io" ||
-        origin === "https://pos.scace.io" ||
-        origin === `https://${env.TENANT_APP_DOMAIN}` ||
-        isAllowedTenantAppOrigin(origin) ||
-        isAllowedCustomerAuthOrigin(origin)
-      ) {
+      if (isApiCorsOriginAllowed(origin, env)) {
         callback(null, true);
         return;
       }
       callback(null, false);
     },
     credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: [
-      "Content-Type",
-      "Accept",
-      "Authorization",
-      "X-Requested-With",
-      "X-API-Key",
-      "X-Organization-Id",
-      "X-Organization-Slug",
-      "X-Device-Checkin-Token",
-      "X-Location-Id",
-      "X-Branch-Id",
-      "X-Request-Id",
-      "Mcp-Session-Id",
-      "MCP-Protocol-Version",
-      "Last-Event-ID",
-    ],
-    exposedHeaders: [
-      "X-Request-Id",
-      "WWW-Authenticate",
-      "Mcp-Session-Id",
-      "MCP-Protocol-Version",
-      "X-Scace-Billing-Status",
-      "X-Scace-Grace-Ends-At",
-      "X-Scace-Plan-Code",
-    ],
+    methods: API_CORS_METHODS,
+    allowedHeaders: API_CORS_ALLOWED_HEADERS,
+    exposedHeaders: API_CORS_EXPOSED_HEADERS,
   };
   await app.register(cors as any, corsOptions);
 
@@ -107,9 +95,12 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  const fastifyInstance = app.getHttpAdapter().getInstance();
-
   fastifyInstance.addHook("onRequest", async (request, reply) => {
+    if (isHealthCheckUrl(request.raw.url ?? request.url)) {
+      (request as unknown as { log: typeof fastifyInstance.log }).log =
+        fastifyInstance.log.child({}, { level: "silent" });
+    }
+
     normalizeForwardedProxyHeaders(request.raw.headers);
     normalizeForwardedProxyHeaders(request.headers);
 
@@ -118,6 +109,10 @@ async function bootstrap() {
     );
     (request as unknown as { requestId?: string }).requestId = requestId;
     reply.header("X-Request-Id", requestId);
+    const reqUrl = request.raw.url ?? request.url;
+    if (reqUrl === "/api/auth" || reqUrl.startsWith("/api/auth/")) {
+      reply.raw.setHeader("X-Request-Id", requestId);
+    }
     Sentry.getIsolationScope().setTag("request_id", requestId);
   });
 

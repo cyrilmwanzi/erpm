@@ -813,7 +813,11 @@ export class OAuthProviderService {
     } catch {
       // ignore
     }
-    if (!allowedOrigins.has(parsed.origin)) {
+    allowedOrigins.add("https://api.scace.io");
+    if (
+      !allowedOrigins.has(parsed.origin) &&
+      !isOriginAllowedByTrustedEnv(parsed.origin, env)
+    ) {
       this.oauthError(
         "invalid_target",
         "Requested resource indicator does not match this API server.",
@@ -965,6 +969,8 @@ export class OAuthProviderService {
         `${effectiveIssuer}/api/v1/oauth/token`,
         `${env.APP_URL}/api/v1/oauth/token`,
         env.APP_URL,
+        "https://api.scace.io",
+        "https://api.scace.io/api/v1/oauth/token",
       ]);
       const audList = Array.isArray(aud) ? aud : typeof aud === "string" ? [aud] : [];
       if (!audList.some((a) => typeof a === "string" && validAudiences.has(a.replace(/\/+$/, "")))) {
@@ -2824,10 +2830,32 @@ export class OAuthProviderService {
 
     const env = getEnv();
     const effectiveIssuer = resolveEffectiveIssuer(issuerOverride);
-    const allowedIssuers = new Set([env.OAUTH_ISSUER_URL, effectiveIssuer]);
+    const allowedIssuers = new Set<string>([
+      env.OAUTH_ISSUER_URL.replace(/\/+$/, ""),
+      effectiveIssuer.replace(/\/+$/, ""),
+      env.APP_URL.replace(/\/+$/, ""),
+      env.BETTER_AUTH_URL.replace(/\/+$/, ""),
+      "https://api.scace.io",
+      "https://auth.scace.io",
+      "https://app.scace.io",
+      `https://${env.TENANT_APP_DOMAIN}`.replace(/\/+$/, ""),
+    ]);
+
+    const standardPorts = [3000, 3001, 4173, 5173, 1420, env.PORT].filter(Boolean);
+    for (const port of standardPorts) {
+      allowedIssuers.add(`http://localhost:${port}`);
+      allowedIssuers.add(`http://127.0.0.1:${port}`);
+    }
+    allowedIssuers.add("http://localhost");
+    allowedIssuers.add("http://127.0.0.1");
+
+    const rawIss =
+      typeof decoded.payload.iss === "string"
+        ? decoded.payload.iss.replace(/\/+$/, "")
+        : "";
     if (
-      typeof decoded.payload.iss !== "string" ||
-      !allowedIssuers.has(decoded.payload.iss.replace(/\/+$/, ""))
+      !rawIss ||
+      (!allowedIssuers.has(rawIss) && !isOriginAllowedByTrustedEnv(rawIss, env))
     ) {
       return null;
     }
@@ -2838,13 +2866,28 @@ export class OAuthProviderService {
       : typeof audClaim === "string"
         ? [audClaim]
         : [];
-    if (
-      !audList.some(
-        (a) =>
-          typeof a === "string" &&
-          allowedIssuers.has(a.replace(/\/+$/, "")),
-      )
-    ) {
+    const isAudAllowed = audList.some((a) => {
+      if (typeof a !== "string") return false;
+      const cleanAud = a.replace(/\/+$/, "");
+      if (allowedIssuers.has(cleanAud)) return true;
+      if (isOriginAllowedByTrustedEnv(cleanAud, env)) return true;
+      if (
+        decoded.payload.client_id &&
+        cleanAud === String(decoded.payload.client_id)
+      ) {
+        return true;
+      }
+      try {
+        const parsedAud = new URL(cleanAud);
+        if (allowedIssuers.has(parsedAud.origin)) return true;
+        if (isOriginAllowedByTrustedEnv(parsedAud.origin, env)) return true;
+      } catch {
+        // ignore invalid URL format in individual audience entry
+      }
+      return false;
+    });
+
+    if (!isAudAllowed) {
       return null;
     }
 

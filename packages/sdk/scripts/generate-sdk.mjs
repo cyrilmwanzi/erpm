@@ -984,7 +984,33 @@ function main() {
     typeof api.createSnapshot === "function"
       ? api.createSnapshot({ openProjects: [apiTsConfigPath] })
       : api.updateSnapshot({ openProject: apiTsConfigPath });
-  const project = snap.getProject(apiTsConfigPath);
+  const normalizedConfigPath = apiTsConfigPath.replace(/\\/g, "/");
+  const allProjects =
+    typeof snap.getProjects === "function"
+      ? snap.getProjects()
+      : snap.projectMap
+        ? [...snap.projectMap.values()]
+        : [];
+
+  const project =
+    (typeof snap.getConfiguredProject === "function"
+      ? snap.getConfiguredProject(apiTsConfigPath)
+      : undefined) ??
+    (typeof snap.toPath === "function"
+      ? snap.getProject(snap.toPath(apiTsConfigPath))
+      : undefined) ??
+    snap.getProject(apiTsConfigPath) ??
+    snap.getProject(normalizedConfigPath) ??
+    snap.getProject(normalizedConfigPath.toLowerCase()) ??
+    allProjects.find((p) => {
+      const pConfig = (p.configFileName ?? p.id ?? "").replace(/\\/g, "/").toLowerCase();
+      return (
+        pConfig === normalizedConfigPath.toLowerCase() ||
+        pConfig.endsWith("/apps/api/tsconfig.json")
+      );
+    }) ??
+    allProjects[0];
+
   if (!project) {
     throw new Error(`Unable to load TypeScript project: ${apiTsConfigPath}`);
   }
@@ -994,19 +1020,23 @@ function main() {
 
   const controllerFiles = program
     .getSourceFileNames()
-    .filter(
-      (f) =>
-        f.includes("/apps/api/src/") &&
-        f.endsWith(".controller.ts") &&
-        !f.endsWith(".spec.ts") &&
-        !f.endsWith(".test.ts"),
-    )
+    .filter((f) => {
+      const normalized = f.replace(/\\/g, "/");
+      return (
+        normalized.includes("/apps/api/src/") &&
+        normalized.endsWith(".controller.ts") &&
+        !normalized.endsWith(".spec.ts") &&
+        !normalized.endsWith(".test.ts")
+      );
+    })
     .sort();
 
   const endpoints = [];
 
   for (const fileName of controllerFiles) {
-    const sf = program.getSourceFile(fileName);
+    const sf =
+      program.getSourceFile(fileName) ??
+      program.getSourceFile(fileName.replace(/\\/g, "/"));
     if (!sf) continue;
     const relFile = relative(repoRoot, fileName).replace(/\\/g, "/");
 

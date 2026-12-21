@@ -3,10 +3,12 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { SentryModule } from "@sentry/nestjs/setup";
 import { AuthModule } from "@thallesp/nestjs-better-auth";
 import { AddonsModule } from "./addons/addons.module.js";
+import { applyNodeCorsHeaders } from "./auth/api-cors.utils.js";
 import { auth, normalizeForwardedProxyHeaders } from "./auth/auth.config.js";
 import { EnterpriseAuthModule } from "./auth/enterprise-auth.module.js";
 import { MeController } from "./auth/me.controller.js";
 import { UnifiedAuthGuard } from "./auth/unified-auth.guard.js";
+import { getEnv } from "./config/env.js";
 import { BillingModule } from "./billing/billing.module.js";
 import { CommunicationsModule } from "./communications/communications.module.js";
 import { CrmModule } from "./crm/crm.module.js";
@@ -57,15 +59,26 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
       isGlobal: true,
       disableGlobalAuthGuard: true,
       disableTrustedOriginsCors: true,
-      middleware: (req, _res, next) => {
+      middleware: (req, res, next) => {
         const nodeReq = (req as unknown as {
-          raw?: { headers?: Record<string, string | string[] | undefined> };
+          raw?: { headers?: Record<string, string | string[] | undefined>; method?: string };
           headers?: Record<string, string | string[] | undefined>;
+          method?: string;
         }).raw ?? (req as unknown as {
           headers?: Record<string, string | string[] | undefined>;
+          method?: string;
         });
         if (nodeReq?.headers) {
           normalizeForwardedProxyHeaders(nodeReq.headers);
+        }
+        if (
+          applyNodeCorsHeaders(
+            req as unknown as Parameters<typeof applyNodeCorsHeaders>[0],
+            res as unknown as Parameters<typeof applyNodeCorsHeaders>[1],
+            getEnv(),
+          )
+        ) {
+          return;
         }
         return next();
       },
