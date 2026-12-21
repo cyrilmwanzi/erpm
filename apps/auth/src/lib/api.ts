@@ -8,6 +8,7 @@ import {
 } from "@scace/sdk";
 
 export const FALLBACK_API_URL = "https://auth.scace.io";
+export const FALLBACK_OAUTH_API_URL = "https://api.scace.io";
 
 export type SuiteSelection = "full" | "erp" | "pos";
 
@@ -295,6 +296,14 @@ export function resolveServerApiUrl(): string {
 
 export function resolveConfiguredFallbackUrl(): string {
   return getRuntimeConfig().publicApiUrl;
+}
+
+export function resolvePublicOAuthApiUrl(): string {
+  const configured = resolveConfiguredFallbackUrl();
+  if (!configured || configured === FALLBACK_API_URL) {
+    return FALLBACK_OAUTH_API_URL;
+  }
+  return configured;
 }
 
 export function resolveBrowserSdkBaseUrl(forceDirect = false): string {

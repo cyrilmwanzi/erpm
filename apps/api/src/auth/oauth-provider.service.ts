@@ -710,11 +710,77 @@ export class OAuthProviderService {
     }
   }
 
+  private matchesRegisteredRedirectUri(
+    registeredUris: string[],
+    candidateUri: string,
+  ): boolean {
+    if (registeredUris.includes(candidateUri)) {
+      return true;
+    }
+    const isLoopbackHost = (hostname: string): boolean => {
+      const normalized = hostname.trim().toLowerCase();
+      return (
+        normalized === "127.0.0.1" ||
+        normalized === "localhost" ||
+        normalized === "[::1]"
+      );
+    };
+    let candidate: URL;
+    try {
+      candidate = new URL(candidateUri);
+    } catch {
+      return false;
+    }
+    if (candidate.username || candidate.password || candidate.hash) {
+      return false;
+    }
+    const candidateNormalizedHttps =
+      candidate.protocol === "https:" ? candidate.toString() : null;
+    const candidateIsLoopback =
+      candidate.protocol === "http:" && isLoopbackHost(candidate.hostname);
+
+    for (const rawRegistered of registeredUris) {
+      let registered: URL;
+      try {
+        registered = new URL(rawRegistered);
+      } catch {
+        continue;
+      }
+      if (registered.username || registered.password || registered.hash) {
+        continue;
+      }
+      // RFC 8252 §7.3: allow ephemeral port differences strictly for http loopback URIs.
+      if (
+        candidateIsLoopback &&
+        registered.protocol === "http:" &&
+        isLoopbackHost(registered.hostname) &&
+        candidate.hostname.toLowerCase() === registered.hostname.toLowerCase() &&
+        candidate.pathname === registered.pathname &&
+        candidate.search === registered.search
+      ) {
+        return true;
+      }
+      // For remote https:// callbacks (ChatGPT, Claude, etc.), require exact normalized match.
+      if (
+        candidateNormalizedHttps &&
+        registered.protocol === "https:" &&
+        registered.toString() === candidateNormalizedHttps
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private validateResourceIndicator(
     rawResource: unknown,
     issuerOverride?: string,
   ): string | undefined {
-    if (rawResource === undefined || rawResource === null || rawResource === "") {
+    if (
+      rawResource === undefined ||
+      rawResource === null ||
+      (typeof rawResource === "string" && rawResource.trim() === "")
+    ) {
       return undefined;
     }
     if (typeof rawResource !== "string") {
@@ -1023,8 +1089,10 @@ export class OAuthProviderService {
     const { basicClientSecret } = this.extractBasicClientCredentials(authorizationHeader);
     const bodyClientSecret =
       typeof body.client_secret === "string" ? body.client_secret : undefined;
+    const hasBasicSecret = basicClientSecret !== undefined && basicClientSecret.length > 0;
+    const hasBodySecret = bodyClientSecret !== undefined && bodyClientSecret.length > 0;
 
-    if (basicClientSecret !== undefined) {
+    if (hasBasicSecret) {
       if (!client.authMethods.includes("client_secret_basic") || !client.clientSecretHash) {
         this.oauthError(
           "unauthorized_client",
@@ -1038,7 +1106,7 @@ export class OAuthProviderService {
       return { client, authMethod: "client_secret_basic" };
     }
 
-    if (bodyClientSecret !== undefined) {
+    if (hasBodySecret) {
       if (!client.authMethods.includes("client_secret_post") || !client.clientSecretHash) {
         this.oauthError(
           "unauthorized_client",
@@ -1462,6 +1530,7 @@ export class OAuthProviderService {
       codeChallenge?: string;
       codeChallengeMethod?: "S256";
     },
+    issuerOverride?: string,
   ) {
     if (actor.isServicePrincipal) {
       throw new ForbiddenException(
@@ -1469,7 +1538,7 @@ export class OAuthProviderService {
       );
     }
 
-    this.validateResourceIndicator(input.resource);
+    this.validateResourceIndicator(input.resource, issuerOverride);
 
     const activeOrgId = actor.organizationId ?? null;
 
@@ -1611,7 +1680,7 @@ export class OAuthProviderService {
           "Dynamically registered OAuth2 client not found or expired.",
         );
       }
-      if (!dcr.redirectUris.includes(input.redirectUri)) {
+      if (!this.matchesRegisteredRedirectUri(dcr.redirectUris, input.redirectUri)) {
         this.oauthError(
           "invalid_request",
           "redirect_uri is not registered for this client.",
@@ -1726,7 +1795,7 @@ export class OAuthProviderService {
         "authorization_code grant is not enabled for this client.",
       );
     }
-    if (!client.redirectUris.includes(input.redirectUri)) {
+    if (!this.matchesRegisteredRedirectUri(client.redirectUris, input.redirectUri)) {
       this.oauthError(
         "invalid_request",
         "redirect_uri is not registered for this client.",
@@ -1835,7 +1904,7 @@ export class OAuthProviderService {
           "Dynamically registered OAuth2 client not found or expired.",
         );
       }
-      if (!dcr.redirectUris.includes(input.redirectUri)) {
+      if (!this.matchesRegisteredRedirectUri(dcr.redirectUris, input.redirectUri)) {
         this.oauthError(
           "invalid_request",
           "redirect_uri is not registered for this client.",
@@ -1858,7 +1927,7 @@ export class OAuthProviderService {
     if (!client.allowedGrantTypes.includes("authorization_code")) {
       this.oauthError("unauthorized_client", "authorization_code grant is not enabled for this client.");
     }
-    if (!client.redirectUris.includes(input.redirectUri)) {
+    if (!this.matchesRegisteredRedirectUri(client.redirectUris, input.redirectUri)) {
       this.oauthError("invalid_request", "redirect_uri is not registered for this client.");
     }
     if (input.codeChallengeMethod !== "S256" || input.codeChallenge.length < 43) {
@@ -1922,6 +1991,7 @@ export class OAuthProviderService {
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ) {
     let client: ClientAuthResult["client"];
     const requestedClientId =
@@ -1953,7 +2023,12 @@ export class OAuthProviderService {
       }
       client = await this.ensureFirstPartyPosClient(org.id, "desktop");
     } else {
-      const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
+      const authResult = await this.authenticateClient(
+        body,
+        authorizationHeader,
+        clientIp,
+        issuerOverride,
+      );
       client = authResult.client;
     }
 
@@ -2948,6 +3023,7 @@ export class OAuthProviderService {
     body: Record<string, unknown>,
     authorizationHeader?: string,
     clientIp?: string,
+    issuerOverride?: string,
   ) {
     const requestedClientId =
       typeof body.client_id === "string" ? body.client_id.trim() : "";
@@ -3062,7 +3138,12 @@ export class OAuthProviderService {
       return { revoked: true };
     }
 
-    const authResult = await this.authenticateClient(body, authorizationHeader, clientIp);
+    const authResult = await this.authenticateClient(
+      body,
+      authorizationHeader,
+      clientIp,
+      issuerOverride,
+    );
     if (!token) {
       return { revoked: true };
     }

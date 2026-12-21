@@ -23,8 +23,10 @@ import {
   isSessionAuthenticated,
   isSessionExpired,
   probeCookieSession,
+  probeCookieSessionWithStatus,
   refreshSession,
   saveStoredSession,
+  shouldUseSameOriginProxy,
   signOut,
   subscribeAuthSessionChanges,
   switchCookieOrganization,
@@ -812,5 +814,100 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(updated.tokens?.accessToken).toBe('acc_token_1');
     expect(updated.tokens?.refreshToken).toBe('ref_token_1');
     expect(getStoredSession()?.organization?.id).toBe('org_2');
+  });
+
+  it('enables same-origin proxy on loopback when local dev proxy flag is active', () => {
+    const prevLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...prevLocation,
+        hostname: 'localhost',
+        host: 'localhost:3000',
+        origin: 'http://localhost:3000',
+        protocol: 'http:',
+      },
+    });
+    try {
+      expect(shouldUseSameOriginProxy('https://api.scace.io', 'app.scace.io')).toBe(false);
+      expect(
+        shouldUseSameOriginProxy('https://api.scace.io', 'app.scace.io', {
+          enableLocalDevProxy: true,
+        }),
+      ).toBe(true);
+      expect(
+        shouldUseSameOriginProxy('http://localhost:3000', 'app.scace.io', {
+          enableLocalDevProxy: true,
+        }),
+      ).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: prevLocation,
+      });
+    }
+  });
+
+  it('reports ok, unauthenticated, and error states from probeCookieSessionWithStatus and clears stale OAuth session on ok', async () => {
+    saveStoredSession({
+      authMethod: 'oauth2',
+      user: { id: 'u_old', name: 'Old User', email: 'old@scace.io' },
+      tokens: {
+        accessToken: 'stale_access',
+        refreshToken: 'stale_refresh',
+        expiresAt: Date.now() - 60_000,
+        tokenType: 'Bearer',
+        scope: 'openid',
+      },
+      organization: { id: 'org_old', name: 'Old Org', slug: 'old-org' },
+      organizations: [{ id: 'org_old', name: 'Old Org', slug: 'old-org' }],
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    });
+
+    const okFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { id: 'u_cookie', name: 'Cookie User', email: 'cookie@scace.io' },
+          activeOrganizationId: 'org_2',
+          organizations: [
+            { id: 'org_1', name: 'Org One', slug: 'org-1', role: 'member' },
+            { id: 'org_2', name: 'Org Two', slug: 'org-2', role: 'owner' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const okResult = await probeCookieSessionWithStatus({
+      fetchFn: okFetch,
+      apiBaseUrl: 'http://localhost:3000',
+    });
+    expect(okResult.status).toBe('ok');
+    expect(okResult.session?.authMethod).toBe('cookie');
+    expect(okResult.session?.user.id).toBe('u_cookie');
+    expect(okResult.session?.organizations[0]?.id).toBe('org_2');
+    expect(getStoredSession()).toBeNull();
+    expect(localStorage.getItem(AUTH_STORAGE_KEYS.session)).toBeNull();
+
+    const unauthFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          statusCode: 401,
+          error: 'Unauthorized',
+          code: 'UNAUTHORIZED',
+          message: 'No session cookie',
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const unauthResult = await probeCookieSessionWithStatus({ fetchFn: unauthFetch });
+    expect(unauthResult.status).toBe('unauthenticated');
+    expect(unauthResult.session).toBeNull();
+
+    const errorFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    const errorResult = await probeCookieSessionWithStatus({ fetchFn: errorFetch });
+    expect(errorResult.status).toBe('error');
+    expect(errorResult.session).toBeNull();
   });
 });

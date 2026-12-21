@@ -35,6 +35,8 @@ const PORTAL_PATH_PREFIXES = [
   "/sign-in",
   "/reset-password",
   "/accept-invite",
+  "/oauth",
+  "/mcp",
 ];
 
 function isPortalCallbackPath(pathname: string): boolean {

@@ -36,8 +36,11 @@ const authorizeSchema = z.object({
   redirectUri: z.string().trim().min(1).optional(),
   redirect_uri: z.string().trim().min(1).optional(),
   scope: z.string().trim().optional(),
-  state: z.string().trim().max(500).optional(),
-  resource: z.string().trim().url().optional(),
+  state: z.string().trim().max(4096).optional(),
+  resource: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().trim().url().optional(),
+  ),
   codeChallenge: z.string().trim().min(43).max(128).optional(),
   code_challenge: z.string().trim().min(43).max(128).optional(),
   codeChallengeMethod: z.enum(["S256"]).optional(),
@@ -189,6 +192,7 @@ export class OAuthProviderController {
         codeChallenge,
         codeChallengeMethod,
       },
+      resolvePublicOAuthIssuer(req),
     );
   }
 
@@ -354,6 +358,7 @@ export class OAuthProviderController {
       body ?? {},
       req.headers.authorization,
       req.ip,
+      resolvePublicOAuthIssuer(req),
     );
   }
 
@@ -424,6 +429,7 @@ export class OAuthProviderController {
       body ?? {},
       req.headers.authorization,
       req.ip,
+      resolvePublicOAuthIssuer(req),
     );
   }
 }

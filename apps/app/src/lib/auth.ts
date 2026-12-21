@@ -160,7 +160,23 @@ function normalizeDomainHost(raw: string | undefined | null, fallback: string): 
   );
 }
 
-function shouldUseSameOriginProxy(configuredApiBaseUrl: string, tenantAppDomain: string): boolean {
+function isViteDevProxyRuntime(): boolean {
+  const metaEnv =
+    typeof import.meta !== 'undefined'
+      ? ((import.meta as unknown as { env?: Record<string, string | boolean | undefined> }).env ??
+        {})
+      : {};
+  const procEnv = typeof process !== 'undefined' && process.env ? process.env : {};
+  const isDev = metaEnv.DEV === true || metaEnv.DEV === 'true';
+  const isTest = Boolean(metaEnv.VITEST) || procEnv.NODE_ENV === 'test';
+  return isDev && !isTest;
+}
+
+export function shouldUseSameOriginProxy(
+  configuredApiBaseUrl: string,
+  tenantAppDomain: string,
+  options?: { enableLocalDevProxy?: boolean },
+): boolean {
   if (typeof window === 'undefined' || !window.location?.origin) {
     return false;
   }
@@ -169,11 +185,12 @@ function shouldUseSameOriginProxy(configuredApiBaseUrl: string, tenantAppDomain:
   if (!hostname || !/^https?:\/\//i.test(origin)) {
     return false;
   }
-  // Keep direct default behavior for loopback/jsdom tests and real Scace tenant hosts.
+  const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  const enableLocalDevProxy = options?.enableLocalDevProxy ?? isViteDevProxyRuntime();
+
+  // Keep direct default behavior for jsdom/unit tests and real Scace tenant hosts.
   if (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '[::1]' ||
+    (isLoopback && !enableLocalDevProxy) ||
     hostname === tenantAppDomain ||
     hostname.endsWith(`.${tenantAppDomain}`) ||
     hostname === 'scace.io' ||
@@ -350,10 +367,15 @@ export function getRuntimeConfig(): ErpRuntimeConfig {
     'https://us.i.posthog.com',
   );
 
+  const resolvedFallbackApiBaseUrl =
+    publicApiUrl === DEFAULT_API_URL && shouldUseSameOriginProxy(publicApiUrl, tenantAppDomain)
+      ? window.location.origin
+      : publicApiUrl;
+
   return {
     apiUrl,
-    publicApiUrl,
-    apiBaseUrl: publicApiUrl,
+    publicApiUrl: resolvedFallbackApiBaseUrl,
+    apiBaseUrl: resolvedFallbackApiBaseUrl,
     authPortalUrl: normalizeServiceUrl(
       procEnv.SCACE_AUTH_URL ||
         procEnv.SCACE_AUTH_PORTAL_URL ||
@@ -784,12 +806,17 @@ function hydrateIdentityFromMe(
   };
 }
 
-export async function probeCookieSession(options?: {
+export type CookieSessionProbeResult =
+  | { status: 'ok'; session: AuthSession }
+  | { status: 'unauthenticated'; session: null }
+  | { status: 'error'; session: null; error: unknown };
+
+export async function probeCookieSessionWithStatus(options?: {
   fetchFn?: typeof globalThis.fetch;
   apiBaseUrl?: string;
   authPortalUrl?: string;
   tenantSlug?: string | null;
-}): Promise<AuthSession | null> {
+}): Promise<CookieSessionProbeResult> {
   const runtimeCfg = getRuntimeConfig();
   const apiBaseUrl = options?.apiBaseUrl || runtimeCfg.apiBaseUrl;
   const authPortalUrl = options?.authPortalUrl || runtimeCfg.authPortalUrl;
@@ -809,7 +836,7 @@ export async function probeCookieSession(options?: {
   try {
     const meRes = (await client.auth.me()) as RawMeResponse;
     if (!meRes?.user?.id) {
-      return null;
+      return { status: 'unauthenticated', session: null };
     }
 
     const identity = hydrateIdentityFromMe(meRes, { tenantSlug });
@@ -825,14 +852,24 @@ export async function probeCookieSession(options?: {
     };
 
     saveStoredSession(session);
-    return session;
+    return { status: 'ok', session };
   } catch (err) {
     if (isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403)) {
-      return null;
+      return { status: 'unauthenticated', session: null };
     }
     console.warn('Cookie SSO session probe did not establish a session:', err);
-    return null;
+    return { status: 'error', session: null, error: err };
   }
+}
+
+export async function probeCookieSession(options?: {
+  fetchFn?: typeof globalThis.fetch;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  tenantSlug?: string | null;
+}): Promise<AuthSession | null> {
+  const result = await probeCookieSessionWithStatus(options);
+  return result.session;
 }
 
 export async function switchSessionOrganization(

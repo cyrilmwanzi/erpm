@@ -1070,4 +1070,192 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
       resetEnvCacheForTesting();
     }
   });
+
+  it("supports proxied authorize/preview, empty client_secret on public PKCE, >500-char state, RFC 8252 loopback ports, strict https callback checks, and M2M client_secret_post", async () => {
+    const prevIssuer = process.env.OAUTH_ISSUER_URL;
+    const prevAppUrl = process.env.APP_URL;
+    const prevBetterAuthUrl = process.env.BETTER_AUTH_URL;
+    const prevAuthPortalUrl = process.env.AUTH_PORTAL_URL;
+    const prevTenantDomain = process.env.TENANT_APP_DOMAIN;
+
+    process.env.OAUTH_ISSUER_URL = "http://localhost:3002";
+    process.env.APP_URL = "https://app.scace.io";
+    process.env.BETTER_AUTH_URL = "https://api.scace.io";
+    process.env.AUTH_PORTAL_URL = "https://auth.scace.io";
+    process.env.TENANT_APP_DOMAIN = "app.scace.io";
+    resetEnvCacheForTesting();
+
+    const forwardedHeaders = {
+      "x-forwarded-proto": "https",
+      "x-forwarded-host": "api.scace.io",
+    };
+
+    try {
+      // 1) DCR client with both loopback and external https callback
+      const dcrRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/register",
+        headers: { ...forwardedHeaders, "content-type": "application/json" },
+        payload: {
+          client_name: "External Agent Regression",
+          redirect_uris: [
+            "http://127.0.0.1:8787/callback",
+            "https://chat.openai.com/aip/g-test/oauth/callback",
+          ],
+          grant_types: ["authorization_code", "refresh_token"],
+          token_endpoint_auth_method: "none",
+          scope: "openid item:read",
+        },
+      });
+      assert.equal(dcrRes.statusCode, 201);
+      const dcrClient = dcrRes.json();
+
+      const verifier = "v".repeat(50);
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      const longState = "s".repeat(900);
+
+      // 2) authorize/preview accepts proxied resource indicator, >500-char state, and RFC 8252 loopback port variance
+      const previewOk = await app.inject({
+        method: "GET",
+        url: `/api/v1/oauth/authorize/preview?${new URLSearchParams({
+          client_id: dcrClient.client_id,
+          redirect_uri: "http://127.0.0.1:49999/callback",
+          state: longState,
+          resource: "https://api.scace.io/mcp",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          scope: "openid item:read",
+        }).toString()}`,
+        headers: {
+          ...forwardedHeaders,
+          authorization: "Bearer sess_owner_token",
+        },
+      });
+      assert.equal(previewOk.statusCode, 200);
+      assert.equal(previewOk.json().state, longState);
+
+      // 3) authorize/preview strictly rejects mismatched https callback path
+      const previewBadHttps = await app.inject({
+        method: "GET",
+        url: `/api/v1/oauth/authorize/preview?${new URLSearchParams({
+          client_id: dcrClient.client_id,
+          redirect_uri: "https://chat.openai.com/aip/evil/oauth/callback",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        }).toString()}`,
+        headers: {
+          ...forwardedHeaders,
+          authorization: "Bearer sess_owner_token",
+        },
+      });
+      assert.equal(previewBadHttps.statusCode, 400);
+
+      // 4) authorize with empty resource param and ephemeral loopback port + long state
+      const authzRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/authorize",
+        headers: {
+          ...forwardedHeaders,
+          authorization: "Bearer sess_owner_token",
+          "content-type": "application/json",
+        },
+        payload: {
+          client_id: dcrClient.client_id,
+          redirect_uri: "http://127.0.0.1:49999/callback",
+          state: longState,
+          resource: "",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          scope: "openid item:read",
+        },
+      });
+      assert.equal(authzRes.statusCode, 201);
+      const authzCode = authzRes.json().code;
+
+      // 5) Token exchange succeeds when public PKCE client sends empty client_secret=
+      const tokRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/token",
+        headers: {
+          ...forwardedHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        payload: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: dcrClient.client_id,
+          client_secret: "",
+          code: authzCode,
+          redirect_uri: "http://127.0.0.1:49999/callback",
+          code_verifier: verifier,
+        }).toString(),
+      });
+      assert.equal(tokRes.statusCode, 200);
+      assert.ok(tokRes.json().access_token);
+
+      // 6) M2M_SERVICE client defaults include client_secret_post and reject empty secret
+      const createM2mRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/oauth-clients",
+        headers: {
+          ...forwardedHeaders,
+          authorization: "Bearer sess_owner_token",
+          "content-type": "application/json",
+        },
+        payload: {
+          name: "M2M Form Post Worker",
+          clientType: "M2M_SERVICE",
+          allowedScopes: ["item:read"],
+          serviceRole: "member",
+        },
+      });
+      assert.equal(createM2mRes.statusCode, 201);
+      const m2mClient = createM2mRes.json();
+      assert.ok(m2mClient.authMethods.includes("client_secret_post"));
+
+      const m2mEmptySecret = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/token",
+        headers: {
+          ...forwardedHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        payload: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: m2mClient.clientId,
+          client_secret: "",
+          scope: "item:read",
+        }).toString(),
+      });
+      assert.equal(m2mEmptySecret.statusCode, 401);
+
+      const m2mPostOk = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/token",
+        headers: {
+          ...forwardedHeaders,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        payload: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: m2mClient.clientId,
+          client_secret: m2mClient.clientSecret,
+          scope: "item:read",
+        }).toString(),
+      });
+      assert.equal(m2mPostOk.statusCode, 200);
+      assert.ok(m2mPostOk.json().access_token);
+    } finally {
+      if (prevIssuer === undefined) delete process.env.OAUTH_ISSUER_URL;
+      else process.env.OAUTH_ISSUER_URL = prevIssuer;
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
+      if (prevAuthPortalUrl === undefined) delete process.env.AUTH_PORTAL_URL;
+      else process.env.AUTH_PORTAL_URL = prevAuthPortalUrl;
+      if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
+      else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
+      resetEnvCacheForTesting();
+    }
+  });
 });

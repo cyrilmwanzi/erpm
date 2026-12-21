@@ -50,7 +50,7 @@ export const Route = createFileRoute("/oauth/consent")({
     scope?: string;
     state?: string;
     code_challenge: string;
-    code_challenge_method: "S256";
+    code_challenge_method: string;
     resource?: string;
     nonce?: string;
     device_identifier?: string;
@@ -84,7 +84,12 @@ export const Route = createFileRoute("/oauth/consent")({
         : typeof search.codeChallenge === "string"
           ? search.codeChallenge
           : "",
-    code_challenge_method: "S256",
+    code_challenge_method:
+      typeof search.code_challenge_method === "string"
+        ? search.code_challenge_method
+        : typeof search.codeChallengeMethod === "string"
+          ? search.codeChallengeMethod
+          : "S256",
     resource: typeof search.resource === "string" ? search.resource : undefined,
     nonce: typeof search.nonce === "string" ? search.nonce : undefined,
     device_identifier:
@@ -136,6 +141,15 @@ function OAuthConsentPage() {
         setError({
           message:
             "Missing required OAuth2 PKCE parameters (client_id, redirect_uri, code_challenge).",
+          needsEmailVerification: false,
+        });
+        setLoading(false);
+        return;
+      }
+      if (search.code_challenge_method !== "S256") {
+        setError({
+          message:
+            "Unsupported code_challenge_method. Only S256 PKCE challenges are accepted.",
           needsEmailVerification: false,
         });
         setLoading(false);
@@ -257,7 +271,7 @@ function OAuthConsentPage() {
           state: search.state,
           resource: search.resource,
           codeChallenge: search.code_challenge,
-          codeChallengeMethod: search.code_challenge_method,
+          codeChallengeMethod: "S256",
           nonce: search.nonce,
           deviceIdentifier: search.device_identifier,
           deviceName: search.device_name,
@@ -285,6 +299,16 @@ function OAuthConsentPage() {
     if (!search.redirect_uri) return;
     try {
       const url = new URL(search.redirect_uri);
+      const protocol = url.protocol.toLowerCase();
+      if (
+        protocol === "javascript:" ||
+        protocol === "data:" ||
+        protocol === "file:" ||
+        protocol === "vbscript:"
+      ) {
+        void navigate({ to: "/workspaces", search: {} });
+        return;
+      }
       url.searchParams.set("error", "access_denied");
       if (search.state) {
         url.searchParams.set("state", search.state);

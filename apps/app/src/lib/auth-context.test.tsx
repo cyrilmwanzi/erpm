@@ -56,6 +56,10 @@ describe('AuthProvider session verification and org switching', () => {
       ...baseSession,
       user: { ...baseSession.user, role: 'admin' },
     };
+    vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+      status: 'unauthenticated',
+      session: null,
+    });
     const syncSpy = vi.spyOn(authLib, 'syncSessionProfile').mockResolvedValueOnce(updatedSession);
     const switchSpy = vi
       .spyOn(authLib, 'switchSessionOrganization')
@@ -126,6 +130,10 @@ describe('AuthProvider session verification and org switching', () => {
     });
 
     try {
+      vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+        status: 'unauthenticated',
+        session: null,
+      });
       vi.spyOn(authLib, 'syncSessionProfile').mockResolvedValueOnce(oauthSession);
       const switchSpy = vi.spyOn(authLib, 'switchSessionOrganization').mockResolvedValueOnce({
         ...oauthSession,
@@ -161,6 +169,10 @@ describe('AuthProvider session verification and org switching', () => {
 
   it('clears stored session on startup when /api/v1/me responds 401 and refresh fails', async () => {
     authLib.saveStoredSession(baseSession);
+    vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+      status: 'unauthenticated',
+      session: null,
+    });
     vi.spyOn(authLib, 'syncSessionProfile').mockRejectedValueOnce(
       new ScaceApiError({
         envelope: {
@@ -201,6 +213,10 @@ describe('AuthProvider session verification and org switching', () => {
         scope: 'openid offline_access',
       },
     };
+    vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+      status: 'unauthenticated',
+      session: null,
+    });
     const syncSpy = vi
       .spyOn(authLib, 'syncSessionProfile')
       .mockRejectedValueOnce(
@@ -250,7 +266,10 @@ describe('AuthProvider session verification and org switching', () => {
       authPortalUrl: 'https://auth.scace.io',
     };
 
-    const probeSpy = vi.spyOn(authLib, 'probeCookieSession').mockResolvedValueOnce(cookieSession);
+    const probeSpy = vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+      status: 'ok',
+      session: cookieSession,
+    });
     const switchCookieSpy = vi.spyOn(authLib, 'switchCookieOrganization').mockResolvedValueOnce({
       ...cookieSession,
       organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
@@ -305,7 +324,10 @@ describe('AuthProvider session verification and org switching', () => {
     });
 
     try {
-      vi.spyOn(authLib, 'probeCookieSession').mockResolvedValueOnce(cookieSession);
+      vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+        status: 'ok',
+        session: cookieSession,
+      });
 
       render(
         <AuthProvider>
@@ -328,5 +350,91 @@ describe('AuthProvider session verification and org switching', () => {
         value: prevLocation,
       });
     }
+  });
+
+  it('prefers active Auth session cookie over an existing stale OAuth session in localStorage', async () => {
+    const staleOAuth: authLib.AuthSession = {
+      ...baseSession,
+      authMethod: 'oauth2',
+      user: { id: 'u_stale', name: 'Stale User', email: 'stale@scace.test', role: 'member' },
+      tokens: {
+        accessToken: 'stale_tok',
+        refreshToken: 'stale_ref',
+        expiresAt: Date.now() - 60_000,
+        tokenType: 'Bearer',
+        scope: 'openid',
+      },
+    };
+    authLib.saveStoredSession(staleOAuth);
+
+    const cookieSession: authLib.AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_cookie_live', name: 'Live User', email: 'live@scace.io', role: 'owner' },
+      organization: { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+      organizations: [
+        { id: 'org_2', name: 'Org Two', slug: 'org-2' },
+        { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      ],
+      apiBaseUrl: 'http://localhost:3000',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const probeSpy = vi.spyOn(authLib, 'probeCookieSessionWithStatus').mockResolvedValueOnce({
+      status: 'ok',
+      session: cookieSession,
+    });
+    const refreshSpy = vi.spyOn(authLib, 'refreshSession');
+    const syncSpy = vi.spyOn(authLib, 'syncSessionProfile');
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+
+    expect(probeSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('user-role')).toHaveTextContent('owner');
+    expect(screen.getByTestId('active-org')).toHaveTextContent('org_2');
+  });
+
+  it('silently logs in via cookie SSO when the browser tab regains focus', async () => {
+    const cookieSession: authLib.AuthSession = {
+      authMethod: 'cookie',
+      user: { id: 'u_focus', name: 'Focus User', email: 'focus@scace.io', role: 'admin' },
+      organization: { id: 'org_1', name: 'Org One', slug: 'org-1' },
+      organizations: [{ id: 'org_1', name: 'Org One', slug: 'org-1' }],
+      apiBaseUrl: 'http://localhost:3000',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+
+    const probeSpy = vi
+      .spyOn(authLib, 'probeCookieSessionWithStatus')
+      .mockResolvedValueOnce({ status: 'unauthenticated', session: null })
+      .mockResolvedValueOnce({ status: 'ok', session: cookieSession });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('signed-out');
+    });
+
+    fireEvent.focus(window);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+
+    expect(probeSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('user-role')).toHaveTextContent('admin');
   });
 });

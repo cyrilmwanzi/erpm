@@ -10,7 +10,7 @@ import {
   extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
-  resolveConfiguredFallbackUrl,
+  resolvePublicOAuthApiUrl,
   sanitizeRedirectUrl,
   slugifyOrganizationName,
   type FormattedAuthError,
@@ -180,6 +180,7 @@ function McpAuthPage() {
   const [creatingClient, setCreatingClient] = useState(false);
   const [createdClient, setCreatedClient] =
     useState<CreatedOAuthClientResult | null>(null);
+  const [rotatingClientId, setRotatingClientId] = useState<string | null>(null);
   const [revokingClientId, setRevokingClientId] = useState<string | null>(null);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -191,32 +192,56 @@ function McpAuthPage() {
     setOrgResourceError(null);
     const sdk = getBrowserSdk({ organizationId: orgId });
     try {
-      const [scopesRes, patsRes, clientsRes] = await Promise.all([
-        sdk.auth.pats.listScopes().catch(() => ({ scopes: [] as string[] })),
-        sdk.auth.pats.list().catch(() => ({ items: [] as PatRecord[] })),
-        sdk.auth.oauthClients
-          .list()
-          .catch(() => ({ items: [] as OAuthClientRecord[] })),
+      const [scopesResult, patsResult, clientsResult] = await Promise.allSettled([
+        sdk.auth.pats.listScopes(),
+        sdk.auth.pats.list(),
+        sdk.auth.oauthClients.list(),
       ]);
 
-      const scopes = Array.isArray(scopesRes?.scopes)
-        ? (scopesRes.scopes as string[])
-        : [];
-      setAvailableScopes(scopes);
-      if (scopes.length > 0) {
-        setSelectedScopes((prev) => {
-          const valid = prev.filter((s: string) => scopes.includes(s));
-          return valid.length > 0
-            ? valid
-            : scopes.filter((s: string) => s.endsWith(":read")).slice(0, 8);
-        });
+      const failures: unknown[] = [];
+      if (scopesResult.status === "fulfilled") {
+        const scopes = Array.isArray(scopesResult.value?.scopes)
+          ? (scopesResult.value.scopes as string[])
+          : [];
+        setAvailableScopes(scopes);
+        if (scopes.length > 0) {
+          setSelectedScopes((prev) => {
+            const valid = prev.filter((s: string) => scopes.includes(s));
+            return valid.length > 0
+              ? valid
+              : scopes.filter((s: string) => s.endsWith(":read")).slice(0, 8);
+          });
+        }
+      } else {
+        setAvailableScopes([]);
+        failures.push(scopesResult.reason);
       }
-      setPats(Array.isArray(patsRes?.items) ? (patsRes.items as PatRecord[]) : []);
-      setOauthClients(
-        Array.isArray(clientsRes?.items)
-          ? (clientsRes.items as OAuthClientRecord[])
-          : [],
-      );
+
+      if (patsResult.status === "fulfilled") {
+        setPats(
+          Array.isArray(patsResult.value?.items)
+            ? (patsResult.value.items as PatRecord[])
+            : [],
+        );
+      } else {
+        setPats([]);
+        failures.push(patsResult.reason);
+      }
+
+      if (clientsResult.status === "fulfilled") {
+        setOauthClients(
+          Array.isArray(clientsResult.value?.items)
+            ? (clientsResult.value.items as OAuthClientRecord[])
+            : [],
+        );
+      } else {
+        setOauthClients([]);
+        failures.push(clientsResult.reason);
+      }
+
+      if (failures.length > 0) {
+        setOrgResourceError(formatAuthError(failures[0]));
+      }
     } catch (err) {
       setOrgResourceError(formatAuthError(err));
     } finally {
@@ -461,6 +486,36 @@ function McpAuthPage() {
     }
   }
 
+  async function handleRotateOAuthClientSecret(client: OAuthClientRecord) {
+    if (!selectedOrgId) return;
+    setRotatingClientId(client.clientId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const sdk = getBrowserSdk({ organizationId: selectedOrgId });
+      const rotated = (await sdk.auth.oauthClients.rotateSecret(
+        client.clientId,
+      )) as { clientId?: string; clientSecret?: string };
+      if (rotated?.clientSecret) {
+        setCreatedClient({
+          id: client.id,
+          clientId: rotated.clientId || client.clientId,
+          name: client.name,
+          clientType: client.clientType,
+          redirectUris: client.redirectUris,
+          allowedScopes: client.allowedScopes,
+          clientSecret: rotated.clientSecret,
+        });
+      }
+      setStatusMessage("OAuth2 client secret rotated. Copy the new secret now.");
+      await loadOrgCredentials(selectedOrgId);
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setRotatingClientId(null);
+    }
+  }
+
   async function handleRevokeOAuthClient(clientId: string) {
     if (!selectedOrgId) return;
     setRevokingClientId(clientId);
@@ -506,7 +561,7 @@ function McpAuthPage() {
   const activeOrg =
     profile?.organizations.find((o) => o.id === selectedOrgId) ?? null;
   const currentStep = !authenticated ? 1 : !activeOrg ? 2 : 3;
-  const apiBaseUrl = resolveConfiguredFallbackUrl();
+  const apiBaseUrl = resolvePublicOAuthApiUrl();
   const mcpRedirectTarget =
     typeof window !== "undefined"
       ? `${window.location.pathname}${window.location.search}`
@@ -1294,6 +1349,33 @@ function McpAuthPage() {
                           <p className="font-mono text-mono-sm text-light-on-surface bg-light-surface-container-low p-2 rounded border border-light-outline-variant break-all">
                             {createdClient.clientSecret}
                           </p>
+                          {createdClient.clientType === "M2M_SERVICE" ? (
+                            <div className="flex flex-col gap-1 mt-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-label text-label-sm text-light-on-surface">
+                                  Token Exchange Snippet (client_credentials)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyText(
+                                      "m2mCurl",
+                                      `curl -X POST ${apiBaseUrl}/api/v1/oauth/token -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=client_credentials&client_id=${createdClient.clientId}&client_secret=${createdClient.clientSecret}"`,
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  {copiedKey === "m2mCurl" ? "Copied cURL" : "Copy cURL"}
+                                </button>
+                              </div>
+                              <p className="font-mono text-[11px] text-light-on-surface bg-light-surface-container-low p-2 rounded border border-light-outline-variant break-all">
+                                {`curl -X POST ${apiBaseUrl}/api/v1/oauth/token -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=client_credentials&client_id=${createdClient.clientId}&client_secret=${createdClient.clientSecret}"`}
+                              </p>
+                              <p className="font-body text-[11px] text-light-on-surface-variant">
+                                Both HTTP Basic auth and form-post credentials (client_secret_post) are supported.
+                              </p>
+                            </div>
+                          ) : null}
                         </div>
                       ) : null}
                       <p className="font-mono text-[11px] text-light-on-surface-variant break-all">
@@ -1325,6 +1407,11 @@ function McpAuthPage() {
                         {oauthClients.map((client) => {
                           const isRevoked = client.status === "REVOKED";
                           const isRevoking = revokingClientId === client.clientId;
+                          const isRotating = rotatingClientId === client.clientId;
+                          const canRotateSecret =
+                            !isRevoked &&
+                            (client.clientType === "M2M_SERVICE" ||
+                              client.clientType === "CONFIDENTIAL");
                           return (
                             <div
                               key={client.id}
@@ -1347,16 +1434,30 @@ function McpAuthPage() {
                                 </p>
                               </div>
                               {!isRevoked ? (
-                                <button
-                                  type="button"
-                                  disabled={isRevoking}
-                                  onClick={() =>
-                                    void handleRevokeOAuthClient(client.clientId)
-                                  }
-                                  className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-error hover:bg-light-error-container font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                                >
-                                  {isRevoking ? "Revoking..." : "Revoke"}
-                                </button>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {canRotateSecret ? (
+                                    <button
+                                      type="button"
+                                      disabled={isRotating || isRevoking}
+                                      onClick={() =>
+                                        void handleRotateOAuthClientSecret(client)
+                                      }
+                                      className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                                    >
+                                      {isRotating ? "Rotating..." : "Rotate Secret"}
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    disabled={isRevoking || isRotating}
+                                    onClick={() =>
+                                      void handleRevokeOAuthClient(client.clientId)
+                                    }
+                                    className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-error hover:bg-light-error-container font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                                  >
+                                    {isRevoking ? "Revoking..." : "Revoke"}
+                                  </button>
+                                </div>
                               ) : null}
                             </div>
                           );

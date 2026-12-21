@@ -12,7 +12,7 @@ import {
   isSessionAuthenticated,
   isSessionExpired,
   signOut as performSignOut,
-  probeCookieSession,
+  probeCookieSessionWithStatus,
   refreshSession,
   saveStoredSession,
   subscribeAuthSessionChanges,
@@ -37,10 +37,13 @@ export interface AuthContextValue {
 }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
+const SILENT_SSO_PROBE_COOLDOWN_MS = 1500;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [session, setSessionState] = React.useState<AuthSession | null>(() => getStoredSession());
+  const [session, setSessionState] = React.useState<AuthSession | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
+  const silentProbeInFlightRef = React.useRef(false);
+  const lastSilentProbeAtRef = React.useRef(0);
   const tenantSlug = getCurrentTenantSlug();
 
   const setSession = React.useCallback((next: AuthSession | null) => {
@@ -62,11 +65,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let isMounted = true;
 
     async function hydrateAndVerifySession() {
+      // Always prefer an active Auth app session cookie over any stored OAuth token.
+      const cookieResult = await probeCookieSessionWithStatus();
+      if (cookieResult.status === 'ok') {
+        if (isMounted) {
+          setSessionState(cookieResult.session);
+          setIsLoading(false);
+        }
+        return;
+      }
+
       const stored = getStoredSession();
       if (!stored) {
-        const cookieSession = await probeCookieSession();
         if (isMounted) {
-          setSessionState(cookieSession);
+          setSessionState(null);
           setIsLoading(false);
         }
         return;
@@ -144,12 +156,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || isLoading || isSessionAuthenticated(session)) {
+      return;
+    }
+
+    let isMounted = true;
+
+    async function handleSilentSsoCheck() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      const now = Date.now();
+      if (
+        silentProbeInFlightRef.current ||
+        now - lastSilentProbeAtRef.current < SILENT_SSO_PROBE_COOLDOWN_MS
+      ) {
+        return;
+      }
+      silentProbeInFlightRef.current = true;
+      lastSilentProbeAtRef.current = now;
+      try {
+        const result = await probeCookieSessionWithStatus();
+        if (isMounted && result.status === 'ok') {
+          setSessionState(result.session);
+        }
+      } finally {
+        silentProbeInFlightRef.current = false;
+      }
+    }
+
+    window.addEventListener('focus', handleSilentSsoCheck);
+    document.addEventListener('visibilitychange', handleSilentSsoCheck);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('focus', handleSilentSsoCheck);
+      document.removeEventListener('visibilitychange', handleSilentSsoCheck);
+    };
+  }, [isLoading, session]);
+
   const retryCookieSession = React.useCallback(async () => {
     setIsLoading(true);
     try {
-      const cookieSession = await probeCookieSession();
-      setSessionState(cookieSession);
-      return cookieSession;
+      const cookieResult = await probeCookieSessionWithStatus();
+      if (cookieResult.status === 'ok') {
+        setSessionState(cookieResult.session);
+        return cookieResult.session;
+      }
+      if (cookieResult.status === 'unauthenticated') {
+        setSessionState(null);
+      }
+      return null;
     } finally {
       setIsLoading(false);
     }

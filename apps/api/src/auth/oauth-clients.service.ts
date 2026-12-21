@@ -106,7 +106,7 @@ const DEFAULT_GRANTS_BY_TYPE: Record<OAuthClientTypeValue, OAuthGrantTypeValue[]
 const DEFAULT_AUTH_METHODS_BY_TYPE: Record<OAuthClientTypeValue, OAuthAuthMethodValue[]> = {
   PUBLIC_PKCE: ["none"],
   CONFIDENTIAL: ["client_secret_basic", "client_secret_post"],
-  M2M_SERVICE: ["client_secret_basic", "private_key_jwt"],
+  M2M_SERVICE: ["client_secret_basic", "client_secret_post", "private_key_jwt"],
   DEVICE_TERMINAL: ["none", "client_secret_post", "private_key_jwt"],
 };
 
@@ -421,6 +421,26 @@ export class OAuthClientsService {
     }
     if (input.redirectUris) {
       this.validateRedirectUris(input.redirectUris);
+    }
+    const nextAuthMethods = input.authMethods ?? existing.authMethods;
+    const nextGrantTypes = input.allowedGrantTypes ?? existing.allowedGrantTypes;
+    const nextRedirectUris = input.redirectUris ?? existing.redirectUris;
+    if (
+      existing.clientType === "PUBLIC_PKCE" &&
+      input.authMethods !== undefined &&
+      (nextAuthMethods.length !== 1 || nextAuthMethods[0] !== "none")
+    ) {
+      throw new BadRequestException(
+        'PUBLIC_PKCE clients must use authMethods ["none"].',
+      );
+    }
+    if (
+      nextGrantTypes.includes("authorization_code") &&
+      nextRedirectUris.length === 0
+    ) {
+      throw new BadRequestException(
+        "At least one redirectUri is required when authorization_code grant is enabled.",
+      );
     }
     if (input.serviceRole) {
       if (!isValidOrganizationRole(input.serviceRole)) {
