@@ -1,5 +1,5 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AuthErrorAlert,
   AuthSplitLayout,
@@ -132,7 +132,76 @@ function OAuthConsentPage() {
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [preview, setPreview] = useState<ConsentPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [autoApproving, setAutoApproving] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
+  const autoApprovedRef = useRef(false);
+
+  async function redirectToSignIn() {
+    const currentUrl =
+      typeof window !== "undefined"
+        ? `${window.location.pathname}${window.location.search}`
+        : "/oauth/consent";
+    await navigate({
+      to: "/sign-in",
+      search: { redirectTo: currentUrl },
+    });
+  }
+
+  async function approveConsent(
+    targetProfile: MeProfile,
+    targetPreview: ConsentPreview,
+  ) {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const sdk = getBrowserSdk();
+      if (
+        targetPreview.requiresOrganizationSwitch ||
+        targetProfile.activeOrganizationId !== targetPreview.organization.id
+      ) {
+        await sdk.auth.setActiveOrganization({
+          organizationId: targetPreview.organization.id,
+        });
+      }
+      sdk.setOrganizationId(targetPreview.organization.id);
+
+      const result = (await sdk.auth.oauth.authorizePost(
+        {
+          responseType: "code",
+          clientId: search.client_id,
+          redirectUri: search.redirect_uri,
+          organizationId: targetPreview.organization.id,
+          scope: search.scope,
+          state: search.state,
+          resource: search.resource,
+          codeChallenge: search.code_challenge,
+          codeChallengeMethod: "S256",
+          nonce: search.nonce,
+          deviceIdentifier: search.device_identifier,
+          deviceName: search.device_name,
+          deviceOsVersion: search.device_os_version,
+          deviceAppVersion: search.device_app_version,
+          responseMode: "json",
+        },
+        {
+          headers: {
+            "X-Organization-Id": targetPreview.organization.id,
+          },
+        },
+      )) as { redirectTo?: string };
+
+      if (result?.redirectTo) {
+        window.location.assign(result.redirectTo);
+      } else {
+        setAutoApproving(false);
+        setSubmitting(false);
+      }
+    } catch (err) {
+      setError(formatAuthError(err));
+      setAutoApproving(false);
+      setSubmitting(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -160,6 +229,15 @@ function OAuthConsentPage() {
       setError(null);
       try {
         const sdk = getBrowserSdk();
+        const session = (await sdk.auth.getSession().catch(() => null)) as {
+          user?: { id?: string } | null;
+        } | null;
+        if (cancelled) return;
+        if (!session?.user?.id) {
+          await redirectToSignIn();
+          return;
+        }
+
         const [meRes, previewRes] = await Promise.all([
           sdk.auth.me(),
           sdk.auth.oauth.authorizePreview({
@@ -173,22 +251,31 @@ function OAuthConsentPage() {
             code_challenge_method: search.code_challenge_method,
           }),
         ]);
-        if (!cancelled) {
-          setProfile(meRes as MeProfile);
-          setPreview(previewRes as ConsentPreview);
+        if (cancelled) return;
+
+        const nextProfile = meRes as MeProfile;
+        const nextPreview = previewRes as ConsentPreview;
+        setProfile(nextProfile);
+        setPreview(nextPreview);
+
+        if (
+          !autoApprovedRef.current &&
+          nextPreview.client.isFirstParty &&
+          !nextPreview.client.requireConsent &&
+          Boolean(nextPreview.organization?.id) &&
+          nextProfile.user.emailVerified !== false
+        ) {
+          autoApprovedRef.current = true;
+          setAutoApproving(true);
+          setLoading(false);
+          await approveConsent(nextProfile, nextPreview);
+          return;
         }
       } catch (err) {
         if (cancelled) return;
         const formatted = formatAuthError(err);
         if (formatted.statusCode === 401) {
-          const currentUrl =
-            typeof window !== "undefined"
-              ? `${window.location.pathname}${window.location.search}`
-              : "/oauth/consent";
-          await navigate({
-            to: "/sign-in",
-            search: { redirectTo: currentUrl },
-          });
+          await redirectToSignIn();
           return;
         }
         setError(formatted);
@@ -233,7 +320,8 @@ function OAuthConsentPage() {
           state: search.state,
           resource: search.resource,
           code_challenge: search.code_challenge,
-          code_challenge_method: search.code_challenge_method,
+          code_challenge_method:
+            search.code_challenge_method === "S256" ? "S256" : undefined,
         }),
       ]);
       setProfile(meRes as MeProfile);
@@ -246,53 +334,8 @@ function OAuthConsentPage() {
   }
 
   async function handleApprove() {
-    if (!preview) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const sdk = getBrowserSdk();
-      if (
-        preview.requiresOrganizationSwitch ||
-        profile?.activeOrganizationId !== preview.organization.id
-      ) {
-        await sdk.auth.setActiveOrganization({
-          organizationId: preview.organization.id,
-        });
-      }
-      sdk.setOrganizationId(preview.organization.id);
-
-      const result = (await sdk.auth.oauth.authorizePost(
-        {
-          responseType: "code",
-          clientId: search.client_id,
-          redirectUri: search.redirect_uri,
-          organizationId: preview.organization.id,
-          scope: search.scope,
-          state: search.state,
-          resource: search.resource,
-          codeChallenge: search.code_challenge,
-          codeChallengeMethod: "S256",
-          nonce: search.nonce,
-          deviceIdentifier: search.device_identifier,
-          deviceName: search.device_name,
-          deviceOsVersion: search.device_os_version,
-          deviceAppVersion: search.device_app_version,
-          responseMode: "json",
-        },
-        {
-          headers: {
-            "X-Organization-Id": preview.organization.id,
-          },
-        },
-      )) as { redirectTo?: string };
-
-      if (result?.redirectTo) {
-        window.location.assign(result.redirectTo);
-      }
-    } catch (err) {
-      setError(formatAuthError(err));
-      setSubmitting(false);
-    }
+    if (!preview || !profile) return;
+    await approveConsent(profile, preview);
   }
 
   function handleDeny() {
@@ -398,26 +441,32 @@ function OAuthConsentPage() {
     >
       <div className="flex flex-col gap-1">
         <h2 className="font-headline text-headline-lg text-light-on-surface">
-          Application Permission Request
+          {autoApproving
+            ? `Signing in to ${preview?.client.name ?? "application"}`
+            : "Application Permission Request"}
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant">
-          {preview
-            ? `${preview.client.name} is requesting scoped access to ${preview.organization.name}.`
-            : "Validating OAuth2 client registration and requested scopes."}
+          {autoApproving
+            ? `Verified your Scace session for ${preview?.organization.name ?? "your workspace"}. Redirecting now...`
+            : preview
+              ? `${preview.client.name} is requesting scoped access to ${preview.organization.name}.`
+              : "Validating OAuth2 client registration and requested scopes."}
         </p>
       </div>
 
-      {loading ? (
+      {loading || autoApproving ? (
         <div className="p-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-container-low">
           <p className="font-body text-body-md text-light-on-surface-variant">
-            Verifying client application...
+            {autoApproving
+              ? `Redirecting back to ${preview?.client.name ?? "your application"}...`
+              : "Verifying client application..."}
           </p>
         </div>
       ) : null}
 
       <AuthErrorAlert error={error} />
 
-      {preview ? (
+      {preview && !autoApproving ? (
         <>
           {preview.requiresOrganizationSwitch ? (
             <AuthStatusBanner

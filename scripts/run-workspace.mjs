@@ -78,10 +78,17 @@ function runWorkspaceScript(
     ...(extraArgs.length ? ["--", ...extraArgs] : []),
   ];
 
+  const pkgBinDir = path.join(rootDir, wsMeta.dir, "node_modules", ".bin");
+  const rootBinDir = path.join(rootDir, "node_modules", ".bin");
+  const pathEnv = [pkgBinDir, rootBinDir, process.env.PATH].filter(Boolean).join(path.delimiter);
+
   const res = spawnSync(cmd, cmdArgs, {
     cwd: rootDir,
     stdio: "inherit",
-    env: process.env,
+    env: {
+      ...process.env,
+      PATH: pathEnv,
+    },
   });
 
   if (res.error) {

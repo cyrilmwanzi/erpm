@@ -498,13 +498,10 @@ function McpAuthPage() {
       )) as { clientId?: string; clientSecret?: string };
       if (rotated?.clientSecret) {
         setCreatedClient({
-          id: client.id,
+          ...client,
           clientId: rotated.clientId || client.clientId,
-          name: client.name,
-          clientType: client.clientType,
-          redirectUris: client.redirectUris,
-          allowedScopes: client.allowedScopes,
           clientSecret: rotated.clientSecret,
+          clientSecretLast4: rotated.clientSecret.slice(-4),
         });
       }
       setStatusMessage("OAuth2 client secret rotated. Copy the new secret now.");
