@@ -14,12 +14,12 @@ interface SerialPortLike {
   writable: WritableStream<Uint8Array> | null;
 }
 
-interface NavigatorWithSerial extends Navigator {
+type NavigatorWithSerial = Omit<Navigator, 'serial'> & {
   serial?: {
     requestPort(): Promise<SerialPortLike>;
     getPorts?: () => Promise<SerialPortLike[]>;
   };
-}
+};
 
 let activeSerialPort: SerialPortLike | null = null;
 let activeSerialLabel = '';
