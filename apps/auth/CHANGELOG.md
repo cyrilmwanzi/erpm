@@ -1,5 +1,13 @@
 # @scace/auth
 
+## 1.2.9
+
+### Patch Changes
+
+- fa9e6e0: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [fa9e6e0]
+  - @scace/sdk@1.2.9
+
 ## 1.2.8
 
 ### Patch Changes
