@@ -1,5 +1,13 @@
 # pos
 
+## 1.2.12
+
+### Patch Changes
+
+- 291c91f: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [291c91f]
+  - @scace/sdk@1.2.12
+
 ## 1.2.11
 
 ### Patch Changes
