@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { AlertCircle, Download, Loader2, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import * as React from 'react';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -21,6 +22,7 @@ import {
 import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
 import { downloadCsv } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import {
   type ApiAuditEntryView,
@@ -34,6 +36,7 @@ export const Route = createFileRoute('/audit-log')({
 
 export function AuditLogPage() {
   const { session, organization } = useAuth();
+  const canReadAuditLog = hasErpPermission(session, { auditLog: ['read'] });
 
   const [entries, setEntries] = React.useState<ApiAuditEntryView[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
@@ -48,6 +51,10 @@ export function AuditLogPage() {
   const [query, setQuery] = React.useState('');
 
   const loadData = React.useCallback(async () => {
+    if (!canReadAuditLog) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -59,7 +66,7 @@ export function AuditLogPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, organization?.id]);
+  }, [canReadAuditLog, session, organization?.id]);
 
   React.useEffect(() => {
     void loadData();
@@ -107,6 +114,16 @@ export function AuditLogPage() {
   const opsCount = entries.filter((e) => e.severity === 'operations').length;
   const secCount = entries.filter((e) => e.severity === 'security').length;
   const uniqueActors = new Set(entries.map((e) => e.actor)).size;
+
+  if (!canReadAuditLog) {
+    return (
+      <AccessDeniedState
+        title="Audit Log Access Restricted"
+        description="Viewing the immutable organization audit log requires manager, admin, or owner privileges."
+        requiredRoleHint="Required permission: auditLog:read"
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">

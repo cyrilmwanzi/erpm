@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -33,6 +34,7 @@ import {
   getApiErrorMessage,
 } from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import type { Branch, CatalogItem, ItemType, Supplier } from '@/types/erp';
@@ -45,6 +47,8 @@ function CreateItemPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const canCreateItem = hasErpPermission(session, { item: ['create'] });
 
   const [branches, setBranches] = React.useState<Branch[]>([]);
   const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
@@ -99,7 +103,7 @@ function CreateItemPage() {
   React.useEffect(() => {
     let active = true;
     async function loadRefs() {
-      if (!session || !organization?.id) {
+      if (!canCreateItem || !session || !organization?.id) {
         if (active) setRefLoading(false);
         return;
       }
@@ -133,7 +137,7 @@ function CreateItemPage() {
     return () => {
       active = false;
     };
-  }, [session, organization?.id]);
+  }, [canCreateItem, session, organization?.id]);
 
   const effectiveType: ItemType =
     itemType === 'physical' && physicalUsage === 'raw-material' ? 'raw_material' : itemType;
@@ -273,6 +277,15 @@ function CreateItemPage() {
         : effectiveType === 'raw_material'
           ? 'Register Material'
           : 'Publish to Catalog';
+
+  if (!canCreateItem) {
+    return (
+      <AccessDeniedState
+        title="Create Item Restricted"
+        description="You do not have permission to register new catalog items, raw materials, services, or bundles. Please contact an organization administrator."
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">

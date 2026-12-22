@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { AlertCircle, ArrowLeft, Loader2, Plus, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Input } from '@/components/ui/input';
@@ -24,6 +25,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/lib/auth-context';
 import { formatCurrency } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import {
   createPurchaseOrder,
   fetchCreatePoReferenceData,
@@ -58,6 +60,8 @@ export function CreatePurchaseOrderPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
 
+  const canCreatePo = hasErpPermission(session, { purchaseOrder: ['create'] });
+
   const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
   const [items, setItems] = React.useState<CatalogItem[]>([]);
@@ -76,6 +80,10 @@ export function CreatePurchaseOrderPage() {
   const [lines, setLines] = React.useState<DraftPoLine[]>([]);
 
   const loadReferences = React.useCallback(async () => {
+    if (!canCreatePo) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -117,7 +125,7 @@ export function CreatePurchaseOrderPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, search.supplierId, state.activeBranchId]);
+  }, [canCreatePo, session, search.supplierId, state.activeBranchId]);
 
   React.useEffect(() => {
     void loadReferences();
@@ -223,6 +231,15 @@ export function CreatePurchaseOrderPage() {
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const selectedBranch = branches.find((b) => b.id === locationId);
+
+  if (!canCreatePo) {
+    return (
+      <AccessDeniedState
+        title="Create Purchase Order Restricted"
+        description="You do not have permission to draft or create purchase orders with suppliers. Please contact an organization administrator."
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">

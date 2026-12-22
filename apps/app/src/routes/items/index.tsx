@@ -48,6 +48,7 @@ import {
   getApiErrorMessage,
 } from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import type { Branch, CatalogItem, ItemType, Supplier } from '@/types/erp';
 
@@ -74,6 +75,8 @@ function ItemsServicesPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const canCreateItem = hasErpPermission(session, { item: ['create'] });
 
   const [items, setItems] = React.useState<CatalogItem[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
@@ -259,23 +262,27 @@ function ItemsServicesPage() {
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            onClick={() => setImportOpen(true)}
-          >
-            <Upload className="size-3.5" />
-            <span>Import Catalog</span>
-          </Button>
-          <Button
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            render={<Link to="/items/new" />}
-          >
-            <Plus className="size-3.5" />
-            <span>Create Item / Service</span>
-          </Button>
+          {canCreateItem && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs"
+                onClick={() => setImportOpen(true)}
+              >
+                <Upload className="size-3.5" />
+                <span>Import Catalog</span>
+              </Button>
+              <Button
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs"
+                render={<Link to="/items/new" />}
+              >
+                <Plus className="size-3.5" />
+                <span>Create Item / Service</span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
 

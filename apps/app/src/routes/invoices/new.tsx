@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, CheckCircle2, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -31,6 +32,7 @@ import {
   fetchInvoiceCreateReference,
   getApiErrorMessage,
 } from '@/lib/invoices-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import type { CatalogItem } from '@/types/erp';
 
@@ -51,6 +53,8 @@ export function CreateInvoicePage() {
   const { session, organization } = useAuth();
   const navigate = useNavigate();
 
+  const canCreateInvoice = hasErpPermission(session, { invoice: ['create'] });
+
   const [loading, setLoading] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
   const [customers, setCustomers] = React.useState<ApiInvoiceCustomer[]>([]);
@@ -69,7 +73,7 @@ export function CreateInvoicePage() {
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!isSessionAuthenticated(session) || !organization?.id) {
+    if (!canCreateInvoice || !isSessionAuthenticated(session) || !organization?.id) {
       setLoading(false);
       return;
     }
@@ -106,7 +110,7 @@ export function CreateInvoicePage() {
     return () => {
       cancelled = true;
     };
-  }, [session, organization?.id, state.settings.currency]);
+  }, [canCreateInvoice, session, organization?.id, state.settings.currency]);
 
   const subtotalCents = lines.reduce((sum, l) => {
     const qty = Math.max(0, Number.parseInt(l.quantity, 10) || 0);
@@ -180,6 +184,15 @@ export function CreateInvoicePage() {
       setSubmitting(false);
     }
   };
+
+  if (!canCreateInvoice) {
+    return (
+      <AccessDeniedState
+        title="Create Invoice Restricted"
+        description="You do not have permission to issue or draft commercial invoices. Please contact an organization administrator."
+      />
+    );
+  }
 
   if (loading) {
     return (

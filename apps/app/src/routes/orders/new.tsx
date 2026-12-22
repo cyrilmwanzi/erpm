@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import {
   buildCreateFulfillmentPayload,
   createEmptyFulfillmentDraft,
@@ -53,6 +54,7 @@ import {
   fetchOrderCreateReference,
   getApiErrorMessage,
 } from '@/lib/orders-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import type { Branch, CatalogItem, OrderChannel, OrderLineItem } from '@/types/erp';
@@ -71,6 +73,8 @@ export function CreateOrderPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const canCreateOrder = hasErpPermission(session, { order: ['create'] });
 
   const [loading, setLoading] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
@@ -122,7 +126,7 @@ export function CreateOrderPage() {
 
   React.useEffect(() => {
     let cancelled = false;
-    if (!isSessionAuthenticated(session) || !organization?.id) {
+    if (!canCreateOrder || !isSessionAuthenticated(session) || !organization?.id) {
       setLoading(false);
       return;
     }
@@ -187,7 +191,7 @@ export function CreateOrderPage() {
     return () => {
       cancelled = true;
     };
-  }, [session, organization?.id, state.activeBranchId, state.settings.currency]);
+  }, [canCreateOrder, session, organization?.id, state.activeBranchId, state.settings.currency]);
 
   const activeCustomer = customers.find((c) => c.id === selectedCustomerId);
   const subtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
@@ -374,6 +378,15 @@ export function CreateOrderPage() {
       setSubmitting(false);
     }
   };
+
+  if (!canCreateOrder) {
+    return (
+      <AccessDeniedState
+        title="Create Order Restricted"
+        description="You do not have permission to draft or create sales orders. Please contact an organization administrator."
+      />
+    );
+  }
 
   if (loading) {
     return (
