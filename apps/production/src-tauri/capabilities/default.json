@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least-privilege capability policy for Scace Production desktop shell.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
