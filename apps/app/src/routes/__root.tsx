@@ -3,6 +3,7 @@ import {
   HeadContent,
   Outlet,
   Scripts,
+  useNavigate,
   useRouterState,
 } from '@tanstack/react-router';
 import * as React from 'react';
@@ -11,7 +12,7 @@ import { AppShell } from '@/components/erp/AppShell';
 import { AuthGatewayScreen } from '@/components/erp/AuthGatewayScreen';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { getRuntimeConfig } from '@/lib/auth';
+import { getRuntimeConfig, sanitizeErpReturnPath } from '@/lib/auth';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { useWorkspace, WorkspaceProvider } from '@/lib/store';
 import { initTelemetry, trackPageView } from '@/lib/telemetry';
@@ -45,10 +46,33 @@ function WorkspaceAuthBridge() {
 
 function AuthenticatedAppRoot() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
   const { isLoading, isAuthenticated, session, organizations } = useAuth();
+  const isPublicAuthRoute = pathname === '/callback' || pathname === '/sign-in';
 
-  if (pathname === '/callback') {
-    return <Outlet />;
+  React.useEffect(() => {
+    if (isLoading || isPublicAuthRoute || session || isAuthenticated) {
+      return;
+    }
+    const rawTarget =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : pathname;
+    const redirectTo = sanitizeErpReturnPath(rawTarget);
+    void navigate({
+      to: '/sign-in',
+      search: redirectTo !== '/' ? { redirectTo } : {},
+      replace: true,
+    });
+  }, [isLoading, isPublicAuthRoute, session, isAuthenticated, pathname, navigate]);
+
+  if (isPublicAuthRoute) {
+    return (
+      <>
+        <WorkspaceAuthBridge />
+        <Outlet />
+      </>
+    );
   }
 
   if (isLoading) {
@@ -59,6 +83,20 @@ function AuthenticatedAppRoot() {
           <p className="text-xs font-mono text-muted-foreground">Authenticating Scace session...</p>
         </div>
       </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <WorkspaceAuthBridge />
+        <div className="min-h-screen flex items-center justify-center bg-surface-canvas p-4 text-foreground">
+          <div className="flex flex-col items-center gap-3">
+            <div className="size-6 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+            <p className="text-xs font-mono text-muted-foreground">Redirecting to sign in...</p>
+          </div>
+        </div>
+      </>
     );
   }
 

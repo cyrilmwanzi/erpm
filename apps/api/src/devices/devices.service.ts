@@ -27,6 +27,7 @@ import {
 } from "../auth/crypto.utils.js";
 import {
   getResolvedPermissionsForRole,
+  hasOrganizationPermission,
   intersectPermissionsWithScopes,
   isValidErpScope,
   normalizeScopesInput,
@@ -1147,15 +1148,36 @@ export class DevicesService {
         throw new NotFoundException("Staff profile was not found.");
       }
 
+      if (tenant.isServicePrincipal) {
+        throw new ForbiddenException(
+          "Service principals cannot configure staff device credentials.",
+        );
+      }
+
+      const canManageCheckIns = hasOrganizationPermission(
+        tenant.role,
+        { device: ["manageCheckIns"] },
+        tenant.grantedScopes,
+      );
+
       const isSelf = Boolean(staff.memberId && staff.memberId === tenant.memberId);
       if (!isSelf) {
-        // Non-self modifications require manageCheckIns or staff:update
-        const roles = tenant.role.split(",").map((r) => r.trim());
-        const isManagerOrAbove =
-          roles.includes("owner") || roles.includes("admin") || roles.includes("manager");
-        if (!isManagerOrAbove) {
+        if (!canManageCheckIns) {
           throw new ForbiddenException(
-            "You can only configure your own device check-in PIN or badge.",
+            "Insufficient permissions to configure another staff member's device check-in PIN or badge.",
+          );
+        }
+      } else {
+        const canSelfConfigure =
+          canManageCheckIns ||
+          hasOrganizationPermission(
+            tenant.role,
+            { device: ["checkIn"] },
+            tenant.grantedScopes,
+          );
+        if (!canSelfConfigure) {
+          throw new ForbiddenException(
+            "Insufficient organization role or token scope to configure your device check-in credential.",
           );
         }
       }
@@ -1370,15 +1392,18 @@ export class DevicesService {
         "Check-in must be called from an initialized device or specify deviceId.",
       );
     }
-    if (!tenant.deviceId && input.deviceId) {
-      const roles = tenant.role.split(",").map((r) => r.trim());
-      const canManage =
-        roles.includes("owner") || roles.includes("admin") || roles.includes("manager");
-      if (!canManage) {
-        throw new ForbiddenException(
-          "Only branch managers or admins can initiate check-ins on behalf of another device.",
-        );
-      }
+    if (
+      !tenant.deviceId &&
+      input.deviceId &&
+      !hasOrganizationPermission(
+        tenant.role,
+        { device: ["manageCheckIns"] },
+        tenant.grantedScopes,
+      )
+    ) {
+      throw new ForbiddenException(
+        "Insufficient organization permissions or token scope to initiate check-ins on behalf of another device.",
+      );
     }
 
     const pin = input.pin?.trim();

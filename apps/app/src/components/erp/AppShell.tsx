@@ -53,6 +53,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
+import {
+  hasErpPermission,
+  type OrgPermissionRequirement,
+} from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -63,6 +67,7 @@ interface NavEntry {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  requiredPermission?: OrgPermissionRequirement;
 }
 
 function getBreadcrumb(pathname: string): { section: string; page: string } {
@@ -166,7 +171,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const breadcrumb = getBreadcrumb(pathname);
   const alerts = metrics.alerts;
 
-  const navGroups: { title: string; items: NavEntry[] }[] = [
+  const rawNavGroups: { title: string; items: NavEntry[] }[] = [
     {
       title: 'Core',
       items: [{ to: '/', label: 'Overview', icon: LayoutDashboard }],
@@ -174,44 +179,124 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     {
       title: 'Operations',
       items: [
-        { to: '/inventory', label: 'Inventory', icon: Package },
-        { to: '/items', label: 'Items & Services', icon: Tag },
-        { to: '/orders', label: 'Orders', icon: ReceiptText, badge: metrics.openOrdersCount },
-        { to: '/invoices', label: 'Invoices', icon: FileSpreadsheet },
+        {
+          to: '/inventory',
+          label: 'Inventory',
+          icon: Package,
+          requiredPermission: { inventory: ['read'] },
+        },
+        {
+          to: '/items',
+          label: 'Items & Services',
+          icon: Tag,
+          requiredPermission: { item: ['read'] },
+        },
+        {
+          to: '/orders',
+          label: 'Orders',
+          icon: ReceiptText,
+          badge: metrics.openOrdersCount,
+          requiredPermission: { order: ['read'] },
+        },
+        {
+          to: '/invoices',
+          label: 'Invoices',
+          icon: FileSpreadsheet,
+          requiredPermission: { invoice: ['read'] },
+        },
         {
           to: '/transfers',
           label: 'Stock Transfers',
           icon: ArrowLeftRight,
           badge: metrics.activeTransfersCount,
+          requiredPermission: { inventory: ['read'] },
         },
         {
           to: '/reception',
           label: 'Goods Reception',
           icon: PackageCheck,
           badge: metrics.pendingReceptionsCount,
+          requiredPermission: { purchaseOrder: ['read'] },
         },
-        { to: '/suppliers', label: 'Suppliers', icon: Truck },
-        { to: '/branches', label: 'Branches & Zones', icon: Building2 },
-        { to: '/workflows', label: 'Workflows', icon: Workflow },
+        {
+          to: '/suppliers',
+          label: 'Suppliers',
+          icon: Truck,
+          requiredPermission: { supplier: ['read'] },
+        },
+        {
+          to: '/branches',
+          label: 'Branches & Zones',
+          icon: Building2,
+          requiredPermission: { location: ['read'] },
+        },
+        {
+          to: '/workflows',
+          label: 'Workflows',
+          icon: Workflow,
+          requiredPermission: { workflow: ['read'] },
+        },
       ],
     },
     {
       title: 'Workforce',
       items: [
-        { to: '/staff', label: 'Staff & Roles', icon: Users },
-        { to: '/shifts', label: 'Shift Coverage', icon: Clock },
-        { to: '/tasks', label: 'Tasks', icon: CheckSquare, badge: metrics.openTasksCount },
-        { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+        {
+          to: '/staff',
+          label: 'Staff & Roles',
+          icon: Users,
+          requiredPermission: { staff: ['read'] },
+        },
+        {
+          to: '/shifts',
+          label: 'Shift Coverage',
+          icon: Clock,
+          requiredPermission: { workShift: ['read'] },
+        },
+        {
+          to: '/tasks',
+          label: 'Tasks',
+          icon: CheckSquare,
+          badge: metrics.openTasksCount,
+          requiredPermission: { workItem: ['read'] },
+        },
+        {
+          to: '/calendar',
+          label: 'Calendar',
+          icon: CalendarDays,
+          requiredPermission: { calendar: ['read'] },
+        },
       ],
     },
     {
       title: 'Analytics',
       items: [
-        { to: '/valuation', label: 'Stock Valuation', icon: BarChart3 },
-        { to: '/audit-log', label: 'Audit Log', icon: Activity },
+        {
+          to: '/valuation',
+          label: 'Stock Valuation',
+          icon: BarChart3,
+          requiredPermission: { report: ['read'] },
+        },
+        {
+          to: '/audit-log',
+          label: 'Audit Log',
+          icon: Activity,
+          requiredPermission: { auditLog: ['read'] },
+        },
       ],
     },
   ];
+
+  const navGroups = rawNavGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) => !item.requiredPermission || hasErpPermission(session, item.requiredPermission),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const canViewSettings = hasErpPermission(session, { organizationSettings: ['read'] });
 
   const isRouteActive = (to: string) => {
     if (to === '/') return pathname === '/';
@@ -386,20 +471,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <Link
-          to="/settings"
-          onClick={() => isMobile && setMobileOpen(false)}
-          className={cn(
-            'flex items-center gap-2.5 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors',
-            isRouteActive('/settings')
-              ? 'bg-secondary text-secondary-foreground'
-              : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
-            collapsed && !isMobile && 'justify-center px-2',
-          )}
-        >
-          <Settings className="size-4 shrink-0" />
-          {(!collapsed || isMobile) && <span>Settings</span>}
-        </Link>
+        {canViewSettings && (
+          <Link
+            to="/settings"
+            onClick={() => isMobile && setMobileOpen(false)}
+            className={cn(
+              'flex items-center gap-2.5 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors',
+              isRouteActive('/settings')
+                ? 'bg-secondary text-secondary-foreground'
+                : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              collapsed && !isMobile && 'justify-center px-2',
+            )}
+          >
+            <Settings className="size-4 shrink-0" />
+            {(!collapsed || isMobile) && <span>Settings</span>}
+          </Link>
+        )}
 
         <div className="pt-1">
           <DropdownMenu>

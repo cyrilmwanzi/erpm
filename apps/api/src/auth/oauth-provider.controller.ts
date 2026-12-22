@@ -154,6 +154,22 @@ export class OAuthProviderController {
     if (!req.session?.user?.id) {
       throw new UnauthorizedException("Authentication required.");
     }
+    if (req.authContext?.isServicePrincipal) {
+      throw new ForbiddenException(
+        "Service principals cannot preview interactive PKCE consent flows.",
+      );
+    }
+
+    const dbUser = await this.prismaService.raw.user.findUnique({
+      where: { id: req.session.user.id },
+      select: { emailVerified: true },
+    });
+    const isVerified = dbUser?.emailVerified ?? req.session.user.emailVerified;
+    if (isVerified === false) {
+      throw new ForbiddenException(
+        "Email verification is required before authorizing applications.",
+      );
+    }
 
     const parsed = authorizeSchema.safeParse(query ?? {});
     if (!parsed.success) {
@@ -181,6 +197,7 @@ export class OAuthProviderController {
           req.authContext?.organizationId ??
           req.session.session?.activeOrganizationId ??
           null,
+        isServicePrincipal: false,
       },
       {
         clientId,
@@ -229,6 +246,11 @@ export class OAuthProviderController {
     if (!req.session?.user?.id) {
       throw new UnauthorizedException("Authentication required.");
     }
+    if (req.authContext?.isServicePrincipal) {
+      throw new ForbiddenException(
+        "Service principals cannot initiate interactive OAuth2 authorization code flows.",
+      );
+    }
 
     const orgId =
       req.authContext?.organizationId ??
@@ -243,10 +265,24 @@ export class OAuthProviderController {
         organizationId: orgId,
         userId: req.session.user.id,
       },
-      select: { id: true, role: true },
+      select: {
+        id: true,
+        role: true,
+        user: {
+          select: {
+            emailVerified: true,
+          },
+        },
+      },
     });
     if (!membership) {
       throw new ForbiddenException("You are not a member of the active organization.");
+    }
+    const isVerified = membership.user?.emailVerified ?? req.session.user.emailVerified;
+    if (isVerified === false) {
+      throw new ForbiddenException(
+        "Email verification is required before authorizing applications.",
+      );
     }
 
     const roleName = isValidOrganizationRole(membership.role)

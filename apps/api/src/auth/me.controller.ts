@@ -4,6 +4,11 @@ import { getEnv } from "../config/env.js";
 import { PlatformCrmService } from "../crm/platform-crm.service.js";
 import { PrismaService } from "../database/prisma.service.js";
 import type { OrganizationScopedRequest } from "../organizations/organization.decorators.js";
+import {
+  getResolvedPermissionsForRole,
+  intersectPermissionsWithScopes,
+  type ErpResource,
+} from "./permissions.js";
 
 @Controller("api/v1/me")
 export class MeController {
@@ -27,6 +32,11 @@ export class MeController {
         where: { id: authContext.organizationId },
         select: { id: true, name: true, slug: true, logo: true },
       });
+      const roleName = authContext.serviceRole ?? "member";
+      const basePermissions = getResolvedPermissionsForRole(roleName);
+      const activePermissions = authContext.grantedScopes
+        ? intersectPermissionsWithScopes(basePermissions, authContext.grantedScopes)
+        : basePermissions;
       return {
         user: {
           ...userSession.user,
@@ -34,12 +44,13 @@ export class MeController {
           isSystemAdmin: false,
         },
         activeOrganizationId: authContext.organizationId,
+        activePermissions,
         authContext,
         organizations: org
           ? [
               {
                 memberId: `service:${authContext.oauthClientId ?? authContext.clientId}`,
-                role: authContext.serviceRole ?? "member",
+                role: roleName,
                 ...org,
               },
             ]
@@ -238,6 +249,24 @@ export class MeController {
         ]
       : memberships;
 
+    const activeMembership =
+      requestedSlug
+        ? requestedMembership
+        : effectiveActiveOrganizationId
+          ? (memberships.find((m) => m.organization.id === effectiveActiveOrganizationId) ?? null)
+          : null;
+
+    let activePermissions: Record<ErpResource, string[]> | null = null;
+    if (
+      activeMembership &&
+      (!requestedOrganization || requestedOrganization.status === "authorized")
+    ) {
+      const basePermissions = getResolvedPermissionsForRole(activeMembership.role);
+      activePermissions = authContext?.grantedScopes
+        ? intersectPermissionsWithScopes(basePermissions, authContext.grantedScopes)
+        : basePermissions;
+    }
+
     return {
       user: {
         ...userSession.user,
@@ -248,6 +277,7 @@ export class MeController {
           (dbUser?.emailVerified ?? userSession.user.emailVerified ?? false),
       },
       activeOrganizationId: effectiveActiveOrganizationId,
+      activePermissions,
       ...(requestedOrganization ? { requestedOrganization } : {}),
       authContext: authContext ?? null,
       crmPlatformConfigured,

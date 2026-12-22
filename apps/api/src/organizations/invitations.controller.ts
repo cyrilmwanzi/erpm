@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Param, Post, Req } from "@nestjs/common";
 import { AllowAnonymous, Session, type UserSession } from "@thallesp/nestjs-better-auth";
+import { assertHumanUserSession } from "../auth/unified-auth.guard.js";
 import type { OrganizationScopedRequest } from "./organization.decorators.js";
 import { OrganizationsService } from "./organizations.service.js";
 
@@ -35,6 +36,7 @@ export class InvitationsController {
     @Session() userSession: UserSession,
     @Req() req: OrganizationScopedRequest,
   ) {
+    assertHumanUserSession(req);
     return this.organizationsService.acceptInvitation(
       invitationId,
       userSession.user.emailVerified,
@@ -48,6 +50,7 @@ export class InvitationsController {
     @Param("invitationId") invitationId: string,
     @Req() req: OrganizationScopedRequest,
   ) {
+    assertHumanUserSession(req);
     return this.organizationsService.rejectInvitation(
       invitationId,
       req.headers,

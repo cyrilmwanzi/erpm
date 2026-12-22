@@ -21,11 +21,22 @@ import {
   syncSessionProfile,
 } from '@/lib/auth';
 
+import {
+  type ErpPermissionsMap,
+  getEffectivePermissions,
+  hasAnyErpPermission,
+  hasErpPermission,
+  type OrgPermissionRequirement,
+} from '@/lib/permissions';
+
 export interface AuthContextValue {
   session: AuthSession | null;
   user: AuthUser | null;
   organization: AuthOrganization | null;
   organizations: AuthOrganization[];
+  permissions?: ErpPermissionsMap | null;
+  hasPermission?: (required: OrgPermissionRequirement) => boolean;
+  hasAnyPermission?: (requirements: readonly OrgPermissionRequirement[]) => boolean;
   isLoading: boolean;
   isAuthenticated: boolean;
   tenantSlug: string | null;
@@ -267,6 +278,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
         return;
       } catch (err) {
+        if (session.authMethod === 'bearer') {
+          setIsLoading(false);
+          throw err;
+        }
         console.warn(
           'In-place OAuth2 organization switch failed on apex host, falling back to OAuth re-authorization:',
           err,
@@ -288,11 +303,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const value = React.useMemo<AuthContextValue>(() => {
     const isAuthenticated = isSessionAuthenticated(session);
+    const permissions = getEffectivePermissions(session);
     return {
       session,
       user: session?.user ?? null,
       organization: session?.organization ?? null,
       organizations: session?.organizations ?? [],
+      permissions,
+      hasPermission: (required: OrgPermissionRequirement) => hasErpPermission(session, required),
+      hasAnyPermission: (requirements: readonly OrgPermissionRequirement[]) =>
+        hasAnyErpPermission(session, requirements),
       isLoading,
       isAuthenticated,
       tenantSlug,

@@ -17,6 +17,7 @@ import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as ReceptionRouteImport } from './routes/reception'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ShiftsRouteImport } from './routes/shifts'
+import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TransfersRouteImport } from './routes/transfers'
 import { Route as ValuationRouteImport } from './routes/valuation'
@@ -79,6 +80,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const ShiftsRoute = ShiftsRouteImport.update({
   id: '/shifts',
   path: '/shifts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TasksRoute = TasksRouteImport.update({
@@ -206,6 +212,7 @@ export interface FileRoutesByFullPath {
   '/reception': typeof ReceptionRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
+  '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
@@ -239,6 +246,7 @@ export interface FileRoutesByTo {
   '/reception': typeof ReceptionRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
+  '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
@@ -273,6 +281,7 @@ export interface FileRoutesById {
   '/reception': typeof ReceptionRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
+  '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
@@ -308,6 +317,7 @@ export interface FileRouteTypes {
     | '/reception'
     | '/settings'
     | '/shifts'
+    | '/sign-in'
     | '/tasks'
     | '/transfers'
     | '/valuation'
@@ -341,6 +351,7 @@ export interface FileRouteTypes {
     | '/reception'
     | '/settings'
     | '/shifts'
+    | '/sign-in'
     | '/tasks'
     | '/transfers'
     | '/valuation'
@@ -374,6 +385,7 @@ export interface FileRouteTypes {
     | '/reception'
     | '/settings'
     | '/shifts'
+    | '/sign-in'
     | '/tasks'
     | '/transfers'
     | '/valuation'
@@ -408,6 +420,7 @@ export interface RootRouteChildren {
   ReceptionRoute: typeof ReceptionRoute
   SettingsRoute: typeof SettingsRoute
   ShiftsRoute: typeof ShiftsRoute
+  SignInRoute: typeof SignInRoute
   TasksRoute: typeof TasksRoute
   TransfersRoute: typeof TransfersRoute
   ValuationRoute: typeof ValuationRoute
@@ -489,6 +502,13 @@ declare module '@tanstack/react-router' {
       path: '/shifts'
       fullPath: '/shifts'
       preLoaderRoute: typeof ShiftsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tasks': {
@@ -664,6 +684,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReceptionRoute: ReceptionRoute,
   SettingsRoute: SettingsRoute,
   ShiftsRoute: ShiftsRoute,
+  SignInRoute: SignInRoute,
   TasksRoute: TasksRoute,
   TransfersRoute: TransfersRoute,
   ValuationRoute: ValuationRoute,
@@ -691,3 +712,12 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

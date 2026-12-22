@@ -60,6 +60,8 @@ export type {
   BetterAuthUser,
   CreateOrganizationInput,
   EmailOtpType,
+  PasswordOtpStartResult,
+  PasswordOtpVerifyResult,
   SetActiveOrganizationInput,
 } from "./auth/better-auth.js";
 export * from "./generated/index.js";

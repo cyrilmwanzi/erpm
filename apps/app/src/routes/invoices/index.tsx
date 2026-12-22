@@ -28,6 +28,7 @@ import {
   formatInvoiceStatusLabel,
   getApiErrorMessage,
 } from '@/lib/invoices-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
@@ -47,6 +48,8 @@ const STATUS_TABS: Array<{ value: 'ALL' | ApiInvoiceStatus; label: string }> = [
 export function InvoicesListPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
+
+  const canCreateInvoice = hasErpPermission(session, { invoice: ['create'] });
 
   const [invoices, setInvoices] = React.useState<ApiInvoiceListItem[]>([]);
   const [nextCursor, setNextCursor] = React.useState<string | null>(null);
@@ -163,14 +166,16 @@ export function InvoicesListPage() {
             <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
             <span>Refresh</span>
           </Button>
-          <Button
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            render={<Link to="/invoices/new" />}
-          >
-            <Plus className="size-3.5" />
-            <span>Create Invoice</span>
-          </Button>
+          {canCreateInvoice && (
+            <Button
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              render={<Link to="/invoices/new" />}
+            >
+              <Plus className="size-3.5" />
+              <span>Create Invoice</span>
+            </Button>
+          )}
         </div>
       </div>
 

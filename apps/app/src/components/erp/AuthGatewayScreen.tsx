@@ -339,8 +339,11 @@ export function AuthGatewayScreen() {
               ) : null}
 
               <p className="text-[11px] text-muted-foreground font-mono">
-                Uses shared <span className="underline">{authPortalUrl}</span> session cookies or
-                redirects to{' '}
+                Uses shared <span className="underline">{authPortalUrl}</span> session cookies,{' '}
+                <a href="/sign-in" className="underline hover:text-foreground">
+                  Password + OTP Sign In
+                </a>
+                , or{' '}
                 <a href={portalSignInUrl} className="underline hover:text-foreground">
                   Scace Auth Portal
                 </a>

@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/command';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
+import { hasErpPermission } from '@/lib/permissions';
 import { type CommandSearchResults, searchWorkspaceRecords } from '@/lib/workspace-api';
 
 const EMPTY_RESULTS: CommandSearchResults = {
@@ -214,13 +215,17 @@ export function CommandSearchDialog({
               </CommandGroup>
             </>
           )}
-          <CommandSeparator />
-          <CommandGroup heading="Automation & Settings">
-            <CommandItem value="workflows" onSelect={() => go('/workflows')}>
-              <Workflow className="mr-2 size-4 text-muted-foreground" />
-              <span className="truncate font-medium">Workflows &amp; Automation</span>
-            </CommandItem>
-          </CommandGroup>
+          {hasErpPermission(session, { workflow: ['read'] }) && (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Automation & Settings">
+                <CommandItem value="workflows" onSelect={() => go('/workflows')}>
+                  <Workflow className="mr-2 size-4 text-muted-foreground" />
+                  <span className="truncate font-medium">Workflows &amp; Automation</span>
+                </CommandItem>
+              </CommandGroup>
+            </>
+          )}
         </CommandList>
       </Command>
     </CommandDialog>

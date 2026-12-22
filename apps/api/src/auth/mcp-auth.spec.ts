@@ -1255,7 +1255,27 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
         },
       });
       assert.equal(meWithoutForwarded.statusCode, 200);
-      assert.equal(meWithoutForwarded.json().authContext?.authMethod, "OAUTH2_ACCESS_TOKEN");
+      const meBody = meWithoutForwarded.json();
+      assert.equal(meBody.authContext?.authMethod, "OAUTH2_ACCESS_TOKEN");
+      assert.deepEqual(meBody.activePermissions?.item, ["read"]);
+      assert.deepEqual(meBody.activePermissions?.order, []);
+      assert.deepEqual(meBody.activePermissions?.organizationSettings, []);
+
+      // Service principal M2M token must be rejected from interactive OAuth2 authorize/preview
+      const spPreviewRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/oauth/authorize/preview?${new URLSearchParams({
+          client_id: dcrClient.client_id,
+          redirect_uri: "http://127.0.0.1:49999/callback",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        }).toString()}`,
+        headers: {
+          ...forwardedHeaders,
+          authorization: `Bearer ${m2mAccessToken}`,
+        },
+      });
+      assert.equal(spPreviewRes.statusCode, 403);
     } finally {
       if (prevIssuer === undefined) delete process.env.OAUTH_ISSUER_URL;
       else process.env.OAUTH_ISSUER_URL = prevIssuer;

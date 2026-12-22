@@ -5,6 +5,7 @@ import {
   exchangeOAuthAuthorizationCode,
   isScaceApiError,
   type OAuthTokenResponse,
+  type PasswordOtpStartResult,
   refreshOAuthAccessToken,
   revokeOAuthToken,
   type ScaceAuthConfig,
@@ -35,7 +36,7 @@ export interface AuthTokens {
   scope: string;
 }
 
-export type AuthSessionMethod = 'oauth2' | 'cookie';
+export type AuthSessionMethod = 'oauth2' | 'cookie' | 'bearer';
 
 export interface TenantAccessError {
   slug: string;
@@ -49,6 +50,7 @@ export interface AuthSession {
   tokens?: AuthTokens;
   organization?: AuthOrganization | null;
   organizations: AuthOrganization[];
+  permissions?: Record<string, string[]> | null;
   tenantAccessError?: TenantAccessError | null;
   emailVerificationRequired?: boolean;
   apiBaseUrl: string;
@@ -647,6 +649,7 @@ interface RawMeResponse {
     platformRole?: string;
   };
   activeOrganizationId?: string | null;
+  activePermissions?: Record<string, string[]> | null;
   requestedOrganization?: {
     slug: string;
     organizationId: string | null;
@@ -690,12 +693,14 @@ function hydrateIdentityFromMe(
       user?: AuthUser;
       organization?: AuthOrganization | null;
       organizations?: AuthOrganization[];
+      permissions?: Record<string, string[]> | null;
     };
   },
 ): {
   user: AuthUser;
   organization: AuthOrganization | null;
   organizations: AuthOrganization[];
+  permissions?: Record<string, string[]> | null;
   tenantAccessError: TenantAccessError | null;
   emailVerificationRequired: boolean;
 } {
@@ -800,11 +805,16 @@ function hydrateIdentityFromMe(
       });
 
   const orderedOrgs = prioritizeActiveOrganization(orgList, activeOrg);
+  const permissions =
+    meRes && 'activePermissions' in meRes
+      ? (meRes.activePermissions ?? null)
+      : fallback?.permissions;
 
   return {
     user: userProfile,
     organization: activeOrg,
     organizations: orderedOrgs,
+    ...(permissions !== undefined ? { permissions } : {}),
     tenantAccessError,
     emailVerificationRequired,
   };
@@ -887,6 +897,7 @@ export async function probeCookieSessionWithStatus(options?: {
       user: identity.user,
       organization: identity.organization,
       organizations: identity.organizations,
+      ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
       tenantAccessError: identity.tenantAccessError,
       emailVerificationRequired: identity.emailVerificationRequired,
       apiBaseUrl,
@@ -946,6 +957,9 @@ export async function switchSessionOrganization(
     user: identity.user,
     organization: identity.organization,
     organizations: identity.organizations,
+    ...(identity.permissions !== undefined
+      ? { permissions: identity.permissions }
+      : { permissions: undefined }),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
   };
@@ -959,6 +973,351 @@ export async function switchCookieOrganization(
   fetchFn?: typeof globalThis.fetch,
 ): Promise<AuthSession> {
   return switchSessionOrganization({ ...session, authMethod: 'cookie' }, organizationId, fetchFn);
+}
+
+export function sanitizeErpReturnPath(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') {
+    return '/';
+  }
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/';
+  }
+  const pathOnly = trimmed.split('?')[0]?.split('#')[0] ?? '/';
+  if (pathOnly === '/sign-in' || pathOnly === '/callback') {
+    return '/';
+  }
+  return trimmed;
+}
+
+export async function completeDirectAuthSession(options: {
+  token: string;
+  expiresAt?: string | number | null;
+  fallbackUser?: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified?: boolean;
+    image?: string | null;
+  } | null;
+  activeOrganizationId?: string | null;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<AuthSession> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const authPortalUrl = options.authPortalUrl || runtimeCfg.authPortalUrl;
+  const tenantSlug = getCurrentTenantSlug();
+
+  const parsedExpiresAt =
+    typeof options.expiresAt === 'number' && Number.isFinite(options.expiresAt)
+      ? options.expiresAt
+      : typeof options.expiresAt === 'string' && !Number.isNaN(Date.parse(options.expiresAt))
+        ? Date.parse(options.expiresAt)
+        : Date.now() + 7 * 24 * 60 * 60 * 1000;
+
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    auth: {
+      type: 'bearer',
+      token: options.token,
+    },
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  const fallbackUser: AuthUser | undefined = options.fallbackUser?.id
+    ? {
+        id: options.fallbackUser.id,
+        name: options.fallbackUser.name || options.fallbackUser.email || 'Scace User',
+        email: options.fallbackUser.email || '',
+        ...(typeof options.fallbackUser.emailVerified === 'boolean'
+          ? { emailVerified: options.fallbackUser.emailVerified }
+          : {}),
+        avatarUrl: options.fallbackUser.image ?? null,
+      }
+    : undefined;
+
+  let meRes: RawMeResponse | null = null;
+  try {
+    meRes = (await client.auth.me()) as RawMeResponse;
+  } catch (err) {
+    if (isScaceApiError(err) && (err.statusCode === 401 || err.statusCode === 403)) {
+      throw new Error(
+        err.message || 'Sign-in succeeded, but the API rejected the session profile lookup.',
+      );
+    }
+    try {
+      meRes = (await client.auth.me()) as RawMeResponse;
+    } catch (retryErr) {
+      console.warn(
+        'Could not fetch /api/v1/me after direct ERP sign-in, using session user identity:',
+        retryErr,
+      );
+    }
+  }
+
+  const identity = hydrateIdentityFromMe(meRes, {
+    tenantSlug,
+    fallback: {
+      user: fallbackUser,
+      organization: options.activeOrganizationId
+        ? { id: options.activeOrganizationId, name: '', slug: '' }
+        : null,
+    },
+  });
+
+  if (
+    identity.organization?.id &&
+    !identity.tenantAccessError &&
+    !meRes?.activeOrganizationId &&
+    !meRes?.session?.activeOrganizationId
+  ) {
+    await client.auth
+      .setActiveOrganization({ organizationId: identity.organization.id })
+      .catch(() => undefined);
+  }
+
+  const session: AuthSession = {
+    authMethod: 'bearer',
+    user: identity.user,
+    tokens: {
+      accessToken: options.token,
+      expiresAt: parsedExpiresAt,
+      tokenType: 'Bearer',
+      scope: 'session',
+    },
+    organization: identity.organization,
+    organizations: identity.organizations,
+    ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
+    tenantAccessError: identity.tenantAccessError,
+    emailVerificationRequired: identity.emailVerificationRequired,
+    apiBaseUrl,
+    authPortalUrl,
+  };
+
+  saveStoredSession(session);
+  return session;
+}
+
+export async function startPasswordOtpSignIn(options: {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+  apiBaseUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<PasswordOtpStartResult> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const tenantSlug = getCurrentTenantSlug();
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  return client.auth.startPasswordOtpSignIn(
+    {
+      email: options.email.trim(),
+      password: options.password,
+      rememberMe: options.rememberMe ?? true,
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    },
+  );
+}
+
+export async function resendPasswordOtp(options: {
+  challengeId: string;
+  email: string;
+  apiBaseUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<PasswordOtpStartResult> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const tenantSlug = getCurrentTenantSlug();
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  return client.auth.resendPasswordOtp(
+    {
+      challengeId: options.challengeId,
+      email: options.email.trim(),
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    },
+  );
+}
+
+export async function verifyPasswordOtpAndHydrate(options: {
+  challengeId: string;
+  email: string;
+  otp: string;
+  rememberMe?: boolean;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<AuthSession> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const authPortalUrl = options.authPortalUrl || runtimeCfg.authPortalUrl;
+  const tenantSlug = getCurrentTenantSlug();
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  const verified = await client.auth.verifyPasswordOtp(
+    {
+      challengeId: options.challengeId,
+      email: options.email.trim(),
+      otp: options.otp.trim(),
+      rememberMe: options.rememberMe ?? true,
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    },
+  );
+
+  return completeDirectAuthSession({
+    token: verified.token,
+    expiresAt: verified.expiresAt,
+    fallbackUser: verified.user,
+    activeOrganizationId: verified.activeOrganizationId,
+    apiBaseUrl,
+    authPortalUrl,
+    fetchFn: options.fetchFn,
+  });
+}
+
+export async function sendSignInEmailOtp(options: {
+  email: string;
+  apiBaseUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<{ success: boolean }> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const tenantSlug = getCurrentTenantSlug();
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  return client.auth.sendVerificationOtp(
+    {
+      email: options.email.trim(),
+      type: 'sign-in',
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    },
+  );
+}
+
+export async function verifySignInEmailOtpAndHydrate(options: {
+  email: string;
+  otp: string;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<AuthSession> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const authPortalUrl = options.authPortalUrl || runtimeCfg.authPortalUrl;
+  const tenantSlug = getCurrentTenantSlug();
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    ...(tenantSlug ? { organizationSlug: tenantSlug } : {}),
+    fetch: options.fetchFn,
+  });
+
+  const result = await client.auth.signInWithEmailOtp(
+    {
+      email: options.email.trim(),
+      otp: options.otp.trim(),
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+        ...(tenantSlug ? { 'X-Organization-Slug': tenantSlug } : {}),
+      },
+    },
+  );
+
+  if (result?.token) {
+    return completeDirectAuthSession({
+      token: result.token,
+      fallbackUser: result.user,
+      apiBaseUrl,
+      authPortalUrl,
+      fetchFn: options.fetchFn,
+    });
+  }
+
+  const cookieProbe = await probeCookieSessionWithStatus({
+    apiBaseUrl,
+    authPortalUrl,
+    tenantSlug,
+    fetchFn: options.fetchFn,
+  });
+  if (cookieProbe.status === 'ok') {
+    return cookieProbe.session;
+  }
+
+  throw new Error('Verification succeeded, but an active session could not be established.');
+}
+
+export async function requestPasswordResetEmail(options: {
+  email: string;
+  apiBaseUrl?: string;
+  authPortalUrl?: string;
+  fetchFn?: typeof globalThis.fetch;
+}): Promise<{ status: boolean; message?: string }> {
+  const runtimeCfg = getRuntimeConfig();
+  const apiBaseUrl = options.apiBaseUrl || runtimeCfg.apiBaseUrl;
+  const authPortalUrl = options.authPortalUrl || runtimeCfg.authPortalUrl;
+  const client = createScaceClient({
+    baseUrl: apiBaseUrl,
+    fetch: options.fetchFn,
+  });
+
+  return client.auth.requestPasswordReset(
+    {
+      email: options.email.trim(),
+      redirectTo: `${authPortalUrl}/reset-password`,
+    },
+    {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'ScaceSdk',
+      },
+    },
+  );
 }
 
 export async function initiateOAuthSignIn(options?: {
@@ -998,7 +1357,6 @@ export async function initiateOAuthSignIn(options?: {
     redirectUri,
     codeChallenge: pkce.codeChallenge,
     state: pkce.state,
-    scope: 'openid profile email offline_access',
     organizationId: options?.organizationId,
   });
 }
@@ -1068,6 +1426,7 @@ export async function handleOAuthCallback(
     user: AuthUser;
     organization: AuthOrganization | null;
     organizations: AuthOrganization[];
+    permissions?: Record<string, string[]> | null;
     tenantAccessError: TenantAccessError | null;
     emailVerificationRequired: boolean;
   } = {
@@ -1114,6 +1473,7 @@ export async function handleOAuthCallback(
     },
     organization: identity.organization,
     organizations: identity.organizations,
+    ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
     apiBaseUrl: pending.apiBaseUrl,
@@ -1138,6 +1498,7 @@ export async function syncSessionProfile(
       user: latestSession.user,
       organization: latestSession.organization,
       organizations: latestSession.organizations,
+      permissions: latestSession.permissions,
     },
   });
 
@@ -1146,6 +1507,7 @@ export async function syncSessionProfile(
     user: identity.user,
     organization: identity.organization,
     organizations: identity.organizations,
+    ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
   };
@@ -1204,7 +1566,10 @@ export async function signOut(
   const current = session || getStoredSession();
   const apiBaseUrl = current?.apiBaseUrl || getApiBaseUrl();
 
-  if (current?.tokens?.refreshToken || current?.tokens?.accessToken) {
+  if (
+    current?.authMethod !== 'bearer' &&
+    (current?.tokens?.refreshToken || current?.tokens?.accessToken)
+  ) {
     const tokenToRevoke = current.tokens.refreshToken || current.tokens.accessToken;
     const clientId = getOAuthClientId();
     try {
@@ -1221,18 +1586,35 @@ export async function signOut(
   }
 
   try {
-    const cookieClient = createScaceClient({
-      baseUrl: apiBaseUrl,
-      auth: {
-        type: 'cookie',
+    if (current?.authMethod === 'bearer' && current.tokens?.accessToken) {
+      const bearerClient = createScaceClient({
+        baseUrl: apiBaseUrl,
+        auth: {
+          type: 'bearer',
+          token: current.tokens.accessToken,
+        },
+        fetch: fetchFn,
+      });
+      await bearerClient.auth.signOut({
         credentials: 'include',
-      },
-      fetch: fetchFn,
-    });
-    await cookieClient.auth.signOut();
+        headers: {
+          'X-Requested-With': 'ScaceSdk',
+        },
+      });
+    } else {
+      const cookieClient = createScaceClient({
+        baseUrl: apiBaseUrl,
+        auth: {
+          type: 'cookie',
+          credentials: 'include',
+        },
+        fetch: fetchFn,
+      });
+      await cookieClient.auth.signOut();
+    }
   } catch (err) {
-    if (current?.authMethod === 'cookie') {
-      console.warn('Better Auth cookie sign-out request failed:', err);
+    if (current?.authMethod === 'cookie' || current?.authMethod === 'bearer') {
+      console.warn('Better Auth sign-out request failed:', err);
     }
   }
 

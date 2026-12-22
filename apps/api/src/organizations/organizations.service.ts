@@ -721,6 +721,12 @@ export class OrganizationsService {
       const acceptedInvitation = (accepted as {
         invitation?: { organizationId?: string; role?: string };
       } | null)?.invitation;
+      if (acceptedInvitation?.organizationId && userId) {
+        await this.invalidateMemberCacheSafe(
+          acceptedInvitation.organizationId,
+          userId,
+        );
+      }
       this.analyticsService.captureDomainEvent({
         event: "organization.invitation_accepted",
         distinctId: userId,

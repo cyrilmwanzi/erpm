@@ -602,7 +602,27 @@ const activeRedisMap = new Map<string, string>();
     DevicesService,
     {
       provide: PatService,
-      useValue: { verifyToken: async () => null },
+      useValue: {
+        verifyToken: async (token: string) => {
+          if (token === "scace_pat_limited_admin") {
+            return {
+              tokenId: "pat_limited_1",
+              userId: "user_admin",
+              organizationId: "org_1",
+              scopes: ["device:read", "device:checkIn"],
+            };
+          }
+          if (token === "scace_pat_read_only_cashier") {
+            return {
+              tokenId: "pat_limited_2",
+              userId: "user_cashier",
+              organizationId: "org_1",
+              scopes: ["device:read"],
+            };
+          }
+          return null;
+        },
+      },
     },
     {
       provide: OAuthProviderService,
@@ -1047,5 +1067,60 @@ describe("Branch Devices, Initialization & User Check-In Pipeline", () => {
       headers: { authorization: `Bearer ${deviceCredential}` },
     });
     assert.equal(afterRevokeRes.statusCode, 401);
+  });
+
+  it("enforces device:checkIn and device:manageCheckIns permissions and token scopes on staff credentials and remote check-in", async () => {
+    // Setup active device for remote check-in scope test
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices",
+      headers: { authorization: "Bearer sess_admin_token" },
+      payload: {
+        name: "Scope Audit Terminal",
+        deviceCode: "POS-SCOPE-01",
+        deviceType: "POS_TERMINAL",
+        locationId: "loc_nairobi",
+        requireUserCheckIn: true,
+        restrictToBranchStaff: false,
+      },
+    });
+    assert.equal(createRes.statusCode, 201);
+    const { device } = createRes.json();
+
+    // Viewer cannot even set or modify their OWN PIN because viewer lacks device:checkIn
+    const viewerSelfPinRes = await app.inject({
+      method: "PUT",
+      url: "/api/v1/devices/staff/staff_viewer/credential",
+      headers: { authorization: "Bearer sess_viewer_token" },
+      payload: { pin: "7788" },
+    });
+    assert.equal(viewerSelfPinRes.statusCode, 403);
+
+    // Cashier with a read-only PAT lacking device:checkIn cannot update own PIN
+    const readOnlyCashierPinRes = await app.inject({
+      method: "PUT",
+      url: "/api/v1/devices/staff/staff_cashier/credential",
+      headers: { authorization: "Bearer scace_pat_read_only_cashier" },
+      payload: { pin: "7799" },
+    });
+    assert.equal(readOnlyCashierPinRes.statusCode, 403);
+
+    // Admin with a PAT that has device:checkIn but lacks device:manageCheckIns cannot update another staff's PIN
+    const limitedAdminOtherPinRes = await app.inject({
+      method: "PUT",
+      url: "/api/v1/devices/staff/staff_cashier/credential",
+      headers: { authorization: "Bearer scace_pat_limited_admin" },
+      payload: { pin: "6655" },
+    });
+    assert.equal(limitedAdminOtherPinRes.statusCode, 403);
+
+    // Admin with a PAT lacking device:manageCheckIns cannot perform remote check-in onto a specific deviceId
+    const limitedAdminRemoteCheckIn = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices/check-in",
+      headers: { authorization: "Bearer scace_pat_limited_admin" },
+      payload: { deviceId: device.id, badgeCode: "NFC-ADMIN-01" },
+    });
+    assert.equal(limitedAdminRemoteCheckIn.statusCode, 403);
   });
 });

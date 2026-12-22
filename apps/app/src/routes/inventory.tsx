@@ -51,6 +51,7 @@ import {
   getApiErrorMessage,
   type InventoryBalanceSnapshot,
 } from '@/lib/inventory-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import type { Branch, CatalogItem } from '@/types/erp';
 
@@ -61,6 +62,8 @@ export const Route = createFileRoute('/inventory')({
 export function InventoryOverviewPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
+
+  const canAdjustInventory = hasErpPermission(session, { inventory: ['adjust'] });
 
   const [items, setItems] = React.useState<CatalogItem[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
@@ -202,6 +205,10 @@ export function InventoryOverviewPage() {
 
   const handleAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAdjustInventory) {
+      setAdjustError('Insufficient permissions to adjust stock.');
+      return;
+    }
     if (!adjustItemId || frozen || adjustSubmitting) return;
     const delta = Number.parseInt(adjustDelta, 10);
     if (Number.isNaN(delta) || delta === 0) {
@@ -555,23 +562,25 @@ export function InventoryOverviewPage() {
                     <StatusBadge label={health} />
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={frozen || branches.length === 0}
-                      className="rounded-[4px] gap-1 text-[11px]"
-                      onClick={() => {
-                        setAdjustItemId(item.id);
-                        setAdjustBranchId(
-                          branchFilter !== 'ALL' ? branchFilter : (branches[0]?.id ?? ''),
-                        );
-                        setAdjustDelta('10');
-                        setAdjustError(null);
-                      }}
-                    >
-                      <SlidersHorizontal className="size-3" />
-                      <span>Adjust</span>
-                    </Button>
+                    {canAdjustInventory && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={frozen || branches.length === 0}
+                        className="rounded-[4px] gap-1 text-[11px]"
+                        onClick={() => {
+                          setAdjustItemId(item.id);
+                          setAdjustBranchId(
+                            branchFilter !== 'ALL' ? branchFilter : (branches[0]?.id ?? ''),
+                          );
+                          setAdjustDelta('10');
+                          setAdjustError(null);
+                        }}
+                      >
+                        <SlidersHorizontal className="size-3" />
+                        <span>Adjust</span>
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

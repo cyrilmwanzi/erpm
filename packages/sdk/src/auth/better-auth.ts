@@ -85,6 +85,27 @@ export interface BetterAuthEmailOtpVerifyResult {
   user: BetterAuthUser;
 }
 
+export interface PasswordOtpStartResult {
+  challengeId: string;
+  email: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  rememberMe: boolean;
+}
+
+export interface PasswordOtpVerifyResult {
+  token: string;
+  expiresAt: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    image?: string | null;
+  };
+  activeOrganizationId: string | null;
+}
+
 export interface BetterAuthClientNamespace {
   /** Check Better Auth health (`/api/auth/ok`). */
   ok(options?: SdkRequestOptions): Promise<{ ok: boolean }>;
@@ -179,6 +200,24 @@ export interface BetterAuthClientNamespace {
     input: { email: string; otp: string },
     options?: SdkRequestOptions & { autoApplyToken?: boolean },
   ): Promise<BetterAuthAuthResult>;
+
+  /** Verify password and send a 6-digit Email OTP challenge (`POST /api/v1/auth/erp/sign-in/password-otp/start`). */
+  startPasswordOtpSignIn(
+    input: { email: string; password: string; rememberMe?: boolean },
+    options?: SdkRequestOptions,
+  ): Promise<PasswordOtpStartResult>;
+
+  /** Resend the 6-digit Email OTP for an active Password + OTP challenge (`POST /api/v1/auth/erp/sign-in/password-otp/resend`). */
+  resendPasswordOtp(
+    input: { challengeId: string; email: string },
+    options?: SdkRequestOptions,
+  ): Promise<PasswordOtpStartResult>;
+
+  /** Verify the 6-digit Email OTP and mint a session token + cookie (`POST /api/v1/auth/erp/sign-in/password-otp/verify`). */
+  verifyPasswordOtp(
+    input: { challengeId: string; email: string; otp: string; rememberMe?: boolean },
+    options?: SdkRequestOptions & { autoApplyToken?: boolean },
+  ): Promise<PasswordOtpVerifyResult>;
 
   /** Request a 6-digit password reset Email OTP (`POST /api/auth/email-otp/request-password-reset`). */
   requestPasswordResetEmailOtp(
@@ -428,6 +467,38 @@ export function createBetterAuthNamespace(
       const result = await http.request<BetterAuthAuthResult>({
         method: "POST",
         path: "/api/auth/sign-in/email-otp",
+        body: input,
+        skipAuth: true,
+        options,
+      });
+      if (options?.autoApplyToken && result?.token) {
+        http.setBearerToken(result.token);
+      }
+      return result;
+    },
+
+    startPasswordOtpSignIn: (input, options) =>
+      http.request<PasswordOtpStartResult>({
+        method: "POST",
+        path: "/api/v1/auth/erp/sign-in/password-otp/start",
+        body: input,
+        skipAuth: true,
+        options,
+      }),
+
+    resendPasswordOtp: (input, options) =>
+      http.request<PasswordOtpStartResult>({
+        method: "POST",
+        path: "/api/v1/auth/erp/sign-in/password-otp/resend",
+        body: input,
+        skipAuth: true,
+        options,
+      }),
+
+    verifyPasswordOtp: async (input, options) => {
+      const result = await http.request<PasswordOtpVerifyResult>({
+        method: "POST",
+        path: "/api/v1/auth/erp/sign-in/password-otp/verify",
         body: input,
         skipAuth: true,
         options,

@@ -25,6 +25,7 @@ import {
   probeCookieSession,
   probeCookieSessionWithStatus,
   refreshSession,
+  sanitizeErpReturnPath,
   saveStoredSession,
   shouldUseSameOriginProxy,
   signOut,
@@ -32,6 +33,8 @@ import {
   switchCookieOrganization,
   switchSessionOrganization,
   syncSessionProfile,
+  verifyPasswordOtpAndHydrate,
+  verifySignInEmailOtpAndHydrate,
 } from './auth';
 
 describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
@@ -922,5 +925,153 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     const errorResult = await probeCookieSessionWithStatus({ fetchFn: errorFetch });
     expect(errorResult.status).toBe('error');
     expect(errorResult.session).toBeNull();
+  });
+
+  it('sanitizes return paths and blocks external or auth-loop redirects', () => {
+    expect(sanitizeErpReturnPath('/orders/ORD-100?tab=lines')).toBe('/orders/ORD-100?tab=lines');
+    expect(sanitizeErpReturnPath('//evil.example/steal')).toBe('/');
+    expect(sanitizeErpReturnPath('https://evil.example/phish')).toBe('/');
+    expect(sanitizeErpReturnPath('/sign-in?redirectTo=/orders')).toBe('/');
+    expect(sanitizeErpReturnPath('/callback?code=abc')).toBe('/');
+    expect(sanitizeErpReturnPath('')).toBe('/');
+  });
+
+  it('verifies Password + OTP login, persists bearer session, switches orgs, and calls Better Auth sign-out without OAuth revocation', async () => {
+    const requests: Array<{
+      url: string;
+      method: string;
+      headers: Headers;
+      credentials?: RequestCredentials;
+    }> = [];
+
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      requests.push({
+        url,
+        method: (init?.method || 'GET').toUpperCase(),
+        headers: new Headers(init?.headers),
+        credentials: init?.credentials,
+      });
+
+      if (url.includes('/api/v1/auth/erp/sign-in/password-otp/verify')) {
+        return new Response(
+          JSON.stringify({
+            token: 'ba_session_tok_987',
+            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            user: {
+              id: 'u_erp_1',
+              name: 'Nadia Patel',
+              email: 'nadia@acme.io',
+              emailVerified: true,
+              image: null,
+            },
+            activeOrganizationId: 'org_1',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/api/v1/me')) {
+        const reqHeaders = new Headers(init?.headers);
+        const requestedOrgId = reqHeaders.get('X-Organization-Id');
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_erp_1',
+              name: 'Nadia Patel',
+              email: 'nadia@acme.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: requestedOrgId || 'org_1',
+            organizations: [
+              { id: 'org_1', name: 'Acme HQ', slug: 'acme-hq', role: 'owner' },
+              { id: 'org_2', name: 'Acme Annex', slug: 'acme-annex', role: 'admin' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const session = await verifyPasswordOtpAndHydrate({
+      challengeId: 'chl_123',
+      email: 'nadia@acme.io',
+      otp: '482910',
+      rememberMe: true,
+      apiBaseUrl: 'https://api.scace.io',
+      fetchFn: mockFetch,
+    });
+
+    expect(session.authMethod).toBe('bearer');
+    expect(session.tokens?.accessToken).toBe('ba_session_tok_987');
+    expect(session.organization?.id).toBe('org_1');
+    expect(session.user.role).toBe('owner');
+    expect(isSessionAuthenticated(session)).toBe(true);
+    expect(isSessionExpired(session)).toBe(false);
+    expect(getStoredSession()?.tokens?.accessToken).toBe('ba_session_tok_987');
+
+    const switched = await switchSessionOrganization(session, 'org_2', mockFetch);
+    expect(switched.authMethod).toBe('bearer');
+    expect(switched.organization?.id).toBe('org_2');
+    expect(switched.user.role).toBe('admin');
+
+    await signOut(switched, mockFetch);
+    expect(getStoredSession()).toBeNull();
+    expect(requests.some((r) => r.url.includes('/api/v1/oauth/revoke'))).toBe(false);
+    const signOutReq = requests.find((r) => r.url.includes('/api/auth/sign-out'));
+    expect(signOutReq).toBeDefined();
+    expect(signOutReq?.headers.get('Authorization')).toBe('Bearer ba_session_tok_987');
+    expect(signOutReq?.credentials).toBe('include');
+  });
+
+  it('hydrates bearer session on passwordless Email OTP verification', async () => {
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/auth/sign-in/email-otp')) {
+        return new Response(
+          JSON.stringify({
+            token: 'otp_session_tok_456',
+            user: {
+              id: 'u_otp_1',
+              name: 'Tariq Mensah',
+              email: 'tariq@acme.io',
+              emailVerified: true,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u_otp_1',
+              name: 'Tariq Mensah',
+              email: 'tariq@acme.io',
+              emailVerified: true,
+            },
+            activeOrganizationId: 'org_main',
+            organizations: [{ id: 'org_main', name: 'Main Branch', slug: 'main', role: 'manager' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ status: true }), { status: 200 });
+    });
+
+    const session = await verifySignInEmailOtpAndHydrate({
+      email: 'tariq@acme.io',
+      otp: '904321',
+      apiBaseUrl: 'https://api.scace.io',
+      fetchFn: mockFetch,
+    });
+
+    expect(session.authMethod).toBe('bearer');
+    expect(session.tokens?.accessToken).toBe('otp_session_tok_456');
+    expect(session.organization?.slug).toBe('main');
+    expect(session.user.role).toBe('manager');
   });
 });
