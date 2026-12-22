@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { CustomWorkflowSheet } from '@/components/erp/CustomWorkflowSheet';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import {
@@ -66,6 +67,7 @@ import {
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/lib/auth-context';
+import { hasErpPermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import {
   CUSTOM_RULE_STEP_LABELS,
@@ -131,6 +133,9 @@ function getRunDurationMs(run: WorkflowRunRecord): number | null {
 
 export function WorkflowsPage() {
   const { session, organization } = useAuth();
+
+  const canReadWorkflows = hasErpPermission(session, { workflow: ['read'] });
+  const canManageWorkflows = hasErpPermission(session, { workflow: ['manage'] });
 
   const [overview, setOverview] = React.useState<WorkflowsOverviewData | null>(null);
   const [runs, setRuns] = React.useState<WorkflowRunRecord[]>([]);
@@ -225,9 +230,13 @@ export function WorkflowsPage() {
   );
 
   const loadAll = React.useCallback(async () => {
-    if (!session || !organization?.id) {
+    if (!canReadWorkflows || !session || !organization?.id) {
       setLoading(false);
-      setLoadError('No active organization context selected.');
+      setLoadError(
+        !canReadWorkflows
+          ? 'You do not have permission to view workflows.'
+          : 'No active organization context selected.',
+      );
       return;
     }
 
@@ -253,7 +262,7 @@ export function WorkflowsPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, organization?.id, runTypeFilter, runStatusFilter]);
+  }, [canReadWorkflows, session, organization?.id, runTypeFilter, runStatusFilter]);
 
   React.useEffect(() => {
     void loadAll();
@@ -664,6 +673,15 @@ export function WorkflowsPage() {
     [overview?.policies],
   );
 
+  if (!canReadWorkflows) {
+    return (
+      <AccessDeniedState
+        title="Workflows & Automation Restricted"
+        description="You do not have permission to view or manage automated workflow policies, scheduled jobs, and execution runs. Please contact an organization administrator."
+      />
+    );
+  }
+
   if (loading && !overview) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center space-y-3">
@@ -739,26 +757,30 @@ export function WorkflowsPage() {
             <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
             <span>Refresh</span>
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setEditingCustomWorkflow(null);
-              setCustomSheetOpen(true);
-            }}
-            className="whitespace-nowrap shrink-0 gap-1.5"
-          >
-            <Plus className="size-3.5" />
-            <span>New Custom Rule</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => openProvisionModal('STARTER')}
-            className="whitespace-nowrap shrink-0 gap-1.5"
-          >
-            <Boxes className="size-3.5" />
-            <span>Provision Bundle</span>
-          </Button>
+          {canManageWorkflows && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setEditingCustomWorkflow(null);
+                  setCustomSheetOpen(true);
+                }}
+                className="whitespace-nowrap shrink-0 gap-1.5"
+              >
+                <Plus className="size-3.5" />
+                <span>New Custom Rule</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => openProvisionModal('STARTER')}
+                className="whitespace-nowrap shrink-0 gap-1.5"
+              >
+                <Boxes className="size-3.5" />
+                <span>Provision Bundle</span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
 

@@ -47,6 +47,7 @@ import {
 } from '@/components/ui/table';
 import { TabBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
+import { hasErpPermission } from '@/lib/permissions';
 import {
   type ApiEmploymentType,
   type ApiStaffStatus,
@@ -117,6 +118,8 @@ function formatShortDate(iso: string | null | undefined): string {
 function StaffDirectoryPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
+
+  const canCreateStaff = hasErpPermission(session, { staff: ['create'] });
 
   const [staff, setStaff] = React.useState<StaffRecord[]>([]);
   const [myStaffId, setMyStaffId] = React.useState<string | null>(null);
@@ -291,6 +294,10 @@ function StaffDirectoryPage() {
   };
 
   const handleOpenCreate = () => {
+    if (!canCreateStaff) {
+      toast.error('Insufficient permissions to add staff.');
+      return;
+    }
     setCreateError(null);
     setSendInvite(canManageInvitations);
     setSheetOpen(true);
@@ -432,30 +439,34 @@ function StaffDirectoryPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap"
-            disabled={loading || syncingMembers}
-            onClick={() => void handleSyncMembers()}
-          >
-            {syncingMembers ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Users className="size-3.5" />
-            )}
-            <span>Sync Members</span>
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap"
-            onClick={handleOpenCreate}
-          >
-            <Plus className="size-3.5" />
-            <span>Add Staff</span>
-          </Button>
+          {canCreateStaff && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap"
+                disabled={loading || syncingMembers}
+                onClick={() => void handleSyncMembers()}
+              >
+                {syncingMembers ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Users className="size-3.5" />
+                )}
+                <span>Sync Members</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap"
+                onClick={handleOpenCreate}
+              >
+                <Plus className="size-3.5" />
+                <span>Add Staff</span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
 

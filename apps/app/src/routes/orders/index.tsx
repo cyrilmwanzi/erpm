@@ -17,6 +17,7 @@ import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { formatCurrency } from '@/lib/erp-logic';
 import { type ErpOrderView, fetchOrdersListData, getApiErrorMessage } from '@/lib/orders-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import type { OrderStatus } from '@/types/erp';
@@ -28,6 +29,8 @@ export const Route = createFileRoute('/orders/')({
 export function OrdersListPage() {
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
+
+  const canCreateOrder = hasErpPermission(session, { order: ['create'] });
 
   const [orders, setOrders] = React.useState<ErpOrderView[]>([]);
   const [currency, setCurrency] = React.useState<string>(state.settings.currency || 'USD');
@@ -98,14 +101,16 @@ export function OrdersListPage() {
             <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
             <span>Refresh</span>
           </Button>
-          <Button
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            render={<Link to="/orders/new" />}
-          >
-            <Plus className="size-3.5" />
-            <span>Create Order</span>
-          </Button>
+          {canCreateOrder && (
+            <Button
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              render={<Link to="/orders/new" />}
+            >
+              <Plus className="size-3.5" />
+              <span>Create Order</span>
+            </Button>
+          )}
         </div>
       </div>
 

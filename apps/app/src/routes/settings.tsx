@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,6 +27,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -52,6 +54,9 @@ export function WorkspaceSettingsPage() {
   const { state, dispatch, refreshWorkspace } = useWorkspace();
   const { session, organization } = useAuth();
   const { preference, resolvedTheme, setPreference } = useTheme();
+
+  const canReadSettings = hasErpPermission(session, { organizationSettings: ['read'] });
+  const canUpdateSettings = hasErpPermission(session, { organizationSettings: ['update'] });
 
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -99,6 +104,10 @@ export function WorkspaceSettingsPage() {
   const [savedNotice, setSavedNotice] = React.useState(false);
 
   const loadSettings = React.useCallback(async () => {
+    if (!canReadSettings) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -137,7 +146,7 @@ export function WorkspaceSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, organization?.id]);
+  }, [canReadSettings, session, organization?.id]);
 
   React.useEffect(() => {
     void loadSettings();
@@ -145,6 +154,10 @@ export function WorkspaceSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canUpdateSettings) {
+      toast.error('Insufficient permissions to modify organization settings.');
+      return;
+    }
     setSaving(true);
     try {
       const parsedTax = Number.parseFloat(taxRatePct) || 8.25;
@@ -215,6 +228,10 @@ export function WorkspaceSettingsPage() {
   };
 
   const handleToggleStockFreeze = async (checked: boolean) => {
+    if (!canUpdateSettings) {
+      toast.error('Insufficient permissions to toggle stock freeze mode.');
+      return;
+    }
     setStockMovementsFrozen(checked);
     try {
       await saveOrganizationSettingsData(
@@ -251,6 +268,15 @@ export function WorkspaceSettingsPage() {
     toast.info('Operational preferences restored to defaults');
   };
 
+  if (!canReadSettings) {
+    return (
+      <AccessDeniedState
+        title="Settings Access Restricted"
+        description="You do not have permission to view or manage organization workspace settings. Contact an organization administrator to update organizational policies or request access."
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col gap-5 max-w-4xl">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -277,8 +303,9 @@ export function WorkspaceSettingsPage() {
             type="submit"
             form="settings-form"
             size="sm"
-            disabled={saving || loading}
+            disabled={saving || loading || !canUpdateSettings}
             className="rounded-[4px] gap-1.5 text-xs"
+            title={!canUpdateSettings ? 'You do not have permission to save settings' : undefined}
           >
             {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
             <span>Save All Settings</span>

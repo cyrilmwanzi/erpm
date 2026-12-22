@@ -325,7 +325,9 @@ function parseRoleNames(roleValue: string | undefined | null): RoleName[] {
     .filter((part): part is RoleName => part in ROLE_PERMISSION_MAP);
 }
 
-export function getResolvedPermissionsForRole(roleValue: string | undefined | null): ErpPermissionsMap {
+export function getResolvedPermissionsForRole(
+  roleValue: string | undefined | null,
+): ErpPermissionsMap {
   const roles = parseRoleNames(roleValue);
   if (roles.length === 0) {
     return {};
