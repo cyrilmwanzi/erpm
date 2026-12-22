@@ -187,18 +187,12 @@ describe('permissions', () => {
 
     it('evaluates hasAnyErpPermission correctly', () => {
       expect(
-        hasAnyErpPermission(viewerSession, [
-          { auditLog: ['read'] },
-          { workflow: ['manage'] },
-        ]),
+        hasAnyErpPermission(viewerSession, [{ auditLog: ['read'] }, { workflow: ['manage'] }]),
       ).toBe(false);
 
-      expect(
-        hasAnyErpPermission(viewerSession, [
-          { auditLog: ['read'] },
-          { item: ['read'] },
-        ]),
-      ).toBe(true);
+      expect(hasAnyErpPermission(viewerSession, [{ auditLog: ['read'] }, { item: ['read'] }])).toBe(
+        true,
+      );
     });
   });
 });

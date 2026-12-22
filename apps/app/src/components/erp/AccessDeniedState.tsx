@@ -23,7 +23,12 @@ export function AccessDeniedState({
           <p className="text-[11px] font-mono text-muted-foreground pt-1">{requiredRoleHint}</p>
         ) : null}
       </div>
-      <Button variant="outline" size="sm" className="rounded-[4px] gap-1.5 text-xs" render={<Link to="/" />}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="rounded-[4px] gap-1.5 text-xs"
+        render={<Link to="/" />}
+      >
         <ArrowLeft className="size-3.5" />
         <span>Return to Dashboard</span>
       </Button>

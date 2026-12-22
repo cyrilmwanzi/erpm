@@ -53,10 +53,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
-import {
-  hasErpPermission,
-  type OrgPermissionRequirement,
-} from '@/lib/permissions';
+import { hasErpPermission, type OrgPermissionRequirement } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
