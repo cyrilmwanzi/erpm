@@ -44,7 +44,10 @@ interface MobileMoneyDialogProps {
   onStartCloudStk?: (phone: string) => Promise<ScacePendingMpesaCheckout>;
   onPollCloudTransaction?: (transactionId: string) => Promise<ScaceMpesaTransaction>;
   onVerifyCloudStatus?: (transactionId: string) => Promise<ScaceMpesaTransaction>;
-  onResendCloudStk?: (orderId: string, phone: string) => Promise<void>;
+  onResendCloudStk?: (
+    orderId: string,
+    phone: string,
+  ) => Promise<void | ScaceMpesaTransaction | { transaction?: ScaceMpesaTransaction }>;
   onCancelCloudOrder?: (orderId: string) => Promise<void>;
   onSimulateCloudCallback?: (
     transactionId: string,
@@ -231,8 +234,17 @@ export function MobileMoneyDialog({
     setResending(true);
     setError('');
     try {
-      await onResendCloudStk(pendingStk.orderId, phone.trim());
-      if (onPollCloudTransaction) {
+      const resendResult = await onResendCloudStk(pendingStk.orderId, phone.trim());
+      const nextTx =
+        resendResult && 'id' in resendResult && typeof resendResult.id === 'string'
+          ? resendResult
+          : resendResult && 'transaction' in resendResult
+            ? resendResult.transaction
+            : undefined;
+      if (nextTx?.id) {
+        setPendingStk((prev) => (prev ? { ...prev, transaction: nextTx } : prev));
+        setLiveTx(nextTx);
+      } else if (onPollCloudTransaction) {
         const refreshed = await onPollCloudTransaction(pendingStk.transaction.id);
         setLiveTx(refreshed);
       }

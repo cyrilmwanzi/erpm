@@ -1162,12 +1162,83 @@ describe("MCP Routes, Alias, SSE, Resources, OAuth 2.1 DCR & Inventory/Procureme
       }).toString(),
     });
     assert.equal(goodTokenRes.statusCode, 200);
+    assert.equal(goodTokenRes.headers["cache-control"], "no-store");
+    assert.equal(goodTokenRes.headers["pragma"], "no-cache");
+
+    // Malformed percent-encoding in Basic header returns 401 (not 500 URIError)
+    const malformedBasic = Buffer.from("%ZZ:bad").toString("base64");
+    const malformedBasicRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/token",
+      headers: {
+        authorization: `Basic ${malformedBasic}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      payload: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: confCode,
+        redirect_uri: "https://connector.example.com/oauth/callback",
+        code_verifier: verifier,
+      }).toString(),
+    });
+    assert.equal(malformedBasicRes.statusCode, 401);
+
+    // Confidential DCR client registered as client_secret_basic can also refresh via client_secret_post
+    const postRefreshRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/token",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      payload: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: confClient.client_id,
+        client_secret: confClient.client_secret,
+        refresh_token: goodTokenRes.json().refresh_token,
+      }).toString(),
+    });
+    assert.equal(postRefreshRes.statusCode, 200);
+    assert.equal(postRefreshRes.headers["cache-control"], "no-store");
+
+    // Case-insensitive "basic " header works cleanly
+    const lowercaseBasicRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/token",
+      headers: {
+        authorization: `basic ${goodBasic}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      payload: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: postRefreshRes.json().refresh_token,
+      }).toString(),
+    });
+    assert.equal(lowercaseBasicRes.statusCode, 200);
+
+    const activeConfToken = lowercaseBasicRes.json().access_token;
+
+    // MCP notifications/initialized must return HTTP 202 with an empty body
+    const notifRes = await app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: {
+        authorization: `Bearer ${activeConfToken}`,
+        "x-organization-id": "org_alpha",
+        "content-type": "application/json",
+      },
+      payload: {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      },
+    });
+    assert.equal(notifRes.statusCode, 202);
+    assert.equal(notifRes.body, "");
 
     const rpcItemsRes = await app.inject({
       method: "POST",
       url: "/api/v1/mcp/rpc",
       headers: {
-        authorization: `Bearer ${goodTokenRes.json().access_token}`,
+        authorization: `Bearer ${activeConfToken}`,
         "x-organization-id": "org_alpha",
         "content-type": "application/json",
       },

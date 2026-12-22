@@ -67,11 +67,10 @@ docker compose -f docker/docker-compose.pos.yml up -d
 
 ## Reverse Proxy Routing & Network Architecture
 
-All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts with existing proxies or services on the host and connect to the shared `scace-network` bridge network. By default, `apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` defer TLS termination and routing to your existing host Traefik/reverse proxy (such as **Dokploy** or **Coolify**). An optional bundled **Traefik v3** service (`scace-traefik`) is available behind `--profile traefik` with ports `80` and `443` exposed internally on `scace-network` only.
+All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts with existing proxies or services on the host and connect to the shared `scace-network` bridge network. `apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` configure standard Traefik container labels and Let's Encrypt SSL (`letsencrypt` certresolver) to work directly with the host server's existing Traefik instance (or PaaS proxies like **Dokploy** / **Coolify**).
 
 | Service | Container Name | Internal Target | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Proxy (Optional)** | `scace-traefik` | `http://traefik:80` / `https://traefik:443` | Optional Bundled Reverse Proxy (`--profile traefik`) |
 | **API** | `scace-api` | `http://api:3000` | REST / Fastify API & Health |
 | **ERP App** | `scace-app` | `http://app:3000` | TanStack Start ERP Web App (`app.scace.io` & `[slug].app.scace.io`) |
 | **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
@@ -88,44 +87,39 @@ All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts w
 
 `scace-app` supports both deployment modes seamlessly using the same container image:
 
-- **Apex mode (`app.scace.io`)** — Default routing uses HTTP-01 Let's Encrypt on `Host(\`${TENANT_APP_DOMAIN:-app.scace.io}\`)` with no wildcard DNS required. Users stay on `app.scace.io` and switch organizations in-place using their session's active organization context (for both cookie SSO and OAuth2 sessions).
+- **Apex mode (`app.scace.io`)** — Default routing uses HTTP-01 Let's Encrypt on `Host(`${TENANT_APP_DOMAIN:-app.scace.io}`)` with no wildcard DNS required. Users stay on `app.scace.io` and switch organizations in-place using their session's active organization context (for both cookie SSO and OAuth2 sessions).
 - **Subdomain mode (`[slug].app.scace.io`)** — Add `docker/docker-compose.wildcard.yml` to match tenant subdomains and issue a wildcard certificate via DNS-01. Subdomain requests remain strictly scoped to the subdomain's organization slug.
 
 ### Deployment Modes
 
-1. **Existing Host Proxy (Dokploy / Coolify — Recommended on PaaS)**:
-   - Layer `docker/docker-compose.proxy.yml` to attach `scace-app` to the host proxy's external Docker network:
+1. **Host Traefik / PaaS (Dokploy / Coolify / Standalone Traefik)**:
+   - Attach `scace-app` to your host Traefik Docker network (e.g., `traefik-public`, `dokploy-network`, or `coolify`) using `docker/docker-compose.proxy.yml`:
      ```bash
+     # Attach to host Traefik network
+     TRAEFIK_NETWORK=traefik-public docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml up -d
+
      # Dokploy (default PROXY_NETWORK=dokploy-network)
      PROXY_NETWORK=dokploy-network docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml up -d
 
      # Coolify (external network named coolify)
      PROXY_NETWORK=coolify docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml up -d
      ```
-   - Set `TRAEFIK_CERTRESOLVER` to match the resolver defined in your host Traefik config (default: `letsencrypt`).
+   - Set `TRAEFIK_CERTRESOLVER` to match the resolver defined in your host Traefik configuration (default: `letsencrypt`).
 2. **Optional Wildcard Subdomains (`*.app.scace.io`, DNS-01 SSL)**:
-   - Layer `docker/docker-compose.wildcard.yml` (combinable with `docker-compose.proxy.yml` and/or `--profile traefik`):
+   - Layer `docker/docker-compose.wildcard.yml`:
      ```bash
      docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml -f docker/docker-compose.wildcard.yml up -d
      ```
    - Point both `app.scace.io` and `*.app.scace.io` DNS records to your host IP.
-   - Configure `ACME_EMAIL`, `ACME_DNS_PROVIDER` (default: `cloudflare`), and provider credentials (e.g., `CF_DNS_API_TOKEN`) in root `.env`.
    - Override the wildcard resolver name with `TRAEFIK_WILDCARD_CERTRESOLVER` (defaults to `TRAEFIK_CERTRESOLVER`, then `letsencrypt-dns`).
-3. **Standalone Host with Bundled Traefik (`--profile traefik`)**:
-   - Enable the bundled `scace-traefik` service without modifying base Compose files:
-     ```bash
-     docker compose -f docker/docker-compose.app.yml --profile traefik up -d
-     ```
-   - `scace-traefik` uses `expose:` (`80` and `443`) rather than host `ports:`, avoiding port allocation errors if another proxy is present. Add a local override mapping `80:80` and `443:443` when no host proxy exists.
-   - Optional: set `ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory` while testing Let's Encrypt issuance.
-4. **Routing & Proxy Environment Variables**:
+3. **Routing & Proxy Environment Variables**:
    - `TENANT_APP_DOMAIN` (default: `app.scace.io`)
-   - `PROXY_NETWORK` (default: `dokploy-network` when using `docker-compose.proxy.yml`)
    - `TRAEFIK_ENABLE` (default: `true`)
    - `TRAEFIK_NETWORK` (default: `PROXY_NETWORK`, then `scace-network`)
    - `TRAEFIK_ENTRYPOINT` (default: `websecure`)
-   - `TRAEFIK_CERTRESOLVER` (default: `letsencrypt` — HTTP-01 apex resolver)
+   - `TRAEFIK_CERTRESOLVER` (default: `letsencrypt` — Let's Encrypt certificate resolver)
    - `TRAEFIK_WILDCARD_CERTRESOLVER` (default: `TRAEFIK_CERTRESOLVER`, then `letsencrypt-dns` — DNS-01 wildcard resolver)
+   - `PROXY_NETWORK` (default: `dokploy-network`)
    - `SCACE_NETWORK` (default: `scace-network`)
 
 ## Runtime Customization on Pre-built GHCR Images

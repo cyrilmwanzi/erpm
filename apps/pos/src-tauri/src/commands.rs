@@ -983,7 +983,7 @@ pub async fn pos_upload_delivery_file(
     );
     let mut fields = Vec::new();
     if let Some(n) = notes.filter(|v| !v.trim().is_empty()) {
-        fields.push(("notes".to_string(), n));
+        fields.push(("caption".to_string(), n));
     }
     state
         .request_multipart(&path, bytes, file_name, mime_type, fields)

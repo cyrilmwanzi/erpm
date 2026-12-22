@@ -60,7 +60,7 @@ export const DEFAULT_SCACE_AUTH_URL =
   'https://auth.scace.io';
 
 export const WEB_OAUTH_CLIENT_ID = 'scace_pos_web';
-export const WEB_OAUTH_SCOPE = 'openid profile email offline_access pos:read pos:write';
+export const WEB_OAUTH_SCOPE = '';
 
 export const BROWSER_STORAGE_KEYS = {
   apiBaseUrl: 'scace_pos_api_base_url',
@@ -593,7 +593,7 @@ export async function startWebOAuthSignIn(params?: {
     redirectUri,
     codeChallenge: pkce.codeChallenge,
     state: pkce.state,
-    scope: WEB_OAUTH_SCOPE,
+    ...(WEB_OAUTH_SCOPE ? { scope: WEB_OAUTH_SCOPE } : {}),
     organizationId: params?.organizationId,
   });
 }

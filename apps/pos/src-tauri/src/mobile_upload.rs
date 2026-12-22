@@ -251,7 +251,7 @@ impl MobileUploadManager {
                                             payload.file_name,
                                             mime_clean,
                                             vec![(
-                                                "notes".to_string(),
+                                                "caption".to_string(),
                                                 "Uploaded via POS LAN Mobile QR".to_string(),
                                             )],
                                         ))

@@ -2306,8 +2306,9 @@ export default function App() {
         onPollCloudTransaction={scaceBridge.getMpesaTransaction}
         onVerifyCloudStatus={scaceBridge.queryMpesaStatus}
         onResendCloudStk={async (orderId, phone) => {
-          await scaceBridge.resendOrderMpesaStk(orderId, phone);
+          const res = await scaceBridge.resendOrderMpesaStk(orderId, phone);
           toast.info('Re-sent M-Pesa STK prompt to customer phone');
+          return res;
         }}
         onCancelCloudOrder={async (orderId) => {
           await scaceBridge.cancelOrder(orderId, 'POS_SWITCH_TO_CASH');

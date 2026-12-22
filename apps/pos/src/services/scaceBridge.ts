@@ -2029,7 +2029,13 @@ export const scaceBridge = {
           defectReasonCode: line.damagedQty > 0 ? 'DAMAGED_OR_SHORT' : null,
           qcNotes: order.qcNotes || null,
           lotNumber: order.batchRef?.trim() || line.lotNumber || null,
-          expiresAt: line.expiresAt || null,
+          expiresAt: (() => {
+            const raw = line.expiresAt?.trim();
+            if (!raw) return null;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return `${raw}T00:00:00.000Z`;
+            const parsed = new Date(raw);
+            return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+          })(),
         })),
     };
 
@@ -2105,7 +2111,7 @@ export const scaceBridge = {
         filename: req.fileName,
         mimeType: req.mimeType,
         fields: {
-          notes: req.notes ?? `Uploaded via ${req.source}`,
+          caption: req.notes ?? `Uploaded via ${req.source}`,
         },
       },
     });
@@ -2495,11 +2501,40 @@ export const scaceBridge = {
     return raw as unknown as ScaceMpesaTransaction;
   },
 
-  resendOrderMpesaStk: async (orderId: string, mpesaPhone?: string) => {
-    const body = mpesaPhone ? { mpesaPhoneNumber: normalizeKenyaMpesaPhone(mpesaPhone) } : {};
-    return isTauriRuntime()
-      ? tauriBackend.posInitiateOrderMpesaStk(orderId, body)
-      : scaceSdk.orders.initiateOrderMpesaStkPush(orderId, body as never);
+  resendOrderMpesaStk: async (
+    orderId: string,
+    mpesaPhone: string,
+  ): Promise<{ transaction?: ScaceMpesaTransaction; stkResponse?: Record<string, unknown> }> => {
+    const normalizedPhone = normalizeKenyaMpesaPhone(mpesaPhone);
+    if (!normalizedPhone) {
+      throw new Error('A valid M-Pesa phone number is required to resend STK push.');
+    }
+    const body = { phoneNumber: normalizedPhone };
+    const res = isTauriRuntime()
+      ? await tauriBackend.posInitiateOrderMpesaStk(orderId, body)
+      : ((await scaceSdk.orders.initiateOrderMpesaStkPush(orderId, body)) as unknown as Record<
+          string,
+          unknown
+        >);
+    const txRaw = res?.transaction as Record<string, unknown> | undefined;
+    const transaction: ScaceMpesaTransaction | undefined =
+      txRaw && typeof txRaw.id === 'string' && txRaw.id
+        ? {
+            id: txRaw.id,
+            transactionNumber:
+              typeof txRaw.transactionNumber === 'string' ? txRaw.transactionNumber : undefined,
+            status: String(txRaw.status ?? 'PENDING'),
+            checkoutRequestId:
+              typeof txRaw.checkoutRequestId === 'string' ? txRaw.checkoutRequestId : undefined,
+            amountCents: Number(txRaw.amountCents ?? 0),
+            phoneNumber: String(txRaw.phoneNumber ?? normalizedPhone),
+            expiresAt: typeof txRaw.expiresAt === 'string' ? txRaw.expiresAt : undefined,
+          }
+        : undefined;
+    return {
+      transaction,
+      stkResponse: res?.stkResponse as Record<string, unknown> | undefined,
+    };
   },
 
   cancelOrder: async (orderId: string, reason = 'POS_SWITCH_TO_CASH') => {
