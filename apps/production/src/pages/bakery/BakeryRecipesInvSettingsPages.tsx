@@ -1716,7 +1716,7 @@ export function BakeryFulfillmentPage() {
 }
 
 export function BakerySettingsPage() {
-  const { bakerySettings, formatBakeryBatchId, saveBakerySettings, navigate, refreshAll } = useScace();
+  const { bakerySettings, bakeryRecipes, formatBakeryBatchId, saveBakerySettings, navigate, refreshAll } = useScace();
   const [draft, setDraft] = useState<BakerySettingsState>(bakerySettings);
 
   useEffect(() => {
@@ -1724,15 +1724,15 @@ export function BakerySettingsPage() {
   }, [bakerySettings]);
 
   const previewBread = formatBakeryBatchId(draft, {
-    recipe: { id: "RCP-SRD-04", name: "Country Sourdough Boule" },
+    recipe: bakeryRecipes[0] ? { id: bakeryRecipes[0].id, name: bakeryRecipes[0].name } : { id: "BRD-01", name: "Bread Sample" },
     wave: "Dawn (04:00)",
   });
   const previewCake = formatBakeryBatchId(draft, {
-    recipe: { id: "RCP-CAK-06", name: "Vanilla Cake" },
+    recipe: bakeryRecipes[1] ? { id: bakeryRecipes[1].id, name: bakeryRecipes[1].name } : { id: "CAK-01", name: "Cake Sample" },
     wave: "Morning (07:30)",
   });
   const previewPastry = formatBakeryBatchId(draft, {
-    recipe: { id: "RCP-CRS-01", name: "Butter Croissant" },
+    recipe: bakeryRecipes[2] ? { id: bakeryRecipes[2].id, name: bakeryRecipes[2].name } : { id: "PST-01", name: "Pastry Sample" },
     wave: "Midday (11:00)",
   });
 

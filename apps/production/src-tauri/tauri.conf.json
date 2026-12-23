@@ -4,9 +4,9 @@
   "version": "4.2.0",
   "identifier": "io.scace.production",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "bun --filter react-example dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "bun --filter react-example build",
     "frontendDist": "../dist"
   },
   "app": {

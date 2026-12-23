@@ -10,6 +10,7 @@ import {
 } from "@/src/lib/scaceApi";
 import {
   clearDesktopSession,
+  getDefaultWebApiBaseUrl,
   getDesktopApiBaseUrl,
   hasDesktopSession,
   isTauriDesktop,
@@ -157,6 +158,7 @@ interface ScaceContextValue {
   navigate: (route: RouteId, entityId?: string) => void;
   switchFacility: (mode: FacilityMode, goHome?: boolean) => void;
   selectOrganization: (orgId: string) => Promise<void>;
+  refreshOrganizations: () => Promise<void>;
   setBranch: (branchId: string) => void;
   setUserRole: (roleKey: RoleKey) => void;
   updateConnection: (patch: Partial<ConnectionConfig>) => void;
@@ -341,7 +343,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
 
   const [connection, setConnection] = useState<ConnectionConfig>(() => ({
     ...DEFAULT_CONNECTION,
-    baseUrl: normalizeApiBaseUrl(initialPrefs.baseUrl ?? DEFAULT_CONNECTION.baseUrl),
+    baseUrl: normalizeApiBaseUrl(initialPrefs.baseUrl || getDefaultWebApiBaseUrl()),
     facilityMode: initialPrefs.facilityMode ?? "factory",
     orgId: initialPrefs.orgId ?? "",
     orgSlug: initialPrefs.orgSlug ?? "",
@@ -677,7 +679,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const hydrateSession = useCallback(
-    async (client: ScaceSdk, preferredOrgId?: string) => {
+    async (client: ScaceSdk, preferredOrgId?: string): Promise<string> => {
       const me = await client.auth.me();
       const orgs: ApiOrganization[] = Array.isArray(me.organizations)
         ? me.organizations.map((o) => ({
@@ -691,12 +693,14 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         : [];
       setOrganizations(orgs);
 
-      const activeOrgId =
-        (preferredOrgId && orgs.find((o) => o.id === preferredOrgId)?.id) ??
-        me.activeOrganizationId ??
-        orgs[0]?.id ??
-        "";
-      const activeOrg = orgs.find((o) => o.id === activeOrgId) ?? null;
+      const preferredSlug = (connectionRef.current.orgSlug ?? "").trim().toLowerCase();
+      const activeOrg =
+        (preferredOrgId ? orgs.find((o) => o.id === preferredOrgId) : undefined) ??
+        (preferredSlug ? orgs.find((o) => o.slug.toLowerCase() === preferredSlug) : undefined) ??
+        (me.activeOrganizationId ? orgs.find((o) => o.id === me.activeOrganizationId) : undefined) ??
+        orgs[0] ??
+        null;
+      const activeOrgId = activeOrg?.id ?? "";
 
       let permissions = (me.activePermissions ?? undefined) as Record<string, string[]> | undefined;
       if (!permissions && activeOrgId) {
@@ -739,6 +743,21 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
           orgSlug: activeOrg.slug,
           orgName: activeOrg.name,
         }));
+      } else {
+        connectionRef.current = {
+          ...connectionRef.current,
+          orgId: "",
+          orgName: "",
+          branchId: "",
+          branchName: "",
+        };
+        setConnection((prev) => ({
+          ...prev,
+          orgId: "",
+          orgName: "",
+          branchId: "",
+          branchName: "",
+        }));
       }
 
       setIsAuthenticated(true);
@@ -748,6 +767,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         setLocations([]);
         resetOperationalState();
       }
+      return activeOrgId;
     },
     [hydrateLocationsAndData, resetOperationalState],
   );
@@ -770,9 +790,11 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
               onUnauthorized: handleUnauthorized,
             });
             try {
-              await hydrateSession(client, connectionRef.current.orgId || undefined);
+              const resolvedOrgId = await hydrateSession(client, connectionRef.current.orgId || undefined);
               if (!cancelled) {
-                const target = pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
+                const target = !resolvedOrgId
+                  ? { route: "setup" as RouteId }
+                  : (pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) });
                 navigate(target.route, target.entityId);
                 setPendingDeepLink(null);
               }
@@ -785,12 +807,17 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             }
           } else if (!cancelled && !isPublicRoute(nav.route) && nav.route !== "not-found") {
             navigate("signin");
+          } else if (!cancelled && typeof window !== "undefined" && (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/")) {
+            window.location.hash = navToHash(nav);
           }
         } else {
           const hasTok = hasWebSessionToken();
           if (hasTok && !cancelled) {
             try {
-              await hydrateSession(api, connectionRef.current.orgId || undefined);
+              const resolvedOrgId = await hydrateSession(api, connectionRef.current.orgId || undefined);
+              if (!cancelled && !resolvedOrgId) {
+                navigate("setup");
+              }
             } catch {
               clearWebSessionToken();
               setIsAuthenticated(false);
@@ -798,6 +825,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             }
           } else if (!cancelled && !isPublicRoute(nav.route) && nav.route !== "not-found") {
             navigate("signin");
+          } else if (!cancelled && typeof window !== "undefined" && (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/")) {
+            window.location.hash = navToHash(nav);
           }
         }
       } finally {
@@ -928,7 +957,12 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       if (!isTauriDesktop() && res.token && res.token !== "[stored-in-os-keyring]") {
         setWebSessionToken(res.token);
       }
-      await hydrateSession(api, res.activeOrganizationId ?? undefined);
+      const resolvedOrgId = await hydrateSession(api, res.activeOrganizationId ?? undefined);
+      if (!resolvedOrgId) {
+        navigate("setup");
+        toast.info("Select or configure an organization to continue.");
+        return;
+      }
       const next = pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
       setPendingDeepLink(null);
       navigate(next.route, next.entityId);
@@ -983,6 +1017,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     },
     [api, hydrateSession, organizations],
   );
+
+  const refreshOrganizations = useCallback(async () => {
+    try {
+      await hydrateSession(api, connectionRef.current.orgId || undefined);
+      toast.success("Organizations refreshed");
+    } catch (err) {
+      toast.error(extractApiErrorMessage(err, "Failed to refresh organizations."));
+    }
+  }, [api, hydrateSession]);
 
   const switchFacility = useCallback(
     (mode: FacilityMode, goHome = true) => {
@@ -1908,6 +1951,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         navigate,
         switchFacility,
         selectOrganization,
+        refreshOrganizations,
         setBranch,
         setUserRole,
         updateConnection,

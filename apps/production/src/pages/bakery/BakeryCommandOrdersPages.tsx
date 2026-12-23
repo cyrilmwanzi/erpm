@@ -42,23 +42,62 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 
 export function BakeryCommandPage() {
-  const { connection, bakeryBatches, bakeryQa, bakerySettings, bakeryLots, navigate } = useScace();
+  const { connection, bakeryBatches, bakeryQa, bakeryOvens, bakerySettings, bakeryLots, navigate } = useScace();
   const [waveFilter, setWaveFilter] = useState<"ALL" | "Dawn" | "Morning" | "Midday">("ALL");
 
   const activeCount = bakeryBatches.filter((b) =>
     ["BAKING", "PROOFING", "MIXING", "IN_OVEN", "QUEUED"].includes(b.status),
   ).length;
   const proofingCount = bakeryBatches.filter((b) => b.status === "PROOFING").length;
-  const qaHoldCount = bakeryQa.filter((q) => q.status === "QA_HOLD").length;
-  const expiringYeast = bakeryLots.find((l) => l.status === "USE_FIRST" && l.category === "YEAST") ?? bakeryLots.find((l) => l.status === "USE_FIRST");
+  const qaHoldItems = bakeryQa.filter((q) => q.status === "QA_HOLD");
+  const expiringLots = bakeryLots.filter((l) => l.status === "USE_FIRST" || l.status === "QUARANTINE" || l.status === "LOW");
+  const totalOvens = bakeryOvens.length;
+  const assignedOvens = bakeryOvens.filter((o) => Boolean(o.currentBatchId)).length;
+  const ovenUtilizationPct = totalOvens > 0 ? Math.round((assignedOvens / totalOvens) * 100) : 0;
+
+  const alerts = useMemo(() => {
+    const list: Array<{
+      id: string;
+      tone: "warning" | "destructive" | "tertiary";
+      tag: string;
+      message: string;
+      cta?: string;
+      onClick: () => void;
+    }> = [];
+
+    for (const q of qaHoldItems.slice(0, 2)) {
+      list.push({
+        id: `bqa-${q.id}`,
+        tone: "warning",
+        tag: "QA_HOLD",
+        message: `${q.batchId} (${q.product}) awaiting post-bake QA sign-off.`,
+        cta: "Open QA Gate →",
+        onClick: () => navigate("b-qa-detail", q.batchId),
+      });
+    }
+
+    for (const lot of expiringLots.slice(0, 2)) {
+      list.push({
+        id: `blot-${lot.id}`,
+        tone: lot.status === "QUARANTINE" ? "destructive" : "tertiary",
+        tag: lot.status,
+        message: `${lot.id} ${lot.ingredient} · ${lot.qtyOnHand} ${lot.unit} in ${lot.storage}.`,
+        cta: "Inspect Inventory →",
+        onClick: () => navigate("b-inventory"),
+      });
+    }
+
+    return list;
+  }, [qaHoldItems, expiringLots, navigate]);
 
   const rows = bakeryBatches.filter((b) => waveFilter === "ALL" || b.wave.startsWith(waveFilter));
+  const locationLabel = connection.branchName || connection.orgName || "active facility";
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Bakery Command Center"
-        subtitle={`Production wave schedules, recipe bake targets, and post-bake QA gates for ${connection.branchName}.`}
+        subtitle={`Production wave schedules, recipe bake targets, and post-bake QA gates for ${locationLabel}.`}
         actions={
           <>
             <Button variant="outline" onClick={() => navigate("b-schedule")}>
@@ -67,7 +106,7 @@ export function BakeryCommandPage() {
             </Button>
             <Button onClick={() => navigate("b-qa")}>
               <ClipboardCheck className="h-3.5 w-3.5" />
-              Inspect QA Gate ({qaHoldCount})
+              Inspect QA Gate ({qaHoldItems.length})
             </Button>
           </>
         }
@@ -76,26 +115,26 @@ export function BakeryCommandPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
           label="Active Dough Batches"
-          value={activeCount + 10}
+          value={activeCount}
           statusTag="BAKING · PROOF"
           statusTone="info"
-          subtext={`${proofingCount + 5} in proofing`}
+          subtext={`${proofingCount} in proofing`}
           onClick={() => navigate("b-batches")}
         />
         <KpiCard
           label="Awaiting Post-Bake QA"
-          value={qaHoldCount}
+          value={qaHoldItems.length}
           statusTag="QA_HOLD"
-          statusTone="warning"
-          subtext={qaHoldCount > 0 ? "1 cooling > 45m" : "All batches cleared"}
+          statusTone={qaHoldItems.length > 0 ? "warning" : "success"}
+          subtext={qaHoldItems.length > 0 ? "Awaiting sign-off" : "All batches cleared"}
           onClick={() => navigate("b-qa")}
         />
         <KpiCard
-          label="Oven Deck Utilization"
-          value="88%"
+          label="Oven Utilization"
+          value={totalOvens > 0 ? `${ovenUtilizationPct}%` : "—"}
           statusTag="DECK SCHEDULE"
           statusTone="tertiary"
-          subtext="7 of 8 decks assigned"
+          subtext={totalOvens > 0 ? `${assignedOvens} of ${totalOvens} ovens assigned` : "No work centers loaded"}
           onClick={() => navigate("b-schedule")}
         />
         <KpiCard
@@ -103,7 +142,7 @@ export function BakeryCommandPage() {
           value={`${bakerySettings.prooferTempC} °C`}
           statusTag="RECIPE SPEC"
           statusTone="success"
-          subtext={`${bakerySettings.prooferHumidityPct}% RH target · Box A & B`}
+          subtext={`${bakerySettings.prooferHumidityPct}% RH target`}
           onClick={() => navigate("b-settings")}
         />
       </div>
@@ -173,63 +212,48 @@ export function BakeryCommandPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Food Safety &amp; Alerts</CardTitle>
-                <Badge variant="warning">3 active</Badge>
+                <Badge variant={alerts.length > 0 ? "warning" : "success"}>
+                  {alerts.length} active
+                </Badge>
               </div>
             </CardHeader>
             <CardContent className="space-y-2">
-              <button
-                type="button"
-                onClick={() => navigate("b-qa-detail", "BAK-4088")}
-                className="flex w-full items-start gap-2.5 rounded-[4px] border border-warning/30 bg-warning-bg/50 p-2.5 text-left hover:bg-warning-bg cursor-pointer"
-              >
-                <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] font-bold text-warning-fg">QA_HOLD</span>
-                    <span className="font-mono text-[10px] text-warning-fg/70">12m ago</span>
-                  </div>
-                  <div className="text-[11px] text-warning-fg mt-0.5">
-                    BAK-4088 Croissant batch awaiting manager core-temp &amp; flakiness sign-off.
-                  </div>
-                  <div className="text-[10px] font-semibold text-primary mt-1">Open QA Gate →</div>
+              {alerts.length === 0 ? (
+                <div className="flex items-center gap-2 rounded-[4px] border border-border bg-background p-3 text-xs text-muted-foreground">
+                  <CheckCircle2 className="h-4 w-4 text-success shrink-0" />
+                  No active QA holds or flagged ingredient lots.
                 </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate("b-order-detail", "BKO-4406")}
-                className="flex w-full items-start gap-2.5 rounded-[4px] border border-tertiary/25 bg-tertiary-container/40 p-2.5 text-left hover:bg-tertiary-container/60 cursor-pointer"
-              >
-                <AlertTriangle className="h-4 w-4 text-tertiary shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] font-bold text-tertiary-foreground">ALLERGEN_CHANGEOVER</span>
-                    <span className="font-mono text-[10px] text-tertiary-foreground/70">28m ago</span>
-                  </div>
-                  <div className="text-[11px] text-tertiary-foreground mt-0.5">
-                    Bench 02 requires Sesame &amp; Tree Nut sanitation swab before Brioche run.
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate("b-inventory")}
-                className="flex w-full items-start gap-2.5 rounded-[4px] border border-destructive/30 bg-destructive-bg/50 p-2.5 text-left hover:bg-destructive-bg cursor-pointer"
-              >
-                <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] font-bold text-destructive-fg">YEAST_LOT_EXPIRY</span>
-                    <span className="font-mono text-[10px] text-destructive-fg/70">1h ago</span>
-                  </div>
-                  <div className="text-[11px] text-destructive-fg mt-0.5">
-                    {expiringYeast
-                      ? `${expiringYeast.id} ${expiringYeast.ingredient} expires soon (${expiringYeast.qtyOnHand} ${expiringYeast.unit} in ${expiringYeast.storage}).`
-                      : "LOT-YST-209 Fresh Cake Yeast expires in 36h."}
-                  </div>
-                </div>
-              </button>
+              ) : (
+                alerts.map((alert) => (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={alert.onClick}
+                    className={
+                      alert.tone === "warning"
+                        ? "flex w-full items-start gap-2.5 rounded-[4px] border border-warning/30 bg-warning-bg/50 p-2.5 text-left hover:bg-warning-bg cursor-pointer"
+                        : alert.tone === "destructive"
+                          ? "flex w-full items-start gap-2.5 rounded-[4px] border border-destructive/30 bg-destructive-bg/50 p-2.5 text-left hover:bg-destructive-bg cursor-pointer"
+                          : "flex w-full items-start gap-2.5 rounded-[4px] border border-tertiary/25 bg-tertiary-container/40 p-2.5 text-left hover:bg-tertiary-container/60 cursor-pointer"
+                    }
+                  >
+                    <AlertTriangle
+                      className={`h-4 w-4 shrink-0 mt-0.5 ${
+                        alert.tone === "warning"
+                          ? "text-warning"
+                          : alert.tone === "destructive"
+                            ? "text-destructive"
+                            : "text-tertiary"
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] font-bold text-foreground">{alert.tag}</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">{alert.message}</div>
+                      {alert.cta && <div className="text-[10px] font-semibold text-primary mt-1">{alert.cta}</div>}
+                    </div>
+                  </button>
+                ))
+              )}
             </CardContent>
           </Card>
 
@@ -425,10 +449,10 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
   const [justQueued, setJustQueued] = useState(false);
   const [expandedItemIds, setExpandedItemIds] = useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
-  const [newRecipeId, setNewRecipeId] = useState(bakeryRecipes.find((r) => r.id === "RCP-CAK-06")?.id ?? bakeryRecipes[0]?.id ?? "");
+  const [newRecipeId, setNewRecipeId] = useState(bakeryRecipes[0]?.id ?? "");
   const [newName, setNewName] = useState("");
   const [newQty, setNewQty] = useState(12);
-  const [newStation, setNewStation] = useState("Pastry Deck 01 · Bench A");
+  const [newStation, setNewStation] = useState("");
   const [overrideCtx, setOverrideCtx] = useState<{
     mode: "SINGLE" | "ALL";
     lineItemId?: string;
@@ -477,11 +501,11 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
   );
 
   const handleOpenAdd = () => {
-    const defaultRecipe = bakeryRecipes.find((r) => r.id === "RCP-CAK-06") ?? bakeryRecipes[0];
+    const defaultRecipe = bakeryRecipes[0];
     setNewRecipeId(defaultRecipe?.id ?? "");
     setNewName(defaultRecipe?.name ?? "");
     setNewQty(defaultRecipe?.defaultYield ?? 12);
-    setNewStation("Pastry Deck 01 · Bench A");
+    setNewStation("");
     setAddOpen(true);
   };
 
@@ -901,19 +925,11 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label>Target Station / Oven</Label>
-                <select
+                <Input
                   value={newStation}
                   onChange={(e) => setNewStation(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>Pastry Deck 01 · Bench A</option>
-                  <option>Pastry Deck 01 · Bench B</option>
-                  <option>Deck Oven 01 · Hearth A</option>
-                  <option>Rack Oven 01 · Pastry</option>
-                  <option>Rack Oven 02</option>
-                  <option>Convection 02 · Pastry</option>
-                  <option>Spiral Mixer 02</option>
-                </select>
+                  placeholder="Enter target station or oven"
+                />
               </div>
             </div>
 

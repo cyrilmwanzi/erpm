@@ -33,7 +33,7 @@ import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import type { FactoryOrder, FactoryOrderLineItem } from "@/src/types/scace";
 
 export function FactoryOrdersPage() {
-  const { factoryOrders, factoryBatches, navigate } = useScace();
+  const { connection, factoryOrders, factoryBatches, navigate } = useScace();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
@@ -69,7 +69,7 @@ export function FactoryOrdersPage() {
           value={`${totalUnits.toLocaleString()} u`}
           statusTag={`${factoryOrders.length} ORDERS`}
           statusTone="info"
-          subtext="Across active Newark lines"
+          subtext={connection.branchName ? `Active location: ${connection.branchName}` : "Across active work centers"}
         />
         <KpiCard
           label="Pending Review"
@@ -206,8 +206,8 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
   const [overrideOpen, setOverrideOpen] = useState(false);
 
-  const [station, setStation] = useState("Line A-04 · Cell 1");
-  const [operator, setOperator] = useState("J. Ortiz");
+  const [station, setStation] = useState("");
+  const [operator, setOperator] = useState(user.name !== "Signed Out" ? user.name : "");
   const [shift, setShift] = useState<"Shift A" | "Shift B">("Shift A");
   const [priority, setPriority] = useState<"RUSH" | "HIGH" | "NORMAL">(order?.priority ?? "NORMAL");
   const [targetQty, setTargetQty] = useState(order?.qty ?? 100);
@@ -217,7 +217,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
   const [newName, setNewName] = useState(specs[0]?.name ?? "");
   const [newQty, setNewQty] = useState(25);
   const [newUnit, setNewUnit] = useState("pcs");
-  const [newStation, setNewStation] = useState("Line A-04 · Cell 1");
+  const [newStation, setNewStation] = useState("");
 
   const lineItems: FactoryOrderLineItem[] = useMemo(() => {
     if (!order) return [];
@@ -230,7 +230,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
         subtitle: `Spec ${order.specId}`,
         qty: order.qty,
         unit: order.unit,
-        targetStation: "Line A-04 · Cell 1",
+        targetStation: "Production",
         status: "NOT_QUEUED",
       },
     ];
@@ -296,7 +296,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
   const openLaunchModal = (item?: FactoryOrderLineItem) => {
     setLaunchItem(item ?? null);
     setTargetQty(item?.qty ?? order.qty);
-    setStation(item?.targetStation ?? "Line A-04 · Cell 1");
+    setStation(item?.targetStation ?? "");
     setPriority(order.priority);
     setSelectedLotId(order.reservedLots[0]?.lotId ?? lots[0]?.id ?? "");
     setLaunchOpen(true);
@@ -339,7 +339,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
     setNewName(def?.name ?? "");
     setNewQty(25);
     setNewUnit("pcs");
-    setNewStation("Line A-04 · Cell 1");
+    setNewStation("");
     setAddOpen(true);
   };
 
@@ -749,16 +749,11 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
               </div>
               <div className="space-y-1.5 sm:col-span-2">
                 <Label>Target Station / Cell</Label>
-                <select
+                <Input
                   value={newStation}
                   onChange={(e) => setNewStation(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>Line A-04 · Cell 1</option>
-                  <option>Line A-02 · Torque</option>
-                  <option>Line B-01 · Assembly</option>
-                  <option>Pack Cell 03</option>
-                </select>
+                  placeholder="Enter target station or work center"
+                />
               </div>
             </div>
 
@@ -816,30 +811,19 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Station / Cell</Label>
-                <select
+                <Input
                   value={station}
                   onChange={(e) => setStation(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>Line A-04 · Cell 1</option>
-                  <option>Line A-02 · Torque</option>
-                  <option>Line B-01 · Assembly</option>
-                  <option>Pack Cell 03</option>
-                </select>
+                  placeholder="Enter target work center"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label>Assigned Operator</Label>
-                <select
+                <Input
                   value={operator}
                   onChange={(e) => setOperator(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>J. Ortiz</option>
-                  <option>R. Chen</option>
-                  <option>E. Morales</option>
-                  <option>A. Kim</option>
-                  <option>Unassigned</option>
-                </select>
+                  placeholder="Enter operator name"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label>Shift</Label>

@@ -19,6 +19,7 @@ import { Badge } from "@scace/ui/badge";
 import { Button } from "@scace/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import { Checkbox } from "@scace/ui/checkbox";
+import { Input } from "@scace/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import { Textarea } from "@scace/ui/textarea";
@@ -277,16 +278,16 @@ export function BakeryStationPage() {
             <CardTitle>Queued From Orders ({queuedFromOrders.length})</CardTitle>
             <CardDescription>Cake &amp; pastry batches pushed from wholesale order production for the 14:00 drop window</CardDescription>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => navigate("b-order-detail", "BKO-4406")}>
-            Open Order BKO-4406 <ArrowRight className="h-3 w-3" />
+          <Button variant="ghost" size="sm" onClick={() => navigate("b-orders")}>
+            Open Orders <ArrowRight className="h-3 w-3" />
           </Button>
         </CardHeader>
         <CardContent className="space-y-2">
           {queuedFromOrders.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-dashed border-border p-4 text-xs text-muted-foreground">
-              <span>No unstarted order-sourced batches in queue. Push line items from BKO-4406 to populate this queue.</span>
-              <Button size="sm" variant="outline" onClick={() => navigate("b-order-detail", "BKO-4406")}>
-                Go to BKO-4406
+              <span>No unstarted order-sourced batches in queue. Push line items from a bakery order to populate this queue.</span>
+              <Button size="sm" variant="outline" onClick={() => navigate("b-orders")}>
+                Open Orders
               </Button>
             </div>
           ) : (
@@ -492,15 +493,11 @@ export function BakeryQaDetailPage({ batchId }: { batchId?: string }) {
             <CardContent className="space-y-3">
               <div className="space-y-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">QA Inspector</span>
-                <select
+                <Input
                   value={inspector}
                   onChange={(e) => setInspector(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>S. Chen (QA Manager)</option>
-                  <option>L. Moretti (Head Baker)</option>
-                  <option>M. Dubois (Pastry Lead)</option>
-                </select>
+                  placeholder="Enter inspector name"
+                />
               </div>
               <div className="space-y-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Inspection Notes</span>

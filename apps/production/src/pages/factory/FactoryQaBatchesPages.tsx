@@ -351,10 +351,10 @@ export function FactoryBatchesPage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [newOpen, setNewOpen] = useState(false);
 
-  const [orderId, setOrderId] = useState(factoryOrders[0]?.id ?? "ORD-9042");
-  const [specId, setSpecId] = useState(specs[0]?.id ?? "SPEC-VALVE-22");
-  const [station, setStation] = useState("Line A-04 · Cell 1");
-  const [operator, setOperator] = useState("J. Ortiz");
+  const [orderId, setOrderId] = useState(factoryOrders[0]?.id ?? "");
+  const [specId, setSpecId] = useState(specs[0]?.id ?? "");
+  const [station, setStation] = useState("");
+  const [operator, setOperator] = useState(user.name !== "Signed Out" ? user.name : "");
   const [shift, setShift] = useState<"Shift A" | "Shift B">("Shift A");
   const [priority, setPriority] = useState<"RUSH" | "HIGH" | "NORMAL">("NORMAL");
   const [outputTarget, setOutputTarget] = useState(120);
@@ -558,30 +558,19 @@ export function FactoryBatchesPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>Work Center</Label>
-                <select
+                <Input
                   value={station}
                   onChange={(e) => setStation(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>Line A-04 · Cell 1</option>
-                  <option>Line A-02 · Torque</option>
-                  <option>Line B-01 · Assembly</option>
-                  <option>Pack Cell 03</option>
-                </select>
+                  placeholder="Enter work center"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label>Operator</Label>
-                <select
+                <Input
                   value={operator}
                   onChange={(e) => setOperator(e.target.value)}
-                  className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-                >
-                  <option>J. Ortiz</option>
-                  <option>R. Chen</option>
-                  <option>E. Morales</option>
-                  <option>A. Kim</option>
-                  <option>Unassigned</option>
-                </select>
+                  placeholder="Enter operator name"
+                />
               </div>
               <div className="space-y-1.5">
                 <Label>Shift</Label>

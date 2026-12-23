@@ -156,7 +156,7 @@ jobs:
             echo "### Changesets Release PR"
             echo ""
             if [ -n "$PR_NUMBER" ]; then
-              echo "Opened/updated **Version Packages** PR [#${PR_NUMBER}](https://github.com/${GITHUB_REPOSITORY}/pull/${PR_NUMBER}). Merging this PR to \`main\` will automatically publish the unified \`vX.Y.Z\` GitHub Release, \`@scace/sdk\`, POS web and desktop bundles, Android APK, and GHCR images."
+              echo "Opened/updated **Version Packages** PR [#${PR_NUMBER}](https://github.com/${GITHUB_REPOSITORY}/pull/${PR_NUMBER}). Merging this PR to \`main\` will automatically publish the unified \`vX.Y.Z\` GitHub Release, \`@scace/sdk\`, POS and Production web and desktop bundles, Android APK, and GHCR images."
             else
               echo "No Version Packages PR changes were required."
             fi
@@ -323,7 +323,8 @@ jobs:
               `- **GitHub Release**: ${releaseUrl}`,
               sdkLine,
               `- **POS**: web bundle and cross-platform desktop installers`,
-              `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs,pos}:${version}\``,
+              `- **Production**: web bundle and cross-platform desktop installers`,
+              `- **Docker Images**: \`ghcr.io/${ownerLower}/scace-{api,auth,docs,pos,production,app}:${version}\``,
               `- **Android APK**: \`scace-v${version}.apk\` (building and attaching to release)`,
             ].join("\n");
 
@@ -362,7 +363,7 @@ jobs:
             if [ "$TAGS_PUSH_STATUS" = "partial-workflows-permission" ]; then
               echo "- **Git Tags**: created \`v${RELEASE_VERSION}\` via GitHub Release (skipped package tags blocked by \`.github/workflows/*\` \`GITHUB_TOKEN\` restriction${WORKFLOW_BLOCKED_TAGS:+: \`${WORKFLOW_BLOCKED_TAGS}\`})"
             fi
-            echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs,pos}:${RELEASE_VERSION}\`"
+            echo "- **Docker**: \`ghcr.io/${OWNER_LOWER}/scace-{api,auth,docs,pos,production,app}:${RELEASE_VERSION}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   pos-web-release:
@@ -537,6 +538,187 @@ jobs:
             exit 1
           fi
           echo "Uploading ${#assets[@]} POS release asset(s) to ${GH_REPO}@${TAG}:"
+          printf '  %s\n' "${assets[@]}"
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
+
+  production-web-release:
+    name: Build Production Web Release Bundle
+    needs: [check-changesets, ci, publish-release]
+    if: ${{ needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma client and build workspace SDK
+        run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
+
+      - name: Build Production web bundle
+        run: bun --filter react-example build
+
+      - name: Package Production web bundle
+        run: tar -czf scace-production-web.tar.gz -C apps/production dist server.mjs package.json
+
+      - name: Upload Production web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-production-web
+          path: scace-production-web.tar.gz
+          retention-days: 7
+
+  production-desktop-release:
+    name: Build Production Desktop Installers (${{ matrix.platform }})
+    needs: [check-changesets, ci, publish-release]
+    if: ${{ needs.publish-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            bundle_path: apps/production/src-tauri/target/release/bundle
+            rust_targets: ""
+            args: ""
+          - platform: windows-latest
+            bundle_path: apps/production/src-tauri/target/release/bundle
+            rust_targets: ""
+            args: ""
+          - platform: macos-latest
+            bundle_path: apps/production/src-tauri/target/universal-apple-darwin/release/bundle
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma client and build workspace SDK
+        run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libdbus-1-dev \
+            libsecret-1-dev \
+            pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/production/src-tauri -> target
+
+      - name: Build Production Tauri installer
+        working-directory: apps/production
+        run: bunx --yes @tauri-apps/cli@2.12.6 build ${{ matrix.args }}
+
+      - name: Stage Production desktop installers
+        shell: bash
+        run: |
+          mkdir -p production-dist
+          find "${{ matrix.bundle_path }}" -maxdepth 2 -type f \( \
+            -name "*.dmg" -o \
+            -name "*.AppImage" -o \
+            -name "*.deb" -o \
+            -name "*.rpm" -o \
+            -name "*.msi" -o \
+            -name "*.exe" -o \
+            -name "*.zip" -o \
+            -name "*.sig" -o \
+            \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" -exec cp -v {} production-dist/ \;
+
+      - name: Upload Production desktop installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-production-${{ matrix.platform }}
+          path: production-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  attach-production-release-assets:
+    name: Attach Production Assets to Unified GitHub Release
+    needs: [check-changesets, publish-release, production-web-release, production-desktop-release]
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' && needs.production-web-release.result == 'success' && needs.production-desktop-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Production release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: scace-production-*
+          path: release-assets
+          merge-multiple: false
+
+      - name: Attach Production assets to unified release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.check-changesets.outputs.current_version }}
+        run: |
+          mkdir -p final-production-assets
+          rm -rf final-production-assets/*
+          find release-assets -type f \( \
+            -name "*.dmg" -o \
+            -name "*.AppImage" -o \
+            -name "*.deb" -o \
+            -name "*.rpm" -o \
+            -name "*.msi" -o \
+            -name "*.exe" -o \
+            -name "*.zip" -o \
+            -name "*.sig" -o \
+            -name "scace-production-web.tar.gz" -o \
+            \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" ! -path "*/tools/*" ! -path "*/share/*" ! -path "*/data/*" ! -path "*/control/*" ! -path "*.app/*" ! -path "*.AppDir/*" -exec cp -v {} final-production-assets/ \;
+
+          mapfile -d '' assets < <(find final-production-assets -maxdepth 1 -type f -print0 | sort -z)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "ERROR: No Production release assets were downloaded or matched."
+            exit 1
+          fi
+          echo "Uploading ${#assets[@]} Production release asset(s) to ${GH_REPO}@${TAG}:"
           printf '  %s\n' "${assets[@]}"
           if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes

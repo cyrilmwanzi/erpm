@@ -1081,18 +1081,18 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
 }
 
 export function BakeryNewBatchPage() {
-  const { bakeryRecipes, bakeryLots, bakeryOvens, formatBakeryBatchId, createBakeryBatch, navigate } = useScace();
-  const [recipeId, setRecipeId] = useState(bakeryRecipes[0]?.id ?? "RCP-SRD-04");
+  const { user, bakeryRecipes, bakeryLots, bakeryOvens, formatBakeryBatchId, createBakeryBatch, navigate } = useScace();
+  const [recipeId, setRecipeId] = useState(bakeryRecipes[0]?.id ?? "");
   const [productTemplate, setProductTemplate] = useState<BakeryProductTemplate>(() =>
     inferProductTemplate(bakeryRecipes[0]),
   );
-  const [station, setStation] = useState(bakeryOvens[0]?.equipment ?? "Deck Oven 01 · Hearth A");
-  const [baker, setBaker] = useState("L. Moretti");
+  const [station, setStation] = useState(bakeryOvens[0]?.equipment ?? "");
+  const [baker, setBaker] = useState(user.name !== "Signed Out" ? user.name : "");
   const [wave, setWave] = useState<BakeryBatch["wave"]>("Morning (07:30)");
   const [priority, setPriority] = useState<"STANDARD" | "RUSH">("STANDARD");
   const [yieldTarget, setYieldTarget] = useState(bakeryRecipes[0]?.defaultYield ?? 120);
   const [flourLot, setFlourLot] = useState(
-    bakeryLots.find((l) => l.category === "FLOUR")?.id ?? bakeryLots[0]?.id ?? "LOT-FLR-884",
+    bakeryLots.find((l) => l.category === "FLOUR")?.id ?? bakeryLots[0]?.id ?? "",
   );
 
   const selectedRecipe = bakeryRecipes.find((r) => r.id === recipeId) ?? bakeryRecipes[0];
@@ -1121,7 +1121,7 @@ export function BakeryNewBatchPage() {
     const created = createBakeryBatch({
       recipeId,
       station,
-      baker: baker.trim() || "L. Moretti",
+      baker: baker.trim() || (user.name !== "Signed Out" ? user.name : "Unassigned"),
       wave,
       yieldTarget: Math.max(1, Number(yieldTarget) || 60),
       flourLot,

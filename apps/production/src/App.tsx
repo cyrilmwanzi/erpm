@@ -62,7 +62,7 @@ import {
 import { isPublicRoute } from "@/src/lib/routing";
 
 function ScaceRouter() {
-  const { nav, authChecked, isAuthenticated } = useScace();
+  const { nav, authChecked, isAuthenticated, connection } = useScace();
 
   if (nav.route === "setup") return <SetupPage />;
   if (nav.route === "not-found") return <NotFoundPage />;
@@ -80,6 +80,10 @@ function ScaceRouter() {
 
   if (nav.route === "signin" || (!isAuthenticated && !isPublicRoute(nav.route))) {
     return <SignInPage />;
+  }
+
+  if (isAuthenticated && !connection.orgId) {
+    return <SetupPage />;
   }
 
   const renderPage = () => {

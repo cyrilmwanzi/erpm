@@ -48,6 +48,9 @@ jobs:
           - target: pos
             dockerfile: apps/pos/Dockerfile
             image_suffix: scace-pos
+          - target: production
+            dockerfile: apps/production/Dockerfile
+            image_suffix: scace-production
           - target: app
             dockerfile: apps/app/Dockerfile
             image_suffix: scace-app
@@ -281,6 +284,43 @@ jobs:
           curl -sSf http://127.0.0.1:3003/runtime-config.json | grep -q 'auth.scace.test'
           curl -sSf http://127.0.0.1:3003/ | grep -q '__SCACE_POS_RUNTIME_CONFIG__'
           curl -sSf http://127.0.0.1:3003/ | grep -q 'api.scace.test'
+
+      - name: Smoke test Production web container
+        if: ${{ matrix.target == 'production' }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f scace-smoke-production >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name scace-smoke-production \
+            -p 127.0.0.1:3005:3000 \
+            -e SCACE_API_URL=https://api.scace.test \
+            -e SCACE_PUBLIC_API_URL=https://api.scace.test \
+            -e SCACE_AUTH_PORTAL_URL=https://auth.scace.test \
+            scace-smoke-production:ci
+
+          READY="false"
+          for i in $(seq 1 30); do
+            if curl -sSf http://127.0.0.1:3005/healthz >/dev/null 2>&1; then
+              READY="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "Production web container failed smoke check. Container logs:"
+            docker logs scace-smoke-production || true
+            exit 1
+          fi
+
+          curl -sSf http://127.0.0.1:3005/healthz | grep -q '"status":"ok"'
+          curl -sSf http://127.0.0.1:3005/runtime-config.json | grep -q 'api.scace.test'
+          curl -sSf http://127.0.0.1:3005/runtime-config.json | grep -q 'auth.scace.test'
+          curl -sSf http://127.0.0.1:3005/ | grep -q '__SCACE_PRODUCTION_RUNTIME_CONFIG__'
+          curl -sSf http://127.0.0.1:3005/ | grep -q 'api.scace.test'
 
       - name: Smoke test Scace ERP container
         if: ${{ matrix.target == 'app' }}

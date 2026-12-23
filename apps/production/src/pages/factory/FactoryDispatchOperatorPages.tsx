@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, KeyRound, Pause, Play, Printer, UserCheck } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowRight, CheckCircle2, KeyRound, Pause, Play, Printer, ShieldCheck } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
 import { resolveUserPermissions } from "@/src/lib/permissions";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
+import { EmptyState } from "@/src/components/shared/EmptyState";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
 import { Button } from "@scace/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
@@ -30,19 +30,49 @@ export function FactoryDispatchPage() {
   const unassigned = factoryBatches.filter((b) => b.operator === "Unassigned" || b.status === "SCHEDULED");
 
   const [assignBatch, setAssignBatch] = useState<FactoryBatch | null>(null);
-  const [pickedOperator, setPickedOperator] = useState("R. Chen");
-  const [pickedStation, setPickedStation] = useState("Line A-04 · Cell 1");
+  const [pickedOperator, setPickedOperator] = useState(user.name || "");
+  const [pickedStation, setPickedStation] = useState("");
 
-  const operatorLoads = [
-    { name: "J. Ortiz", line: "Line A-04", load: 86, status: "ACTIVE" },
-    { name: "R. Chen", line: "Line A-02", load: 74, status: "ACTIVE" },
-    { name: "E. Morales", line: "Line B-01", load: 96, status: "FULL" },
-    { name: "A. Kim", line: "Pack Cell 03", load: 92, status: "FULL" },
-  ];
+  const knownOperators = useMemo(() => {
+    const names = new Set<string>();
+    if (user.name && user.name !== "Signed Out") names.add(user.name);
+    for (const b of factoryBatches) {
+      if (b.operator && b.operator !== "Unassigned") names.add(b.operator);
+    }
+    return [...names];
+  }, [factoryBatches, user.name]);
+
+  const knownStations = useMemo(() => {
+    const stations = new Set<string>();
+    for (const b of factoryBatches) {
+      if (b.station) stations.add(b.station);
+    }
+    return [...stations];
+  }, [factoryBatches]);
+
+  const operatorLoads = useMemo(() => {
+    const map = new Map<string, { name: string; line: string; count: number }>();
+    for (const b of factoryBatches) {
+      if (b.status === "RELEASED" || b.status === "REJECTED") continue;
+      if (!b.operator || b.operator === "Unassigned") continue;
+      const existing = map.get(b.operator);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(b.operator, { name: b.operator, line: b.station || "Production", count: 1 });
+      }
+    }
+    return [...map.values()].map((item) => ({
+      name: item.name,
+      line: item.line,
+      count: item.count,
+      load: Math.min(100, item.count * 35),
+    }));
+  }, [factoryBatches]);
 
   const handleConfirmAssign = () => {
     if (!assignBatch) return;
-    assignBatchOperator(assignBatch.id, pickedOperator, pickedStation);
+    assignBatchOperator(assignBatch.id, pickedOperator.trim() || "Unassigned", pickedStation.trim() || undefined);
     setAssignBatch(null);
   };
 
@@ -61,31 +91,40 @@ export function FactoryDispatchPage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card className="xl:col-span-2">
           <CardHeader>
-            <CardTitle>Capacity Load Board · Shift A</CardTitle>
+            <CardTitle>Capacity Load Board</CardTitle>
             <CardDescription>Click any batch to open its Electronic Batch Record</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {factoryBatches.filter((b) => b.status !== "SCHEDULED").map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => navigate("f-batch-detail", b.id)}
-                className="flex w-full flex-col gap-2 rounded-[6px] border border-border bg-background p-3 text-left hover:border-primary/50 cursor-pointer"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-primary">{b.id}</span>
-                    <span className="text-xs font-medium text-foreground">{b.product}</span>
+            {factoryBatches.filter((b) => b.status !== "SCHEDULED").length === 0 ? (
+              <EmptyState
+                title="No active batches scheduled"
+                description="Schedule or launch a production batch to view live capacity."
+                actionLabel="Open Batches"
+                onAction={() => navigate("f-batches")}
+              />
+            ) : (
+              factoryBatches.filter((b) => b.status !== "SCHEDULED").map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => navigate("f-batch-detail", b.id)}
+                  className="flex w-full flex-col gap-2 rounded-[6px] border border-border bg-background p-3 text-left hover:border-primary/50 cursor-pointer"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-primary">{b.id}</span>
+                      <span className="text-xs font-medium text-foreground">{b.product}</span>
+                    </div>
+                    <StatusBadge status={b.status} />
                   </div>
-                  <StatusBadge status={b.status} />
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>{b.station} · {b.operator}</span>
-                  <span className="font-mono tabular-nums">{b.window} · {b.progress}%</span>
-                </div>
-                <Progress value={b.progress} />
-              </button>
-            ))}
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>{b.station} · {b.operator}</span>
+                    <span className="font-mono tabular-nums">{b.window} · {b.progress}%</span>
+                  </div>
+                  <Progress value={b.progress} />
+                </button>
+              ))
+            )}
           </CardContent>
         </Card>
 
@@ -113,14 +152,14 @@ export function FactoryDispatchPage() {
                       size="sm"
                       className="w-full"
                       disabled={!perms.launchBatch}
-                      title={!perms.launchBatch ? "Requires Supervisor or Planner role" : "Assign operator and station"}
+                      title={!perms.launchBatch ? "Requires Supervisor or Planner role" : "Schedule batch"}
                       onClick={() => {
                         setAssignBatch(b);
-                        setPickedOperator("R. Chen");
-                        setPickedStation(b.station || "Line A-04 · Cell 1");
+                        setPickedOperator(knownOperators[0] ?? user.name ?? "");
+                        setPickedStation(b.station || knownStations[0] || "");
                       }}
                     >
-                      Assign Operator &amp; Station
+                      Schedule Batch
                     </Button>
                   </div>
                 ))
@@ -133,17 +172,21 @@ export function FactoryDispatchPage() {
               <CardTitle>Operator Shift Load</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {operatorLoads.map((op) => (
-                <div key={op.name} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-foreground">
-                      {op.name} <span className="text-muted-foreground font-normal">· {op.line}</span>
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums">{op.load}%</span>
+              {operatorLoads.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No active operator assignments found.</p>
+              ) : (
+                operatorLoads.map((op) => (
+                  <div key={op.name} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-foreground">
+                        {op.name} <span className="text-muted-foreground font-normal">· {op.line}</span>
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums">{op.count} batch{op.count === 1 ? "" : "es"}</span>
+                    </div>
+                    <Progress value={op.load} indicatorClassName={op.load >= 90 ? "bg-destructive" : "bg-primary"} />
                   </div>
-                  <Progress value={op.load} indicatorClassName={op.load >= 90 ? "bg-destructive" : "bg-primary"} />
-                </div>
-              ))}
+                ))
+              )}
             </CardContent>
           </Card>
         </div>
@@ -153,34 +196,38 @@ export function FactoryDispatchPage() {
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>Dispatch Batch {assignBatch?.id}</DialogTitle>
-            <DialogDescription>Select target work center and shift operator.</DialogDescription>
+            <DialogDescription>Confirm work center and operator assignment to schedule this batch.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label>Operator</Label>
-              <select
+              <Label htmlFor="dispatch-operator">Operator</Label>
+              <Input
+                id="dispatch-operator"
+                list="dispatch-operator-list"
                 value={pickedOperator}
                 onChange={(e) => setPickedOperator(e.target.value)}
-                className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-              >
-                <option>R. Chen</option>
-                <option>J. Ortiz</option>
-                <option>E. Morales</option>
-                <option>A. Kim</option>
-              </select>
+                placeholder="Enter operator name"
+              />
+              <datalist id="dispatch-operator-list">
+                {knownOperators.map((op) => (
+                  <option key={op} value={op} />
+                ))}
+              </datalist>
             </div>
             <div className="space-y-1.5">
-              <Label>Station / Cell</Label>
-              <select
+              <Label htmlFor="dispatch-station">Station / Cell</Label>
+              <Input
+                id="dispatch-station"
+                list="dispatch-station-list"
                 value={pickedStation}
                 onChange={(e) => setPickedStation(e.target.value)}
-                className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-              >
-                <option>Line A-04 · Cell 1</option>
-                <option>Line A-02 · Torque</option>
-                <option>Line B-01 · Assembly</option>
-                <option>Pack Cell 03</option>
-              </select>
+                placeholder="Enter work center or station"
+              />
+              <datalist id="dispatch-station-list">
+                {knownStations.map((st) => (
+                  <option key={st} value={st} />
+                ))}
+              </datalist>
             </div>
           </div>
           <DialogFooter>
@@ -194,37 +241,20 @@ export function FactoryDispatchPage() {
 }
 
 export function FactoryOperatorPage() {
-  const { operatorTasks, user, signInUser, navigate } = useScace();
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [badge, setBadge] = useState(user.badgeId);
-  const [pin, setPin] = useState("");
+  const { operatorTasks, user, connection, navigate } = useScace();
+  const [authInfoOpen, setAuthInfoOpen] = useState(false);
 
-  const handleCheckIn = () => {
-    if (pin.length < 4) {
-      toast.error("Enter a 4–6 digit operator PIN");
-      return;
-    }
-    signInUser({
-      badgeId: badge || "BDG-4410",
-      name: "J. Ortiz",
-      role: "Line A-04 Operator",
-      roleKey: "OPERATOR",
-      terminalId: "TERM-LINE-A4",
-    });
-    setPinModalOpen(false);
-    setPin("");
-    toast.success("Operator checked in to Line A-04");
-  };
+  const facilityLabel = connection.branchName || connection.orgName || "Active Terminal";
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Operator Station · Line A-04"
-        subtitle={`Active terminal: ${user.terminalId} · Signed in as ${user.name} (${user.badgeId})`}
+        title={`Operator Station · ${facilityLabel}`}
+        subtitle={`Active terminal: ${user.terminalId} · Signed in as ${user.name}${user.email ? ` (${user.email})` : ""}`}
         actions={
-          <Button variant="outline" onClick={() => setPinModalOpen(true)}>
+          <Button variant="outline" onClick={() => setAuthInfoOpen(true)}>
             <KeyRound className="h-3.5 w-3.5" />
-            Operator PIN Check-In
+            Session &amp; Access
           </Button>
         }
       />
@@ -249,64 +279,70 @@ export function FactoryOperatorPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {operatorTasks.map((t) => (
-                <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("f-task-detail", t.id)}>
-                  <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">{t.id}</TableCell>
-                  <TableCell>
-                    <div className="font-medium text-foreground">{t.title}</div>
-                    <div className="text-[11px] text-muted-foreground">{t.station}</div>
-                  </TableCell>
-                  <TableCell className="font-mono text-[11px]">
-                    <div>{t.batchId}</div>
-                    <div className="text-muted-foreground">{t.specId}</div>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">{t.operator}</TableCell>
-                  <TableCell className="text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
-                    {formatTime(t.elapsedSeconds)} / {t.estMinutes}m
-                  </TableCell>
-                  <TableCell><StatusBadge status={t.priority} /></TableCell>
-                  <TableCell><StatusBadge status={t.status} /></TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="sm">
-                      Open <ArrowRight className="h-3 w-3" />
-                    </Button>
+              {operatorTasks.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8}>
+                    <EmptyState
+                      title="No operator operations assigned"
+                      description="Operations created on active production batches will appear here automatically."
+                      actionLabel="Open Batches"
+                      onAction={() => navigate("f-batches")}
+                    />
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : (
+                operatorTasks.map((t) => (
+                  <TableRow key={t.id} className="cursor-pointer" onClick={() => navigate("f-task-detail", t.id)}>
+                    <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">{t.id}</TableCell>
+                    <TableCell>
+                      <div className="font-medium text-foreground">{t.title}</div>
+                      <div className="text-[11px] text-muted-foreground">{t.station}</div>
+                    </TableCell>
+                    <TableCell className="font-mono text-[11px]">
+                      <div>{t.batchId}</div>
+                      <div className="text-muted-foreground">{t.specId}</div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{t.operator}</TableCell>
+                    <TableCell className="text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                      {formatTime(t.elapsedSeconds)} / {t.estMinutes}m
+                    </TableCell>
+                    <TableCell><StatusBadge status={t.priority} /></TableCell>
+                    <TableCell><StatusBadge status={t.status} /></TableCell>
+                    <TableCell className="text-right">
+                      <Button variant="ghost" size="sm">
+                        Open <ArrowRight className="h-3 w-3" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
 
-      <Dialog open={pinModalOpen} onOpenChange={setPinModalOpen}>
+      <Dialog open={authInfoOpen} onOpenChange={setAuthInfoOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Operator PIN Check-In</DialogTitle>
-            <DialogDescription>Verify badge credentials to claim Line A-04 station tasks.</DialogDescription>
+            <DialogTitle>Operator Session Security</DialogTitle>
+            <DialogDescription>
+              Operator identity is verified through Scace Password + Email OTP authentication.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="op-badge">Badge ID</Label>
-              <Input id="op-badge" className="font-mono" value={badge} onChange={(e) => setBadge(e.target.value)} />
+          <div className="rounded-[6px] border border-border bg-background p-3 text-xs space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground">
+              <ShieldCheck className="h-3.5 w-3.5 text-success" />
+              Active Account
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="op-pin">Station PIN (4–6 digits)</Label>
-              <Input
-                id="op-pin"
-                type="password"
-                maxLength={6}
-                placeholder="••••"
-                className="font-mono tracking-widest"
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-              />
+            <div className="text-muted-foreground">
+              {user.name} · {user.role}
             </div>
+            {user.email && <div className="font-mono text-[11px] text-muted-foreground">{user.email}</div>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPinModalOpen(false)}>Cancel</Button>
-            <Button onClick={handleCheckIn}>
-              <UserCheck className="h-3.5 w-3.5" />
-              Check In
+            <Button variant="outline" onClick={() => setAuthInfoOpen(false)}>Close</Button>
+            <Button onClick={() => { setAuthInfoOpen(false); navigate("signin"); }}>
+              Switch Account
             </Button>
           </DialogFooter>
         </DialogContent>

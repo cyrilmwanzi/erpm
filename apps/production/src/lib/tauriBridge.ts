@@ -29,13 +29,36 @@ export interface DesktopInfo {
 
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
+export interface ProductionRuntimeConfig {
+  apiUrl?: string;
+  publicApiUrl?: string;
+  authPortalUrl?: string;
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
+    __SCACE_PRODUCTION_RUNTIME_CONFIG__?: ProductionRuntimeConfig;
   }
 }
 
 export const DEFAULT_SCACE_API_URL = "https://api.scace.io";
+
+export function getRuntimeProductionConfig(): ProductionRuntimeConfig | null {
+  if (typeof window === "undefined") return null;
+  const cfg = window.__SCACE_PRODUCTION_RUNTIME_CONFIG__;
+  if (!cfg || typeof cfg !== "object") return null;
+  return cfg;
+}
+
+export function getDefaultWebApiBaseUrl(): string {
+  const cfg = getRuntimeProductionConfig();
+  const raw = cfg?.publicApiUrl?.trim() || cfg?.apiUrl?.trim() || "";
+  if (raw) {
+    return normalizeApiBaseUrl(raw);
+  }
+  return DEFAULT_SCACE_API_URL;
+}
 
 const ALLOWED_CLIENT_HEADERS = new Set([
   "accept",
