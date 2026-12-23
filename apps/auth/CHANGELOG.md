@@ -1,5 +1,13 @@
 # @scace/auth
 
+## 1.2.13
+
+### Patch Changes
+
+- f18553f: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [f18553f]
+  - @scace/sdk@1.2.13
+
 ## 1.2.12
 
 ### Patch Changes
