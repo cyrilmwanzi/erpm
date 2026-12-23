@@ -104,15 +104,15 @@ export interface CreateCatalogEntryInput {
 export interface UpdateCatalogEntryPatch {
   name?: string;
   sku?: string;
-  description?: string;
+  description?: string | null;
   category?: string;
-  barcode?: string;
-  brand?: string;
-  supplierId?: string;
+  barcode?: string | null;
+  brand?: string | null;
+  supplierId?: string | null;
   unit?: string;
   unitPrice?: number;
   costBasis?: number;
-  wholesalePrice?: number;
+  wholesalePrice?: number | null;
   reorderPoint?: number;
   leadTimeDays?: number;
   status?: ItemStatus;
@@ -131,6 +131,42 @@ export interface UpdateCatalogEntryPatch {
   channelFlags?: ItemChannelFlags;
   fulfillmentRules?: ItemFulfillmentRules;
   reason?: string;
+}
+
+export const CATALOG_SKU_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+export function isValidCatalogSku(sku: string): boolean {
+  const trimmed = sku.trim();
+  return trimmed.length >= 1 && trimmed.length <= 64 && CATALOG_SKU_PATTERN.test(trimmed);
+}
+
+export function getCatalogSkuPrefix(type: ItemType): string {
+  if (type === 'service') return 'SRV';
+  if (type === 'bundle') return 'BND';
+  if (type === 'raw_material') return 'RAW';
+  return 'ITM';
+}
+
+export function generateCatalogSku(
+  type: ItemType,
+  name?: string,
+  uniqueSeed?: string,
+): string {
+  const prefix = getCatalogSkuPrefix(type);
+  const tokens = (name ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.slice(0, 4));
+  const suffix = (uniqueSeed ?? Math.random().toString(36).slice(2, 6))
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 6)
+    .padEnd(4, '0');
+  return [prefix, ...tokens, suffix].join('-').slice(0, 64);
 }
 
 export function getApiErrorMessage(err: unknown, fallback = 'Operation failed'): string {
@@ -198,18 +234,27 @@ function cleanUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
+type NullableErpMetaPatch = {
+  [K in keyof ErpItemMetadata]?: ErpItemMetadata[K] | null;
+};
+
 function mergeErpMetadata(
   existingMetadata: unknown,
-  erpPatch: Partial<ErpItemMetadata>,
+  erpPatch: NullableErpMetaPatch,
 ): Record<string, unknown> {
   const base = isPlainRecord(existingMetadata) ? { ...existingMetadata } : {};
-  const prevErp = extractErpMeta(existingMetadata);
+  const nextErp: Record<string, unknown> = { ...extractErpMeta(existingMetadata) };
+  for (const [key, val] of Object.entries(erpPatch)) {
+    if (val === undefined) continue;
+    if (val === null) {
+      delete nextErp[key];
+    } else {
+      nextErp[key] = val;
+    }
+  }
   return {
     ...base,
-    erp: cleanUndefined({
-      ...prevErp,
-      ...erpPatch,
-    } as Record<string, unknown>),
+    erp: cleanUndefined(nextErp),
   };
 }
 
@@ -862,17 +907,10 @@ export async function createCatalogEntry(
     throw new Error('Catalog entry name is required.');
   }
 
-  const prefix =
-    input.type === 'service'
-      ? 'SRV'
-      : input.type === 'bundle'
-        ? 'BND'
-        : input.type === 'raw_material'
-          ? 'RAW'
-          : 'ITM';
-  const sku = (
-    input.sku?.trim() || `${prefix}-${Date.now().toString(36).toUpperCase()}`
-  ).toUpperCase();
+  const sku = (input.sku?.trim() || generateCatalogSku(input.type, name)).toUpperCase();
+  if (!isValidCatalogSku(sku)) {
+    throw new Error('SKU may only contain letters, numbers, dots, underscores, and hyphens.');
+  }
 
   const apiShape = mapErpTypeToApi(input.type, input.bundleAssembly);
   const itemUsage: ItemUsage =
@@ -1110,12 +1148,41 @@ export async function updateCatalogEntry(
       (patch.bundleAssembly ?? currentItem.bundleAssembly ?? 'virtual') === 'virtual';
     const trackInventory = !isService && !isVirtualBundle && currentItem.variantKind !== 'TEMPLATE';
 
+    if (patch.sku !== undefined && !isValidCatalogSku(patch.sku)) {
+      throw new Error('SKU may only contain letters, numbers, dots, underscores, and hyphens.');
+    }
+    if (patch.name !== undefined && !patch.name.trim()) {
+      throw new Error('Catalog entry name is required.');
+    }
+
+    const normalizedWholesale =
+      patch.wholesalePrice === null
+        ? null
+        : patch.wholesalePrice !== undefined && patch.wholesalePrice > 0
+          ? patch.wholesalePrice
+          : undefined;
+
     const mergedMetadata = mergeErpMetadata(currentItem.metadata, {
       category: patch.category,
-      barcode: patch.barcode,
-      brand: patch.brand,
-      supplierId: patch.supplierId,
-      wholesalePrice: patch.wholesalePrice,
+      barcode:
+        patch.barcode === null
+          ? null
+          : patch.barcode !== undefined
+            ? patch.barcode.trim() || null
+            : undefined,
+      brand:
+        patch.brand === null
+          ? null
+          : patch.brand !== undefined
+            ? patch.brand.trim() || null
+            : undefined,
+      supplierId:
+        patch.supplierId === null
+          ? null
+          : patch.supplierId !== undefined
+            ? patch.supplierId.trim() || null
+            : undefined,
+      wholesalePrice: normalizedWholesale,
       leadTimeDays: patch.leadTimeDays,
       taxClass: patch.taxClass,
       glRevenueAccount: patch.glRevenueAccount,
@@ -1132,11 +1199,20 @@ export async function updateCatalogEntry(
     const updatePayload: Parameters<ScaceSdk['items']['updateItem']>[1] = {
       name: patch.name?.trim() || undefined,
       sku: patch.sku?.trim().toUpperCase() || undefined,
-      description: patch.description !== undefined ? patch.description.trim() || null : undefined,
+      description:
+        patch.description === null
+          ? null
+          : patch.description !== undefined
+            ? patch.description.trim() || null
+            : undefined,
       unitOfMeasure: patch.unit?.trim() || undefined,
       salePriceCents: patch.unitPrice !== undefined ? dollarsToCents(patch.unitPrice) : undefined,
       costPriceCents: patch.costBasis !== undefined ? dollarsToCents(patch.costBasis) : undefined,
       status: patch.status === 'Active' ? 'ACTIVE' : patch.status === 'Draft' ? 'DRAFT' : undefined,
+      trackInventory:
+        patch.bundleAssembly !== undefined && currentItem.type === 'bundle'
+          ? trackInventory
+          : undefined,
       reorderPoint:
         patch.reorderPoint !== undefined
           ? trackInventory

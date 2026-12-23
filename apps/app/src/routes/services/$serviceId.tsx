@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -17,6 +18,13 @@ import { StatusBadge } from '@/components/erp/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -33,21 +41,47 @@ import {
   duplicateCatalogEntry,
   fetchCatalogItemDetail,
   getApiErrorMessage,
+  isValidCatalogSku,
   updateCatalogEntry,
 } from '@/lib/catalog-api';
 import { calculateItemMarginPct, formatCurrency } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
+import { cn } from '@/lib/utils';
 import type { Branch, CatalogItem, ItemStatus } from '@/types/erp';
 
 export const Route = createFileRoute('/services/$serviceId')({
   component: ServiceDetailPage,
 });
 
+const ALL_BRANCHES_VALUE = '__all__';
+
+function RequiredMark() {
+  return (
+    <span className="text-destructive font-semibold ml-0.5" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
+function AutoTag({ label = 'Auto-generated' }: { label?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-[4px] border border-primary/25 bg-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.03em] text-primary">
+      <Sparkles className="size-2.5" />
+      {label}
+    </span>
+  );
+}
+
 function ServiceDetailPage() {
   const { serviceId } = Route.useParams();
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const canEdit = hasErpPermission(session, { item: ['update'] });
+  const canArchive = hasErpPermission(session, { item: ['archive'] });
+  const canCreate = hasErpPermission(session, { item: ['create'] });
 
   const [service, setService] = React.useState<CatalogItem | null>(null);
   const [branches, setBranches] = React.useState<Branch[]>([]);
@@ -59,15 +93,62 @@ function ServiceDetailPage() {
 
   const [editOpen, setEditOpen] = React.useState(false);
   const [tierOpen, setTierOpen] = React.useState(false);
+
   const [editName, setEditName] = React.useState('');
+  const [editSku, setEditSku] = React.useState('');
+  const [editStatus, setEditStatus] = React.useState<ItemStatus>('Active');
+  const [editCategory, setEditCategory] = React.useState('Fulfillment Services');
   const [editRate, setEditRate] = React.useState('35');
   const [editCost, setEditCost] = React.useState('8');
+  const [editWholesale, setEditWholesale] = React.useState('');
+  const [editBillingModel, setEditBillingModel] = React.useState('Per Job / Unit');
   const [editSla, setEditSla] = React.useState('Same-Day Flagship SLA');
   const [editDuration, setEditDuration] = React.useState('45');
+  const [editRequiredRole, setEditRequiredRole] = React.useState('Fulfillment Specialist');
+  const [editHubBranchId, setEditHubBranchId] = React.useState(ALL_BRANCHES_VALUE);
+  const [editTaxClass, setEditTaxClass] = React.useState('Services Tax');
+  const [editGlRevenue, setEditGlRevenue] = React.useState('4050 · Services Revenue');
+  const [editGlCogs, setEditGlCogs] = React.useState('5120 · Branch Service Labor');
   const [editDesc, setEditDesc] = React.useState('');
+  const [editAttempted, setEditAttempted] = React.useState(false);
+  const [editError, setEditError] = React.useState<string | null>(null);
 
   const [tierName, setTierName] = React.useState('');
   const [tierPrice, setTierPrice] = React.useState('65');
+  const [tierAttempted, setTierAttempted] = React.useState(false);
+  const [tierError, setTierError] = React.useState<string | null>(null);
+
+  const resetEditForm = React.useCallback((source: CatalogItem) => {
+    setEditName(source.name);
+    setEditSku(source.sku);
+    setEditStatus(source.status);
+    setEditCategory(source.category || 'Fulfillment Services');
+    setEditRate(String(source.unitPrice));
+    setEditCost(String(source.costBasis));
+    setEditWholesale(
+      source.wholesalePrice !== undefined && source.wholesalePrice > 0
+        ? String(source.wholesalePrice)
+        : '',
+    );
+    setEditBillingModel(source.billingModel ?? 'Per Job / Unit');
+    setEditSla(source.slaTier ?? 'Same-Day Flagship SLA');
+    setEditDuration(String(source.serviceDurationMins ?? 45));
+    setEditRequiredRole(source.serviceConfig?.requiredRole ?? 'Fulfillment Specialist');
+    setEditHubBranchId(source.serviceConfig?.hubBranchId || ALL_BRANCHES_VALUE);
+    setEditTaxClass(source.taxClass ?? 'Services Tax');
+    setEditGlRevenue(source.glRevenueAccount ?? '4050 · Services Revenue');
+    setEditGlCogs(source.glCogsAccount ?? '5120 · Branch Service Labor');
+    setEditDesc(source.description);
+    setEditAttempted(false);
+    setEditError(null);
+  }, []);
+
+  const resetTierForm = React.useCallback((source: CatalogItem) => {
+    setTierName('');
+    setTierPrice(String(Math.round(source.unitPrice * 1.35 * 100) / 100 || 65));
+    setTierAttempted(false);
+    setTierError(null);
+  }, []);
 
   const applyDetail = React.useCallback(
     (detail: { item: CatalogItem; branches: Branch[]; relatedItems: CatalogItem[] }) => {
@@ -108,13 +189,8 @@ function ServiceDetailPage() {
 
   React.useEffect(() => {
     if (!service) return;
-    setEditName(service.name);
-    setEditRate(String(service.unitPrice));
-    setEditCost(String(service.costBasis));
-    setEditSla(service.slaTier ?? 'Same-Day Flagship SLA');
-    setEditDuration(String(service.serviceDurationMins ?? 45));
-    setEditDesc(service.description);
-  }, [service]);
+    resetEditForm(service);
+  }, [service, resetEditForm]);
 
   if (loading && !service) {
     return (
@@ -173,8 +249,57 @@ function ServiceDetailPage() {
   const hubBranch = branches.find((b) => b.id === service.serviceConfig?.hubBranchId);
   const linkedCatalogItems = relatedItems.filter((i) => i.type === 'physical').slice(0, 3);
 
+  const trimmedEditName = editName.trim();
+  const normalizedEditSku = editSku.trim().toUpperCase();
+  const parsedEditRate = Number.parseFloat(editRate);
+  const parsedEditCost = Number.parseFloat(editCost);
+  const parsedEditWholesale = editWholesale.trim() === '' ? null : Number.parseFloat(editWholesale);
+  const parsedEditDuration = Number.parseInt(editDuration, 10);
+
+  const editNameError = !trimmedEditName ? 'Service name is required.' : null;
+  const editSkuError = !normalizedEditSku
+    ? 'SKU is required.'
+    : !isValidCatalogSku(normalizedEditSku)
+      ? 'Use only letters, numbers, dots, underscores, or hyphens (max 64 chars).'
+      : null;
+  const editRateError =
+    editRate.trim() === '' || !Number.isFinite(parsedEditRate) || parsedEditRate < 0
+      ? 'Enter a valid standard service rate (0 or greater).'
+      : null;
+  const editCostError =
+    editCost.trim() !== '' && (!Number.isFinite(parsedEditCost) || parsedEditCost < 0)
+      ? 'Est. labor cost must be 0 or greater.'
+      : null;
+  const editWholesaleError =
+    parsedEditWholesale !== null &&
+    (!Number.isFinite(parsedEditWholesale) || parsedEditWholesale < 0)
+      ? 'B2B partner rate must be 0 or greater.'
+      : null;
+
+  const editMarginPreview = calculateItemMarginPct(
+    Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+    Number.isFinite(parsedEditRate) ? Math.max(0, parsedEditRate) : 0,
+  );
+  const editWholesaleMarginPreview =
+    parsedEditWholesale !== null && Number.isFinite(parsedEditWholesale) && parsedEditWholesale > 0
+      ? calculateItemMarginPct(
+          Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+          parsedEditWholesale,
+        )
+      : null;
+
+  const parsedTierPrice = Number.parseFloat(tierPrice);
+  const tierPriceError =
+    tierPrice.trim() === '' || !Number.isFinite(parsedTierPrice) || parsedTierPrice < 0
+      ? 'Enter a valid rate fee (0 or greater).'
+      : null;
+  const tierMarginPreview = calculateItemMarginPct(
+    service.costBasis,
+    Number.isFinite(parsedTierPrice) ? Math.max(0, parsedTierPrice) : 0,
+  );
+
   const handleDuplicate = async () => {
-    if (mutating) return;
+    if (mutating || !canCreate) return;
     setMutating(true);
     try {
       const created = await duplicateCatalogEntry(session, service);
@@ -188,7 +313,7 @@ function ServiceDetailPage() {
   };
 
   const handleToggleArchive = async () => {
-    if (mutating) return;
+    if (mutating || !canArchive) return;
     setMutating(true);
     try {
       const targetStatus: ItemStatus = service.status === 'Archived' ? 'Active' : 'Archived';
@@ -209,22 +334,75 @@ function ServiceDetailPage() {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mutating) return;
+    if (mutating || !canEdit) return;
+    setEditAttempted(true);
+    setEditError(null);
+
+    const validationError =
+      editNameError ?? editSkuError ?? editRateError ?? editCostError ?? editWholesaleError;
+    if (validationError) {
+      setEditError(validationError);
+      return;
+    }
+
+    const nextHubBranchId = editHubBranchId === ALL_BRANCHES_VALUE ? '' : editHubBranchId;
+    const hasFieldChanges =
+      trimmedEditName !== service.name ||
+      normalizedEditSku !== service.sku ||
+      (editCategory.trim() || 'Fulfillment Services') !== service.category ||
+      parsedEditRate !== service.unitPrice ||
+      (Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0) !== service.costBasis ||
+      (parsedEditWholesale !== null && parsedEditWholesale > 0 ? parsedEditWholesale : null) !==
+        (service.wholesalePrice && service.wholesalePrice > 0 ? service.wholesalePrice : null) ||
+      editBillingModel.trim() !== (service.billingModel ?? 'Per Job / Unit') ||
+      editSla.trim() !== (service.slaTier ?? 'Same-Day Flagship SLA') ||
+      (Number.isFinite(parsedEditDuration) ? Math.max(1, parsedEditDuration) : 45) !==
+        (service.serviceDurationMins ?? 45) ||
+      editRequiredRole.trim() !==
+        (service.serviceConfig?.requiredRole ?? 'Fulfillment Specialist') ||
+      nextHubBranchId !== (service.serviceConfig?.hubBranchId ?? '') ||
+      editTaxClass.trim() !== (service.taxClass ?? 'Services Tax') ||
+      editGlRevenue.trim() !== (service.glRevenueAccount ?? '4050 · Services Revenue') ||
+      editGlCogs.trim() !== (service.glCogsAccount ?? '5120 · Branch Service Labor') ||
+      editDesc.trim() !== (service.description ?? '').trim();
+
+    if (service.status === 'Archived' && editStatus === 'Archived' && hasFieldChanges) {
+      setEditError('Switch Status to Active or Draft to restore this service before saving edits.');
+      return;
+    }
+
     setMutating(true);
     try {
       const updated = await updateCatalogEntry(session, service, {
-        name: editName.trim() || service.name,
-        unitPrice: Number.parseFloat(editRate) || 0,
-        costBasis: Number.parseFloat(editCost) || 0,
-        slaTier: editSla,
-        serviceDurationMins: Number.parseInt(editDuration, 10) || 45,
-        description: editDesc,
+        name: trimmedEditName,
+        sku: normalizedEditSku,
+        status: editStatus,
+        category: editCategory.trim() || 'Fulfillment Services',
+        unitPrice: Math.max(0, parsedEditRate),
+        costBasis: Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+        wholesalePrice:
+          parsedEditWholesale !== null && parsedEditWholesale > 0 ? parsedEditWholesale : null,
+        billingModel: editBillingModel.trim() || 'Per Job / Unit',
+        slaTier: editSla.trim() || 'Same-Day Flagship SLA',
+        serviceDurationMins: Number.isFinite(parsedEditDuration)
+          ? Math.max(1, parsedEditDuration)
+          : 45,
+        serviceConfig: {
+          requiredRole: editRequiredRole.trim() || 'Fulfillment Specialist',
+          hubBranchId: nextHubBranchId,
+        },
+        taxClass: editTaxClass.trim() || 'Services Tax',
+        glRevenueAccount: editGlRevenue.trim() || '4050 · Services Revenue',
+        glCogsAccount: editGlCogs.trim() || '5120 · Branch Service Labor',
+        description: editDesc.trim() ? editDesc.trim() : null,
       });
       setService(updated);
       setEditOpen(false);
       toast.success(`Updated service ${updated.sku}.`);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Failed to save service configuration.'));
+      const msg = getApiErrorMessage(err, 'Failed to save service configuration.');
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setMutating(false);
     }
@@ -232,21 +410,30 @@ function ServiceDetailPage() {
 
   const handleAddTier = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mutating) return;
+    if (mutating || !canEdit) return;
+    setTierAttempted(true);
+    setTierError(null);
+    if (tierPriceError) {
+      setTierError(tierPriceError);
+      return;
+    }
     setMutating(true);
     try {
-      const rate = Number.parseFloat(tierPrice) || service.unitPrice;
       const detail = await addCatalogPricingTier(session, service, {
         tierName: tierName.trim() || 'Expedited Rush SLA',
         minQty: 1,
-        unitPrice: rate,
+        unitPrice: Math.max(0, parsedTierPrice),
       });
       applyDetail(detail);
       setTierOpen(false);
       setTierName('');
+      setTierAttempted(false);
+      setTierError(null);
       toast.success(`Added rate tier to ${service.sku}.`);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Failed to create service rate tier.'));
+      const msg = getApiErrorMessage(err, 'Failed to create service rate tier.');
+      setTierError(msg);
+      toast.error(msg);
     } finally {
       setMutating(false);
     }
@@ -256,7 +443,7 @@ function ServiceDetailPage() {
     channelFlags?: typeof flags;
     fulfillmentRules?: typeof rules;
   }) => {
-    if (mutating) return;
+    if (mutating || !canEdit) return;
     setMutating(true);
     try {
       const updated = await updateCatalogEntry(session, service, {
@@ -299,33 +486,42 @@ function ServiceDetailPage() {
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => void handleDuplicate()}
-          >
-            <Copy className="size-3.5" /> Duplicate
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => void handleToggleArchive()}
-          >
-            <Archive className="size-3.5" />
-            <span>{service.status === 'Archived' ? 'Restore' : 'Archive'}</span>
-          </Button>
-          <Button
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => setEditOpen(true)}
-          >
-            <Edit3 className="size-3.5" /> Edit Service
-          </Button>
+          {canCreate ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => void handleDuplicate()}
+            >
+              <Copy className="size-3.5" /> Duplicate
+            </Button>
+          ) : null}
+          {canArchive ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => void handleToggleArchive()}
+            >
+              <Archive className="size-3.5" />
+              <span>{service.status === 'Archived' ? 'Restore' : 'Archive'}</span>
+            </Button>
+          ) : null}
+          {canEdit ? (
+            <Button
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => {
+                resetEditForm(service);
+                setEditOpen(true);
+              }}
+            >
+              <Edit3 className="size-3.5" /> Edit Service
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -401,14 +597,19 @@ function ServiceDetailPage() {
           <section className="bg-card border border-border rounded-[6px] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">Service Rate Tiers & Surcharges</h3>
-              <Button
-                size="xs"
-                className="rounded-[4px] gap-1"
-                disabled={mutating}
-                onClick={() => setTierOpen(true)}
-              >
-                <Plus className="size-3" /> Add Rate Tier
-              </Button>
+              {canEdit ? (
+                <Button
+                  size="xs"
+                  className="rounded-[4px] gap-1"
+                  disabled={mutating}
+                  onClick={() => {
+                    resetTierForm(service);
+                    setTierOpen(true);
+                  }}
+                >
+                  <Plus className="size-3" /> Add Rate Tier
+                </Button>
+              ) : null}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {service.pricingTiers.map((tier) => (
@@ -458,7 +659,7 @@ function ServiceDetailPage() {
               <span>Available on Retail POS</span>
               <Switch
                 checked={flags.posCheckout}
-                disabled={mutating}
+                disabled={mutating || !canEdit}
                 onCheckedChange={(v) =>
                   void handleUpdateControls({ channelFlags: { ...flags, posCheckout: v } })
                 }
@@ -468,7 +669,7 @@ function ServiceDetailPage() {
               <span>Available on B2B Portal</span>
               <Switch
                 checked={flags.b2bPortal}
-                disabled={mutating}
+                disabled={mutating || !canEdit}
                 onCheckedChange={(v) =>
                   void handleUpdateControls({ channelFlags: { ...flags, b2bPortal: v } })
                 }
@@ -478,7 +679,7 @@ function ServiceDetailPage() {
               <span>Require Work-Order Notes</span>
               <Switch
                 checked={rules.requireWorkOrderNotes}
-                disabled={mutating}
+                disabled={mutating || !canEdit}
                 onCheckedChange={(v) =>
                   void handleUpdateControls({
                     fulfillmentRules: { ...rules, requireWorkOrderNotes: v },
@@ -490,7 +691,7 @@ function ServiceDetailPage() {
               <span>Allow Bundle Inclusion</span>
               <Switch
                 checked={rules.allowBundleInclusion}
-                disabled={mutating}
+                disabled={mutating || !canEdit}
                 onCheckedChange={(v) =>
                   void handleUpdateControls({
                     fulfillmentRules: { ...rules, allowBundleInclusion: v },
@@ -529,71 +730,341 @@ function ServiceDetailPage() {
       </div>
 
       {/* Edit Service Sheet */}
-      <Sheet open={editOpen} onOpenChange={setEditOpen}>
-        <SheetContent className="sm:max-w-md">
+      <Sheet
+        open={editOpen}
+        onOpenChange={(open) => {
+          setEditOpen(open);
+          if (open) {
+            resetEditForm(service);
+          } else {
+            setEditError(null);
+            setEditAttempted(false);
+          }
+        }}
+      >
+        <SheetContent className="sm:max-w-lg overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline">Edit Service Configuration</SheetTitle>
-            <SheetDescription>Update rate, labor basis, and SLA parameters.</SheetDescription>
+            <SheetDescription>
+              Full service control for <span className="font-mono">{service.sku}</span>. Fields
+              marked <span className="text-destructive font-semibold">*</span> are required.
+            </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleSaveEdit} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={handleSaveEdit} noValidate className="flex flex-col gap-4 px-4 py-2 pb-6">
+            {service.status === 'Archived' ? (
+              <div className="rounded-[4px] border border-status-warning/50 bg-status-warning-bg px-3 py-2 text-xs text-status-warning-fg flex items-start gap-2">
+                <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                <p>
+                  This service is currently <strong>Archived</strong>. Switch Status below to{' '}
+                  <strong>Active</strong> or <strong>Draft</strong> to restore and save edits in one
+                  step.
+                </p>
+              </div>
+            ) : null}
+
+            {editError ? (
+              <div
+                role="alert"
+                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg flex items-start gap-2"
+              >
+                <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
-              <Label className="text-xs">Service Name</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="edit-srv-name" className="text-xs">
+                  Service Name
+                  <RequiredMark />
+                </Label>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  ID: {service.id}
+                </span>
+              </div>
               <Input
+                id="edit-srv-name"
+                aria-required="true"
+                aria-invalid={editAttempted && Boolean(editNameError)}
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="h-9 rounded-[4px] text-xs"
+                className={cn(
+                  'h-9 rounded-[4px] text-xs',
+                  editAttempted && editNameError && 'border-destructive bg-status-error-bg/30',
+                )}
               />
+              {editAttempted && editNameError ? (
+                <p className="text-[11px] text-status-error-fg">{editNameError}</p>
+              ) : null}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Standard Rate</Label>
+                <Label htmlFor="edit-srv-sku" className="text-xs">
+                  SKU / Service Code
+                  <RequiredMark />
+                </Label>
                 <Input
-                  type="number"
-                  step="0.01"
-                  value={editRate}
-                  onChange={(e) => setEditRate(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
+                  id="edit-srv-sku"
+                  aria-required="true"
+                  aria-invalid={editAttempted && Boolean(editSkuError)}
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value.toUpperCase())}
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    editAttempted && editSkuError && 'border-destructive bg-status-error-bg/30',
+                  )}
+                />
+                {editAttempted && editSkuError ? (
+                  <p className="text-[11px] text-status-error-fg">{editSkuError}</p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    Letters, numbers, dots, underscores, hyphens
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-status" className="text-xs">
+                  Status
+                </Label>
+                <Select
+                  value={editStatus}
+                  onValueChange={(v) => v && setEditStatus(v as ItemStatus)}
+                >
+                  <SelectTrigger
+                    id="edit-srv-status"
+                    className={cn(
+                      'h-9 rounded-[4px] text-xs w-full',
+                      service.status === 'Archived' &&
+                        editStatus === 'Archived' &&
+                        'border-status-warning bg-status-warning-bg/30',
+                    )}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Active">Active</SelectItem>
+                    <SelectItem value="Draft">Draft</SelectItem>
+                    <SelectItem value="Archived">Archived</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-category" className="text-xs">
+                  Category
+                </Label>
+                <Input
+                  id="edit-srv-category"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Est. Labor Cost</Label>
+                <Label htmlFor="edit-srv-billing" className="text-xs">
+                  Billing Model
+                </Label>
                 <Input
-                  type="number"
-                  step="0.01"
-                  value={editCost}
-                  onChange={(e) => setEditCost(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
+                  id="edit-srv-billing"
+                  value={editBillingModel}
+                  onChange={(e) => setEditBillingModel(e.target.value)}
+                  placeholder="e.g. Per Job / Unit"
+                  className="h-9 rounded-[4px] text-xs"
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="border-t border-border pt-3 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-srv-rate" className="text-xs">
+                    Standard Rate
+                    <RequiredMark />
+                  </Label>
+                  <Input
+                    id="edit-srv-rate"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-required="true"
+                    aria-invalid={editAttempted && Boolean(editRateError)}
+                    value={editRate}
+                    onChange={(e) => setEditRate(e.target.value)}
+                    className={cn(
+                      'h-9 rounded-[4px] font-mono text-xs',
+                      editAttempted && editRateError && 'border-destructive bg-status-error-bg/30',
+                    )}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-srv-cost" className="text-xs">
+                    Est. Labor Cost
+                  </Label>
+                  <Input
+                    id="edit-srv-cost"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editCost}
+                    onChange={(e) => setEditCost(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-srv-wholesale" className="text-xs">
+                    B2B Partner Rate
+                  </Label>
+                  <Input
+                    id="edit-srv-wholesale"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editWholesale}
+                    onChange={(e) => setEditWholesale(e.target.value)}
+                    placeholder="Optional"
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="rounded-[4px] bg-surface-subtle border border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <AutoTag label="Computed" />
+                  Service margin preview
+                </span>
+                <div className="flex items-center gap-3 font-mono tabular-nums">
+                  <span
+                    className={
+                      editMarginPreview >= 0
+                        ? 'font-semibold text-status-success-fg'
+                        : 'font-semibold text-status-error-fg'
+                    }
+                  >
+                    Standard {editMarginPreview}%
+                  </span>
+                  {editWholesaleMarginPreview !== null ? (
+                    <span className="text-muted-foreground">
+                      B2B {editWholesaleMarginPreview}%
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Turnaround (mins)</Label>
+                <Label htmlFor="edit-srv-duration" className="text-xs">
+                  Turnaround (mins)
+                </Label>
                 <Input
+                  id="edit-srv-duration"
                   type="number"
+                  min="1"
                   value={editDuration}
                   onChange={(e) => setEditDuration(e.target.value)}
                   className="h-9 rounded-[4px] font-mono text-xs"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">SLA Commitment</Label>
+                <Label htmlFor="edit-srv-sla" className="text-xs">
+                  SLA Commitment
+                </Label>
                 <Input
+                  id="edit-srv-sla"
                   value={editSla}
                   onChange={(e) => setEditSla(e.target.value)}
                   className="h-9 rounded-[4px] text-xs"
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-role" className="text-xs">
+                  Required Staff Role
+                </Label>
+                <Input
+                  id="edit-srv-role"
+                  value={editRequiredRole}
+                  onChange={(e) => setEditRequiredRole(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-hub" className="text-xs">
+                  Primary Service Hub
+                </Label>
+                <Select
+                  value={editHubBranchId}
+                  onValueChange={(v) => v && setEditHubBranchId(v)}
+                >
+                  <SelectTrigger id="edit-srv-hub" className="h-9 rounded-[4px] text-xs w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_BRANCHES_VALUE}>All Branches</SelectItem>
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.code ? `${b.code} · ${b.name}` : b.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-tax" className="text-xs">
+                  Tax Class
+                </Label>
+                <Input
+                  id="edit-srv-tax"
+                  value={editTaxClass}
+                  onChange={(e) => setEditTaxClass(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-gl-rev" className="text-xs">
+                  Revenue GL
+                </Label>
+                <Input
+                  id="edit-srv-gl-rev"
+                  value={editGlRevenue}
+                  onChange={(e) => setEditGlRevenue(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-srv-gl-cogs" className="text-xs">
+                  Labor Cost GL
+                </Label>
+                <Input
+                  id="edit-srv-gl-cogs"
+                  value={editGlCogs}
+                  onChange={(e) => setEditGlCogs(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <Label className="text-xs">Scope Description</Label>
+              <Label htmlFor="edit-srv-desc" className="text-xs">
+                Scope Description
+              </Label>
               <Textarea
+                id="edit-srv-desc"
                 rows={3}
                 value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)}
+                placeholder="Deliverables, exclusions, and turnaround expectations..."
                 className="rounded-[4px] text-xs"
               />
             </div>
+
             <SheetFooter className="px-0 pt-2">
               <Button
                 type="button"
@@ -613,16 +1084,38 @@ function ServiceDetailPage() {
       </Sheet>
 
       {/* Add Rate Tier Sheet */}
-      <Sheet open={tierOpen} onOpenChange={setTierOpen}>
-        <SheetContent className="sm:max-w-sm">
+      <Sheet
+        open={tierOpen}
+        onOpenChange={(open) => {
+          setTierOpen(open);
+          if (open) {
+            resetTierForm(service);
+          } else {
+            setTierError(null);
+            setTierAttempted(false);
+          }
+        }}
+      >
+        <SheetContent className="sm:max-w-sm overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline">Add Service Rate Tier</SheetTitle>
             <SheetDescription>Create an SLA surcharge or B2B contract rate.</SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleAddTier} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={handleAddTier} noValidate className="flex flex-col gap-4 px-4 py-2">
+            {tierError ? (
+              <div
+                role="alert"
+                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg"
+              >
+                {tierError}
+              </div>
+            ) : null}
             <div className="space-y-1.5">
-              <Label className="text-xs">Tier Name</Label>
+              <Label htmlFor="srv-tier-name" className="text-xs">
+                Tier Name
+              </Label>
               <Input
+                id="srv-tier-name"
                 value={tierName}
                 onChange={(e) => setTierName(e.target.value)}
                 placeholder="e.g. Rush 2-Hour Express"
@@ -630,14 +1123,40 @@ function ServiceDetailPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Rate Fee</Label>
+              <Label htmlFor="srv-tier-price" className="text-xs">
+                Rate Fee
+                <RequiredMark />
+              </Label>
               <Input
+                id="srv-tier-price"
                 type="number"
+                min="0"
                 step="0.01"
+                aria-required="true"
                 value={tierPrice}
                 onChange={(e) => setTierPrice(e.target.value)}
-                className="h-9 rounded-[4px] font-mono text-xs"
+                className={cn(
+                  'h-9 rounded-[4px] font-mono text-xs',
+                  tierAttempted && tierPriceError && 'border-destructive bg-status-error-bg/30',
+                )}
               />
+              {tierAttempted && tierPriceError ? (
+                <p className="text-[11px] text-status-error-fg">{tierPriceError}</p>
+              ) : null}
+            </div>
+            <div className="rounded-[4px] bg-surface-subtle border border-border px-3 py-2 flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <AutoTag label="Computed" />
+                Service margin
+              </span>
+              <span
+                className={cn(
+                  'font-mono font-semibold tabular-nums',
+                  tierMarginPreview >= 0 ? 'text-status-success-fg' : 'text-status-error-fg',
+                )}
+              >
+                {tierMarginPreview}%
+              </span>
             </div>
             <SheetFooter className="px-0 pt-2">
               <Button
