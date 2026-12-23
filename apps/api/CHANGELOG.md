@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.2.14
+
+### Patch Changes
+
+- 10dc931: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [10dc931]
+  - @scace/db@1.2.14
+
 ## 1.2.13
 
 ### Patch Changes
