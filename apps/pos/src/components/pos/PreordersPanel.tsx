@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ClipboardList, PackagePlus, SlidersHorizontal } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Table,
   TableBody,
@@ -8,8 +8,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/src/components/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
+} from '@scace/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { cn, formatKsh } from '@/src/lib/utils';
 import type {
   Customer,

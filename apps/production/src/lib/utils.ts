@@ -1,9 +1,4 @@
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+export { cn } from '@scace/ui/utils';
 
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

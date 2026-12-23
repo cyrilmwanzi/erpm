@@ -26,23 +26,6 @@
       }
     }
   },
-  "overrides": [
-    {
-      "includes": ["src/components/ui/**"],
-      "linter": {
-        "rules": {
-          "a11y": {
-            "noLabelWithoutControl": "off",
-            "useSemanticElements": "off",
-            "useKeyWithClickEvents": "off"
-          },
-          "correctness": {
-            "noUnusedImports": "off"
-          }
-        }
-      }
-    }
-  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "single",

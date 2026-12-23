@@ -17,8 +17,8 @@ import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { LotRecallPanel } from "@/src/components/shared/LotRecallPanel";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -26,11 +26,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+} from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import type { EngineeringSpec, InventoryLot } from "@/src/types/scace";
 
 export function FactoryEngineeringPage() {

@@ -7,12 +7,12 @@ import {
   isTauriDesktop,
   validateApiBaseUrl,
 } from "@/src/lib/tauriBridge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Switch } from "@/src/components/ui/switch";
-import { Badge } from "@/src/components/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Switch } from "@scace/ui/switch";
+import { Badge } from "@scace/ui/badge";
 import { cn } from "@/src/lib/utils";
 import type { FacilityMode } from "@/src/types/scace";
 

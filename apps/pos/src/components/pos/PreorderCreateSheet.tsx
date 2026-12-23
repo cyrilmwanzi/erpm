@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PackagePlus, Plus, Trash2 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
+} from '@scace/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -17,7 +17,7 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from '@/src/components/ui/sheet';
+} from '@scace/ui/sheet';
 import {
   cn,
   formatKsh,
@@ -269,7 +269,7 @@ export function PreorderCreateSheet({
                   <Label htmlFor="preorder-customer" className="text-xs text-muted-foreground">
                     Customer Account
                   </Label>
-                  <Select value={customerId} onValueChange={setCustomerId}>
+                  <Select value={customerId} onValueChange={(v) => v !== null && setCustomerId(v)}>
                     <SelectTrigger id="preorder-customer" className="h-8 text-xs">
                       <SelectValue placeholder="Select customer..." />
                     </SelectTrigger>

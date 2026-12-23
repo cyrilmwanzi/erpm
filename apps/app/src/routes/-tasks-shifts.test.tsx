@@ -1,3 +1,5 @@
+import { formatIsoDate } from '@scace/ui/date-picker';
+import { TooltipProvider } from '@scace/ui/tooltip';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -9,8 +11,6 @@ import {
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { format } from 'date-fns';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatIsoDate } from '@/components/ui/date-picker';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { WorkspaceProvider } from '@/lib/store';
 import * as workforceApi from '@/lib/workforce-ops-api';
 import { StaffShiftsPage } from './shifts';

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Banknote, CreditCard, Plus, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -8,16 +8,16 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/src/components/ui/dialog';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
+} from '@scace/ui/select';
 import { cn, formatKsh, roundCurrency } from '@/src/lib/utils';
 import type { PosPaymentChannel, PosSplitTenderInput } from '@/src/types/pos';
 

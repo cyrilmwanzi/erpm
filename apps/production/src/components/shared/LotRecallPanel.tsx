@@ -3,8 +3,8 @@ import { AlertTriangle, ArrowRight, GitFork, ShieldAlert, Truck } from "lucide-r
 import { useScace } from "@/src/store/useScaceStore";
 import { resolveUserPermissions } from "@/src/lib/permissions";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -12,9 +12,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Label } from "@/src/components/ui/label";
-import { Textarea } from "@/src/components/ui/textarea";
+} from "@scace/ui/dialog";
+import { Label } from "@scace/ui/label";
+import { Textarea } from "@scace/ui/textarea";
 
 export function LotRecallPanel({
   facility,

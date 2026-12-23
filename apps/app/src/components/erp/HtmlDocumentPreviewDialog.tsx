@@ -1,5 +1,4 @@
-import { Download, Loader2, RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -7,7 +6,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@scace/ui/dialog';
+import { Download, Loader2, RefreshCw } from 'lucide-react';
 
 export interface HtmlDocumentPreviewDialogProps {
   open: boolean;

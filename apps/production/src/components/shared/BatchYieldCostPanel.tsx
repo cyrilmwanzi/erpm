@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { DollarSign, Edit3, Plus, ShieldAlert, TrendingDown } from "lucide-react";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -10,12 +10,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Textarea } from "@/src/components/ui/textarea";
+} from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@scace/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Textarea } from "@scace/ui/textarea";
 import { formatCurrency, type BatchCostYieldMetrics } from "@/src/lib/productionMetrics";
 import type { ScrapReworkEntry, ShortageOverrideLog } from "@/src/types/scace";
 

@@ -1,7 +1,7 @@
+import { Button } from '@scace/ui/button';
 import * as Sentry from '@sentry/react';
 import { AlertTriangle, Home, RotateCcw } from 'lucide-react';
 import * as React from 'react';
-import { Button } from '@/components/ui/button';
 import { captureAppError, normalizeError } from '@/lib/telemetry';
 
 interface ErrorFallbackProps {

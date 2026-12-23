@@ -1,4 +1,4 @@
-import { Badge } from "@/src/components/ui/badge";
+import { Badge } from "@scace/ui/badge";
 import type { StatusTone } from "@/src/types/scace";
 
 const STATUS_MAP: Record<string, StatusTone> = {

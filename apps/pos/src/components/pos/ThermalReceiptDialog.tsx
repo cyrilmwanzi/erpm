@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, FileDown, FileText, Printer } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { ReceiptBarcodeSvg } from '@/src/components/pos/ReceiptBarcodeSvg';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -10,7 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/src/components/ui/dialog';
+} from '@scace/ui/dialog';
 import { cn, formatKsh } from '@/src/lib/utils';
 import type { Receipt, TerminalSettings, ZReportSummary } from '@/src/types/pos';
 

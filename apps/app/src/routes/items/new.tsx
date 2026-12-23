@@ -1,3 +1,9 @@
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import { Textarea } from '@scace/ui/textarea';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertCircle,
@@ -18,18 +24,6 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/lib/auth-context';
 import {
   createCatalogEntry,

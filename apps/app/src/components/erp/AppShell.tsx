@@ -1,3 +1,22 @@
+import { Button } from '@scace/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@scace/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@scace/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@scace/ui/popover';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@scace/ui/sheet';
 import { Link, useRouterState } from '@tanstack/react-router';
 import {
   Activity,
@@ -32,25 +51,6 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { CommandSearchDialog } from '@/components/erp/CommandSearchDialog';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { hasErpPermission, type OrgPermissionRequirement } from '@/lib/permissions';

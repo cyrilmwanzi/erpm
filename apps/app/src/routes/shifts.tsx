@@ -1,3 +1,28 @@
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@scace/ui/context-menu';
+import { DatePicker, formatIsoDate, parseIsoDate } from '@scace/ui/date-picker';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@scace/ui/sheet';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@scace/ui/table';
+import { TabBadge, Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { addDays, differenceInCalendarDays, format, startOfWeek } from 'date-fns';
 import {
@@ -22,44 +47,6 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu';
-import { DatePicker, formatIsoDate, parseIsoDate } from '@/components/ui/date-picker';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
 import { formatShiftWindowLabel, groupShiftCoverageByHour, parseShiftTimes } from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';

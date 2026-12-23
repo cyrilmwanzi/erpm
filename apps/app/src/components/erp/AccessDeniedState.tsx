@@ -1,6 +1,6 @@
+import { Button } from '@scace/ui/button';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, ShieldAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 
 export function AccessDeniedState({
   title = 'Access Restricted',

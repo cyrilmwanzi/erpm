@@ -1,7 +1,7 @@
+import { Toaster } from '@scace/ui/sonner';
+import { TooltipProvider } from '@scace/ui/tooltip';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Toaster } from '@/components/ui/sonner';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/lib/theme';
 import type { WorkflowsOverviewData } from '@/lib/workflows-api';
 import * as workflowsApi from '@/lib/workflows-api';

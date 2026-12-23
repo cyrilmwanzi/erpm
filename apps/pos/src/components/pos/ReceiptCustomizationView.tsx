@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Check, Printer, RotateCcw } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
-import { Switch } from '@/src/components/ui/switch';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Switch } from '@scace/ui/switch';
 import { ReceiptBarcodeSvg } from '@/src/components/pos/ReceiptBarcodeSvg';
 import { cn, formatKsh } from '@/src/lib/utils';
 import { SEED_SETTINGS } from '@/src/services/seedData';

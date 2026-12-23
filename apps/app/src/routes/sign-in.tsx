@@ -1,3 +1,7 @@
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import {
   ArrowLeft,
@@ -13,10 +17,6 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { AuthGatewayScreen } from '@/components/erp/AuthGatewayScreen';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   getTenantAppDomain,
   requestPasswordResetEmail,

@@ -15,13 +15,13 @@ import { useScace } from "@/src/store/useScaceStore";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { Checkbox } from "@/src/components/ui/checkbox";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
-import { Textarea } from "@/src/components/ui/textarea";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
+import { Checkbox } from "@scace/ui/checkbox";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
+import { Textarea } from "@scace/ui/textarea";
 
 export function BakerySchedulePage() {
   const { bakeryOvens, bakeryBatches, navigate } = useScace();

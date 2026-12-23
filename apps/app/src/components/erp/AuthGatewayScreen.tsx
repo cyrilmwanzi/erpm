@@ -1,3 +1,4 @@
+import { Button } from '@scace/ui/button';
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,7 +12,6 @@ import {
   Warehouse,
 } from 'lucide-react';
 import * as React from 'react';
-import { Button } from '@/components/ui/button';
 import {
   buildSafeAuthPortalUrl,
   buildTenantAppUrl,

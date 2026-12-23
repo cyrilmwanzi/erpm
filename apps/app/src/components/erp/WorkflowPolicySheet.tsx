@@ -1,17 +1,8 @@
-import { Loader2, Play, RotateCcw, Save } from 'lucide-react';
-import * as React from 'react';
-import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -19,8 +10,11 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from '@/components/ui/sheet';
-import { Switch } from '@/components/ui/switch';
+} from '@scace/ui/sheet';
+import { Switch } from '@scace/ui/switch';
+import { Loader2, Play, RotateCcw, Save } from 'lucide-react';
+import * as React from 'react';
+import { StatusBadge } from '@/components/erp/StatusBadge';
 import { cn } from '@/lib/utils';
 import {
   formatCategoryLabel,

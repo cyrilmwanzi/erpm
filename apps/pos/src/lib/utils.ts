@@ -1,10 +1,5 @@
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+export { cn } from '@scace/ui/utils';
 import type { Product } from '@/src/types/pos';
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
 
 export function formatKsh(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;

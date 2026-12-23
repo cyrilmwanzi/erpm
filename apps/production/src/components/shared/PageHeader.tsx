@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import { Button } from "@/src/components/ui/button";
+import { Button } from "@scace/ui/button";
 
 interface PageHeaderProps {
   title: string;

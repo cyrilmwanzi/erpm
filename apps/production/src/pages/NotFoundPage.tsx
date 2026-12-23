@@ -1,8 +1,8 @@
 import { ArrowLeft, Compass, Server } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
 import { getDefaultRouteForFacility } from "@/src/lib/routing";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 
 export function NotFoundPage() {
   const { connection, isAuthenticated, navigate } = useScace();

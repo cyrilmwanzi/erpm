@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Lock, ShieldAlert } from "lucide-react";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -9,9 +9,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Label } from "@/src/components/ui/label";
-import { Textarea } from "@/src/components/ui/textarea";
+} from "@scace/ui/dialog";
+import { Label } from "@scace/ui/label";
+import { Textarea } from "@scace/ui/textarea";
 import type { MaterialRequirement } from "@/src/lib/materialCheck";
 
 interface ShortageOverrideModalProps {

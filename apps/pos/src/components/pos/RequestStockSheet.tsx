@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PackagePlus } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
+} from '@scace/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -17,7 +17,7 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from '@/src/components/ui/sheet';
+} from '@scace/ui/sheet';
 import { cn } from '@/src/lib/utils';
 import type {
   NewStockRequest,
@@ -238,7 +238,10 @@ export function RequestStockSheet({
               <div className="col-span-2 space-y-1">
                 <Label className="text-xs text-muted-foreground">Source Warehouse / Branch</Label>
                 {sourceBranches.length > 0 ? (
-                  <Select value={sourceLocationId} onValueChange={setSourceLocationId}>
+                  <Select
+                    value={sourceLocationId}
+                    onValueChange={(v) => v !== null && setSourceLocationId(v)}
+                  >
                     <SelectTrigger className="h-8 text-xs">
                       <SelectValue placeholder="Select source branch..." />
                     </SelectTrigger>
@@ -275,7 +278,7 @@ export function RequestStockSheet({
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2 space-y-1">
                 <Label className="text-xs text-muted-foreground">Requested Item / SKU</Label>
-                <Select value={sku} onValueChange={setSku}>
+                <Select value={sku} onValueChange={(v) => v !== null && setSku(v)}>
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue placeholder="Select catalog item..." />
                   </SelectTrigger>

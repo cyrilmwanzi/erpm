@@ -4,12 +4,12 @@ import { toast } from "sonner";
 import { useScace, type PasswordOtpChallenge } from "@/src/store/useScaceStore";
 import { extractApiErrorMessage } from "@/src/lib/scaceApi";
 import { isTauriDesktop } from "@/src/lib/tauriBridge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Badge } from "@/src/components/ui/badge";
-import { Checkbox } from "@/src/components/ui/checkbox";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Badge } from "@scace/ui/badge";
+import { Checkbox } from "@scace/ui/checkbox";
 
 export function SignInPage() {
   const {

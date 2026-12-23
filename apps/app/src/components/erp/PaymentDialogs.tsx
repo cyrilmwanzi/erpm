@@ -1,6 +1,4 @@
-import { CheckCircle2, Loader2, Smartphone, Wallet } from 'lucide-react';
-import * as React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -8,10 +6,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Textarea } from '@scace/ui/textarea';
+import { CheckCircle2, Loader2, Smartphone, Wallet } from 'lucide-react';
+import * as React from 'react';
 import { formatMoneyInputFromCents, parseMoneyToCents } from '@/lib/document-utils';
 import { formatCurrency } from '@/lib/erp-logic';
 

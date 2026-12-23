@@ -11,17 +11,17 @@ import {
   Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/src/components/ui/button';
-import { Checkbox } from '@/src/components/ui/checkbox';
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@/src/components/ui/dialog';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Table,
   TableBody,
@@ -29,7 +29,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/src/components/ui/table';
+} from '@scace/ui/table';
 import { cn, formatKsh, isTauriRuntime } from '@/src/lib/utils';
 import type {
   DeliveryAttachment,

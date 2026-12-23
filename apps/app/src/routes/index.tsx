@@ -1,3 +1,4 @@
+import { Button } from '@scace/ui/button';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
   ArrowLeftRight,
@@ -16,7 +17,6 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { downloadCsv, formatCurrency } from '@/lib/erp-logic';

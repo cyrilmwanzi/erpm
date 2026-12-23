@@ -1,3 +1,5 @@
+import { Toaster } from '@scace/ui/sonner';
+import { TooltipProvider } from '@scace/ui/tooltip';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -8,8 +10,6 @@ import {
 } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Toaster } from '@/components/ui/sonner';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import * as catalogApi from '@/lib/catalog-api';
 import { WorkspaceProvider } from '@/lib/store';
 import { ThemeProvider } from '@/lib/theme';

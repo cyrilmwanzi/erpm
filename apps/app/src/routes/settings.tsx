@@ -1,3 +1,9 @@
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import { Switch } from '@scace/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { createFileRoute } from '@tanstack/react-router';
 import {
   AlertCircle,
@@ -14,18 +20,6 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';

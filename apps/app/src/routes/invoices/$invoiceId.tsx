@@ -1,3 +1,5 @@
+import { Button } from '@scace/ui/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@scace/ui/table';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
@@ -21,15 +23,6 @@ import {
   RefundReceiptDialog,
 } from '@/components/erp/PaymentDialogs';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';

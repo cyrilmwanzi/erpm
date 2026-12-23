@@ -1,25 +1,12 @@
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@scace/ui/table';
+import { TabBadge, Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { createFileRoute } from '@tanstack/react-router';
 import { AlertCircle, Download, Loader2, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import * as React from 'react';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { TabBadge, Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth-context';
 import { downloadCsv } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';

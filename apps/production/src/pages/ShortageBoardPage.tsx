@@ -13,8 +13,8 @@ import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { MaterialStatusBadge } from "@/src/components/shared/MaterialReadinessBanner";
 import { EmptyState } from "@/src/components/shared/EmptyState";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -22,11 +22,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+} from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 
 export function ShortageBoardPage({ facility }: { facility: "factory" | "bakery" }) {
   const {

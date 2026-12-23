@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Package, ShieldAlert } from "lucide-react";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
 import type { ItemMaterialCheckResult, MaterialRequirement } from "@/src/lib/materialCheck";
 
 export function MaterialStatusBadge({ status }: { status: MaterialRequirement["status"] }) {

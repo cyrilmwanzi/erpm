@@ -1,3 +1,5 @@
+import { Toaster } from '@scace/ui/sonner';
+import { TooltipProvider } from '@scace/ui/tooltip';
 import {
   createRootRoute,
   HeadContent,
@@ -10,14 +12,17 @@ import * as React from 'react';
 import { AppErrorBoundary, RouteErrorFallback } from '@/components/erp/AppErrorBoundary';
 import { AppShell } from '@/components/erp/AppShell';
 import { AuthGatewayScreen } from '@/components/erp/AuthGatewayScreen';
-import { Toaster } from '@/components/ui/sonner';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { getRuntimeConfig, sanitizeErpReturnPath } from '@/lib/auth';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { useWorkspace, WorkspaceProvider } from '@/lib/store';
 import { initTelemetry, trackPageView } from '@/lib/telemetry';
-import { THEME_BOOTSTRAP_SCRIPT, ThemeProvider } from '@/lib/theme';
+import { THEME_BOOTSTRAP_SCRIPT, ThemeProvider, useTheme } from '@/lib/theme';
 import appCss from '../index.css?url';
+
+function ThemedToaster() {
+  const { resolvedTheme } = useTheme();
+  return <Toaster theme={resolvedTheme} position="bottom-right" richColors closeButton />;
+}
 
 function TelemetryRouteObserver() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -181,7 +186,7 @@ function RootComponent() {
                 <TooltipProvider>
                   <TelemetryRouteObserver />
                   <AuthenticatedAppRoot />
-                  <Toaster position="bottom-right" richColors closeButton />
+                  <ThemedToaster />
                 </TooltipProvider>
               </WorkspaceProvider>
             </AuthProvider>

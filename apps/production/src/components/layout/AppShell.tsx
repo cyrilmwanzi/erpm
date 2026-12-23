@@ -32,10 +32,10 @@ import { cn } from "@/src/lib/utils";
 import { isTauriDesktop } from "@/src/lib/tauriBridge";
 import { ROLE_DEFINITIONS } from "@/src/lib/permissions";
 import { computeBakeryShortageBoard, computeFactoryShortageBoard } from "@/src/lib/productionMetrics";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/src/components/ui/select";
-import { Sheet, SheetContent, SheetTitle } from "@/src/components/ui/sheet";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@scace/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@scace/ui/sheet";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,7 +43,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/src/components/ui/dropdown-menu";
+} from "@scace/ui/dropdown-menu";
 import { CommandPalette } from "@/src/components/shared/CommandPalette";
 import type { RouteId } from "@/src/types/scace";
 
@@ -248,7 +248,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {locations.length > 0 && (
               <div className="w-[210px] hidden sm:block">
-                <Select value={connection.branchId} onValueChange={setBranch}>
+                <Select value={connection.branchId} onValueChange={(v) => v && setBranch(v)}>
                   <SelectTrigger className="h-8 bg-background text-[11px] font-medium">
                     <SelectValue placeholder="Select location" />
                   </SelectTrigger>
@@ -309,17 +309,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Button>
 
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex items-center gap-2 rounded-[4px] border border-border bg-background px-2.5 h-8 text-xs hover:bg-surface-container transition-colors cursor-pointer"
-                >
-                  <span className="font-mono text-[10px] text-muted-foreground hidden sm:inline">
-                    {desktopRuntime ? "DESKTOP" : "WEB"}
-                  </span>
-                  <span className="h-3.5 w-px bg-border hidden sm:inline" />
-                  <span className="font-medium text-foreground whitespace-nowrap">{user.name}</span>
-                </button>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 rounded-[4px] border border-border bg-background px-2.5 h-8 text-xs hover:bg-surface-container transition-colors cursor-pointer"
+                  />
+                }
+              >
+                <span className="font-mono text-[10px] text-muted-foreground hidden sm:inline">
+                  {desktopRuntime ? "DESKTOP" : "WEB"}
+                </span>
+                <span className="h-3.5 w-px bg-border hidden sm:inline" />
+                <span className="font-medium text-foreground whitespace-nowrap">{user.name}</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
                 <DropdownMenuLabel className="flex items-center justify-between gap-2">

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../../packages/ui/src";
 
 @theme {
   --font-display: "Red Hat Text", sans-serif;

@@ -25,9 +25,9 @@ import {
   MaterialRequirementsTable,
   MaterialSummaryChip,
 } from "@/src/components/shared/MaterialReadinessBanner";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -35,11 +35,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+} from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 
 export function BakeryCommandPage() {
   const { connection, bakeryBatches, bakeryQa, bakerySettings, bakeryLots, navigate } = useScace();

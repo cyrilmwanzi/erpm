@@ -1,5 +1,5 @@
 import { ArrowLeft, PauseCircle, Trash2 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@scace/ui/button';
 import { formatKsh } from '@/src/lib/utils';
 import type { HeldOrder, ShiftSession } from '@/src/types/pos';
 

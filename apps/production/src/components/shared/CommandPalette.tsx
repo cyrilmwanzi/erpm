@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Search, ArrowRight, Factory, Flame, AlertTriangle } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
+import { Dialog, DialogContent, DialogTitle } from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
 import { useScace } from "@/src/store/useScaceStore";
 import type { RouteId } from "@/src/types/scace";
 

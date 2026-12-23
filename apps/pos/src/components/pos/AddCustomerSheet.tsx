@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { UserPlus } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
+} from '@scace/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -17,7 +17,7 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from '@/src/components/ui/sheet';
+} from '@scace/ui/sheet';
 import { cn } from '@/src/lib/utils';
 import type { NewCustomerRequest } from '@/src/types/pos';
 
@@ -211,7 +211,7 @@ export function AddCustomerSheet({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">Price Tier</Label>
-                <Select value={priceTier} onValueChange={setPriceTier}>
+                <Select value={priceTier} onValueChange={(v) => v !== null && setPriceTier(v)}>
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>

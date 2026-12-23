@@ -1,5 +1,5 @@
 import { Printer, X } from "lucide-react";
-import { Button } from "@/src/components/ui/button";
+import { Button } from "@scace/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -7,7 +7,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
+} from "@scace/ui/dialog";
 
 export type PrintableDocType =
   | "batch-traveler"

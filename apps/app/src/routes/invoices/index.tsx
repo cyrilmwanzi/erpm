@@ -1,20 +1,13 @@
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@scace/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { Download, Eye, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { HtmlDocumentPreviewDialog } from '@/components/erp/HtmlDocumentPreviewDialog';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { triggerBinaryPdfDownload } from '@/lib/document-utils';

@@ -1,3 +1,5 @@
+import { formatIsoDate } from '@scace/ui/date-picker';
+import { TooltipProvider } from '@scace/ui/tooltip';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -8,8 +10,6 @@ import {
 } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatIsoDate } from '@/components/ui/date-picker';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import * as ordersApi from '@/lib/orders-api';
 import { WorkspaceProvider } from '@/lib/store';
 import { ThemeProvider } from '@/lib/theme';

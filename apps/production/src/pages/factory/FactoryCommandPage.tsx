@@ -4,11 +4,11 @@ import { useScace } from "@/src/store/useScaceStore";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
-import { Progress } from "@/src/components/ui/progress";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
+import { Progress } from "@scace/ui/progress";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 
 export function FactoryCommandPage() {
   const { connection, factoryBatches, factoryOrders, qaInspections, approvals, lots, workflows, navigate } = useScace();

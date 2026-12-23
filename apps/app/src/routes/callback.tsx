@@ -1,7 +1,7 @@
+import { Button } from '@scace/ui/button';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import * as React from 'react';
-import { Button } from '@/components/ui/button';
 import { handleOAuthCallback } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 

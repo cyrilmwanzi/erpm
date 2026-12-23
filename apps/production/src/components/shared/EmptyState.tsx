@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { SearchX } from "lucide-react";
-import { Button } from "@/src/components/ui/button";
+import { Button } from "@scace/ui/button";
 
 export function EmptyState({
   icon: Icon = SearchX,

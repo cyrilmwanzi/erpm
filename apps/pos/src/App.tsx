@@ -18,7 +18,7 @@ import { SignInView } from '@/src/components/pos/SignInView';
 import { SplitPaymentDialog } from '@/src/components/pos/SplitPaymentDialog';
 import { StockReceivingView } from '@/src/components/pos/StockReceivingView';
 import { ThermalReceiptDialog } from '@/src/components/pos/ThermalReceiptDialog';
-import { Toaster } from '@/src/components/ui/sonner';
+import { Toaster } from '@scace/ui/sonner';
 import { useBarcodeScanner } from '@/src/hooks/useBarcodeScanner';
 import { capturePosException } from '@/src/lib/sentry';
 import {

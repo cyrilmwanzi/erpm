@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, ShoppingCart } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Checkbox } from '@/src/components/ui/checkbox';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
+import { Label } from '@scace/ui/label';
 import {
   Sheet,
   SheetContent,
@@ -10,7 +10,7 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from '@/src/components/ui/sheet';
+} from '@scace/ui/sheet';
 import { cn, formatKsh } from '@/src/lib/utils';
 import type {
   AddToCartSelection,

@@ -1,3 +1,32 @@
+import { Button } from '@scace/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from '@scace/ui/context-menu';
+import { DatePicker, formatIsoDate, parseIsoDate } from '@scace/ui/date-picker';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@scace/ui/sheet';
+import { Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
+import { Textarea } from '@scace/ui/textarea';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { addDays, format } from 'date-fns';
 import {
@@ -19,41 +48,6 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu';
-import { DatePicker, formatIsoDate, parseIsoDate } from '@/components/ui/date-picker';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';

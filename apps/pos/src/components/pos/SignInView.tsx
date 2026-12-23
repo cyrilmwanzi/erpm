@@ -20,16 +20,16 @@ import {
   Unlink,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
+} from '@scace/ui/select';
 import { cn, isTauriRuntime } from '@/src/lib/utils';
 import { DEFAULT_SCACE_API_URL, DEFAULT_SCACE_AUTH_URL } from '@/src/services/scaceSdk';
 import type {
@@ -734,7 +734,7 @@ export function SignInView({
                   <Select
                     value={selectedOrganizationId || organizations[0]?.id || ''}
                     onValueChange={(orgId) => {
-                      if (activeOrgHandler) {
+                      if (orgId && activeOrgHandler) {
                         void activeOrgHandler(orgId);
                       }
                     }}
@@ -781,7 +781,7 @@ export function SignInView({
                 </div>
                 <Select
                   value={branchSelection}
-                  onValueChange={setBranchSelection}
+                  onValueChange={(v) => v !== null && setBranchSelection(v)}
                   disabled={locationsLoading || locations.length === 0}
                 >
                   <SelectTrigger id="pos-workspace-branch" className="text-xs">

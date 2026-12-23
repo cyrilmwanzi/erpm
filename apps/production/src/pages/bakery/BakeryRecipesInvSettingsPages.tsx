@@ -25,9 +25,9 @@ import { LotRecallPanel } from "@/src/components/shared/LotRecallPanel";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { EmptyState } from "@/src/components/shared/EmptyState";
-import { Badge } from "@/src/components/ui/badge";
-import { Button } from "@/src/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
+import { Badge } from "@scace/ui/badge";
+import { Button } from "@scace/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -35,15 +35,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/src/components/ui/dialog";
-import { Input } from "@/src/components/ui/input";
-import { Label } from "@/src/components/ui/label";
-import { Progress } from "@/src/components/ui/progress";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/src/components/ui/sheet";
-import { Switch } from "@/src/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs";
-import { Textarea } from "@/src/components/ui/textarea";
+} from "@scace/ui/dialog";
+import { Input } from "@scace/ui/input";
+import { Label } from "@scace/ui/label";
+import { Progress } from "@scace/ui/progress";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@scace/ui/sheet";
+import { Switch } from "@scace/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
+import { Textarea } from "@scace/ui/textarea";
 import type {
   BakeryIngredientLot,
   BakeryRecipe,

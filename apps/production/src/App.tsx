@@ -1,6 +1,6 @@
 import { Toaster } from "sonner";
 import { Loader2 } from "lucide-react";
-import { TooltipProvider } from "@/src/components/ui/tooltip";
+import { TooltipProvider } from "@scace/ui/tooltip";
 import { ScaceProvider, useScace } from "@/src/store/useScaceStore";
 import { AppShell } from "@/src/components/layout/AppShell";
 import { SetupPage } from "@/src/pages/SetupPage";
@@ -184,7 +184,7 @@ function ScaceRouter() {
 
 export default function App() {
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delay={200}>
       <ScaceProvider>
         <ScaceRouter />
         <Toaster position="bottom-right" richColors closeButton />

@@ -1,6 +1,4 @@
-import { Loader2, Plus, Trash2 } from 'lucide-react';
-import * as React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -8,17 +6,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import { Textarea } from '@scace/ui/textarea';
+import { Loader2, Plus, Trash2 } from 'lucide-react';
+import * as React from 'react';
 import { formatMoneyInputFromCents, parseMoneyToCents, toIsoOrNull } from '@/lib/document-utils';
 import { formatCurrency } from '@/lib/erp-logic';
 import type { ApiCustomerRecord, ApiOrderDetail } from '@/lib/orders-api';

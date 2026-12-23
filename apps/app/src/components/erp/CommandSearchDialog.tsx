@@ -1,3 +1,13 @@
+import {
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from '@scace/ui/command';
 import { useNavigate } from '@tanstack/react-router';
 import {
   ArrowLeftRight,
@@ -11,16 +21,6 @@ import {
   Workflow,
 } from 'lucide-react';
 import * as React from 'react';
-import {
-  Command,
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from '@/components/ui/command';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { hasErpPermission } from '@/lib/permissions';

@@ -2,16 +2,10 @@ import type {
   FulfillmentsCreateFulfillmentInput,
   FulfillmentsUpdateFulfillmentInput,
 } from '@scace/sdk';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
+import { Textarea } from '@scace/ui/textarea';
 import {
   formatMoneyInputFromCents,
   parseMoneyToCents,

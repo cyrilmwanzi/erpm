@@ -15,17 +15,17 @@ import {
   Usb,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
-import { Switch } from '@/src/components/ui/switch';
+} from '@scace/ui/select';
+import { Switch } from '@scace/ui/switch';
 import { cn, formatKsh, isTauriRuntime } from '@/src/lib/utils';
 import { DEFAULT_SCACE_API_URL } from '@/src/services/scaceSdk';
 import {
@@ -376,7 +376,9 @@ export function SettingsView({
                 <Label className="text-[11px]">Organization Workspace</Label>
                 <Select
                   value={activeOrganization?.id || organizations[0]?.id || ''}
-                  onValueChange={(orgId) => void onSelectOrganization(orgId)}
+                  onValueChange={(orgId) => {
+                    if (orgId) void onSelectOrganization(orgId);
+                  }}
                 >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue placeholder="Select organization..." />
@@ -400,6 +402,7 @@ export function SettingsView({
                   <Select
                     value={activeLocationId || locations[0]?.id || ''}
                     onValueChange={(locId) => {
+                      if (!locId) return;
                       const matched = locations.find((l) => l.id === locId);
                       if (matched) {
                         setDraft({ ...draft, branchLocation: matched.name });
@@ -440,7 +443,9 @@ export function SettingsView({
                 <Label className="text-[11px]">Price List</Label>
                 <Select
                   value={draft.priceList}
-                  onValueChange={(v) => setDraft({ ...draft, priceList: v })}
+                  onValueChange={(v) => {
+                    if (v !== null) setDraft({ ...draft, priceList: v });
+                  }}
                 >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
@@ -520,7 +525,9 @@ export function SettingsView({
                 <Label className="text-[11px]">Thermal Receipt Printer</Label>
                 <Select
                   value={draft.printerName}
-                  onValueChange={(v) => setDraft({ ...draft, printerName: v })}
+                  onValueChange={(v) => {
+                    if (v !== null) setDraft({ ...draft, printerName: v });
+                  }}
                 >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
@@ -538,7 +545,9 @@ export function SettingsView({
                 <Label className="text-[11px]">Barcode Scanner</Label>
                 <Select
                   value={draft.scannerName}
-                  onValueChange={(v) => setDraft({ ...draft, scannerName: v })}
+                  onValueChange={(v) => {
+                    if (v !== null) setDraft({ ...draft, scannerName: v });
+                  }}
                 >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />
@@ -556,7 +565,9 @@ export function SettingsView({
                 <Label className="text-[11px]">Printer Transport Mode</Label>
                 <Select
                   value={draft.printerType}
-                  onValueChange={(v) => setDraft({ ...draft, printerType: v })}
+                  onValueChange={(v) => {
+                    if (v !== null) setDraft({ ...draft, printerType: v });
+                  }}
                 >
                   <SelectTrigger className="h-8 text-xs">
                     <SelectValue />

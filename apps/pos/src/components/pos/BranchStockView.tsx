@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ClipboardCheck, PackagePlus, Search } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Input } from '@/src/components/ui/input';
+import { Button } from '@scace/ui/button';
+import { Input } from '@scace/ui/input';
 import {
   Table,
   TableBody,
@@ -9,8 +9,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/src/components/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
+} from '@scace/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import {
   cn,
   formatKsh,

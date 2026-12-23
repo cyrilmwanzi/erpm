@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Loader2, QrCode, Smartphone } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { toast } from 'sonner';
-import { Button } from '@/src/components/ui/button';
+import { Button } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -10,7 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/src/components/ui/dialog';
+} from '@scace/ui/dialog';
 import { isTauriRuntime } from '@/src/lib/utils';
 import { posBackend } from '@/src/services/posBackend';
 import { scaceBridge } from '@/src/services/scaceBridge';

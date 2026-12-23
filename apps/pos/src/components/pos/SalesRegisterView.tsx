@@ -22,8 +22,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Button } from '@/src/components/ui/button';
-import { Checkbox } from '@/src/components/ui/checkbox';
+import { Button } from '@scace/ui/button';
+import { Checkbox } from '@scace/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -31,17 +31,17 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/src/components/ui/dialog';
-import { Input } from '@/src/components/ui/input';
-import { Label } from '@/src/components/ui/label';
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/src/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
+} from '@scace/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import {
   cn,
   formatKsh,
@@ -775,7 +775,12 @@ export function SalesRegisterView({
               </p>
             </div>
             <div className="flex items-center gap-1.5">
-              <Select value={cart.customerName} onValueChange={onSelectCustomer}>
+              <Select
+                value={cart.customerName}
+                onValueChange={(v) => {
+                  if (v !== null) void onSelectCustomer(v);
+                }}
+              >
                 <SelectTrigger className="h-8 w-[144px] text-[11px] bg-surface-low px-2.5">
                   <span className="flex items-center gap-1.5 truncate">
                     <User className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
