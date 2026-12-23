@@ -393,4 +393,98 @@ describe('Items & Services API-connected ERP routes', () => {
       );
     });
   });
+
+  it('highlights required fields, previews auto-generated SKU, and validates /items/new submit', async () => {
+    vi.spyOn(catalogApi, 'fetchCatalogReferenceData').mockResolvedValue({
+      items: [sampleItem],
+      branches: [sampleBranch],
+      suppliers: [sampleSupplier],
+    });
+    const createSpy = vi.spyOn(catalogApi, 'createCatalogEntry').mockResolvedValue(sampleItem);
+
+    renderRoute('/items/new');
+
+    const skuInput = (await screen.findByPlaceholderText(/e\.g\. CSH-BNE-CHR/i)) as HTMLInputElement;
+    expect(skuInput.value).toMatch(/^ITM-[A-Z0-9]+$/);
+    const initialSku = skuInput.value;
+
+    fireEvent.click(screen.getByRole('button', { name: /Regenerate/i }));
+    await waitFor(() => {
+      expect(skuInput.value).toMatch(/^ITM-[A-Z0-9]+$/);
+    });
+    expect(skuInput.value.length).toBeGreaterThanOrEqual(initialSku.length - 2);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Publish to Catalog/i })[0]);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Item name is required/i);
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it('edits SKU and clears optional barcode on /items/$itemId', async () => {
+    const itemWithBarcode: CatalogItem = {
+      ...sampleItem,
+      barcode: '888999111222',
+      brand: 'Scace Studio',
+    };
+    vi.spyOn(catalogApi, 'fetchCatalogItemDetail').mockResolvedValue({
+      item: itemWithBarcode,
+      branches: [sampleBranch],
+      suppliers: [sampleSupplier],
+      relatedItems: [sampleService],
+    });
+    const updateSpy = vi.spyOn(catalogApi, 'updateCatalogEntry').mockResolvedValue({
+      ...itemWithBarcode,
+      sku: 'COAT-002',
+      barcode: undefined,
+      wholesalePrice: 255,
+      version: 3,
+    });
+
+    renderRoute('/items/itm_1');
+    expect(await screen.findByText('Cashmere Overcoat')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit Item/i }));
+    const skuInput = await screen.findByDisplayValue('COAT-001');
+    fireEvent.change(skuInput, { target: { value: 'coat-002' } });
+    fireEvent.change(screen.getByDisplayValue('888999111222'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('240'), { target: { value: '255' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        mockSession,
+        itemWithBarcode,
+        expect.objectContaining({
+          sku: 'COAT-002',
+          barcode: null,
+          wholesalePrice: 255,
+        }),
+      );
+    });
+  });
+
+  it('edits SKU, SLA, and blocks saving edits on an archived service unless restored', async () => {
+    const archivedService: CatalogItem = {
+      ...sampleService,
+      status: 'Archived',
+    };
+    vi.spyOn(catalogApi, 'fetchCatalogItemDetail').mockResolvedValue({
+      item: archivedService,
+      branches: [sampleBranch],
+      suppliers: [sampleSupplier],
+      relatedItems: [sampleItem],
+    });
+    const updateSpy = vi.spyOn(catalogApi, 'updateCatalogEntry').mockResolvedValue(archivedService);
+
+    renderRoute('/services/srv_1');
+    expect(await screen.findByText('Bespoke Tailoring')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit Service/i }));
+    const skuInput = await screen.findByDisplayValue('SRV-ALT-01');
+    fireEvent.change(skuInput, { target: { value: 'SRV-ALT-02' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Service/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/restore this service/i);
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
 });

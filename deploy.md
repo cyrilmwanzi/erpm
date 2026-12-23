@@ -95,12 +95,11 @@ The `docker/` folder contains dedicated compose files for granular deployments, 
 
 ### Reverse Proxy & Let's Encrypt SSL (`app.scace.io` & `[slug].app.scace.io`)
 
-`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` default to host-managed Traefik/Let's Encrypt (such as **Dokploy** or **Coolify**) and keep the bundled `scace-traefik` service opt-in via `--profile traefik`:
+`apps/app/docker-compose.yml`, `docker/docker-compose.app.yml`, and `docker/docker-compose.full.yml` are configured to route through the host server's installed Traefik instance using standard Docker labels and Let's Encrypt SSL:
 
-- **Apex Mode (Default, HTTP-01 SSL)**: Base labels match `Host(\`${TENANT_APP_DOMAIN:-app.scace.io}\`)` using the `letsencrypt` HTTP-01 resolver with no wildcard DNS required. Users stay on `app.scace.io` and switch organizations in-place via their session context.
-- **Dokploy / Coolify External Network**: Layer `docker/docker-compose.proxy.yml` with `PROXY_NETWORK=dokploy-network` or `PROXY_NETWORK=coolify` to attach `scace-app` to the existing proxy network.
-- **Wildcard Subdomains (Opt-In, DNS-01 SSL)**: Layer `docker/docker-compose.wildcard.yml` to enable `[slug].app.scace.io` routing and wildcard TLS (`*.app.scace.io`) via `TRAEFIK_WILDCARD_CERTRESOLVER` (default `letsencrypt-dns`), `ACME_EMAIL`, `ACME_DNS_PROVIDER`, and your DNS API token in root `.env`.
-- **Standalone Bundled Traefik**: Pass `--profile traefik` to run `scace-traefik`. It uses `expose:` (`80` and `443`) rather than host `ports:` to avoid port conflicts; publish ports in a local override only when no host proxy exists.
+- **Apex Mode (Default, HTTP-01 SSL)**: Base labels match `Host(`${TENANT_APP_DOMAIN:-app.scace.io}`)` using the `letsencrypt` certificate resolver (`TRAEFIK_CERTRESOLVER`) with no wildcard DNS required. Users stay on `app.scace.io` and switch organizations in-place via their session context.
+- **Host Traefik / Dokploy / Coolify Network**: Layer `docker/docker-compose.proxy.yml` with `TRAEFIK_NETWORK=traefik-public` (or `PROXY_NETWORK=dokploy-network` / `coolify`) to attach `scace-app` to the host proxy network.
+- **Wildcard Subdomains (Opt-In, DNS-01 SSL)**: Layer `docker/docker-compose.wildcard.yml` to enable `[slug].app.scace.io` routing and wildcard TLS (`*.app.scace.io`) via `TRAEFIK_WILDCARD_CERTRESOLVER` (default `letsencrypt-dns`).
 
 ## 5. Automated Database Migrations
 

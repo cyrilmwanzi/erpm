@@ -6,6 +6,7 @@ import {
   type AuthUser,
   buildTenantAppUrl,
   clearStoredSession,
+  extractProfileLoadError,
   getCurrentTenantSlug,
   getStoredSession,
   initiateOAuthSignIn,
@@ -45,6 +46,7 @@ export interface AuthContextValue {
   setSession: (session: AuthSession | null) => void;
   switchOrganization: (orgId: string) => Promise<void>;
   retryCookieSession?: () => Promise<AuthSession | null>;
+  retryProfileLoad?: () => Promise<AuthSession | null>;
 }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
@@ -148,9 +150,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return;
         } else {
           console.warn(
-            'Could not sync /api/v1/me on startup, continuing with stored session:',
+            'Could not sync /api/v1/me on startup; showing retryable profile error:',
             err,
           );
+          activeSession = {
+            ...activeSession,
+            profileLoadError: extractProfileLoadError(err),
+          };
         }
       }
 
@@ -222,6 +228,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(false);
     }
   }, []);
+
+  const retryProfileLoad = React.useCallback(async () => {
+    if (session?.tokens?.accessToken && session.authMethod !== 'cookie') {
+      try {
+        const updated = await syncSessionProfile(session);
+        setSessionState(updated);
+        return updated;
+      } catch (err) {
+        const statusCode = isScaceApiError(err) ? err.statusCode : undefined;
+        if (statusCode === 401 || statusCode === 403) {
+          clearStoredSession();
+          setSessionState(null);
+          return null;
+        }
+        const nextErr = extractProfileLoadError(err);
+        setSessionState((prev) => (prev ? { ...prev, profileLoadError: nextErr } : prev));
+        throw new Error(nextErr.message);
+      }
+    }
+
+    const cookieResult = await probeCookieSessionWithStatus();
+    if (cookieResult.status === 'ok') {
+      setSessionState(cookieResult.session);
+      return cookieResult.session;
+    }
+    if (cookieResult.status === 'unauthenticated') {
+      setSessionState(null);
+      return null;
+    }
+    const nextErr = extractProfileLoadError(cookieResult.error);
+    setSessionState((prev) => (prev ? { ...prev, profileLoadError: nextErr } : prev));
+    throw new Error(nextErr.message);
+  }, [session]);
 
   const signIn = React.useCallback(
     async (options?: { destinationPath?: string; organizationId?: string }) => {
@@ -321,6 +360,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession,
       switchOrganization,
       retryCookieSession,
+      retryProfileLoad,
     };
   }, [
     session,
@@ -331,6 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession,
     switchOrganization,
     retryCookieSession,
+    retryProfileLoad,
   ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

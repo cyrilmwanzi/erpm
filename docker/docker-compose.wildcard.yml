@@ -2,7 +2,7 @@
 # and Let's Encrypt DNS-01 wildcard TLS certificates (*.app.scace.io).
 # Usage:
 #   docker compose -f docker/docker-compose.app.yml -f docker/docker-compose.proxy.yml -f docker/docker-compose.wildcard.yml up -d
-#   docker compose -f docker/docker-compose.full.yml -f docker/docker-compose.wildcard.yml --profile traefik up -d
+#   docker compose -f docker/docker-compose.full.yml -f docker/docker-compose.wildcard.yml up -d
 
 services:
   app:

@@ -101,7 +101,7 @@ function AuthenticatedAppRoot() {
   }
 
   const missingOrganization = Boolean(
-    session && !session.organization && organizations.length === 0,
+    session && !session.profileLoadError && !session.organization && organizations.length === 0,
   );
 
   if (!isAuthenticated || missingOrganization) {

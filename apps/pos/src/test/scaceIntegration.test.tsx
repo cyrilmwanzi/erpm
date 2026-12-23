@@ -430,7 +430,10 @@ describe('Scace Cloud SDK & Bridge', () => {
       source: 'web',
     });
     expect(uploaded.objectId).toBe('obj-55');
-    expect(fetchSpy.mock.calls[4][1]?.body).toBeInstanceOf(FormData);
+    const uploadedForm = fetchSpy.mock.calls[4][1]?.body as FormData;
+    expect(uploadedForm).toBeInstanceOf(FormData);
+    expect(uploadedForm.get('caption')).toBe('Uploaded via web');
+    expect(uploadedForm.get('notes')).toBeNull();
 
     const refunded = await scaceBridge.refundReceipt(
       'rec-55',
@@ -1610,5 +1613,148 @@ describe('Scace Cloud UI Flows', () => {
     expect(screen.getByText(/shift z-report slip/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /send esc\/pos/i }));
     await waitFor(() => expect(onNativePrint).toHaveBeenCalledTimes(1));
+  });
+
+  it('omits unsupported pos:read/pos:write scopes from Web OAuth authorize URL, sends phoneNumber on resend STK, and tracks the new transaction ID', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+
+    const authorizeUrl = new URL(
+      await scaceBridge.startWebOAuth({
+        apiBaseUrl: 'https://api.scace.io',
+        authPortalUrl: 'https://auth.scace.io',
+      }),
+    );
+    expect(authorizeUrl.searchParams.get('client_id')).toBe('scace_pos_web');
+    expect(authorizeUrl.searchParams.get('scope')).toBeNull();
+
+    persistWebOAuthSession({
+      authKind: 'bearer',
+      accessToken: 'sess_tok_resend',
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+      organizationId: 'org-1',
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/v1/orders/ord-stk-1/payments/mpesa/stk-push')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        expect(body).toEqual({ phoneNumber: '254712345678' });
+        expect(body.mpesaPhoneNumber).toBeUndefined();
+        return new Response(
+          JSON.stringify({
+            transaction: {
+              id: 'tx-stk-2',
+              transactionNumber: 'TXN-002',
+              status: 'PENDING',
+              amountCents: 120000,
+              phoneNumber: '254712345678',
+            },
+            stkResponse: { customerMessage: 'Re-sent prompt' },
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/deliveries/del-iso/qc')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        expect(body.lines[0].expiresAt).toBe('2027-06-30T00:00:00.000Z');
+        return new Response(
+          JSON.stringify({ id: 'del-iso', status: 'QC_COMPLETED', lines: [] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/deliveries/del-iso')) {
+        return new Response(
+          JSON.stringify({ id: 'del-iso', status: 'QC_COMPLETED', lines: [] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+
+    const resendRes = await scaceBridge.resendOrderMpesaStk('ord-stk-1', '0712345678');
+    expect(resendRes.transaction?.id).toBe('tx-stk-2');
+
+    await scaceBridge.submitDeliveryQcAndAccept({
+      id: 'del-iso',
+      poNumber: 'PO-ISO',
+      grnNumber: 'GRN-ISO',
+      supplierName: 'Test Supplier',
+      deliveredAt: '2026-12-20',
+      status: 'Pending QC Sign-Off',
+      inspectorName: 'Amina',
+      batchRef: 'LOT-ISO',
+      qcNotes: '',
+      checklistPackaging: true,
+      checklistBatch: true,
+      checklistQuantities: true,
+      checklistNoDamage: true,
+      lines: [
+        {
+          deliveryLineId: 'dl-1',
+          productId: 'p-1',
+          sku: 'SKU-1',
+          name: 'Test Item',
+          unitPrice: 100,
+          orderedQty: 5,
+          deliveredQty: 5,
+          passedQty: 5,
+          damagedQty: 0,
+          expiresAt: '2027-06-30',
+        },
+      ],
+    });
+    expect(fetchSpy).toHaveBeenCalled();
+
+    const pending: ScacePendingMpesaCheckout = {
+      orderId: 'ord-stk-1',
+      orderNumber: 'POS-RESEND-1',
+      totalDue: 1200,
+      customerMessage: 'Initial prompt',
+      simulated: true,
+      transaction: {
+        id: 'tx-stk-1',
+        status: 'PENDING',
+        amountCents: 120000,
+        phoneNumber: '254712345678',
+      },
+    };
+    const onVerifyCloudStatus = vi.fn().mockResolvedValue({
+      id: 'tx-stk-2',
+      status: 'PENDING',
+      amountCents: 120000,
+      phoneNumber: '254712345678',
+    });
+    const onResendCloudStk = vi.fn().mockResolvedValue({
+      transaction: {
+        id: 'tx-stk-2',
+        status: 'PENDING',
+        amountCents: 120000,
+        phoneNumber: '254712345678',
+      },
+    });
+
+    render(
+      <MobileMoneyDialog
+        open
+        onOpenChange={vi.fn()}
+        orderNumber="POS-RESEND-1"
+        tillNumber="409281"
+        totalDue={1200}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+        onStartCloudStk={vi.fn().mockResolvedValue(pending)}
+        onVerifyCloudStatus={onVerifyCloudStatus}
+        onResendCloudStk={onResendCloudStk}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /send stk push/i }));
+    await waitFor(() => expect(screen.getByText(/awaiting m-pesa pin confirmation/i)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /resend stk/i }));
+    await waitFor(() => expect(onResendCloudStk).toHaveBeenCalledWith('ord-stk-1', '+254 712 348 910'));
+
+    fireEvent.click(screen.getByRole('button', { name: /verify status now/i }));
+    await waitFor(() => expect(onVerifyCloudStatus).toHaveBeenCalledWith('tx-stk-2'));
   });
 });

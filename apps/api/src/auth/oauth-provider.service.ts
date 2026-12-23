@@ -590,7 +590,7 @@ export class OAuthProviderService {
     const authMethods: Array<
       "none" | "client_secret_basic" | "client_secret_post"
     > = isConfidential
-      ? [rawAuthMethod as "client_secret_basic" | "client_secret_post"]
+      ? ["client_secret_basic", "client_secret_post"]
       : ["none"];
     const issuedAt = Math.floor(Date.now() / 1000);
 
@@ -885,18 +885,7 @@ export class OAuthProviderService {
     clientIp?: string,
     issuerOverride?: string,
   ): Promise<ClientAuthResult> {
-    let basicClientId: string | undefined;
-    let basicClientSecret: string | undefined;
-
-    if (authorizationHeader && authorizationHeader.startsWith("Basic ")) {
-      const encoded = authorizationHeader.slice(6).trim();
-      const decodedStr = Buffer.from(encoded, "base64").toString("utf8");
-      const sep = decodedStr.indexOf(":");
-      if (sep > 0) {
-        basicClientId = decodeURIComponent(decodedStr.slice(0, sep));
-        basicClientSecret = decodeURIComponent(decodedStr.slice(sep + 1));
-      }
-    }
+    const { basicClientId } = this.extractBasicClientCredentials(authorizationHeader);
 
     const assertionType =
       typeof body.client_assertion_type === "string" ? body.client_assertion_type : undefined;
@@ -1064,22 +1053,38 @@ export class OAuthProviderService {
     return this.verifyResolvedClientCredentials(client, body, authorizationHeader, clientIp);
   }
 
+  private decodeFormComponent(raw: string): string {
+    try {
+      return decodeURIComponent(raw.replace(/\+/g, " "));
+    } catch {
+      this.oauthError(
+        "invalid_client",
+        "Malformed Basic authorization credentials.",
+        "unauthorized",
+      );
+    }
+  }
+
   private extractBasicClientCredentials(authorizationHeader?: string): {
     basicClientId?: string;
     basicClientSecret?: string;
   } {
-    if (authorizationHeader && authorizationHeader.startsWith("Basic ")) {
-      const encoded = authorizationHeader.slice(6).trim();
-      const decodedStr = Buffer.from(encoded, "base64").toString("utf8");
-      const sep = decodedStr.indexOf(":");
-      if (sep > 0) {
-        return {
-          basicClientId: decodeURIComponent(decodedStr.slice(0, sep)),
-          basicClientSecret: decodeURIComponent(decodedStr.slice(sep + 1)),
-        };
-      }
+    if (!authorizationHeader) {
+      return {};
     }
-    return {};
+    const match = /^Basic\s+(.+)$/i.exec(authorizationHeader.trim());
+    if (!match?.[1]) {
+      return {};
+    }
+    const decodedStr = Buffer.from(match[1].trim(), "base64").toString("utf8");
+    const sep = decodedStr.indexOf(":");
+    if (sep <= 0) {
+      return {};
+    }
+    return {
+      basicClientId: this.decodeFormComponent(decodedStr.slice(0, sep)),
+      basicClientSecret: this.decodeFormComponent(decodedStr.slice(sep + 1)),
+    };
   }
 
   private verifyResolvedClientCredentials(
@@ -1097,9 +1102,15 @@ export class OAuthProviderService {
       typeof body.client_secret === "string" ? body.client_secret : undefined;
     const hasBasicSecret = basicClientSecret !== undefined && basicClientSecret.length > 0;
     const hasBodySecret = bodyClientSecret !== undefined && bodyClientSecret.length > 0;
+    const isConfidentialDcr =
+      client.clientId.startsWith(DYNAMIC_MCP_CLIENT_PREFIX) &&
+      client.clientType === "CONFIDENTIAL" &&
+      Boolean(client.clientSecretHash);
 
     if (hasBasicSecret) {
-      if (!client.authMethods.includes("client_secret_basic") || !client.clientSecretHash) {
+      const allowBasic =
+        client.authMethods.includes("client_secret_basic") || isConfidentialDcr;
+      if (!allowBasic || !client.clientSecretHash) {
         this.oauthError(
           "unauthorized_client",
           "client_secret_basic is not enabled for this client.",
@@ -1113,7 +1124,9 @@ export class OAuthProviderService {
     }
 
     if (hasBodySecret) {
-      if (!client.authMethods.includes("client_secret_post") || !client.clientSecretHash) {
+      const allowPost =
+        client.authMethods.includes("client_secret_post") || isConfidentialDcr;
+      if (!allowPost || !client.clientSecretHash) {
         this.oauthError(
           "unauthorized_client",
           "client_secret_post is not enabled for this client.",
@@ -2561,7 +2574,7 @@ export class OAuthProviderService {
         this.oauthError("invalid_grant", "Invalid, consumed, or expired authorization code.");
       }
 
-      if (authCode.redirectUri !== redirectUri) {
+      if (!this.matchesRegisteredRedirectUri([authCode.redirectUri], redirectUri)) {
         this.oauthError("invalid_grant", "redirect_uri mismatch.");
       }
 

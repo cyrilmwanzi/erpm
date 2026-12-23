@@ -50,12 +50,24 @@ import {
   reserveStockBalance as reserveSharedStockBalance,
 } from "./order-stock.utils.js";
 
+import {
+  computeSingleManualDiscountCents,
+  formatPosChannelLabel,
+  verifyManagerPinOrThrow,
+  type AppliedManualDiscount,
+  type ManualDiscountInput,
+  type PosPaymentChannel,
+  type PosTenderInput,
+  type PosTenderSnapshot,
+} from "./manager-pin.utils.js";
+
 export interface OrderLineInput {
   itemId: string;
   quantity: number;
   packId?: string | null;
   servicePlanId?: string | null;
   overrideUnitPriceCents?: number | null;
+  manualDiscount?: ManualDiscountInput | null;
   description?: string | null;
   addonSelections?: AddonSelectionInput[];
 }
@@ -71,7 +83,10 @@ export interface PosCheckoutInput {
   cashTenderedCents?: number;
   paymentMethod?: "CASH" | "MPESA";
   manualPayment?: boolean;
-  paymentChannel?: "CASH" | "MPESA_STK" | "MPESA_MANUAL" | "AIRTEL_MONEY" | "CARD";
+  paymentChannel?: PosPaymentChannel;
+  tenders?: PosTenderInput[];
+  cartDiscount?: ManualDiscountInput | null;
+  managerPin?: string;
   mpesaPhoneNumber?: string | null;
   mpesaAccountReference?: string | null;
   mpesaTransactionDesc?: string | null;
@@ -409,41 +424,263 @@ export class OrdersService {
       );
     }
 
+    const hasManualAdjustment =
+      Boolean(input.cartDiscount) ||
+      input.lines.some(
+        (l) => l.overrideUnitPriceCents != null || Boolean(l.manualDiscount),
+      );
+    let managerApproverUserId: string | null = null;
+    if (hasManualAdjustment) {
+      const approval = await verifyManagerPinOrThrow(
+        this.prismaService.raw,
+        organizationId,
+        input.managerPin,
+        "manual discount or price override",
+      );
+      managerApproverUserId = approval.approverUserId;
+    }
+
+    const appliedManualDiscounts: AppliedManualDiscount[] = [];
+    const adjustedLines = quote.lines.map((ql, idx) => {
+      const lineInput = input.lines[idx];
+      let manualDiscountCents = 0;
+      let appliedLineManualDiscount: AppliedManualDiscount | null = null;
+      if (lineInput?.manualDiscount) {
+        manualDiscountCents = computeSingleManualDiscountCents(
+          lineInput.manualDiscount,
+          ql.finalLineTotalCents,
+        );
+        appliedLineManualDiscount = {
+          scope: "LINE",
+          lineIndex: idx,
+          sku: ql.sku,
+          name: ql.name,
+          type: lineInput.manualDiscount.type,
+          value: lineInput.manualDiscount.value,
+          amountCents: manualDiscountCents,
+          reason: lineInput.manualDiscount.reason?.trim() || null,
+        };
+        appliedManualDiscounts.push(appliedLineManualDiscount);
+      }
+      return {
+        ql,
+        lineDiscountCents: ql.lineDiscountCents + manualDiscountCents,
+        finalLineTotalCents: Math.max(
+          0,
+          ql.finalLineTotalCents - manualDiscountCents,
+        ),
+        appliedLineManualDiscount,
+      };
+    });
+
+    const totalAfterLineManualCents = adjustedLines.reduce(
+      (sum, entry) => sum + entry.finalLineTotalCents,
+      0,
+    );
+    const totalLineManualDiscountCents = appliedManualDiscounts.reduce(
+      (sum, d) => sum + d.amountCents,
+      0,
+    );
+
+    let cartManualDiscountCents = 0;
+    if (input.cartDiscount) {
+      cartManualDiscountCents = computeSingleManualDiscountCents(
+        input.cartDiscount,
+        totalAfterLineManualCents,
+      );
+      appliedManualDiscounts.push({
+        scope: "CART",
+        type: input.cartDiscount.type,
+        value: input.cartDiscount.value,
+        amountCents: cartManualDiscountCents,
+        reason: input.cartDiscount.reason?.trim() || null,
+      });
+    }
+
     const subtotalCents = quote.subtotalAfterTiersCents;
-    const discountTotalCents = quote.totalDiscountCents;
+    const discountTotalCents =
+      quote.totalDiscountCents +
+      totalLineManualDiscountCents +
+      cartManualDiscountCents;
     const taxCents = input.taxCents ?? 0;
-    const totalCents = quote.totalCents + taxCents;
+    const totalCents = Math.max(
+      0,
+      totalAfterLineManualCents - cartManualDiscountCents + taxCents,
+    );
     const orderNumber =
       input.orderNumber?.trim().toUpperCase() || generateDocNumber("POS");
     const now = new Date();
 
+    const useSplitTenders = Boolean(input.tenders && input.tenders.length > 0);
     const isManualPayment =
       Boolean(input.manualPayment) ||
       input.paymentChannel === "MPESA_MANUAL" ||
       input.paymentChannel === "AIRTEL_MONEY" ||
       input.paymentChannel === "CARD";
-    const isStkPush = resolvedMethod === PaymentMethod.MPESA && !isManualPayment;
+    const legacyChannel: PosPaymentChannel =
+      resolvedMethod === PaymentMethod.MPESA && !isManualPayment
+        ? "MPESA_STK"
+        : input.paymentChannel === "AIRTEL_MONEY"
+          ? "AIRTEL_MONEY"
+          : input.paymentChannel === "CARD"
+            ? "CARD"
+            : resolvedMethod === PaymentMethod.MPESA && isManualPayment
+              ? "MPESA_MANUAL"
+              : "CASH";
 
-    if (isStkPush) {
-      const rawPhone = input.mpesaPhoneNumber?.trim() || customer?.phone?.trim();
+    const normalizedTenders: PosTenderInput[] = useSplitTenders
+      ? input.tenders!.map((t) => ({
+          channel: t.channel,
+          amountCents: t.amountCents,
+          cashTenderedCents: t.cashTenderedCents,
+          reference: t.reference?.trim() || null,
+          phoneNumber: t.phoneNumber?.trim() || null,
+        }))
+      : [
+          {
+            channel: legacyChannel,
+            amountCents: totalCents,
+            cashTenderedCents:
+              legacyChannel === "CASH"
+                ? input.cashTenderedCents !== undefined
+                  ? input.cashTenderedCents
+                  : totalCents
+                : totalCents,
+            reference: input.reference?.trim() || null,
+            phoneNumber:
+              input.mpesaPhoneNumber?.trim() || customer?.phone?.trim() || null,
+          },
+        ];
+
+    const tenderSumCents = normalizedTenders.reduce(
+      (sum, t) => sum + t.amountCents,
+      0,
+    );
+    if (useSplitTenders && tenderSumCents !== totalCents) {
+      throw new BadRequestException(
+        `Split tender total (${tenderSumCents} cents) must equal POS total (${totalCents} cents).`,
+      );
+    }
+
+    const stkTenders = normalizedTenders.filter(
+      (t) => t.channel === "MPESA_STK",
+    );
+    if (stkTenders.length > 1) {
+      throw new BadRequestException(
+        "Only one M-Pesa STK Push tender is supported per checkout.",
+      );
+    }
+    for (const tender of normalizedTenders) {
+      if (tender.channel === "CASH") {
+        const tendered =
+          tender.cashTenderedCents !== undefined
+            ? tender.cashTenderedCents
+            : tender.amountCents;
+        if (tendered < tender.amountCents) {
+          throw new BadRequestException(
+            `Insufficient cash tendered (${tendered} cents) for cash portion (${tender.amountCents} cents).`,
+          );
+        }
+      }
+      if (
+        (tender.channel === "MPESA_MANUAL" ||
+          tender.channel === "AIRTEL_MONEY") &&
+        !tender.reference
+      ) {
+        throw new BadRequestException(
+          `A payment confirmation code (reference) is required for ${formatPosChannelLabel(tender.channel)}.`,
+        );
+      }
+    }
+
+    const stkTender = stkTenders[0] ?? null;
+    const isStkPush = Boolean(stkTender);
+
+    const buildLineCreates = (fulfilled: boolean) =>
+      adjustedLines.map(({ ql, lineDiscountCents, finalLineTotalCents, appliedLineManualDiscount }, idx) => {
+        const orderedBaseQty =
+          ql.totalBaseUnits + ql.bonusUnits * ql.unitsPerPack;
+        return {
+          organizationId,
+          itemId: ql.itemId,
+          packId: ql.packId,
+          servicePlanId: ql.servicePlanId,
+          sku: ql.sku,
+          name: ql.name,
+          description: lineDescMap.get(idx) ?? ql.name,
+          unitOfMeasure: ql.unitOfMeasure,
+          unitsPerPack: ql.unitsPerPack,
+          quantity: ql.quantity,
+          fulfilledQty: fulfilled ? ql.quantity : 0,
+          orderedBaseQty,
+          reservedBaseQty: 0,
+          fulfilledBaseQty: fulfilled ? orderedBaseQty : 0,
+          bonusUnits: ql.bonusUnits,
+          unitPriceCents: ql.effectiveUnitPriceCents,
+          addonsTotalCents: ql.addonsTotalCents ?? 0,
+          discountCents: lineDiscountCents,
+          lineTotalCents: finalLineTotalCents,
+          pricingSnapshot: {
+            pricingModel: ql.pricingModel,
+            listUnitPriceCents: ql.listUnitPriceCents,
+            tierSubtotalCents: ql.tierSubtotalCents,
+            addonsTotalCents: ql.addonsTotalCents ?? 0,
+            selectedAddons: ql.selectedAddons ?? [],
+            appliedTiers: ql.appliedTiers,
+            appliedDiscounts: ql.appliedDiscounts,
+            ...(appliedLineManualDiscount
+              ? { manualDiscount: appliedLineManualDiscount }
+              : {}),
+            bundleBreakdown: ql.bundleBreakdown,
+            parentItemId: ql.parentItemId,
+            pricingInheritedFromParent: ql.pricingInheritedFromParent,
+            variantAttributes: ql.variantAttributes,
+          } as unknown as Prisma.InputJsonValue,
+          ...(ql.selectedAddons?.length
+            ? {
+                addons: {
+                  create: this.buildOrderLineAddonCreates(
+                    organizationId,
+                    ql.selectedAddons,
+                  ),
+                },
+              }
+            : {}),
+        };
+      });
+
+    const lineDescMap = new Map<number, string>();
+    input.lines.forEach((l, idx) => {
+      if (l.description && l.description.trim().length > 0) {
+        lineDescMap.set(idx, l.description.trim());
+      }
+    });
+
+    if (isStkPush && stkTender) {
+      const rawPhone =
+        stkTender.phoneNumber?.trim() ||
+        input.mpesaPhoneNumber?.trim() ||
+        customer?.phone?.trim();
       if (!rawPhone) {
         throw new BadRequestException(
           "mpesaPhoneNumber is required when checking out with MPESA.",
         );
       }
       const normalizedPhone = normalizeKenyanPhoneNumber(rawPhone);
-      centsToDarajaWholeAmount(totalCents);
+      centsToDarajaWholeAmount(stkTender.amountCents);
 
-      const lineDescMap = new Map<number, string>();
-      input.lines.forEach((l, idx) => {
-        if (l.description && l.description.trim().length > 0) {
-          lineDescMap.set(idx, l.description.trim());
-        }
-      });
+      const nonStkTenders = normalizedTenders.filter(
+        (t) => t.channel !== "MPESA_STK",
+      );
+      const upfrontPaidCents = nonStkTenders.reduce(
+        (sum, t) => sum + t.amountCents,
+        0,
+      );
 
       let createdOrder: { id: string; orderNumber: string; currency: string };
       try {
         createdOrder = await this.prismaService.raw.$transaction(async (tx) => {
+          const tenderSnapshots: PosTenderSnapshot[] = [];
           const order = await tx.order.create({
             data: {
               organizationId,
@@ -460,62 +697,102 @@ export class OrdersService {
               discountTotalCents,
               taxCents,
               totalCents,
-              paidAmountCents: 0,
+              paidAmountCents: upfrontPaidCents,
               notes: input.notes?.trim() || null,
+              metadata: {
+                isSplitPayment: normalizedTenders.length > 1,
+                pendingStkAmountCents: stkTender.amountCents,
+                ...(appliedManualDiscounts.length > 0
+                  ? { manualDiscounts: appliedManualDiscounts }
+                  : {}),
+                ...(managerApproverUserId
+                  ? { managerApprovedByUserId: managerApproverUserId }
+                  : {}),
+              } as unknown as Prisma.InputJsonValue,
               confirmedAt: now,
               confirmedByUserId: tenant.userId,
               createdByUserId: tenant.userId,
               updatedByUserId: tenant.userId,
               lines: {
-                create: quote.lines.map((ql, idx) => {
-                  const orderedBaseQty =
-                    ql.totalBaseUnits + ql.bonusUnits * ql.unitsPerPack;
-                  return {
-                    organizationId,
-                    itemId: ql.itemId,
-                    packId: ql.packId,
-                    servicePlanId: ql.servicePlanId,
-                    sku: ql.sku,
-                    name: ql.name,
-                    description: lineDescMap.get(idx) ?? ql.name,
-                    unitOfMeasure: ql.unitOfMeasure,
-                    unitsPerPack: ql.unitsPerPack,
-                    quantity: ql.quantity,
-                    fulfilledQty: 0,
-                    orderedBaseQty,
-                    reservedBaseQty: 0,
-                    fulfilledBaseQty: 0,
-                    bonusUnits: ql.bonusUnits,
-                    unitPriceCents: ql.effectiveUnitPriceCents,
-                    addonsTotalCents: ql.addonsTotalCents ?? 0,
-                    discountCents: ql.lineDiscountCents,
-                    lineTotalCents: ql.finalLineTotalCents,
-                    pricingSnapshot: {
-                      pricingModel: ql.pricingModel,
-                      listUnitPriceCents: ql.listUnitPriceCents,
-                      tierSubtotalCents: ql.tierSubtotalCents,
-                      addonsTotalCents: ql.addonsTotalCents ?? 0,
-                      selectedAddons: ql.selectedAddons ?? [],
-                      appliedTiers: ql.appliedTiers,
-                      appliedDiscounts: ql.appliedDiscounts,
-                      bundleBreakdown: ql.bundleBreakdown,
-                      parentItemId: ql.parentItemId,
-                      pricingInheritedFromParent: ql.pricingInheritedFromParent,
-                      variantAttributes: ql.variantAttributes,
-                    } as unknown as Prisma.InputJsonValue,
-                    ...(ql.selectedAddons?.length
-                      ? {
-                          addons: {
-                            create: this.buildOrderLineAddonCreates(
-                              organizationId,
-                              ql.selectedAddons,
-                            ),
-                          },
-                        }
-                      : {}),
-                  };
-                }),
+                create: buildLineCreates(false),
               },
+            },
+          });
+
+          for (const tender of nonStkTenders) {
+            const method =
+              tender.channel === "MPESA_MANUAL" ||
+              tender.channel === "AIRTEL_MONEY"
+                ? PaymentMethod.MPESA
+                : PaymentMethod.CASH;
+            const tendered =
+              tender.channel === "CASH" && tender.cashTenderedCents !== undefined
+                ? tender.cashTenderedCents
+                : tender.amountCents;
+            const change =
+              tender.channel === "CASH"
+                ? Math.max(0, tendered - tender.amountCents)
+                : 0;
+            const payNum = generateDocNumber("PAY");
+            const pay = await tx.customerPayment.create({
+              data: {
+                organizationId,
+                paymentNumber: payNum,
+                orderId: order.id,
+                customerId: customer?.id ?? null,
+                method,
+                status: CustomerPaymentStatus.COMPLETED,
+                currency: order.currency,
+                amountAppliedCents: tender.amountCents,
+                cashTenderedCents: tendered,
+                changeGivenCents: change,
+                reference: tender.reference ?? null,
+                notes: `${formatPosChannelLabel(tender.channel)} split tender`,
+                receivedByUserId: tenant.userId,
+                receivedAt: now,
+              },
+            });
+            tenderSnapshots.push({
+              channel: tender.channel,
+              label: formatPosChannelLabel(tender.channel),
+              amountCents: tender.amountCents,
+              cashTenderedCents: tendered,
+              changeGivenCents: change,
+              reference: tender.reference ?? null,
+              phoneNumber: tender.phoneNumber ?? null,
+              paymentId: pay.id,
+              paymentNumber: pay.paymentNumber,
+              status: "COMPLETED",
+            });
+          }
+
+          tenderSnapshots.push({
+            channel: "MPESA_STK",
+            label: formatPosChannelLabel("MPESA_STK"),
+            amountCents: stkTender.amountCents,
+            cashTenderedCents: stkTender.amountCents,
+            changeGivenCents: 0,
+            reference: null,
+            phoneNumber: normalizedPhone,
+            paymentId: null,
+            paymentNumber: null,
+            status: "PENDING",
+          });
+
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              metadata: {
+                isSplitPayment: normalizedTenders.length > 1,
+                pendingStkAmountCents: stkTender.amountCents,
+                tenders: tenderSnapshots,
+                ...(appliedManualDiscounts.length > 0
+                  ? { manualDiscounts: appliedManualDiscounts }
+                  : {}),
+                ...(managerApproverUserId
+                  ? { managerApprovedByUserId: managerApproverUserId }
+                  : {}),
+              } as unknown as Prisma.InputJsonValue,
             },
           });
 
@@ -547,7 +824,13 @@ export class OrdersService {
                 locationCode: location.code,
                 customerId: customer?.id ?? null,
                 totalCents,
+                stkAmountCents: stkTender.amountCents,
+                upfrontPaidCents,
+                isSplitPayment: normalizedTenders.length > 1,
                 phoneNumber: normalizedPhone,
+                ...(managerApproverUserId
+                  ? { managerApprovedByUserId: managerApproverUserId }
+                  : {}),
               } as Prisma.InputJsonValue,
               ipAddress: ipAddress ?? null,
             },
@@ -572,7 +855,7 @@ export class OrdersService {
           orderId: createdOrder.id,
           customerId: customer?.id ?? null,
           currency: createdOrder.currency,
-          amountCents: totalCents,
+          amountCents: stkTender.amountCents,
           phoneNumber: normalizedPhone,
           defaultAccountReference: createdOrder.orderNumber,
           accountReference: input.mpesaAccountReference,
@@ -618,62 +901,45 @@ export class OrdersService {
       }
     }
 
-    const isManualMobileChannel =
-      input.paymentChannel === "MPESA_MANUAL" ||
-      input.paymentChannel === "AIRTEL_MONEY" ||
-      (resolvedMethod === PaymentMethod.MPESA && isManualPayment);
-    const settledPaymentMethod = isManualMobileChannel
-      ? PaymentMethod.MPESA
-      : PaymentMethod.CASH;
-    const trimmedReference = input.reference?.trim() || null;
-    if (isManualMobileChannel && !trimmedReference) {
-      throw new BadRequestException(
-        "A payment confirmation code (reference) is required for manual mobile money checkout.",
-      );
-    }
-
-    const cashTenderedCents = isManualMobileChannel
-      ? totalCents
-      : input.cashTenderedCents !== undefined
-        ? input.cashTenderedCents
-        : totalCents;
-
-    if (cashTenderedCents < totalCents) {
-      throw new BadRequestException(
-        `Insufficient cash tendered (${cashTenderedCents} cents) for POS total (${totalCents} cents).`,
-      );
-    }
-
-    const changeGivenCents = isManualMobileChannel
-      ? 0
-      : cashTenderedCents - totalCents;
-    const resolvedChannelLabel =
-      input.paymentChannel === "AIRTEL_MONEY"
-        ? "Airtel Money"
-        : isManualMobileChannel
-          ? "M-Pesa STK"
-          : input.paymentChannel === "CARD"
-            ? "Card"
-            : PaymentMethod.CASH;
+    const primaryTender = normalizedTenders[0]!;
+    const isSplit = normalizedTenders.length > 1;
+    const cashTenderedCents = normalizedTenders.reduce((sum, t) => {
+      if (t.channel === "CASH") {
+        return sum + (t.cashTenderedCents !== undefined ? t.cashTenderedCents : t.amountCents);
+      }
+      return sum + t.amountCents;
+    }, 0);
+    const changeGivenCents = normalizedTenders.reduce((sum, t) => {
+      if (t.channel === "CASH") {
+        const tendered =
+          t.cashTenderedCents !== undefined ? t.cashTenderedCents : t.amountCents;
+        return sum + Math.max(0, tendered - t.amountCents);
+      }
+      return sum;
+    }, 0);
+    const isManualMobilePrimary =
+      primaryTender.channel === "MPESA_MANUAL" ||
+      primaryTender.channel === "AIRTEL_MONEY";
+    const resolvedChannelLabel = isSplit
+      ? `Split (${normalizedTenders.map((t) => formatPosChannelLabel(t.channel)).join(" + ")})`
+      : primaryTender.channel === "MPESA_MANUAL"
+        ? "M-Pesa STK"
+        : formatPosChannelLabel(primaryTender.channel);
+    const trimmedReference =
+      primaryTender.reference?.trim() || input.reference?.trim() || null;
     const resolvedNotes =
       input.notes?.trim() ||
-      (input.paymentChannel === "AIRTEL_MONEY"
-        ? "Airtel Money manual confirmation"
-        : isManualMobileChannel
-          ? "M-Pesa manual confirmation"
-          : null);
-    const paymentNumber = generateDocNumber("PAY");
+      (isSplit
+        ? `Split payment: ${normalizedTenders.map((t) => formatPosChannelLabel(t.channel)).join(" + ")}`
+        : primaryTender.channel === "AIRTEL_MONEY"
+          ? "Airtel Money manual confirmation"
+          : primaryTender.channel === "MPESA_MANUAL"
+            ? "M-Pesa manual confirmation"
+            : null);
     const receiptNumber = generateDocNumber("RCP");
 
     try {
       const result = await this.prismaService.raw.$transaction(async (tx) => {
-        const lineDescMap = new Map<number, string>();
-        input.lines.forEach((l, idx) => {
-          if (l.description && l.description.trim().length > 0) {
-            lineDescMap.set(idx, l.description.trim());
-          }
-        });
-
         const deductionRequirements = await this.collectDeductionRequirements(
           tx,
           organizationId,
@@ -699,16 +965,26 @@ export class OrdersService {
             paidAmountCents: totalCents,
             notes: resolvedNotes,
             metadata: {
-              paymentMethod:
-                input.paymentChannel === "CARD"
+              isSplitPayment: isSplit,
+              paymentMethod: isSplit
+                ? "SPLIT"
+                : primaryTender.channel === "CARD"
                   ? "CARD"
-                  : settledPaymentMethod,
-              ...(input.paymentChannel ? { paymentChannel: input.paymentChannel } : {}),
+                  : isManualMobilePrimary
+                    ? PaymentMethod.MPESA
+                    : PaymentMethod.CASH,
+              paymentChannel: isSplit ? "SPLIT" : primaryTender.channel,
               ...(trimmedReference ? { paymentReference: trimmedReference } : {}),
-              ...(input.mpesaPhoneNumber?.trim()
-                ? { mpesaPhoneNumber: input.mpesaPhoneNumber.trim() }
+              ...(primaryTender.phoneNumber
+                ? { mpesaPhoneNumber: primaryTender.phoneNumber }
                 : {}),
-            } as Prisma.InputJsonValue,
+              ...(appliedManualDiscounts.length > 0
+                ? { manualDiscounts: appliedManualDiscounts }
+                : {}),
+              ...(managerApproverUserId
+                ? { managerApprovedByUserId: managerApproverUserId }
+                : {}),
+            } as unknown as Prisma.InputJsonValue,
             confirmedAt: now,
             confirmedByUserId: tenant.userId,
             fulfilledAt: now,
@@ -717,54 +993,7 @@ export class OrdersService {
             createdByUserId: tenant.userId,
             updatedByUserId: tenant.userId,
             lines: {
-              create: quote.lines.map((ql, idx) => {
-                const orderedBaseQty =
-                  ql.totalBaseUnits + ql.bonusUnits * ql.unitsPerPack;
-                return {
-                  organizationId,
-                  itemId: ql.itemId,
-                  packId: ql.packId,
-                  servicePlanId: ql.servicePlanId,
-                  sku: ql.sku,
-                  name: ql.name,
-                  description: lineDescMap.get(idx) ?? ql.name,
-                  unitOfMeasure: ql.unitOfMeasure,
-                  unitsPerPack: ql.unitsPerPack,
-                  quantity: ql.quantity,
-                  fulfilledQty: ql.quantity,
-                  orderedBaseQty,
-                  reservedBaseQty: 0,
-                  fulfilledBaseQty: orderedBaseQty,
-                  bonusUnits: ql.bonusUnits,
-                  unitPriceCents: ql.effectiveUnitPriceCents,
-                  addonsTotalCents: ql.addonsTotalCents ?? 0,
-                  discountCents: ql.lineDiscountCents,
-                  lineTotalCents: ql.finalLineTotalCents,
-                  pricingSnapshot: {
-                    pricingModel: ql.pricingModel,
-                    listUnitPriceCents: ql.listUnitPriceCents,
-                    tierSubtotalCents: ql.tierSubtotalCents,
-                    addonsTotalCents: ql.addonsTotalCents ?? 0,
-                    selectedAddons: ql.selectedAddons ?? [],
-                    appliedTiers: ql.appliedTiers,
-                    appliedDiscounts: ql.appliedDiscounts,
-                    bundleBreakdown: ql.bundleBreakdown,
-                    parentItemId: ql.parentItemId,
-                    pricingInheritedFromParent: ql.pricingInheritedFromParent,
-                    variantAttributes: ql.variantAttributes,
-                  } as unknown as Prisma.InputJsonValue,
-                  ...(ql.selectedAddons?.length
-                    ? {
-                        addons: {
-                          create: this.buildOrderLineAddonCreates(
-                            organizationId,
-                            ql.selectedAddons,
-                          ),
-                        },
-                      }
-                    : {}),
-                };
-              }),
+              create: buildLineCreates(true),
             },
           },
           include: {
@@ -800,35 +1029,72 @@ export class OrdersService {
           });
         }
 
-        const payment = await tx.customerPayment.create({
-          data: {
-            organizationId,
-            paymentNumber,
-            orderId: order.id,
-            customerId: customer?.id ?? null,
-            method: settledPaymentMethod,
-            status: CustomerPaymentStatus.COMPLETED,
-            currency: order.currency,
-            amountAppliedCents: totalCents,
-            cashTenderedCents,
-            changeGivenCents,
-            reference: trimmedReference,
-            notes: resolvedNotes,
-            receivedByUserId: tenant.userId,
-            receivedAt: now,
-          },
-        });
+        const createdPayments: Awaited<
+          ReturnType<typeof tx.customerPayment.create>
+        >[] = [];
+        const tenderSnapshots: PosTenderSnapshot[] = [];
+
+        for (const tender of normalizedTenders) {
+          const isMobile =
+            tender.channel === "MPESA_MANUAL" ||
+            tender.channel === "AIRTEL_MONEY";
+          const method = isMobile ? PaymentMethod.MPESA : PaymentMethod.CASH;
+          const tendered =
+            tender.channel === "CASH" && tender.cashTenderedCents !== undefined
+              ? tender.cashTenderedCents
+              : tender.amountCents;
+          const change =
+            tender.channel === "CASH"
+              ? Math.max(0, tendered - tender.amountCents)
+              : 0;
+          const payNum = generateDocNumber("PAY");
+          const pay = await tx.customerPayment.create({
+            data: {
+              organizationId,
+              paymentNumber: payNum,
+              orderId: order.id,
+              customerId: customer?.id ?? null,
+              method,
+              status: CustomerPaymentStatus.COMPLETED,
+              currency: order.currency,
+              amountAppliedCents: tender.amountCents,
+              cashTenderedCents: tendered,
+              changeGivenCents: change,
+              reference: tender.reference ?? null,
+              notes: isSplit
+                ? `${formatPosChannelLabel(tender.channel)} split tender`
+                : resolvedNotes,
+              receivedByUserId: tenant.userId,
+              receivedAt: now,
+            },
+          });
+          createdPayments.push(pay);
+          tenderSnapshots.push({
+            channel: tender.channel,
+            label: formatPosChannelLabel(tender.channel),
+            amountCents: tender.amountCents,
+            cashTenderedCents: tendered,
+            changeGivenCents: change,
+            reference: tender.reference ?? null,
+            phoneNumber: tender.phoneNumber ?? null,
+            paymentId: pay.id,
+            paymentNumber: pay.paymentNumber,
+            status: "COMPLETED",
+          });
+        }
+
+        const payment = createdPayments[0]!;
 
         const receiptSnapshot: PrintableReceiptDocument = {
           receiptNumber,
-          paymentNumber,
+          paymentNumber: payment.paymentNumber,
           orderNumber: order.orderNumber,
           invoiceNumber: null,
           channel: OrderChannel.POS,
           paymentMethod: resolvedChannelLabel,
           reference: trimmedReference,
-          mpesaReceiptNumber: isManualMobileChannel ? trimmedReference : null,
-          phoneNumber: input.mpesaPhoneNumber?.trim() || null,
+          mpesaReceiptNumber: isManualMobilePrimary ? trimmedReference : null,
+          phoneNumber: primaryTender.phoneNumber ?? input.mpesaPhoneNumber?.trim() ?? null,
           currency: order.currency,
           issuedAt: now.toISOString(),
           locationName: location.name,
@@ -841,6 +1107,16 @@ export class OrdersService {
           cashTenderedCents,
           changeGivenCents,
           notes: order.notes,
+          tenders: tenderSnapshots,
+          ...(appliedManualDiscounts.length > 0
+            ? { manualDiscounts: appliedManualDiscounts }
+            : {}),
+          ...(managerApproverUserId
+            ? { managerApprovedByUserId: managerApproverUserId }
+            : {}),
+          refundedAmountCents: 0,
+          refundStatus: "NONE",
+          refunds: [],
           organization: {
             name: org?.name ?? "Organization",
             companyName: settings?.companyLegalName ?? org?.name ?? "Organization",
@@ -856,6 +1132,7 @@ export class OrdersService {
               }
             : null,
           lines: order.lines.map((l) => ({
+            orderLineId: l.id,
             sku: l.sku,
             description: l.description || l.name,
             unitOfMeasure: l.unitOfMeasure,
@@ -868,12 +1145,12 @@ export class OrdersService {
                 ?.variantAttributes ?? undefined,
             selectedAddons:
               l.addons && l.addons.length > 0
-                  ? l.addons.map((a) => ({
-                      addonOptionId: a.addonOptionId,
-                      addonGroupId: a.addonGroupId,
-                      name: a.optionName,
-                      extraPriceCents: a.unitPriceDeltaCents,
-                    }))
+                ? l.addons.map((a) => ({
+                    addonOptionId: a.addonOptionId,
+                    addonGroupId: a.addonGroupId,
+                    name: a.optionName,
+                    extraPriceCents: a.unitPriceDeltaCents,
+                  }))
                 : undefined,
           })),
         };
@@ -896,6 +1173,34 @@ export class OrdersService {
           },
         });
 
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            metadata: {
+              isSplitPayment: isSplit,
+              paymentMethod: isSplit
+                ? "SPLIT"
+                : primaryTender.channel === "CARD"
+                  ? "CARD"
+                  : isManualMobilePrimary
+                    ? PaymentMethod.MPESA
+                    : PaymentMethod.CASH,
+              paymentChannel: isSplit ? "SPLIT" : primaryTender.channel,
+              tenders: tenderSnapshots,
+              ...(trimmedReference ? { paymentReference: trimmedReference } : {}),
+              ...(primaryTender.phoneNumber
+                ? { mpesaPhoneNumber: primaryTender.phoneNumber }
+                : {}),
+              ...(appliedManualDiscounts.length > 0
+                ? { manualDiscounts: appliedManualDiscounts }
+                : {}),
+              ...(managerApproverUserId
+                ? { managerApprovedByUserId: managerApproverUserId }
+                : {}),
+            } as unknown as Prisma.InputJsonValue,
+          },
+        });
+
         await tx.auditLog.create({
           data: {
             organizationId,
@@ -910,6 +1215,12 @@ export class OrdersService {
               totalCents,
               cashTenderedCents,
               changeGivenCents,
+              isSplitPayment: isSplit,
+              tenderCount: tenderSnapshots.length,
+              manualDiscountCount: appliedManualDiscounts.length,
+              ...(managerApproverUserId
+                ? { managerApprovedByUserId: managerApproverUserId }
+                : {}),
               paymentNumber: payment.paymentNumber,
               receiptNumber: receipt.receiptNumber,
               ...(input.heldOrderId ? { heldOrderId: input.heldOrderId } : {}),
@@ -932,6 +1243,7 @@ export class OrdersService {
         return {
           order,
           payment,
+          payments: createdPayments,
           receipt,
         };
       });
@@ -948,7 +1260,11 @@ export class OrdersService {
           currency: result.order.currency,
           total_cents: result.order.totalCents,
           line_count: result.order.lines.length,
-          payment_method: settledPaymentMethod,
+          payment_method: isSplit
+            ? "SPLIT"
+            : isManualMobilePrimary
+              ? PaymentMethod.MPESA
+              : primaryTender.channel,
         },
       });
 
@@ -960,9 +1276,11 @@ export class OrdersService {
           channel: result.order.channel,
           requiresPayment: false,
           triggeredByUserId: tenant.userId,
-          triggerSource: isManualMobileChannel
-            ? "POS_CHECKOUT_MOBILE_MANUAL"
-            : "POS_CHECKOUT_CASH",
+          triggerSource: isSplit
+            ? "POS_CHECKOUT_SPLIT"
+            : isManualMobilePrimary
+              ? "POS_CHECKOUT_MOBILE_MANUAL"
+              : "POS_CHECKOUT_CASH",
         })
         .catch(() => undefined);
 

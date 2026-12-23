@@ -436,7 +436,7 @@ export interface RefundReceiptDialogProps {
   receiptNumber: string;
   amountLabel: string;
   submitting: boolean;
-  onSubmit: (payload: { reason?: string; managerPin?: string }) => Promise<void> | void;
+  onSubmit: (payload: { reason?: string; managerPin: string }) => Promise<void> | void;
 }
 
 export function RefundReceiptDialog({
@@ -459,9 +459,11 @@ export function RefundReceiptDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedPin = managerPin.trim();
+    if (trimmedPin.length < 4) return;
     await onSubmit({
       reason: reason.trim() || undefined,
-      managerPin: managerPin.trim() || undefined,
+      managerPin: trimmedPin,
     });
   };
 
@@ -476,7 +478,7 @@ export function RefundReceiptDialog({
             <DialogDescription className="text-xs text-muted-foreground">
               Void and refund{' '}
               <span className="font-mono font-semibold text-foreground">{amountLabel}</span>.
-              Provide a reason and manager PIN if required by your organization policy.
+              Provide a reason and a manager PIN to authorize this refund.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3.5 py-4">
@@ -496,7 +498,7 @@ export function RefundReceiptDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="refund-pin" className="text-xs">
-                Manager PIN (optional)
+                Manager PIN (required)
               </Label>
               <Input
                 id="refund-pin"
@@ -504,8 +506,10 @@ export function RefundReceiptDialog({
                 autoComplete="off"
                 value={managerPin}
                 onChange={(e) => setManagerPin(e.target.value)}
-                placeholder="Required only if enforced by org"
+                placeholder="Enter 4+ digit manager PIN"
                 className="h-8 text-xs font-mono rounded-[4px]"
+                minLength={4}
+                required
               />
             </div>
           </div>

@@ -44,7 +44,10 @@ interface MobileMoneyDialogProps {
   onStartCloudStk?: (phone: string) => Promise<ScacePendingMpesaCheckout>;
   onPollCloudTransaction?: (transactionId: string) => Promise<ScaceMpesaTransaction>;
   onVerifyCloudStatus?: (transactionId: string) => Promise<ScaceMpesaTransaction>;
-  onResendCloudStk?: (orderId: string, phone: string) => Promise<void>;
+  onResendCloudStk?: (
+    orderId: string,
+    phone: string,
+  ) => Promise<void | ScaceMpesaTransaction | { transaction?: ScaceMpesaTransaction }>;
   onCancelCloudOrder?: (orderId: string) => Promise<void>;
   onSimulateCloudCallback?: (
     transactionId: string,
@@ -55,6 +58,7 @@ interface MobileMoneyDialogProps {
     transaction: ScaceMpesaTransaction,
   ) => Promise<void>;
   onSwitchToCash?: () => void;
+  initialPendingCheckout?: ScacePendingMpesaCheckout | null;
 }
 
 type MobileEntryMode = 'stk' | 'manual';
@@ -75,6 +79,7 @@ export function MobileMoneyDialog({
   onSimulateCloudCallback,
   onCloudStkSettled,
   onSwitchToCash,
+  initialPendingCheckout,
 }: MobileMoneyDialogProps) {
   const [provider, setProvider] = useState<'M-Pesa STK' | 'Airtel Money'>('M-Pesa STK');
   const [entryMode, setEntryMode] = useState<MobileEntryMode>('stk');
@@ -96,6 +101,17 @@ export function MobileMoneyDialog({
 
   useEffect(() => {
     if (open) {
+      if (initialPendingCheckout) {
+        setPendingStk(initialPendingCheckout);
+        setLiveTx(initialPendingCheckout.transaction);
+        setStep('pending-stk');
+        setProvider('M-Pesa STK');
+        setEntryMode('stk');
+        setPhone(initialPendingCheckout.transaction.phoneNumber || defaultPhone || '+254 712 348 910');
+        setError('');
+        setSimulatorOpen(false);
+        return;
+      }
       setStep('input');
       setEntryMode('stk');
       setPaymentCode('');
@@ -107,7 +123,7 @@ export function MobileMoneyDialog({
         setPhone(defaultPhone);
       }
     }
-  }, [open, defaultPhone]);
+  }, [open, defaultPhone, initialPendingCheckout]);
 
   // 2.5-second live polling while awaiting M-Pesa confirmation in Cloud mode
   useEffect(() => {
@@ -231,8 +247,17 @@ export function MobileMoneyDialog({
     setResending(true);
     setError('');
     try {
-      await onResendCloudStk(pendingStk.orderId, phone.trim());
-      if (onPollCloudTransaction) {
+      const resendResult = await onResendCloudStk(pendingStk.orderId, phone.trim());
+      const nextTx =
+        resendResult && 'id' in resendResult && typeof resendResult.id === 'string'
+          ? resendResult
+          : resendResult && 'transaction' in resendResult
+            ? resendResult.transaction
+            : undefined;
+      if (nextTx?.id) {
+        setPendingStk((prev) => (prev ? { ...prev, transaction: nextTx } : prev));
+        setLiveTx(nextTx);
+      } else if (onPollCloudTransaction) {
         const refreshed = await onPollCloudTransaction(pendingStk.transaction.id);
         setLiveTx(refreshed);
       }

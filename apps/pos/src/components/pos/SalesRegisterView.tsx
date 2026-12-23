@@ -9,11 +9,13 @@ import {
   LogOut,
   Minus,
   PauseCircle,
+  Percent,
   Plus,
   RefreshCw,
   ScanBarcode,
   ShoppingBag,
   Smartphone,
+  Split,
   Tag,
   User,
   UserPlus,
@@ -92,6 +94,10 @@ interface SalesRegisterViewProps {
   ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
   onApplyPromoCode?: (promoCode: string) => Promise<void>;
   onRemovePromoCode?: (promoCode: string) => Promise<void>;
+  onOpenCartDiscount?: () => void;
+  onRemoveCartDiscount?: () => void;
+  onOpenLineDiscount?: (lineKeyOrProductId: string) => void;
+  onOpenSplitPayment?: () => void;
   onQuickCreateCustomer?: (input: { name: string; phone?: string }) => Promise<void>;
   onClockInShift?: (options?: { allowUnscheduledOverride?: boolean }) => Promise<void>;
   onToggleShiftBreak?: (action: 'START' | 'END') => Promise<void>;
@@ -144,6 +150,10 @@ export function SalesRegisterView({
   onLoadItemAddons,
   onApplyPromoCode,
   onRemovePromoCode,
+  onOpenCartDiscount,
+  onRemoveCartDiscount,
+  onOpenLineDiscount,
+  onOpenSplitPayment,
   onQuickCreateCustomer,
   onClockInShift,
   onToggleShiftBreak,
@@ -832,9 +842,34 @@ export function SalesRegisterView({
                           ))}
                         </div>
                       )}
-                      <p className="font-mono-tabular text-xs text-muted-foreground mt-0.5">
-                        {formatKsh(item.unitPrice)} × {item.quantity}
-                      </p>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <p className="font-mono-tabular text-xs text-muted-foreground">
+                          {formatKsh(item.overrideUnitPrice ?? item.unitPrice)} × {item.quantity}
+                        </p>
+                        {typeof item.overrideUnitPrice === 'number' && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-warning-container text-on-warning-container text-[10px] font-medium">
+                            Override
+                          </span>
+                        )}
+                        {item.manualDiscount && item.manualDiscount.value > 0 && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-success-container text-on-success-container text-[10px] font-medium">
+                            -{item.manualDiscount.type === 'PERCENT'
+                              ? `${item.manualDiscount.value}%`
+                              : formatKsh(item.manualDiscount.value)}
+                          </span>
+                        )}
+                        {onOpenLineDiscount && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLineDiscount(rowKey)}
+                            aria-label={`Discount or override ${item.name}`}
+                            className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-primary cursor-pointer"
+                          >
+                            <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>{item.manualDiscount || typeof item.overrideUnitPrice === 'number' ? 'Edit' : 'Disc'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="inline-flex items-center border border-border rounded bg-surface-low">
@@ -922,6 +957,41 @@ export function SalesRegisterView({
           )}
 
           <div className="px-4 py-3 bg-surface-low border-t border-border flex flex-col gap-1.5">
+            {onOpenCartDiscount && (
+              <div className="flex items-center justify-between gap-2 pb-1.5 mb-0.5 border-b border-dashed border-border">
+                {cart.cartDiscount && cart.cartDiscount.value > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success-container text-on-success-container text-[11px] font-medium">
+                    <Percent className="w-3 h-3" aria-hidden="true" />
+                    <span>
+                      Cart:{' '}
+                      {cart.cartDiscount.type === 'PERCENT'
+                        ? `${cart.cartDiscount.value}%`
+                        : formatKsh(cart.cartDiscount.value)}
+                    </span>
+                    {onRemoveCartDiscount && (
+                      <button
+                        type="button"
+                        onClick={onRemoveCartDiscount}
+                        aria-label="Remove cart discount"
+                        className="ml-0.5 hover:text-destructive cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">Manual discount</span>
+                )}
+                <button
+                  type="button"
+                  disabled={cart.items.length === 0}
+                  onClick={onOpenCartDiscount}
+                  className="text-[11px] font-medium text-primary hover:underline cursor-pointer disabled:opacity-40 disabled:no-underline"
+                >
+                  {cart.cartDiscount ? 'Edit Discount' : '+ Add Discount'}
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-xs text-muted-foreground">Subtotal</span>
               <span className="font-mono-tabular text-xs text-foreground">
@@ -957,7 +1027,7 @@ export function SalesRegisterView({
           </div>
 
           <div className="p-4 border-t border-border flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-2">
+            <div className={cn('grid gap-2', onOpenSplitPayment ? 'grid-cols-3' : 'grid-cols-2')}>
               <button
                 type="button"
                 onClick={() => onSelectTender('Cash')}
@@ -985,6 +1055,17 @@ export function SalesRegisterView({
                 <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Mobile</span>
               </button>
+              {onOpenSplitPayment && (
+                <button
+                  type="button"
+                  disabled={cart.items.length === 0 || (isCloudMode && !cloudOnline)}
+                  onClick={onOpenSplitPayment}
+                  className="py-1.5 rounded flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer transition-colors border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/40 disabled:opacity-40"
+                >
+                  <Split className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Split</span>
+                </button>
+              )}
             </div>
 
             <Button

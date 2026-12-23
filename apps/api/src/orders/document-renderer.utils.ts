@@ -1,4 +1,11 @@
+import type {
+  AppliedManualDiscount,
+  PosTenderSnapshot,
+  ReceiptRefundEntry,
+} from "./manager-pin.utils.js";
+
 export interface PrintableLineItem {
+  orderLineId?: string | null;
   sku?: string | null;
   description: string;
   unitOfMeasure?: string | null;
@@ -67,6 +74,12 @@ export interface PrintableReceiptDocument {
   organization: PrintableParty;
   customer: PrintableParty | null;
   lines: PrintableLineItem[];
+  tenders?: PosTenderSnapshot[];
+  manualDiscounts?: AppliedManualDiscount[];
+  refundedAmountCents?: number;
+  refundStatus?: "NONE" | "PARTIALLY_REFUNDED" | "REFUNDED";
+  refunds?: ReceiptRefundEntry[];
+  managerApprovedByUserId?: string | null;
 }
 
 export function escapeHtml(value: string): string {
@@ -312,11 +325,13 @@ export function renderReceiptHtml(doc: PrintableReceiptDocument): string {
       <div class="summary-row bold"><span>Order Total</span><span>${escapeHtml(formatMoney(doc.totalCents, doc.currency))}</span></div>
       <div class="divider"></div>
       <div class="summary-row"><span>Payment Method</span><span>${escapeHtml(doc.paymentMethod)}</span></div>
+      ${doc.tenders && doc.tenders.length > 1 ? doc.tenders.map((t) => `<div class="summary-row"><span>${escapeHtml(t.label)}${t.reference ? ` (${escapeHtml(t.reference)})` : ""}</span><span>${escapeHtml(formatMoney(t.amountCents, doc.currency))}</span></div>`).join("") : ""}
       ${doc.mpesaReceiptNumber ? `<div class="summary-row"><span>M-Pesa Receipt #</span><strong>${escapeHtml(doc.mpesaReceiptNumber)}</strong></div>` : doc.reference ? `<div class="summary-row"><span>Reference</span><span>${escapeHtml(doc.reference)}</span></div>` : ""}
       ${doc.phoneNumber ? `<div class="summary-row"><span>Phone</span><span>${escapeHtml(doc.phoneNumber)}</span></div>` : ""}
       <div class="summary-row"><span>Amount Applied</span><span>${escapeHtml(formatMoney(doc.amountAppliedCents, doc.currency))}</span></div>
       <div class="summary-row"><span>Cash Tendered</span><span>${escapeHtml(formatMoney(doc.cashTenderedCents, doc.currency))}</span></div>
       <div class="summary-row bold"><span>Change Given</span><span>${escapeHtml(formatMoney(doc.changeGivenCents, doc.currency))}</span></div>
+      ${doc.refundedAmountCents && doc.refundedAmountCents > 0 ? `<div class="divider"></div><div class="summary-row"><span>Refunded (${escapeHtml(doc.refundStatus ?? "PARTIALLY_REFUNDED")})</span><span>-${escapeHtml(formatMoney(doc.refundedAmountCents, doc.currency))}</span></div>` : ""}
     </div>
 
     ${doc.notes ? `<div class="divider"></div><div class="sub">${escapeHtml(doc.notes)}</div>` : ""}
@@ -729,6 +744,15 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
     ["Discounts", `-${formatMoney(doc.discountTotalCents, doc.currency)}`],
     ["Tax", formatMoney(doc.taxCents, doc.currency)],
     ["Order Total", formatMoney(doc.totalCents, doc.currency), true],
+    ...(doc.tenders && doc.tenders.length > 1
+      ? doc.tenders.map(
+          (t) =>
+            [
+              `${t.label}${t.reference ? ` (${t.reference})` : ""}`,
+              formatMoney(t.amountCents, doc.currency),
+            ] as [string, string],
+        )
+      : []),
     ...(doc.mpesaReceiptNumber
       ? [["M-Pesa Receipt #", doc.mpesaReceiptNumber] as [string, string]]
       : doc.reference
@@ -740,6 +764,14 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
     ["Amount Applied", formatMoney(doc.amountAppliedCents, doc.currency)],
     ["Cash Tendered", formatMoney(doc.cashTenderedCents, doc.currency)],
     ["Change Given", formatMoney(doc.changeGivenCents, doc.currency), true],
+    ...(doc.refundedAmountCents && doc.refundedAmountCents > 0
+      ? [
+          [
+            `Refunded (${doc.refundStatus ?? "PARTIALLY_REFUNDED"})`,
+            `-${formatMoney(doc.refundedAmountCents, doc.currency)}`,
+          ] as [string, string],
+        ]
+      : []),
   ];
 
   for (const [label, val, bold] of totals) {

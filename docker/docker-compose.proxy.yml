@@ -14,5 +14,5 @@ services:
 
 networks:
   proxy-network:
-    name: ${PROXY_NETWORK:-dokploy-network}
+    name: ${TRAEFIK_NETWORK:-${PROXY_NETWORK:-dokploy-network}}
     external: true

@@ -240,33 +240,79 @@ function isRedisConnectionError(error: unknown): boolean {
   );
 }
 
+export interface RedisFallbackOptions {
+  keyPrefix?: string;
+  label?: string;
+  /** When true, keep retrying the real Redis client and recover automatically when `ready` fires. */
+  reconnect?: boolean;
+  /** When true (e.g. production with REDIS_URL set), propagate connection errors instead of serving split-brain in-memory mock data. */
+  failWhenUnavailable?: boolean;
+}
+
 export function createRedisClientWithFallback<TRedis extends object>(
   createReal: () => TRedis,
-  options?: { keyPrefix?: string; label?: string },
+  options?: RedisFallbackOptions,
 ): TRedis {
   const mock = new MockRedis({ keyPrefix: options?.keyPrefix });
+  const allowReconnect = Boolean(options?.reconnect);
+  const failWhenUnavailable = Boolean(options?.failWhenUnavailable);
+  const label = options?.label ?? "Redis";
   let real: TRedis | null = null;
   let fallenBack = false;
+  let disconnectedLogged = false;
+
+  const markDisconnected = (reason: string) => {
+    if (allowReconnect) {
+      if (!disconnectedLogged) {
+        disconnectedLogged = true;
+        console.warn(
+          ` ${label} unavailable (${reason}) — ${
+            failWhenUnavailable
+              ? "waiting for Redis reconnection"
+              : "temporarily using in-memory Redis mock until reconnection"
+          }`,
+        );
+      }
+      fallenBack = !failWhenUnavailable;
+      return;
+    }
+
+    if (!fallenBack) {
+      console.warn(` ${label} unavailable (${reason}) — using in-memory Redis mock`);
+      fallenBack = true;
+    }
+  };
 
   try {
     real = createReal();
-    const eventEmitter = real as { on?: (event: string, cb: (err: Error) => void) => void };
-    eventEmitter.on?.("error", (err: Error) => {
-      if (!fallenBack) {
-        console.warn(
-          ` ${options?.label ?? "Redis"} unavailable (${err.message}) — using in-memory Redis mock`,
-        );
-        fallenBack = true;
-      }
+    const eventEmitter = real as {
+      on?: (event: string, cb: (...args: unknown[]) => void) => void;
+    };
+    eventEmitter.on?.("error", (err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      markDisconnected(msg);
     });
-  } catch {
-    fallenBack = true;
+    if (allowReconnect) {
+      eventEmitter.on?.("ready", () => {
+        if (disconnectedLogged || fallenBack) {
+          console.log(` ${label} connected — resumed using real Redis`);
+        }
+        disconnectedLogged = false;
+        fallenBack = false;
+      });
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    markDisconnected(msg);
+    if (!allowReconnect) {
+      fallenBack = true;
+    }
   }
 
   return new Proxy(mock as unknown as Record<string | symbol, unknown>, {
     get(_target, prop) {
       if (prop === "status") {
-        if (fallenBack || !real) {
+        if (!real || (fallenBack && !failWhenUnavailable)) {
           return mock.status;
         }
         return (real as { status?: string }).status ?? "ready";
@@ -274,8 +320,10 @@ export function createRedisClientWithFallback<TRedis extends object>(
 
       if (prop === "on") {
         return (event: string, listener: (...args: unknown[]) => void) => {
-          if (real && !fallenBack) {
-            (real as { on?: (e: string, l: (...a: unknown[]) => void) => unknown }).on?.(event, listener);
+          if (real && (!fallenBack || allowReconnect)) {
+            (
+              real as { on?: (e: string, l: (...a: unknown[]) => void) => unknown }
+            ).on?.(event, listener);
           }
           return mock;
         };
@@ -284,7 +332,7 @@ export function createRedisClientWithFallback<TRedis extends object>(
       if (prop === "disconnect") {
         return () => {
           mock.disconnect();
-          if (real && !fallenBack) {
+          if (real) {
             try {
               (real as { disconnect?: () => void }).disconnect?.();
             } catch {
@@ -295,25 +343,43 @@ export function createRedisClientWithFallback<TRedis extends object>(
       }
 
       const mockVal = Reflect.get(mock, prop, mock);
-      if (fallenBack || !real) {
+      if (!real || (fallenBack && !allowReconnect)) {
         return typeof mockVal === "function" ? mockVal.bind(mock) : mockVal;
+      }
+
+      if (fallenBack && allowReconnect && !failWhenUnavailable) {
+        const realStatus = (real as { status?: string }).status;
+        if (realStatus !== "ready" && realStatus !== "connect" && realStatus !== "wait") {
+          return typeof mockVal === "function" ? mockVal.bind(mock) : mockVal;
+        }
+        // Real client may be ready/connecting again; let the operation try real Redis.
+        fallenBack = false;
       }
 
       const realVal = Reflect.get(real, prop, real);
       if (typeof realVal === "function") {
         return async (...args: unknown[]) => {
-          if (fallenBack) {
+          if (!allowReconnect && fallenBack) {
             return typeof mockVal === "function" ? mockVal.apply(mock, args) : undefined;
           }
           try {
-            return await (realVal as (...a: unknown[]) => Promise<unknown>).apply(real, args);
+            const result = await (realVal as (...a: unknown[]) => Promise<unknown>).apply(
+              real,
+              args,
+            );
+            if (allowReconnect && disconnectedLogged) {
+              disconnectedLogged = false;
+              fallenBack = false;
+            }
+            return result;
           } catch (error) {
             if (isRedisConnectionError(error)) {
-              if (!fallenBack) {
-                fallenBack = true;
-                console.warn(
-                  ` ${options?.label ?? "Redis"} connection failed — using in-memory Redis mock`,
-                );
+              const msg = error instanceof Error ? error.message : String(error);
+              markDisconnected(msg);
+              if (failWhenUnavailable) {
+                throw error;
+              }
+              if (!allowReconnect) {
                 try {
                   const quitter = real as { disconnect?: () => void };
                   quitter.disconnect?.();

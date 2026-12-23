@@ -6,6 +6,7 @@ const mockSignIn = vi.fn();
 const mockSignOut = vi.fn();
 const mockSwitchOrganization = vi.fn();
 const mockRetryCookieSession = vi.fn();
+const mockRetryProfileLoad = vi.fn();
 
 const mockAuthState: Record<string, unknown> = {
   signIn: mockSignIn,
@@ -20,6 +21,7 @@ const mockAuthState: Record<string, unknown> = {
   setSession: vi.fn(),
   switchOrganization: mockSwitchOrganization,
   retryCookieSession: mockRetryCookieSession,
+  retryProfileLoad: mockRetryProfileLoad,
 };
 
 vi.mock('@/lib/auth-context', () => ({
@@ -32,6 +34,7 @@ describe('AuthGatewayScreen Component', () => {
     mockSignOut.mockClear();
     mockSwitchOrganization.mockClear();
     mockRetryCookieSession.mockClear();
+    mockRetryProfileLoad.mockClear();
     mockAuthState.session = null;
     mockAuthState.user = null;
     mockAuthState.organization = null;
@@ -122,5 +125,39 @@ describe('AuthGatewayScreen Component', () => {
     fireEvent.click(workspaceButton);
 
     expect(mockSwitchOrganization).toHaveBeenCalledWith('org_1');
+  });
+
+  it('shows real profile load error and Retry button instead of Create Organization', () => {
+    mockAuthState.organizations = [];
+    mockAuthState.session = {
+      authMethod: 'bearer',
+      user: { id: 'u1', name: 'Morgan', email: 'morgan@scace.io', emailVerified: true },
+      tokens: {
+        accessToken: 'tok_retry',
+        expiresAt: Date.now() + 60_000,
+        tokenType: 'Bearer',
+        scope: 'session',
+      },
+      organization: null,
+      organizations: [],
+      profileLoadError: {
+        message: 'Database temporarily unavailable (HTTP 503).',
+        statusCode: 503,
+        timestamp: Date.now(),
+      },
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+    mockRetryProfileLoad.mockResolvedValueOnce(null);
+
+    render(<AuthGatewayScreen />);
+
+    expect(screen.getByText('Unable to Load Your Profile')).toBeInTheDocument();
+    expect(screen.getByText('Database temporarily unavailable (HTTP 503).')).toBeInTheDocument();
+    expect(screen.queryByText('No Active Organization')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Create Organization/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }));
+    expect(mockRetryProfileLoad).toHaveBeenCalledTimes(1);
   });
 });

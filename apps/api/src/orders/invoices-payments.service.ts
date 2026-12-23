@@ -37,6 +37,11 @@ import {
   releaseOrderStockInTransaction,
   resolveLineStockTargets,
 } from "./order-stock.utils.js";
+import {
+  verifyManagerPinOrThrow,
+  type ReceiptRefundEntry,
+  type ReceiptRefundLineInput,
+} from "./manager-pin.utils.js";
 
 export interface CreateStandaloneInvoiceLineInput {
   itemId: string;
@@ -1456,55 +1461,22 @@ export class InvoicesPaymentsService {
   async refundReceipt(
     tenant: AuthenticatedOrganization,
     receiptId: string,
-    input: { reason?: string; managerPin?: string },
+    input: {
+      reason?: string;
+      managerPin?: string;
+      refundMethod?: "ORIGINAL" | "CASH" | "MPESA_MANUAL" | "AIRTEL_MONEY" | "CARD";
+      lines?: ReceiptRefundLineInput[];
+    },
     ipAddress?: string,
   ) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
     const reason = input.reason?.trim() || "POS receipt refund/void";
-    let approverUserId = tenant.userId;
-
-    if (input.managerPin) {
-      const credentials = await this.prismaService.raw.staffDeviceCredential.findMany({
-        where: {
-          organizationId,
-          isActive: true,
-          pinHash: { not: null },
-        },
-        include: {
-          staff: {
-            include: {
-              member: {
-                select: {
-                  userId: true,
-                  role: true,
-                },
-              },
-            },
-          },
-        },
-      });
-      const matched = credentials.find((cred) => {
-        if (
-          !cred.staff ||
-          cred.staff.status !== StaffStatus.ACTIVE ||
-          !cred.staff.member
-        ) {
-          return false;
-        }
-        const roles = cred.staff.member.role.split(",").map((r) => r.trim());
-        const isManager =
-          roles.includes("owner") ||
-          roles.includes("admin") ||
-          roles.includes("manager");
-        return isManager && verifyPinSecret(input.managerPin!, cred.pinHash);
-      });
-      if (!matched || !matched.staff?.member) {
-        throw new ForbiddenException(
-          "Invalid manager PIN for receipt refund/void authorization.",
-        );
-      }
-      approverUserId = matched.staff.member.userId;
-    }
+    const { approverUserId } = await verifyManagerPinOrThrow(
+      this.prismaService.raw,
+      organizationId,
+      input.managerPin,
+      "receipt refund/void",
+    );
 
     const receipt = await this.prismaService.raw.paymentReceipt.findFirst({
       where: { id: receiptId, organizationId },
@@ -1537,27 +1509,170 @@ export class InvoicesPaymentsService {
       );
     }
 
-    const now = new Date();
-    const refunded = await this.prismaService.raw.$transaction(async (tx) => {
-      const claim = await tx.customerPayment.updateMany({
-        where: {
-          id: receipt.paymentId,
-          organizationId,
-          status: CustomerPaymentStatus.COMPLETED,
-        },
-        data: {
-          status: CustomerPaymentStatus.VOIDED,
-          voidedAt: now,
-          voidReason: reason,
-        },
-      });
-      if (claim.count !== 1) {
-        throw new ConflictException(
-          "Receipt payment status changed concurrently. Refresh and retry.",
+    const existingSnapshot =
+      receipt.snapshot &&
+      typeof receipt.snapshot === "object" &&
+      !Array.isArray(receipt.snapshot)
+        ? (receipt.snapshot as Record<string, unknown>)
+        : {};
+    const priorRefunds = Array.isArray(existingSnapshot.refunds)
+      ? (existingSnapshot.refunds as ReceiptRefundEntry[])
+      : [];
+    const priorRefundedAmountCents = Number(
+      existingSnapshot.refundedAmountCents ?? 0,
+    );
+    const previouslyRefundedByLineId = new Map<string, number>();
+    for (const entry of priorRefunds) {
+      for (const l of entry.lines ?? []) {
+        previouslyRefundedByLineId.set(
+          l.orderLineId,
+          (previouslyRefundedByLineId.get(l.orderLineId) ?? 0) + l.quantity,
         );
       }
+    }
 
-      if (receipt.salesInvoice) {
+    const isExplicitPartial = Boolean(input.lines && input.lines.length > 0);
+    const refundMethod = input.refundMethod ?? "ORIGINAL";
+    const totalReceiptAmountCents = Number(
+      receipt.totalCents ?? receipt.payment.amountAppliedCents,
+    );
+    const remainingRefundableCents = Math.max(
+      0,
+      totalReceiptAmountCents - priorRefundedAmountCents,
+    );
+
+    const plannedLines: Array<{
+      line: NonNullable<typeof receipt.order>["lines"][number];
+      quantity: number;
+      disposition: "RESTOCK" | "DAMAGED";
+      amountCents: number;
+    }> = [];
+
+    if (receipt.order) {
+      const orderLines = receipt.order.lines;
+      if (isExplicitPartial) {
+        for (const reqLine of input.lines!) {
+          const matched = orderLines.find(
+            (ol) =>
+              (reqLine.orderLineId && ol.id === reqLine.orderLineId) ||
+              (reqLine.sku && ol.sku === reqLine.sku),
+          );
+          if (!matched) {
+            throw new BadRequestException(
+              `Line "${reqLine.orderLineId ?? reqLine.sku ?? "unknown"}" was not found on this receipt's order.`,
+            );
+          }
+          const alreadyQty = previouslyRefundedByLineId.get(matched.id) ?? 0;
+          const existingPlanned = plannedLines
+            .filter((p) => p.line.id === matched.id)
+            .reduce((s, p) => s + p.quantity, 0);
+          const remainingQty = Math.max(
+            0,
+            matched.quantity - alreadyQty - existingPlanned,
+          );
+          if (reqLine.quantity <= 0 || reqLine.quantity > remainingQty) {
+            throw new BadRequestException(
+              `Cannot refund ${reqLine.quantity} of "${matched.sku ?? matched.id}". Only ${remainingQty} remaining refundable.`,
+            );
+          }
+          const lineTotalCents = Number(
+            matched.lineTotalCents ??
+              (matched.unitPriceCents ?? 0) * matched.quantity,
+          );
+          const lineRefundCents =
+            matched.quantity > 0
+              ? Math.round((lineTotalCents * reqLine.quantity) / matched.quantity)
+              : 0;
+          plannedLines.push({
+            line: matched,
+            quantity: reqLine.quantity,
+            disposition: reqLine.disposition ?? "RESTOCK",
+            amountCents: lineRefundCents,
+          });
+        }
+      } else {
+        for (const ol of orderLines) {
+          const alreadyQty = previouslyRefundedByLineId.get(ol.id) ?? 0;
+          const remainingQty = Math.max(0, ol.quantity - alreadyQty);
+          if (remainingQty <= 0) continue;
+          const lineTotalCents = Number(
+            ol.lineTotalCents ?? (ol.unitPriceCents ?? 0) * ol.quantity,
+          );
+          const lineRefundCents =
+            ol.quantity > 0
+              ? Math.round((lineTotalCents * remainingQty) / ol.quantity)
+              : 0;
+          plannedLines.push({
+            line: ol,
+            quantity: remainingQty,
+            disposition: "RESTOCK",
+            amountCents: lineRefundCents,
+          });
+        }
+      }
+    }
+
+    const totalRemainingQtyBefore = receipt.order
+      ? receipt.order.lines.reduce(
+          (sum, ol) =>
+            sum + Math.max(0, ol.quantity - (previouslyRefundedByLineId.get(ol.id) ?? 0)),
+          0,
+        )
+      : 0;
+    const totalRequestedQty = plannedLines.reduce((sum, p) => sum + p.quantity, 0);
+    const isFullRefund =
+      !receipt.order ||
+      !isExplicitPartial ||
+      totalRequestedQty >= totalRemainingQtyBefore;
+
+    const computedRefundCents = isFullRefund
+      ? remainingRefundableCents
+      : Math.min(
+          remainingRefundableCents,
+          Math.max(
+            0,
+            plannedLines.reduce((sum, p) => sum + p.amountCents, 0),
+          ),
+        );
+
+    const now = new Date();
+    const refunded = await this.prismaService.raw.$transaction(async (tx) => {
+      if (isFullRefund) {
+        const claim = await tx.customerPayment.updateMany({
+          where: {
+            id: receipt.paymentId,
+            organizationId,
+            status: CustomerPaymentStatus.COMPLETED,
+          },
+          data: {
+            status: CustomerPaymentStatus.VOIDED,
+            voidedAt: now,
+            voidReason: reason,
+          },
+        });
+        if (claim.count !== 1) {
+          throw new ConflictException(
+            "Receipt payment status changed concurrently. Refresh and retry.",
+          );
+        }
+        if (receipt.orderId && typeof tx.customerPayment.updateMany === "function") {
+          await tx.customerPayment.updateMany({
+            where: {
+              orderId: receipt.orderId,
+              organizationId,
+              status: CustomerPaymentStatus.COMPLETED,
+              id: { not: receipt.paymentId },
+            },
+            data: {
+              status: CustomerPaymentStatus.VOIDED,
+              voidedAt: now,
+              voidReason: reason,
+            },
+          });
+        }
+      }
+
+      if (receipt.salesInvoice && isFullRefund) {
         const nextInvPaid = Math.max(
           0,
           receipt.salesInvoice.paidAmountCents - receipt.payment.amountAppliedCents,
@@ -1582,14 +1697,19 @@ export class InvoicesPaymentsService {
           order.status === OrderStatus.PARTIALLY_FULFILLED;
 
         if (hasDeductedStock) {
-          for (const line of order.lines) {
-            if (line.fulfilledBaseQty > 0) {
+          for (const planned of plannedLines) {
+            const { line, quantity: refundQty, disposition } = planned;
+            if (line.fulfilledBaseQty > 0 && refundQty > 0) {
+              const unitBaseRatio =
+                line.quantity > 0
+                  ? Math.round((line.fulfilledBaseQty * refundQty) / line.quantity)
+                  : line.fulfilledBaseQty;
               const targets = await resolveLineStockTargets(
                 tx,
                 organizationId,
                 line.item,
-                line.fulfilledBaseQty,
-                Math.max(1, line.fulfilledQty || line.quantity),
+                unitBaseRatio,
+                Math.max(1, refundQty),
               );
               for (const target of targets) {
                 if (target.baseQty <= 0) continue;
@@ -1603,41 +1723,62 @@ export class InvoicesPaymentsService {
                   },
                 });
                 const prevOnHand = existingBal?.onHandQty ?? 0;
-                const nextOnHand = prevOnHand + target.baseQty;
-                if (existingBal) {
-                  await tx.stockBalance.update({
-                    where: { id: existingBal.id },
-                    data: { onHandQty: nextOnHand },
-                  });
-                } else {
-                  await tx.stockBalance.create({
+                if (disposition === "RESTOCK") {
+                  const nextOnHand = prevOnHand + target.baseQty;
+                  if (existingBal) {
+                    await tx.stockBalance.update({
+                      where: { id: existingBal.id },
+                      data: { onHandQty: nextOnHand },
+                    });
+                  } else {
+                    await tx.stockBalance.create({
+                      data: {
+                        organizationId,
+                        itemId: target.itemId,
+                        locationId: order.locationId,
+                        onHandQty: nextOnHand,
+                        reservedQty: 0,
+                      },
+                    });
+                  }
+                  await tx.stockMovement.create({
                     data: {
                       organizationId,
                       itemId: target.itemId,
                       locationId: order.locationId,
-                      onHandQty: nextOnHand,
-                      reservedQty: 0,
+                      type: StockMovementType.SALE_RETURN,
+                      quantityDelta: target.baseQty,
+                      balanceAfter: nextOnHand,
+                      referenceType: "PaymentReceipt",
+                      referenceId: receipt.id,
+                      reason: `${isFullRefund ? "Refund" : "Partial refund"} ${receipt.receiptNumber} (restock): ${reason}`,
+                      actorUserId: approverUserId,
+                    },
+                  });
+                } else {
+                  await tx.stockMovement.create({
+                    data: {
+                      organizationId,
+                      itemId: target.itemId,
+                      locationId: order.locationId,
+                      type: StockMovementType.EXPIRY_WRITEOFF,
+                      quantityDelta: 0,
+                      balanceAfter: prevOnHand,
+                      referenceType: "PaymentReceipt",
+                      referenceId: receipt.id,
+                      reason: `${isFullRefund ? "Refund" : "Partial refund"} ${receipt.receiptNumber} (damaged - not restocked, qty ${target.baseQty}): ${reason}`,
+                      actorUserId: approverUserId,
                     },
                   });
                 }
-                await tx.stockMovement.create({
-                  data: {
-                    organizationId,
-                    itemId: target.itemId,
-                    locationId: order.locationId,
-                    type: StockMovementType.SALE_RETURN,
-                    quantityDelta: target.baseQty,
-                    balanceAfter: nextOnHand,
-                    referenceType: "PaymentReceipt",
-                    referenceId: receipt.id,
-                    reason: `Refund ${receipt.receiptNumber}: ${reason}`,
-                    actorUserId: approverUserId,
-                  },
-                });
               }
             }
 
-            if (line.addons?.length && line.fulfilledBaseQty > 0) {
+            if (disposition === "RESTOCK" && line.addons?.length && line.fulfilledBaseQty > 0) {
+              const unitBaseRatio =
+                line.quantity > 0
+                  ? Math.round((line.fulfilledBaseQty * refundQty) / line.quantity)
+                  : line.fulfilledBaseQty;
               for (const addon of line.addons) {
                 if (!addon.componentItemId || addon.componentBaseQtyPerUnit <= 0) {
                   continue;
@@ -1649,8 +1790,7 @@ export class InvoicesPaymentsService {
                 if (!compItem?.trackInventory) {
                   continue;
                 }
-                const restoreQty =
-                  addon.componentBaseQtyPerUnit * line.fulfilledBaseQty;
+                const restoreQty = addon.componentBaseQtyPerUnit * unitBaseRatio;
                 if (restoreQty <= 0) continue;
                 const existingBal = await tx.stockBalance.findUnique({
                   where: {
@@ -1689,14 +1829,14 @@ export class InvoicesPaymentsService {
                     balanceAfter: nextOnHand,
                     referenceType: "PaymentReceipt",
                     referenceId: receipt.id,
-                    reason: `Refund ${receipt.receiptNumber} addon: ${reason}`,
+                    reason: `${isFullRefund ? "Refund" : "Partial refund"} ${receipt.receiptNumber} addon: ${reason}`,
                     actorUserId: approverUserId,
                   },
                 });
               }
             }
           }
-        } else {
+        } else if (isFullRefund) {
           await releaseOrderStockInTransaction(tx, {
             organizationId,
             orderId: order.id,
@@ -1705,16 +1845,82 @@ export class InvoicesPaymentsService {
 
         const nextOrderPaid = Math.max(
           0,
-          order.paidAmountCents - receipt.payment.amountAppliedCents,
+          order.paidAmountCents - computedRefundCents,
         );
+        const orderMeta =
+          order.metadata &&
+          typeof order.metadata === "object" &&
+          !Array.isArray(order.metadata)
+            ? (order.metadata as Record<string, unknown>)
+            : {};
+        const refundEntry: ReceiptRefundEntry = {
+          id: `rfnd_${now.getTime()}`,
+          refundedAt: now.toISOString(),
+          amountCents: computedRefundCents,
+          refundMethod,
+          reason,
+          approvedByUserId: approverUserId,
+          managerPinVerified: true,
+          isPartial: !isFullRefund,
+          lines: plannedLines.map((p) => ({
+            orderLineId: p.line.id,
+            sku: p.line.sku ?? "",
+            name: p.line.name ?? p.line.description ?? p.line.sku ?? "Item",
+            quantity: p.quantity,
+            amountCents: p.amountCents,
+            disposition: p.disposition,
+          })),
+        };
+        const updatedRefunds = [...priorRefunds, refundEntry];
+        const nextRefundedTotalCents =
+          priorRefundedAmountCents + computedRefundCents;
+        const nextRefundStatus = isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED";
+
         await tx.order.update({
           where: { id: order.id },
           data: {
             paidAmountCents: nextOrderPaid,
-            status: OrderStatus.CANCELLED,
-            cancelledAt: now,
-            cancelReason: reason,
+            ...(isFullRefund
+              ? {
+                  status: OrderStatus.CANCELLED,
+                  cancelledAt: now,
+                  cancelReason: reason,
+                }
+              : {}),
+            metadata: {
+              ...orderMeta,
+              refundStatus: nextRefundStatus,
+              refundedAmountCents: nextRefundedTotalCents,
+              refunds: updatedRefunds,
+            } as unknown as Prisma.InputJsonValue,
             updatedByUserId: approverUserId,
+          },
+        });
+
+        if (typeof tx.paymentReceipt.update === "function") {
+          await tx.paymentReceipt.update({
+            where: { id: receipt.id },
+            data: {
+              snapshot: {
+                ...existingSnapshot,
+                refundStatus: nextRefundStatus,
+                refundedAmountCents: nextRefundedTotalCents,
+                refunds: updatedRefunds,
+              } as unknown as Prisma.InputJsonValue,
+            },
+          });
+        }
+      } else if (typeof tx.paymentReceipt.update === "function") {
+        const nextRefundedTotalCents =
+          priorRefundedAmountCents + computedRefundCents;
+        await tx.paymentReceipt.update({
+          where: { id: receipt.id },
+          data: {
+            snapshot: {
+              ...existingSnapshot,
+              refundStatus: "REFUNDED",
+              refundedAmountCents: nextRefundedTotalCents,
+            } as unknown as Prisma.InputJsonValue,
           },
         });
       }
@@ -1723,16 +1929,25 @@ export class InvoicesPaymentsService {
         data: {
           organizationId,
           actorUserId: approverUserId,
-          action: "receipt.refunded",
+          action: isFullRefund ? "receipt.refunded" : "receipt.partially_refunded",
           resourceType: "PaymentReceipt",
           resourceId: receipt.id,
           metadata: {
             receiptNumber: receipt.receiptNumber,
             paymentNumber: receipt.payment.paymentNumber,
             orderId: receipt.orderId,
-            amountRefundedCents: receipt.payment.amountAppliedCents,
+            amountRefundedCents: computedRefundCents,
+            isPartial: !isFullRefund,
+            refundMethod,
             reason,
-            managerPinVerified: Boolean(input.managerPin),
+            managerPinVerified: true,
+            lines: plannedLines.map((p) => ({
+              orderLineId: p.line.id,
+              sku: p.line.sku,
+              quantity: p.quantity,
+              disposition: p.disposition,
+              amountCents: p.amountCents,
+            })),
           } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
@@ -1740,18 +1955,29 @@ export class InvoicesPaymentsService {
 
       return {
         refunded: true,
+        isPartial: !isFullRefund,
+        refundStatus: isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED",
         receiptId: receipt.id,
         receiptNumber: receipt.receiptNumber,
         paymentId: receipt.paymentId,
         orderId: receipt.orderId,
-        amountRefundedCents: receipt.payment.amountAppliedCents,
+        amountRefundedCents: computedRefundCents,
+        totalRefundedCents: priorRefundedAmountCents + computedRefundCents,
+        refundMethod,
         voidedAt: now,
         reason,
+        lines: plannedLines.map((p) => ({
+          orderLineId: p.line.id,
+          sku: p.line.sku,
+          quantity: p.quantity,
+          disposition: p.disposition,
+          amountCents: p.amountCents,
+        })),
       };
     });
 
     this.analyticsService.captureDomainEvent({
-      event: "receipt.refunded",
+      event: refunded.isPartial ? "receipt.partially_refunded" : "receipt.refunded",
       distinctId: approverUserId,
       organizationId,
       properties: {
@@ -1759,6 +1985,7 @@ export class InvoicesPaymentsService {
         payment_id: refunded.paymentId,
         order_id: refunded.orderId,
         amount_refunded_cents: refunded.amountRefundedCents,
+        is_partial: refunded.isPartial,
       },
     });
 

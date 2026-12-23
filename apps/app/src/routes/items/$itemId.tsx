@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Warehouse,
 } from 'lucide-react';
 import * as React from 'react';
@@ -55,6 +56,7 @@ import {
   duplicateCatalogEntry,
   fetchCatalogItemDetail,
   getApiErrorMessage,
+  isValidCatalogSku,
   updateCatalogEntry,
 } from '@/lib/catalog-api';
 import {
@@ -63,18 +65,53 @@ import {
   getItemStock,
   getStockHealth,
 } from '@/lib/erp-logic';
+import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
+import { cn } from '@/lib/utils';
 import type { Branch, CatalogItem, ItemStatus, Supplier } from '@/types/erp';
 
 export const Route = createFileRoute('/items/$itemId')({
   component: ItemDetailPage,
 });
 
+const NO_SUPPLIER_VALUE = '__none__';
+
+function RequiredMark() {
+  return (
+    <span className="text-destructive font-semibold ml-0.5" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
+function AutoTag({ label = 'Auto-generated' }: { label?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-[4px] border border-primary/25 bg-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.03em] text-primary">
+      <Sparkles className="size-2.5" />
+      {label}
+    </span>
+  );
+}
+
+function sanitizeSkuSuffixPreview(value: string, fallback: string): string {
+  const cleaned = value
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-');
+  return cleaned || fallback;
+}
+
 function ItemDetailPage() {
   const { itemId } = Route.useParams();
   const { state } = useWorkspace();
   const { session, organization } = useAuth();
   const navigate = useNavigate();
+
+  const canEdit = hasErpPermission(session, { item: ['update'] });
+  const canArchive = hasErpPermission(session, { item: ['archive'] });
+  const canCreate = hasErpPermission(session, { item: ['create'] });
 
   const [item, setItem] = React.useState<CatalogItem | null>(null);
   const [branches, setBranches] = React.useState<Branch[]>([]);
@@ -92,23 +129,86 @@ function ItemDetailPage() {
   const [variantOpen, setVariantOpen] = React.useState(false);
 
   const [editName, setEditName] = React.useState('');
+  const [editSku, setEditSku] = React.useState('');
   const [editCategory, setEditCategory] = React.useState('');
   const [editBarcode, setEditBarcode] = React.useState('');
+  const [editBrand, setEditBrand] = React.useState('');
+  const [editUnit, setEditUnit] = React.useState('unit');
   const [editPrice, setEditPrice] = React.useState('0');
   const [editCost, setEditCost] = React.useState('0');
+  const [editWholesale, setEditWholesale] = React.useState('');
+  const [editSupplierId, setEditSupplierId] = React.useState(NO_SUPPLIER_VALUE);
   const [editReorder, setEditReorder] = React.useState('20');
+  const [editLeadTime, setEditLeadTime] = React.useState('7');
   const [editStatus, setEditStatus] = React.useState<ItemStatus>('Active');
+  const [editTaxClass, setEditTaxClass] = React.useState('Standard Tax');
+  const [editGlRevenue, setEditGlRevenue] = React.useState('4010 · Merchandise Sales');
+  const [editGlCogs, setEditGlCogs] = React.useState('5010 · Cost of Goods');
+  const [editBundleAssembly, setEditBundleAssembly] = React.useState<'virtual' | 'physical'>(
+    'virtual',
+  );
   const [editDesc, setEditDesc] = React.useState('');
+  const [editAttempted, setEditAttempted] = React.useState(false);
+  const [editError, setEditError] = React.useState<string | null>(null);
 
   const [tierName, setTierName] = React.useState('');
   const [tierMinQty, setTierMinQty] = React.useState('50');
   const [tierPrice, setTierPrice] = React.useState('');
+  const [tierAttempted, setTierAttempted] = React.useState(false);
+  const [tierError, setTierError] = React.useState<string | null>(null);
 
   const [varName, setVarName] = React.useState('');
   const [varSuffix, setVarSuffix] = React.useState('');
   const [varSize, setVarSize] = React.useState('M');
   const [varColor, setVarColor] = React.useState('Slate');
   const [varQty, setVarQty] = React.useState('40');
+  const [varAttempted, setVarAttempted] = React.useState(false);
+  const [varError, setVarError] = React.useState<string | null>(null);
+
+  const resetEditForm = React.useCallback((source: CatalogItem) => {
+    setEditName(source.name);
+    setEditSku(source.sku);
+    setEditCategory(source.category);
+    setEditBarcode(source.barcode ?? '');
+    setEditBrand(source.brand ?? '');
+    setEditUnit(source.unit || 'unit');
+    setEditPrice(String(source.unitPrice));
+    setEditCost(String(source.costBasis));
+    setEditWholesale(
+      source.wholesalePrice !== undefined && source.wholesalePrice > 0
+        ? String(source.wholesalePrice)
+        : '',
+    );
+    setEditSupplierId(source.supplierId || NO_SUPPLIER_VALUE);
+    setEditReorder(String(source.reorderPoint));
+    setEditLeadTime(String(source.leadTimeDays ?? 7));
+    setEditStatus(source.status);
+    setEditTaxClass(source.taxClass ?? 'Standard Tax');
+    setEditGlRevenue(source.glRevenueAccount ?? '4010 · Merchandise Sales');
+    setEditGlCogs(source.glCogsAccount ?? '5010 · Cost of Goods');
+    setEditBundleAssembly(source.bundleAssembly ?? 'virtual');
+    setEditDesc(source.description);
+    setEditAttempted(false);
+    setEditError(null);
+  }, []);
+
+  const resetTierForm = React.useCallback((source: CatalogItem) => {
+    setTierName('');
+    setTierMinQty('50');
+    setTierPrice(String(Math.round(source.unitPrice * 0.85 * 100) / 100));
+    setTierAttempted(false);
+    setTierError(null);
+  }, []);
+
+  const resetVariantForm = React.useCallback(() => {
+    setVarName('');
+    setVarSuffix('');
+    setVarSize('M');
+    setVarColor('Slate');
+    setVarQty('40');
+    setVarAttempted(false);
+    setVarError(null);
+  }, []);
 
   const applyDetail = React.useCallback(
     (detail: {
@@ -155,16 +255,9 @@ function ItemDetailPage() {
 
   React.useEffect(() => {
     if (!item) return;
-    setEditName(item.name);
-    setEditCategory(item.category);
-    setEditBarcode(item.barcode ?? '');
-    setEditPrice(String(item.unitPrice));
-    setEditCost(String(item.costBasis));
-    setEditReorder(String(item.reorderPoint));
-    setEditStatus(item.status);
-    setEditDesc(item.description);
+    resetEditForm(item);
     setTierPrice(String(Math.round(item.unitPrice * 0.85 * 100) / 100));
-  }, [item]);
+  }, [item, resetEditForm]);
 
   if (loading && !item) {
     return (
@@ -219,8 +312,75 @@ function ItemDetailPage() {
     allowBackorder: false,
   };
 
+  const trimmedEditName = editName.trim();
+  const normalizedEditSku = editSku.trim().toUpperCase();
+  const trimmedEditUnit = editUnit.trim();
+  const parsedEditPrice = Number.parseFloat(editPrice);
+  const parsedEditCost = Number.parseFloat(editCost);
+  const parsedEditWholesale = editWholesale.trim() === '' ? null : Number.parseFloat(editWholesale);
+  const parsedEditReorder = Number.parseInt(editReorder, 10);
+  const parsedEditLeadTime = Number.parseInt(editLeadTime, 10);
+
+  const editNameError = !trimmedEditName ? 'Item name is required.' : null;
+  const editSkuError = !normalizedEditSku
+    ? 'SKU is required.'
+    : !isValidCatalogSku(normalizedEditSku)
+      ? 'Use only letters, numbers, dots, underscores, or hyphens (max 64 chars).'
+      : null;
+  const editUnitError = !trimmedEditUnit ? 'Unit of measure is required.' : null;
+  const editPriceError =
+    editPrice.trim() === '' || !Number.isFinite(parsedEditPrice) || parsedEditPrice < 0
+      ? 'Enter a valid retail price (0 or greater).'
+      : null;
+  const editCostError =
+    editCost.trim() !== '' && (!Number.isFinite(parsedEditCost) || parsedEditCost < 0)
+      ? 'Unit cost must be 0 or greater.'
+      : null;
+  const editWholesaleError =
+    parsedEditWholesale !== null &&
+    (!Number.isFinite(parsedEditWholesale) || parsedEditWholesale < 0)
+      ? 'Wholesale price must be 0 or greater.'
+      : null;
+
+  const editMarginPreview = calculateItemMarginPct(
+    Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+    Number.isFinite(parsedEditPrice) ? Math.max(0, parsedEditPrice) : 0,
+  );
+  const editWholesaleMarginPreview =
+    parsedEditWholesale !== null && Number.isFinite(parsedEditWholesale) && parsedEditWholesale > 0
+      ? calculateItemMarginPct(
+          Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+          parsedEditWholesale,
+        )
+      : null;
+
+  const parsedTierQty = Number.parseInt(tierMinQty, 10);
+  const parsedTierPrice = Number.parseFloat(tierPrice);
+  const tierQtyError = !Number.isFinite(parsedTierQty) || parsedTierQty < 1 ? 'Min qty >= 1.' : null;
+  const tierPriceError =
+    tierPrice.trim() === '' || !Number.isFinite(parsedTierPrice) || parsedTierPrice < 0
+      ? 'Enter a valid tier unit price.'
+      : null;
+  const tierMarginPreview = calculateItemMarginPct(
+    item.costBasis,
+    Number.isFinite(parsedTierPrice) ? Math.max(0, parsedTierPrice) : 0,
+  );
+
+  const computedVarSuffix = sanitizeSkuSuffixPreview(
+    varSuffix ||
+      `${sanitizeSkuSuffixPreview(varColor, 'DEF')}-${sanitizeSkuSuffixPreview(varSize, 'STD')}`,
+    'STD',
+  );
+  const previewVariantSku = `${item.sku}-${computedVarSuffix}`;
+  const parsedVarQty = Number.parseInt(varQty, 10);
+  const varNameError = !varName.trim() ? 'Configuration name is required.' : null;
+  const varQtyError =
+    varQty.trim() !== '' && (!Number.isFinite(parsedVarQty) || parsedVarQty < 0)
+      ? 'Initial qty must be 0 or greater.'
+      : null;
+
   const handleDuplicate = async () => {
-    if (mutating) return;
+    if (mutating || !canCreate) return;
     setMutating(true);
     try {
       const created = await duplicateCatalogEntry(session, item);
@@ -234,7 +394,7 @@ function ItemDetailPage() {
   };
 
   const handleToggleArchive = async () => {
-    if (mutating) return;
+    if (mutating || !canArchive) return;
     setMutating(true);
     try {
       const targetStatus: ItemStatus = item.status === 'Archived' ? 'Active' : 'Archived';
@@ -256,24 +416,74 @@ function ItemDetailPage() {
 
   const handleEditSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mutating) return;
+    if (mutating || !canEdit) return;
+    setEditAttempted(true);
+    setEditError(null);
+
+    const validationError =
+      editNameError ?? editSkuError ?? editUnitError ?? editPriceError ?? editCostError ?? editWholesaleError;
+    if (validationError) {
+      setEditError(validationError);
+      return;
+    }
+
+    const hasFieldChanges =
+      trimmedEditName !== item.name ||
+      normalizedEditSku !== item.sku ||
+      (editCategory.trim() || item.category) !== item.category ||
+      (editBarcode.trim() || '') !== (item.barcode ?? '') ||
+      (editBrand.trim() || '') !== (item.brand ?? '') ||
+      trimmedEditUnit !== (item.unit || 'unit') ||
+      parsedEditPrice !== item.unitPrice ||
+      (Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0) !== item.costBasis ||
+      (parsedEditWholesale !== null && parsedEditWholesale > 0 ? parsedEditWholesale : null) !==
+        (item.wholesalePrice && item.wholesalePrice > 0 ? item.wholesalePrice : null) ||
+      (editSupplierId === NO_SUPPLIER_VALUE ? '' : editSupplierId) !== (item.supplierId ?? '') ||
+      (Number.isFinite(parsedEditReorder) ? Math.max(0, parsedEditReorder) : 0) !==
+        item.reorderPoint ||
+      (Number.isFinite(parsedEditLeadTime) ? Math.max(0, parsedEditLeadTime) : 0) !==
+        (item.leadTimeDays ?? 7) ||
+      editTaxClass.trim() !== (item.taxClass ?? 'Standard Tax') ||
+      editGlRevenue.trim() !== (item.glRevenueAccount ?? '4010 · Merchandise Sales') ||
+      editGlCogs.trim() !== (item.glCogsAccount ?? '5010 · Cost of Goods') ||
+      (item.type === 'bundle' && editBundleAssembly !== (item.bundleAssembly ?? 'virtual')) ||
+      editDesc.trim() !== (item.description ?? '').trim();
+
+    if (item.status === 'Archived' && editStatus === 'Archived' && hasFieldChanges) {
+      setEditError('Switch Status to Active or Draft to restore this item before saving edits.');
+      return;
+    }
+
     setMutating(true);
     try {
       const updated = await updateCatalogEntry(session, item, {
-        name: editName.trim() || item.name,
+        name: trimmedEditName,
+        sku: normalizedEditSku,
         category: editCategory.trim() || item.category,
-        barcode: editBarcode.trim() || undefined,
-        unitPrice: Number.parseFloat(editPrice) || 0,
-        costBasis: Number.parseFloat(editCost) || 0,
-        reorderPoint: Number.parseInt(editReorder, 10) || 0,
+        barcode: editBarcode.trim() ? editBarcode.trim() : null,
+        brand: editBrand.trim() ? editBrand.trim() : null,
+        unit: trimmedEditUnit,
+        unitPrice: Math.max(0, parsedEditPrice),
+        costBasis: Number.isFinite(parsedEditCost) ? Math.max(0, parsedEditCost) : 0,
+        wholesalePrice:
+          parsedEditWholesale !== null && parsedEditWholesale > 0 ? parsedEditWholesale : null,
+        supplierId: editSupplierId === NO_SUPPLIER_VALUE ? null : editSupplierId,
+        reorderPoint: Number.isFinite(parsedEditReorder) ? Math.max(0, parsedEditReorder) : 0,
+        leadTimeDays: Number.isFinite(parsedEditLeadTime) ? Math.max(0, parsedEditLeadTime) : 0,
         status: editStatus,
-        description: editDesc,
+        taxClass: editTaxClass.trim() || 'Standard Tax',
+        glRevenueAccount: editGlRevenue.trim() || '4010 · Merchandise Sales',
+        glCogsAccount: editGlCogs.trim() || '5010 · Cost of Goods',
+        bundleAssembly: item.type === 'bundle' ? editBundleAssembly : undefined,
+        description: editDesc.trim() ? editDesc.trim() : null,
       });
       setItem(updated);
       setEditOpen(false);
       toast.success(`Saved changes to ${updated.sku}.`);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Failed to update catalog item.'));
+      const msg = getApiErrorMessage(err, 'Failed to update catalog item.');
+      setEditError(msg);
+      toast.error(msg);
     } finally {
       setMutating(false);
     }
@@ -281,22 +491,31 @@ function ItemDetailPage() {
 
   const handleAddTier = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mutating) return;
+    if (mutating || !canEdit) return;
+    setTierAttempted(true);
+    setTierError(null);
+    const validationError = tierQtyError ?? tierPriceError;
+    if (validationError) {
+      setTierError(validationError);
+      return;
+    }
     setMutating(true);
     try {
-      const unitPrice = Number.parseFloat(tierPrice) || item.unitPrice;
-      const minQty = Math.max(1, Number.parseInt(tierMinQty, 10) || 10);
       const detail = await addCatalogPricingTier(session, item, {
-        tierName: tierName.trim() || `Volume ${minQty}+`,
-        minQty,
-        unitPrice,
+        tierName: tierName.trim() || `Volume ${parsedTierQty}+`,
+        minQty: Math.max(1, parsedTierQty),
+        unitPrice: Math.max(0, parsedTierPrice),
       });
       applyDetail(detail);
       setTierOpen(false);
       setTierName('');
+      setTierAttempted(false);
+      setTierError(null);
       toast.success(`Added pricing tier for ${item.sku}.`);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Failed to add pricing tier.'));
+      const msg = getApiErrorMessage(err, 'Failed to add pricing tier.');
+      setTierError(msg);
+      toast.error(msg);
     } finally {
       setMutating(false);
     }
@@ -304,7 +523,14 @@ function ItemDetailPage() {
 
   const handleAddVariant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!varName.trim() || mutating) return;
+    if (mutating || !canEdit) return;
+    setVarAttempted(true);
+    setVarError(null);
+    const validationError = varNameError ?? varQtyError;
+    if (validationError) {
+      setVarError(validationError);
+      return;
+    }
     setMutating(true);
     try {
       const detail = await addCatalogVariant(session, item, {
@@ -312,16 +538,17 @@ function ItemDetailPage() {
         size: varSize.trim() || 'M',
         color: varColor.trim() || 'Slate',
         skuSuffix: varSuffix.trim() || undefined,
-        initialQty: Number.parseInt(varQty, 10) || 0,
+        initialQty: Number.isFinite(parsedVarQty) ? Math.max(0, parsedVarQty) : 0,
         locationId: branches[0]?.id,
       });
       applyDetail(detail);
       setVariantOpen(false);
-      setVarName('');
-      setVarSuffix('');
-      toast.success(`Added SKU variant to ${item.sku}.`);
+      resetVariantForm();
+      toast.success(`Added SKU variant ${previewVariantSku} to ${item.sku}.`);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Failed to add SKU variant.'));
+      const msg = getApiErrorMessage(err, 'Failed to add SKU variant.');
+      setVarError(msg);
+      toast.error(msg);
     } finally {
       setMutating(false);
     }
@@ -393,36 +620,45 @@ function ItemDetailPage() {
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => void handleDuplicate()}
-          >
-            <Copy className="size-3.5" />
-            <span>Duplicate</span>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => void handleToggleArchive()}
-          >
-            <Archive className="size-3.5" />
-            <span>{item.status === 'Archived' ? 'Restore' : 'Archive'}</span>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
-            disabled={mutating}
-            onClick={() => setEditOpen(true)}
-          >
-            <Edit3 className="size-3.5" />
-            <span>Edit Item</span>
-          </Button>
+          {canCreate ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => void handleDuplicate()}
+            >
+              <Copy className="size-3.5" />
+              <span>Duplicate</span>
+            </Button>
+          ) : null}
+          {canArchive ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => void handleToggleArchive()}
+            >
+              <Archive className="size-3.5" />
+              <span>{item.status === 'Archived' ? 'Restore' : 'Archive'}</span>
+            </Button>
+          ) : null}
+          {canEdit ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={mutating}
+              onClick={() => {
+                resetEditForm(item);
+                setEditOpen(true);
+              }}
+            >
+              <Edit3 className="size-3.5" />
+              <span>Edit Item</span>
+            </Button>
+          ) : null}
           <Button
             size="sm"
             className="rounded-[4px] h-8 gap-1.5 text-xs"
@@ -517,6 +753,18 @@ function ItemDetailPage() {
                   <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                     <span className="text-muted-foreground block text-[11px]">Safety Buffer</span>
                     <span className="font-mono font-medium">{item.reorderPoint} / branch</span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Brand</span>
+                    <span className="font-medium">{item.brand || 'Unassigned'}</span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Unit of Measure</span>
+                    <span className="font-mono font-medium">{item.unit}</span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Lead Time</span>
+                    <span className="font-mono font-medium">{item.leadTimeDays ?? 7} days</span>
                   </div>
                 </div>
               </div>
@@ -676,14 +924,19 @@ function ItemDetailPage() {
             <div className="bg-card border border-border rounded-[6px] overflow-hidden">
               <div className="p-3.5 border-b border-border flex items-center justify-between">
                 <h3 className="text-sm font-semibold">B2B Volume Break Tiers</h3>
-                <Button
-                  size="xs"
-                  className="rounded-[4px] gap-1"
-                  disabled={mutating}
-                  onClick={() => setTierOpen(true)}
-                >
-                  <Plus className="size-3" /> Add Tier
-                </Button>
+                {canEdit ? (
+                  <Button
+                    size="xs"
+                    className="rounded-[4px] gap-1"
+                    disabled={mutating}
+                    onClick={() => {
+                      resetTierForm(item);
+                      setTierOpen(true);
+                    }}
+                  >
+                    <Plus className="size-3" /> Add Tier
+                  </Button>
+                ) : null}
               </div>
               <Table>
                 <TableHeader>
@@ -722,14 +975,19 @@ function ItemDetailPage() {
             <div className="lg:col-span-8 bg-card border border-border rounded-[6px] overflow-hidden">
               <div className="p-3.5 border-b border-border flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Variant Matrix</h3>
-                <Button
-                  size="xs"
-                  className="rounded-[4px] gap-1"
-                  disabled={mutating}
-                  onClick={() => setVariantOpen(true)}
-                >
-                  <Plus className="size-3" /> Add Variant
-                </Button>
+                {canEdit ? (
+                  <Button
+                    size="xs"
+                    className="rounded-[4px] gap-1"
+                    disabled={mutating}
+                    onClick={() => {
+                      resetVariantForm();
+                      setVariantOpen(true);
+                    }}
+                  >
+                    <Plus className="size-3" /> Add Variant
+                  </Button>
+                ) : null}
               </div>
               <Table>
                 <TableHeader>
@@ -777,7 +1035,7 @@ function ItemDetailPage() {
                   <span>Retail POS Checkout</span>
                   <Switch
                     checked={flags.posCheckout}
-                    disabled={mutating}
+                    disabled={mutating || !canEdit}
                     onCheckedChange={(v) => void toggleFlag('posCheckout', v)}
                   />
                 </div>
@@ -785,7 +1043,7 @@ function ItemDetailPage() {
                   <span>B2B Portal Ordering</span>
                   <Switch
                     checked={flags.b2bPortal}
-                    disabled={mutating}
+                    disabled={mutating || !canEdit}
                     onCheckedChange={(v) => void toggleFlag('b2bPortal', v)}
                   />
                 </div>
@@ -793,7 +1051,7 @@ function ItemDetailPage() {
                   <span>Serial / Dye-Lot Tracking</span>
                   <Switch
                     checked={flags.trackSerialLot}
-                    disabled={mutating}
+                    disabled={mutating || !canEdit}
                     onCheckedChange={(v) => void toggleFlag('trackSerialLot', v)}
                   />
                 </div>
@@ -801,7 +1059,7 @@ function ItemDetailPage() {
                   <span>Allow Backorder Reservations</span>
                   <Switch
                     checked={flags.allowBackorder}
-                    disabled={mutating}
+                    disabled={mutating || !canEdit}
                     onCheckedChange={(v) => void toggleFlag('allowBackorder', v)}
                   />
                 </div>
@@ -893,7 +1151,7 @@ function ItemDetailPage() {
                             <Button
                               size="xs"
                               variant="outline"
-                              disabled={busy || mutating}
+                              disabled={busy || mutating || !canEdit}
                               className="h-6 px-2 font-mono text-[11px]"
                               onClick={() =>
                                 void handleQuickAdjustStock(b.id, -5, 'Branch quick deduction')
@@ -904,7 +1162,7 @@ function ItemDetailPage() {
                             <Button
                               size="xs"
                               variant="outline"
-                              disabled={busy || mutating}
+                              disabled={busy || mutating || !canEdit}
                               className="h-6 px-2 font-mono text-[11px]"
                               onClick={() =>
                                 void handleQuickAdjustStock(b.id, 25, 'Branch quick restock')
@@ -925,80 +1183,114 @@ function ItemDetailPage() {
       </Tabs>
 
       {/* Edit Item Sheet */}
-      <Sheet open={editOpen} onOpenChange={setEditOpen}>
-        <SheetContent className="sm:max-w-md">
+      <Sheet
+        open={editOpen}
+        onOpenChange={(open) => {
+          setEditOpen(open);
+          if (open) {
+            resetEditForm(item);
+          } else {
+            setEditError(null);
+            setEditAttempted(false);
+          }
+        }}
+      >
+        <SheetContent className="sm:max-w-lg overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline">Edit Catalog Item</SheetTitle>
             <SheetDescription>
-              Update retail pricing, safety thresholds, and catalog status for {item.sku}.
+              Full catalog control for <span className="font-mono">{item.sku}</span>. Fields marked{' '}
+              <span className="text-destructive font-semibold">*</span> are required.
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleEditSave} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={handleEditSave} noValidate className="flex flex-col gap-4 px-4 py-2 pb-6">
+            {item.status === 'Archived' ? (
+              <div className="rounded-[4px] border border-status-warning/50 bg-status-warning-bg px-3 py-2 text-xs text-status-warning-fg flex items-start gap-2">
+                <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                <p>
+                  This item is currently <strong>Archived</strong>. Switch Status below to{' '}
+                  <strong>Active</strong> or <strong>Draft</strong> to restore and save edits in one
+                  step.
+                </p>
+              </div>
+            ) : null}
+
+            {editError ? (
+              <div
+                role="alert"
+                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg flex items-start gap-2"
+              >
+                <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
-              <Label className="text-xs">Item Name</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="edit-item-name" className="text-xs">
+                  Item Name
+                  <RequiredMark />
+                </Label>
+                <span className="font-mono text-[10px] text-muted-foreground">ID: {item.id}</span>
+              </div>
               <Input
+                id="edit-item-name"
+                aria-required="true"
+                aria-invalid={editAttempted && Boolean(editNameError)}
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="h-9 rounded-[4px] text-xs"
+                className={cn(
+                  'h-9 rounded-[4px] text-xs',
+                  editAttempted && editNameError && 'border-destructive bg-status-error-bg/30',
+                )}
               />
+              {editAttempted && editNameError ? (
+                <p className="text-[11px] text-status-error-fg">{editNameError}</p>
+              ) : null}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Category</Label>
+                <Label htmlFor="edit-item-sku" className="text-xs">
+                  SKU / Internal Code
+                  <RequiredMark />
+                </Label>
                 <Input
-                  value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
+                  id="edit-item-sku"
+                  aria-required="true"
+                  aria-invalid={editAttempted && Boolean(editSkuError)}
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value.toUpperCase())}
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    editAttempted && editSkuError && 'border-destructive bg-status-error-bg/30',
+                  )}
                 />
+                {editAttempted && editSkuError ? (
+                  <p className="text-[11px] text-status-error-fg">{editSkuError}</p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    Letters, numbers, dots, underscores, hyphens
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Barcode / UPC</Label>
-                <Input
-                  value={editBarcode}
-                  onChange={(e) => setEditBarcode(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Retail Price</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Unit Cost</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={editCost}
-                  onChange={(e) => setEditCost(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Reorder Point</Label>
-                <Input
-                  type="number"
-                  value={editReorder}
-                  onChange={(e) => setEditReorder(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">Status</Label>
+                <Label htmlFor="edit-item-status" className="text-xs">
+                  Status
+                </Label>
                 <Select
                   value={editStatus}
                   onValueChange={(v) => v && setEditStatus(v as ItemStatus)}
                 >
-                  <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectTrigger
+                    id="edit-item-status"
+                    className={cn(
+                      'h-9 rounded-[4px] text-xs w-full',
+                      item.status === 'Archived' &&
+                        editStatus === 'Archived' &&
+                        'border-status-warning bg-status-warning-bg/30',
+                    )}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1009,15 +1301,274 @@ function ItemDetailPage() {
                 </Select>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-category" className="text-xs">
+                  Category
+                </Label>
+                <Input
+                  id="edit-item-category"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-unit" className="text-xs">
+                  Unit of Measure
+                  <RequiredMark />
+                </Label>
+                <Input
+                  id="edit-item-unit"
+                  aria-required="true"
+                  aria-invalid={editAttempted && Boolean(editUnitError)}
+                  value={editUnit}
+                  onChange={(e) => setEditUnit(e.target.value)}
+                  placeholder="e.g. unit, box, kg"
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    editAttempted && editUnitError && 'border-destructive bg-status-error-bg/30',
+                  )}
+                />
+                {editAttempted && editUnitError ? (
+                  <p className="text-[11px] text-status-error-fg">{editUnitError}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-barcode" className="text-xs">
+                  Barcode / UPC
+                </Label>
+                <Input
+                  id="edit-item-barcode"
+                  value={editBarcode}
+                  onChange={(e) => setEditBarcode(e.target.value)}
+                  placeholder="Leave blank to clear"
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-brand" className="text-xs">
+                  Brand
+                </Label>
+                <Input
+                  id="edit-item-brand"
+                  value={editBrand}
+                  onChange={(e) => setEditBrand(e.target.value)}
+                  placeholder="Leave blank to clear"
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-3 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-price" className="text-xs">
+                    Retail Price
+                    <RequiredMark />
+                  </Label>
+                  <Input
+                    id="edit-item-price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-required="true"
+                    aria-invalid={editAttempted && Boolean(editPriceError)}
+                    value={editPrice}
+                    onChange={(e) => setEditPrice(e.target.value)}
+                    className={cn(
+                      'h-9 rounded-[4px] font-mono text-xs',
+                      editAttempted && editPriceError && 'border-destructive bg-status-error-bg/30',
+                    )}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-cost" className="text-xs">
+                    Unit Cost
+                  </Label>
+                  <Input
+                    id="edit-item-cost"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editCost}
+                    onChange={(e) => setEditCost(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-wholesale" className="text-xs">
+                    Wholesale / B2B
+                  </Label>
+                  <Input
+                    id="edit-item-wholesale"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editWholesale}
+                    onChange={(e) => setEditWholesale(e.target.value)}
+                    placeholder="Optional"
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="rounded-[4px] bg-surface-subtle border border-border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <AutoTag label="Computed" />
+                  Gross margin preview
+                </span>
+                <div className="flex items-center gap-3 font-mono tabular-nums">
+                  <span
+                    className={
+                      editMarginPreview >= 0
+                        ? 'font-semibold text-status-success-fg'
+                        : 'font-semibold text-status-error-fg'
+                    }
+                  >
+                    Retail {editMarginPreview}%
+                  </span>
+                  {editWholesaleMarginPreview !== null ? (
+                    <span className="text-muted-foreground">
+                      B2B {editWholesaleMarginPreview}%
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-supplier" className="text-xs">
+                  Primary Supplier
+                </Label>
+                <Select
+                  value={editSupplierId}
+                  onValueChange={(v) => v && setEditSupplierId(v)}
+                >
+                  <SelectTrigger id="edit-item-supplier" className="h-9 rounded-[4px] text-xs w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_SUPPLIER_VALUE}>No Primary Supplier</SelectItem>
+                    {suppliers.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-reorder" className="text-xs">
+                    Reorder Pt
+                  </Label>
+                  <Input
+                    id="edit-item-reorder"
+                    type="number"
+                    min="0"
+                    value={editReorder}
+                    onChange={(e) => setEditReorder(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-lead" className="text-xs">
+                    Lead (days)
+                  </Label>
+                  <Input
+                    id="edit-item-lead"
+                    type="number"
+                    min="0"
+                    value={editLeadTime}
+                    onChange={(e) => setEditLeadTime(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {item.type === 'bundle' ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-bundle-assembly" className="text-xs">
+                  Bundle Assembly Mode
+                </Label>
+                <Select
+                  value={editBundleAssembly}
+                  onValueChange={(v) =>
+                    v && setEditBundleAssembly(v as 'virtual' | 'physical')
+                  }
+                >
+                  <SelectTrigger
+                    id="edit-bundle-assembly"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="virtual">Virtual Kit (deduct components on sale)</SelectItem>
+                    <SelectItem value="physical">
+                      Pre-Assembled Bundle (track bundle stock)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+
+            <div className="border-t border-border pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-tax" className="text-xs">
+                  Tax Class
+                </Label>
+                <Input
+                  id="edit-item-tax"
+                  value={editTaxClass}
+                  onChange={(e) => setEditTaxClass(e.target.value)}
+                  className="h-9 rounded-[4px] text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-gl-rev" className="text-xs">
+                  GL Revenue
+                </Label>
+                <Input
+                  id="edit-item-gl-rev"
+                  value={editGlRevenue}
+                  onChange={(e) => setEditGlRevenue(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-item-gl-cogs" className="text-xs">
+                  GL COGS
+                </Label>
+                <Input
+                  id="edit-item-gl-cogs"
+                  value={editGlCogs}
+                  onChange={(e) => setEditGlCogs(e.target.value)}
+                  className="h-9 rounded-[4px] font-mono text-xs"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <Label className="text-xs">Description</Label>
+              <Label htmlFor="edit-item-desc" className="text-xs">
+                Description
+              </Label>
               <Textarea
+                id="edit-item-desc"
                 rows={3}
                 value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)}
+                placeholder="Technical notes or catalog specification..."
                 className="rounded-[4px] text-xs"
               />
             </div>
+
             <SheetFooter className="px-0 pt-2">
               <Button
                 type="button"
@@ -1037,16 +1588,38 @@ function ItemDetailPage() {
       </Sheet>
 
       {/* Add Pricing Tier Sheet */}
-      <Sheet open={tierOpen} onOpenChange={setTierOpen}>
-        <SheetContent className="sm:max-w-sm">
+      <Sheet
+        open={tierOpen}
+        onOpenChange={(open) => {
+          setTierOpen(open);
+          if (open) {
+            resetTierForm(item);
+          } else {
+            setTierError(null);
+            setTierAttempted(false);
+          }
+        }}
+      >
+        <SheetContent className="sm:max-w-sm overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline">Add Volume Pricing Tier</SheetTitle>
             <SheetDescription>Configure quantity break pricing for {item.sku}.</SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleAddTier} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={handleAddTier} noValidate className="flex flex-col gap-4 px-4 py-2">
+            {tierError ? (
+              <div
+                role="alert"
+                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg"
+              >
+                {tierError}
+              </div>
+            ) : null}
             <div className="space-y-1.5">
-              <Label className="text-xs">Tier Label</Label>
+              <Label htmlFor="tier-label" className="text-xs">
+                Tier Label
+              </Label>
               <Input
+                id="tier-label"
                 value={tierName}
                 onChange={(e) => setTierName(e.target.value)}
                 placeholder="e.g. Regional Distributor 50+"
@@ -1055,25 +1628,56 @@ function ItemDetailPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Min Quantity</Label>
+                <Label htmlFor="tier-min-qty" className="text-xs">
+                  Min Quantity
+                  <RequiredMark />
+                </Label>
                 <Input
+                  id="tier-min-qty"
                   type="number"
                   min={1}
+                  aria-required="true"
                   value={tierMinQty}
                   onChange={(e) => setTierMinQty(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    tierAttempted && tierQtyError && 'border-destructive bg-status-error-bg/30',
+                  )}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Tier Unit Price</Label>
+                <Label htmlFor="tier-price" className="text-xs">
+                  Tier Unit Price
+                  <RequiredMark />
+                </Label>
                 <Input
+                  id="tier-price"
                   type="number"
+                  min="0"
                   step="0.01"
+                  aria-required="true"
                   value={tierPrice}
                   onChange={(e) => setTierPrice(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    tierAttempted && tierPriceError && 'border-destructive bg-status-error-bg/30',
+                  )}
                 />
               </div>
+            </div>
+            <div className="rounded-[4px] bg-surface-subtle border border-border px-3 py-2 flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <AutoTag label="Computed" />
+                Net margin
+              </span>
+              <span
+                className={cn(
+                  'font-mono font-semibold tabular-nums',
+                  tierMarginPreview >= 0 ? 'text-status-success-fg' : 'text-status-error-fg',
+                )}
+              >
+                {tierMarginPreview}%
+              </span>
             </div>
             <SheetFooter className="px-0 pt-2">
               <Button
@@ -1094,58 +1698,111 @@ function ItemDetailPage() {
       </Sheet>
 
       {/* Add Variant Sheet */}
-      <Sheet open={variantOpen} onOpenChange={setVariantOpen}>
-        <SheetContent className="sm:max-w-sm">
+      <Sheet
+        open={variantOpen}
+        onOpenChange={(open) => {
+          setVariantOpen(open);
+          if (open) {
+            resetVariantForm();
+          } else {
+            setVarError(null);
+            setVarAttempted(false);
+          }
+        }}
+      >
+        <SheetContent className="sm:max-w-sm overflow-y-auto">
           <SheetHeader>
             <SheetTitle className="font-headline">Add SKU Variant</SheetTitle>
             <SheetDescription>Register a new size or colorway matrix option.</SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleAddVariant} className="flex flex-col gap-4 px-4 py-2">
+          <form onSubmit={handleAddVariant} noValidate className="flex flex-col gap-4 px-4 py-2">
+            {varError ? (
+              <div
+                role="alert"
+                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg"
+              >
+                {varError}
+              </div>
+            ) : null}
             <div className="space-y-1.5">
-              <Label className="text-xs">Configuration Name *</Label>
+              <Label htmlFor="var-name" className="text-xs">
+                Configuration Name
+                <RequiredMark />
+              </Label>
               <Input
-                required
+                id="var-name"
+                aria-required="true"
+                aria-invalid={varAttempted && Boolean(varNameError)}
                 value={varName}
                 onChange={(e) => setVarName(e.target.value)}
                 placeholder="e.g. Slate / XL"
-                className="h-9 rounded-[4px] text-xs"
+                className={cn(
+                  'h-9 rounded-[4px] text-xs',
+                  varAttempted && varNameError && 'border-destructive bg-status-error-bg/30',
+                )}
               />
+              {varAttempted && varNameError ? (
+                <p className="text-[11px] text-status-error-fg">{varNameError}</p>
+              ) : null}
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1.5">
-                <Label className="text-xs">Size</Label>
+                <Label htmlFor="var-size" className="text-xs">
+                  Size
+                </Label>
                 <Input
+                  id="var-size"
                   value={varSize}
                   onChange={(e) => setVarSize(e.target.value)}
                   className="h-9 rounded-[4px] text-xs"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Color</Label>
+                <Label htmlFor="var-color" className="text-xs">
+                  Color
+                </Label>
                 <Input
+                  id="var-color"
                   value={varColor}
                   onChange={(e) => setVarColor(e.target.value)}
                   className="h-9 rounded-[4px] text-xs"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Initial Qty</Label>
+                <Label htmlFor="var-qty" className="text-xs">
+                  Initial Qty
+                </Label>
                 <Input
+                  id="var-qty"
                   type="number"
+                  min="0"
                   value={varQty}
                   onChange={(e) => setVarQty(e.target.value)}
-                  className="h-9 rounded-[4px] font-mono text-xs"
+                  className={cn(
+                    'h-9 rounded-[4px] font-mono text-xs',
+                    varAttempted && varQtyError && 'border-destructive bg-status-error-bg/30',
+                  )}
                 />
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">SKU Suffix</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="var-suffix" className="text-xs">
+                  SKU Suffix
+                </Label>
+                <AutoTag label={varSuffix.trim() ? 'Custom suffix' : 'Auto-generated'} />
+              </div>
               <Input
+                id="var-suffix"
                 value={varSuffix}
-                onChange={(e) => setVarSuffix(e.target.value)}
-                placeholder="SLT-XL"
+                onChange={(e) => setVarSuffix(e.target.value.toUpperCase())}
+                placeholder={computedVarSuffix}
                 className="h-9 rounded-[4px] font-mono text-xs"
               />
+              <div className="rounded-[4px] bg-surface-subtle border border-border px-2.5 py-1.5 flex items-center justify-between text-[11px]">
+                <span className="text-muted-foreground">Assigned Variant SKU</span>
+                <span className="font-mono font-semibold text-foreground">{previewVariantSku}</span>
+              </div>
             </div>
             <SheetFooter className="px-0 pt-2">
               <Button

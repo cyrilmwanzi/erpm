@@ -430,7 +430,10 @@ export class OAuthProviderController {
   async exchangeToken(
     @Body() body: Record<string, unknown>,
     @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    reply.header("Cache-Control", "no-store");
+    reply.header("Pragma", "no-cache");
     return this.oauthProviderService.exchangeToken(
       body ?? {},
       req.headers.authorization,

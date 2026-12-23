@@ -110,6 +110,20 @@ function OtpDigitGroup({
       return;
     }
 
+    const previousDigit = digits[index] ?? '';
+    if (clean.length === 2 && previousDigit.length === 1) {
+      if (clean[0] === previousDigit || clean[1] === previousDigit) {
+        const replacement = clean[0] === previousDigit ? clean[1] : clean[0];
+        const next = [...digits];
+        next[index] = replacement ?? '';
+        onChange(next);
+        if (index < OTP_LENGTH - 1) {
+          inputRefs.current[index + 1]?.focus();
+        }
+        return;
+      }
+    }
+
     if (clean.length > 1) {
       const next = [...digits];
       const chars = clean.slice(0, OTP_LENGTH).split('');
@@ -228,6 +242,8 @@ export function ErpSignInPage() {
   const [ssoSubmitting, setSsoSubmitting] = React.useState(false);
   const [checkingPortalSession, setCheckingPortalSession] = React.useState(false);
 
+  const verifyInFlightRef = React.useRef(false);
+
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = React.useState<string | null>(null);
   const [resetSent, setResetSent] = React.useState(false);
@@ -241,7 +257,7 @@ export function ErpSignInPage() {
   }, [resendCooldown]);
 
   const missingOrganization = Boolean(
-    session && !session.organization && organizations.length === 0,
+    session && !session.profileLoadError && !session.organization && organizations.length === 0,
   );
   const hasAccessGate = Boolean(session && (!isAuthenticated || missingOrganization));
 
@@ -341,6 +357,7 @@ export function ErpSignInPage() {
 
   const handleVerifyPasswordOtpSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (verifyInFlightRef.current) return;
     setErrorMessage(null);
 
     if (!challengeId) {
@@ -354,6 +371,7 @@ export function ErpSignInPage() {
       return;
     }
 
+    verifyInFlightRef.current = true;
     setSubmitting(true);
     try {
       const nextSession = await verifyPasswordOtpAndHydrate({
@@ -363,7 +381,9 @@ export function ErpSignInPage() {
         rememberMe,
       });
       setSession(nextSession);
-      await navigate({ to: safeRedirectTo as '/' });
+      if (!nextSession.profileLoadError) {
+        await navigate({ to: safeRedirectTo as '/' });
+      }
     } catch (err) {
       setErrorMessage(
         getFriendlyAuthError(
@@ -372,6 +392,7 @@ export function ErpSignInPage() {
         ),
       );
     } finally {
+      verifyInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -406,6 +427,7 @@ export function ErpSignInPage() {
 
   const handleVerifyPasswordlessOtp = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (verifyInFlightRef.current) return;
     setErrorMessage(null);
 
     if (otpCode.length !== OTP_LENGTH) {
@@ -413,6 +435,7 @@ export function ErpSignInPage() {
       return;
     }
 
+    verifyInFlightRef.current = true;
     setSubmitting(true);
     try {
       const nextSession = await verifySignInEmailOtpAndHydrate({
@@ -420,12 +443,15 @@ export function ErpSignInPage() {
         otp: otpCode,
       });
       setSession(nextSession);
-      await navigate({ to: safeRedirectTo as '/' });
+      if (!nextSession.profileLoadError) {
+        await navigate({ to: safeRedirectTo as '/' });
+      }
     } catch (err) {
       setErrorMessage(
         getFriendlyAuthError(err, 'Invalid or expired sign-in code. Please check and retry.'),
       );
     } finally {
+      verifyInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -782,6 +808,8 @@ export function ErpSignInPage() {
                         type="button"
                         onClick={() => {
                           setStep('credentials');
+                          setChallengeId(null);
+                          setResendCooldown(0);
                           setOtpDigits(Array(OTP_LENGTH).fill(''));
                           setErrorMessage(null);
                           setNoticeMessage(null);
@@ -934,6 +962,8 @@ export function ErpSignInPage() {
                         type="button"
                         onClick={() => {
                           setStep('credentials');
+                          setChallengeId(null);
+                          setResendCooldown(0);
                           setOtpDigits(Array(OTP_LENGTH).fill(''));
                           setErrorMessage(null);
                           setNoticeMessage(null);

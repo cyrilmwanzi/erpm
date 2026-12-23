@@ -45,9 +45,20 @@ const listReceiptsQuerySchema = z.object({
   cursor: z.string().trim().min(1).optional(),
 });
 
+const refundReceiptLineSchema = z.object({
+  orderLineId: z.string().trim().min(1).optional(),
+  sku: z.string().trim().min(1).optional(),
+  quantity: z.number().int().min(1).max(1_000_000),
+  disposition: z.enum(["RESTOCK", "DAMAGED"]).default("RESTOCK"),
+});
+
 const refundReceiptSchema = z.object({
   reason: z.string().trim().min(1).max(500).optional(),
-  managerPin: z.string().trim().min(4).max(12).optional(),
+  managerPin: z.string().trim().min(4).max(12),
+  refundMethod: z
+    .enum(["ORIGINAL", "CASH", "MPESA_MANUAL", "AIRTEL_MONEY", "CARD"])
+    .optional(),
+  lines: z.array(refundReceiptLineSchema).min(1).max(200).optional(),
 });
 
 function sanitizeFilenameSegment(value: string): string {

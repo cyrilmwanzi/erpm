@@ -174,8 +174,8 @@ export class McpProtocolController {
         }
       }
       if (responses.length === 0) {
-        reply.status(202);
-        return { ok: true };
+        reply.status(202).send();
+        return;
       }
       return responses;
     }
@@ -191,8 +191,8 @@ export class McpProtocolController {
       reply,
     );
     if (res === null) {
-      reply.status(202);
-      return { ok: true };
+      reply.status(202).send();
+      return;
     }
     return res;
   }

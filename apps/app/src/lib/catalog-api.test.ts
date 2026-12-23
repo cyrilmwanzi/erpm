@@ -9,6 +9,8 @@ import {
   duplicateCatalogEntry,
   fetchCatalogItemDetail,
   fetchCatalogListData,
+  generateCatalogSku,
+  isValidCatalogSku,
   updateCatalogEntry,
 } from './catalog-api';
 
@@ -466,5 +468,71 @@ describe('catalog-api organization-scoped SDK adapter', () => {
       reason: 'Restock',
     });
     expect(res.onHandQty).toBe(100);
+  });
+
+  it('generates and validates catalog SKUs matching backend rules', () => {
+    expect(generateCatalogSku('physical', 'Cashmere Ribbed Beanie', 'ab12')).toBe(
+      'ITM-CASH-RIBB-AB12',
+    );
+    expect(generateCatalogSku('service', 'Express Hemming', '99zx')).toBe('SRV-EXPR-HEMM-99ZX');
+    expect(generateCatalogSku('bundle', 'Gift Box', 'q7')).toBe('BND-GIFT-BOX-Q700');
+    expect(generateCatalogSku('raw_material', undefined, 'k1m2')).toBe('RAW-K1M2');
+
+    expect(isValidCatalogSku('COAT-001.A_B')).toBe(true);
+    expect(isValidCatalogSku('')).toBe(false);
+    expect(isValidCatalogSku('BAD SKU WITH SPACE')).toBe(false);
+    expect(isValidCatalogSku('A'.repeat(65))).toBe(false);
+  });
+
+  it('clears optional metadata fields when patched with null and toggles bundle trackInventory', async () => {
+    const baseDetail = await fetchCatalogItemDetail(testSession, 'item_1');
+    if (!baseDetail) throw new Error('Expected detail');
+
+    const withMeta = {
+      ...baseDetail.item,
+      metadata: {
+        erp: {
+          barcode: '123456789012',
+          brand: 'Scace Studio',
+          wholesalePrice: 180,
+          supplierId: 'sup_1',
+        },
+      },
+    };
+
+    await updateCatalogEntry(testSession, withMeta, {
+      sku: 'COAT-NEW-02',
+      barcode: null,
+      brand: null,
+      wholesalePrice: null,
+      supplierId: null,
+      description: null,
+    });
+
+    const callPayload = mockSdk.items.updateItem.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(callPayload.sku).toBe('COAT-NEW-02');
+    expect(callPayload.description).toBeNull();
+    const erpMeta = (callPayload.metadata as { erp: Record<string, unknown> }).erp;
+    expect(erpMeta.barcode).toBeUndefined();
+    expect(erpMeta.brand).toBeUndefined();
+    expect(erpMeta.wholesalePrice).toBeUndefined();
+    expect(erpMeta.supplierId).toBeUndefined();
+
+    await expect(
+      updateCatalogEntry(testSession, withMeta, { sku: 'INVALID SKU!' }),
+    ).rejects.toThrow(/SKU may only contain/i);
+
+    const bundleItem = {
+      ...withMeta,
+      type: 'bundle' as const,
+      bundleAssembly: 'virtual' as const,
+    };
+    await updateCatalogEntry(testSession, bundleItem, {
+      bundleAssembly: 'physical',
+    });
+    expect(mockSdk.items.updateItem).toHaveBeenLastCalledWith(
+      'item_1',
+      expect.objectContaining({ trackInventory: true }),
+    );
   });
 });

@@ -17,7 +17,67 @@ export type ProductCategory =
   | 'Consumables'
   | 'Services';
 
-export type TenderMethod = 'Cash' | 'M-Pesa STK' | 'Airtel Money';
+export type TenderMethod = 'Cash' | 'M-Pesa STK' | 'Airtel Money' | 'Card' | 'Split';
+
+export type PosPaymentChannel =
+  | 'CASH'
+  | 'MPESA_STK'
+  | 'MPESA_MANUAL'
+  | 'AIRTEL_MONEY'
+  | 'CARD';
+
+export interface ManualDiscount {
+  type: 'PERCENT' | 'FIXED';
+  /** Percent (0-100) when type === 'PERCENT', or currency units (KES) when type === 'FIXED'. */
+  value: number;
+  reason?: string;
+}
+
+export interface PosSplitTenderInput {
+  channel: PosPaymentChannel;
+  /** Amount applied in currency units (KES). */
+  amount: number;
+  /** Cash handed over by customer (currency units). Defaults to amount for Cash. */
+  cashTendered?: number;
+  reference?: string;
+  phoneNumber?: string;
+}
+
+export interface ReceiptTender {
+  channel: PosPaymentChannel;
+  label: string;
+  amount: number;
+  cashTendered: number;
+  changeGiven: number;
+  reference?: string | null;
+  phoneNumber?: string | null;
+  paymentNumber?: string | null;
+  status?: string;
+}
+
+export interface ReceiptRefundLineInput {
+  orderLineId?: string;
+  sku?: string;
+  quantity: number;
+  disposition: 'RESTOCK' | 'DAMAGED';
+}
+
+export interface ReceiptRefundRecord {
+  id: string;
+  refundedAt: string;
+  amount: number;
+  refundMethod: string;
+  reason: string;
+  isPartial: boolean;
+  lines: Array<{
+    orderLineId: string;
+    sku: string;
+    name: string;
+    quantity: number;
+    amount: number;
+    disposition: 'RESTOCK' | 'DAMAGED';
+  }>;
+}
 
 export interface ProductVariant {
   id: string;
@@ -262,6 +322,8 @@ export interface CartItem {
   addons?: SelectedAddon[];
   addonSelections?: ScaceAddonSelection[];
   unitPrice: number;
+  overrideUnitPrice?: number | null;
+  manualDiscount?: ManualDiscount | null;
   quantity: number;
   lineTotal: number;
 }
@@ -273,6 +335,9 @@ export interface CartState {
   customerId?: string | null;
   customerSegment?: string | null;
   promoCodes?: string[];
+  cartDiscount?: ManualDiscount | null;
+  manualDiscountAmount?: number;
+  hasManualAdjustment?: boolean;
   quoteCurrency?: string;
   items: CartItem[];
   itemCount: number;
@@ -310,6 +375,7 @@ export interface HeldOrder {
 }
 
 export interface ReceiptItem {
+  orderLineId?: string | null;
   lineKey?: string;
   productId: string;
   sku: string;
@@ -320,6 +386,7 @@ export interface ReceiptItem {
   addons?: SelectedAddon[];
   addonSelections?: ScaceAddonSelection[];
   unitPrice: number;
+  discountAmount?: number;
   quantity: number;
   lineTotal: number;
 }
@@ -333,6 +400,7 @@ export interface Receipt {
   itemCount: number;
   items: ReceiptItem[];
   tenderMethod: string;
+  tenders?: ReceiptTender[];
   subtotal: number;
   discountAmount: number;
   taxAmount: number;
@@ -341,7 +409,10 @@ export interface Receipt {
   changeDue: number;
   mpesaPhone?: string | null;
   paymentCode?: string | null;
-  status: 'Paid' | 'Refunded' | string;
+  status: 'Paid' | 'Partially Refunded' | 'Refunded' | string;
+  refundStatus?: 'NONE' | 'PARTIALLY_REFUNDED' | 'REFUNDED';
+  refundedAmount?: number;
+  refunds?: ReceiptRefundRecord[];
   cashierName: string;
   cloudReceiptId?: string | null;
   cloudOrderId?: string | null;
