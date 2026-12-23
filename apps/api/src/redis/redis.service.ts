@@ -7,10 +7,14 @@ import { createRedisClientWithFallback, MockRedis } from "./redis-mock.js";
 export class RedisService implements OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   public readonly client: Redis;
+  public readonly isConfigured: boolean;
 
   constructor() {
     const env = getEnv();
-    if (!process.env.REDIS_URL || process.env.REDIS_URL.trim().length === 0) {
+    const hasRedisUrl = Boolean(process.env.REDIS_URL && process.env.REDIS_URL.trim().length > 0);
+    this.isConfigured = hasRedisUrl;
+
+    if (!hasRedisUrl) {
       this.logger.warn(" REDIS_URL not configured — using in-memory Redis mock");
       this.client = new MockRedis({
         keyPrefix: env.REDIS_KEY_PREFIX,
@@ -18,19 +22,23 @@ export class RedisService implements OnModuleDestroy {
       return;
     }
 
+    const isProduction = env.NODE_ENV === "production";
     this.client = createRedisClientWithFallback(
       () =>
         new Redis(env.REDIS_URL, {
           keyPrefix: env.REDIS_KEY_PREFIX,
-          maxRetriesPerRequest: 1,
-          connectTimeout: 500,
-          retryStrategy: () => null,
-          enableReadyCheck: false,
+          maxRetriesPerRequest: 2,
+          connectTimeout: 5000,
+          commandTimeout: 5000,
+          retryStrategy: (times) => Math.min(times * 250, 5000),
+          enableReadyCheck: true,
           lazyConnect: true,
         }),
       {
         keyPrefix: env.REDIS_KEY_PREFIX,
         label: "RedisService",
+        reconnect: true,
+        failWhenUnavailable: isProduction,
       },
     );
   }

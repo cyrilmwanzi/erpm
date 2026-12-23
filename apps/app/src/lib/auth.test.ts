@@ -6,6 +6,7 @@ import {
   buildTenantAppOrigin,
   buildTenantAppUrl,
   clearStoredSession,
+  completeDirectAuthSession,
   createAuthenticatedScaceClient,
   extractTenantSlugFromHostname,
   getApiBaseUrl,
@@ -1073,5 +1074,38 @@ describe('Scace ERP OAuth 2.0 PKCE Auth Service', () => {
     expect(session.tokens?.accessToken).toBe('otp_session_tok_456');
     expect(session.organization?.slug).toBe('main');
     expect(session.user.role).toBe('manager');
+  });
+
+  it('preserves bearer token and sets profileLoadError on /api/v1/me 500 instead of blank org placeholder', async () => {
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/me')) {
+        return new Response(
+          JSON.stringify({ message: 'Internal server error while loading profile.' }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const session = await completeDirectAuthSession({
+      token: 'tok_me_500',
+      fallbackUser: {
+        id: 'u_500',
+        name: 'Jordan Lee',
+        email: 'jordan@acme.io',
+        emailVerified: true,
+      },
+      activeOrganizationId: 'org_real_id',
+      apiBaseUrl: 'https://api.scace.io',
+      fetchFn: mockFetch,
+    });
+
+    expect(session.tokens?.accessToken).toBe('tok_me_500');
+    expect(session.organization).toBeNull();
+    expect(session.organizations).toEqual([]);
+    expect(session.profileLoadError?.statusCode).toBe(500);
+    expect(session.profileLoadError?.message).toMatch(/Internal server error/i);
+    expect(isSessionAuthenticated(session)).toBe(false);
+    expect(getStoredSession()?.tokens?.accessToken).toBe('tok_me_500');
   });
 });

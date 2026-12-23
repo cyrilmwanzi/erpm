@@ -193,4 +193,91 @@ describe('ERP /sign-in Route', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sign in with Scace Auth SSO/i }));
     expect(mockSignIn).toHaveBeenCalledWith({ destinationPath: '/' });
   });
+
+  it('replaces a filled OTP digit without shifting neighbors and guards against double submit', async () => {
+    const Component = Route.options.component;
+    if (!Component) throw new Error('Missing component');
+
+    vi.spyOn(authLib, 'startPasswordOtpSignIn').mockResolvedValueOnce({
+      challengeId: 'chl_replace_1',
+      email: 'ops@scace.io',
+      expiresInSeconds: 600,
+      resendCooldownSeconds: 30,
+      rememberMe: true,
+    });
+
+    let resolveVerify!: (value: authLib.AuthSession) => void;
+    const verifySpy = vi.spyOn(authLib, 'verifyPasswordOtpAndHydrate').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveVerify = resolve;
+        }),
+    );
+
+    render(<Component />);
+
+    fireEvent.change(screen.getByLabelText(/Work Email/i), {
+      target: { value: 'ops@scace.io' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password$/i), {
+      target: { value: 'CorrectHorseBatteryStaple!1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Verification/i }));
+
+    await screen.findByRole('heading', { name: /Enter Verification Code/i });
+
+    fireEvent.change(screen.getByLabelText(/Digit 1 of 6/i), {
+      target: { value: '123456' },
+    });
+    // Typing '9' into Digit 2 (currently '2') produces '29' — only Digit 2 should change.
+    fireEvent.change(screen.getByLabelText(/Digit 2 of 6/i), {
+      target: { value: '29' },
+    });
+
+    expect((screen.getByLabelText(/Digit 1 of 6/i) as HTMLInputElement).value).toBe('1');
+    expect((screen.getByLabelText(/Digit 2 of 6/i) as HTMLInputElement).value).toBe('9');
+    expect((screen.getByLabelText(/Digit 3 of 6/i) as HTMLInputElement).value).toBe('3');
+
+    const submitButton = screen.getByRole('button', { name: /Verify & Sign In/i });
+    const form = submitButton.closest('form');
+    if (!form) throw new Error('Expected OTP form');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+      expect(verifySpy).toHaveBeenCalledWith({
+        challengeId: 'chl_replace_1',
+        email: 'ops@scace.io',
+        otp: '193456',
+        rememberMe: true,
+      });
+    });
+
+    const degradedSession: authLib.AuthSession = {
+      authMethod: 'bearer',
+      user: { id: 'u1', name: 'Ops', email: 'ops@scace.io', emailVerified: true },
+      tokens: {
+        accessToken: 'tok_retry',
+        expiresAt: Date.now() + 60_000,
+        tokenType: 'Bearer',
+        scope: 'session',
+      },
+      organization: null,
+      organizations: [],
+      profileLoadError: {
+        message: 'Temporary API outage (503).',
+        statusCode: 503,
+        timestamp: Date.now(),
+      },
+      apiBaseUrl: 'https://api.scace.io',
+      authPortalUrl: 'https://auth.scace.io',
+    };
+    resolveVerify(degradedSession);
+
+    await waitFor(() => {
+      expect(mockSetSession).toHaveBeenCalledWith(degradedSession);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
 });

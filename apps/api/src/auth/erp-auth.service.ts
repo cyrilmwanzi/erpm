@@ -106,48 +106,53 @@ export class ErpAuthService {
     return `erp:pwotp:${sha256Hex(challengeId)}`;
   }
 
+  private shouldUseMemoryStore(): boolean {
+    return this.redisService.isConfigured === false;
+  }
+
   private async saveChallenge(
     record: PasswordOtpChallengeRecord,
     ttlSeconds = CHALLENGE_TTL_SECONDS,
   ): Promise<void> {
     const key = this.challengeKey(record.challengeId);
-    const expiresAtMs = Date.now() + ttlSeconds * 1000;
-    this.memoryChallenges.set(key, { record, expiresAtMs });
-    try {
-      await this.redisService.setJson(key, record, ttlSeconds);
-    } catch {
-      // Fall back to in-memory store when Redis is offline
+    if (this.shouldUseMemoryStore()) {
+      const expiresAtMs = Date.now() + ttlSeconds * 1000;
+      this.memoryChallenges.set(key, { record, expiresAtMs });
+      return;
     }
+    await this.redisService.setJson(key, record, ttlSeconds);
   }
 
   private async loadChallenge(challengeId: string): Promise<PasswordOtpChallengeRecord | null> {
     const key = this.challengeKey(challengeId);
-    try {
-      const fromRedis = await this.redisService.getJson<PasswordOtpChallengeRecord>(key);
-      if (fromRedis) {
-        return fromRedis;
+    if (this.shouldUseMemoryStore()) {
+      const local = this.memoryChallenges.get(key);
+      if (!local) {
+        return null;
       }
-    } catch {
-      // Fall back to in-memory store
+      if (local.expiresAtMs <= Date.now()) {
+        this.memoryChallenges.delete(key);
+        return null;
+      }
+      return local.record;
     }
-    const local = this.memoryChallenges.get(key);
-    if (!local) {
-      return null;
-    }
-    if (local.expiresAtMs <= Date.now()) {
-      this.memoryChallenges.delete(key);
-      return null;
-    }
-    return local.record;
+    return this.redisService.getJson<PasswordOtpChallengeRecord>(key);
   }
 
   private async deleteChallenge(challengeId: string): Promise<void> {
     const key = this.challengeKey(challengeId);
     this.memoryChallenges.delete(key);
+    if (this.shouldUseMemoryStore()) {
+      return;
+    }
     try {
       await this.redisService.del(key);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      this.logger.warn(
+        `Could not delete OTP challenge key from Redis: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
 
@@ -183,15 +188,27 @@ export class ErpAuthService {
     rememberMe?: boolean;
   }): Promise<PasswordOtpStartResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
-    const user = await this.prismaService.raw.user.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        emailVerified: true,
-      },
-    });
+    const userRepo = this.prismaService.raw.user;
+    const user =
+      typeof userRepo.findFirst === "function"
+        ? await userRepo.findFirst({
+            where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+            select: {
+              id: true,
+              email: true,
+              name: true,
+              emailVerified: true,
+            },
+          })
+        : await userRepo.findUnique({
+            where: { email: normalizedEmail },
+            select: {
+              id: true,
+              email: true,
+              name: true,
+              emailVerified: true,
+            },
+          });
 
     if (!user) {
       throw new UnauthorizedException({
@@ -212,16 +229,29 @@ export class ErpAuthService {
     });
 
     if (!credentialAccount?.password) {
+      this.logger.warn(
+        `ERP password sign-in rejected for userId=${user.id}: no credential account password configured`,
+      );
       throw new UnauthorizedException({
         code: "INVALID_EMAIL_OR_PASSWORD",
         message: "Invalid email or password.",
       });
     }
 
-    const passwordMatches = await verifyPassword({
-      hash: credentialAccount.password,
-      password: input.password,
-    }).catch(() => false);
+    let passwordMatches = false;
+    try {
+      passwordMatches = await verifyPassword({
+        hash: credentialAccount.password,
+        password: input.password,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `ERP password verification threw for userId=${user.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      passwordMatches = false;
+    }
 
     if (!passwordMatches) {
       throw new UnauthorizedException({
@@ -296,8 +326,17 @@ export class ErpAuthService {
       lastSentAt: Date.now(),
     };
 
+    const previousRemainingTtl = Math.max(
+      30,
+      Math.ceil((existing.createdAt + CHALLENGE_TTL_SECONDS * 1000 - Date.now()) / 1000),
+    );
     await this.saveChallenge(updated, CHALLENGE_TTL_SECONDS);
-    await this.deliverOtpOrThrow(existing.email, otp);
+    try {
+      await this.deliverOtpOrThrow(existing.email, otp);
+    } catch (err) {
+      await this.saveChallenge(existing, previousRemainingTtl).catch(() => undefined);
+      throw err;
+    }
 
     return {
       challengeId: existing.challengeId,
@@ -453,16 +492,34 @@ export class ErpAuthService {
 
     if (effectiveActiveOrgId !== activeOrganizationId && activeOrganizationId) {
       try {
-        await this.prismaService.raw.session.update({
-          where: { id: createdSession.id },
-          data: { activeOrganizationId },
-        });
+        if (typeof authContext.internalAdapter.updateSession === "function") {
+          await authContext.internalAdapter.updateSession(createdSession.token, {
+            activeOrganizationId,
+          });
+        } else {
+          await this.prismaService.raw.session.update({
+            where: { id: createdSession.id },
+            data: { activeOrganizationId },
+          });
+        }
       } catch (err) {
         this.logger.warn(
-          `Could not update activeOrganizationId on session ${createdSession.id}: ${
+          `Could not update activeOrganizationId via internalAdapter for session ${createdSession.id}: ${
             err instanceof Error ? err.message : String(err)
           }`,
         );
+        try {
+          await this.prismaService.raw.session.update({
+            where: { id: createdSession.id },
+            data: { activeOrganizationId },
+          });
+        } catch (dbErr) {
+          this.logger.warn(
+            `Could not update activeOrganizationId on session ${createdSession.id}: ${
+              dbErr instanceof Error ? dbErr.message : String(dbErr)
+            }`,
+          );
+        }
       }
     }
 

@@ -29,9 +29,11 @@ export function AuthGatewayScreen() {
     signOut,
     switchOrganization,
     retryCookieSession,
+    retryProfileLoad,
   } = useAuth();
   const [submitting, setSubmitting] = React.useState(false);
   const [checkingCookie, setCheckingCookie] = React.useState(false);
+  const [retryingProfile, setRetryingProfile] = React.useState(false);
   const [switchingOrgId, setSwitchingOrgId] = React.useState<string | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const authPortalUrl = getAuthPortalUrl();
@@ -45,7 +47,8 @@ export function AuthGatewayScreen() {
 
   const hasAccessGate = Boolean(
     session &&
-      (session.tenantAccessError ||
+      (session.profileLoadError ||
+        session.tenantAccessError ||
         session.emailVerificationRequired ||
         (!session.organization && organizations.length === 0)),
   );
@@ -77,6 +80,27 @@ export function AuthGatewayScreen() {
       setAuthError(err instanceof Error ? err.message : 'Unable to verify cookie session.');
     } finally {
       setCheckingCookie(false);
+    }
+  };
+
+  const handleRetryProfileLoad = async () => {
+    const retryFn = retryProfileLoad ?? retryCookieSession;
+    if (!retryFn) return;
+    setAuthError(null);
+    setRetryingProfile(true);
+    try {
+      const next = await retryFn();
+      if (!next) {
+        setAuthError('Your session expired. Please sign in again.');
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load your account profile. Please try again.',
+      );
+    } finally {
+      setRetryingProfile(false);
     }
   };
 
@@ -130,22 +154,32 @@ export function AuthGatewayScreen() {
               </div>
               <div className="space-y-1 min-w-0">
                 <h1 className="font-headline text-xl font-bold text-foreground">
-                  {session.emailVerificationRequired
-                    ? 'Email Verification Required'
-                    : session.tenantAccessError?.status === 'not_found'
-                      ? 'Workspace Not Found'
-                      : session.tenantAccessError
-                        ? 'Workspace Access Denied'
-                        : 'No Active Organization'}
+                  {session.profileLoadError
+                    ? 'Unable to Load Your Profile'
+                    : session.emailVerificationRequired
+                      ? 'Email Verification Required'
+                      : session.tenantAccessError?.status === 'not_found'
+                        ? 'Workspace Not Found'
+                        : session.tenantAccessError
+                          ? 'Workspace Access Denied'
+                          : 'No Active Organization'}
                 </h1>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  {session.emailVerificationRequired
-                    ? `Your account (${session.user.email || session.user.name}) must verify its email address before accessing organization operations.`
-                    : session.tenantAccessError?.message ||
-                      `Signed in as ${session.user.email || session.user.name}, but your account does not belong to any organization yet.`}
+                  {session.profileLoadError
+                    ? session.profileLoadError.message
+                    : session.emailVerificationRequired
+                      ? `Your account (${session.user.email || session.user.name}) must verify its email address before accessing organization operations.`
+                      : session.tenantAccessError?.message ||
+                        `Signed in as ${session.user.email || session.user.name}, but your account does not belong to any organization yet.`}
                 </p>
               </div>
             </div>
+
+            {session.profileLoadError && authError ? (
+              <div className="p-3 rounded-[4px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs">
+                {authError}
+              </div>
+            ) : null}
 
             {organizations.length > 0 ? (
               <div className="space-y-2">
@@ -200,7 +234,18 @@ export function AuthGatewayScreen() {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
-              {session.emailVerificationRequired ? (
+              {session.profileLoadError ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={retryingProfile}
+                  onClick={() => void handleRetryProfileLoad()}
+                  className="gap-1.5 rounded-[4px]"
+                >
+                  <RefreshCw className={`size-3.5 ${retryingProfile ? 'animate-spin' : ''}`} />
+                  <span>{retryingProfile ? 'Retrying...' : 'Retry'}</span>
+                </Button>
+              ) : session.emailVerificationRequired ? (
                 <a
                   href={portalVerifyEmailUrl}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[4px] bg-primary text-primary-foreground text-xs font-medium hover:opacity-90"
@@ -226,7 +271,7 @@ export function AuthGatewayScreen() {
                 </a>
               )}
 
-              {retryCookieSession ? (
+              {!session.profileLoadError && retryCookieSession ? (
                 <Button
                   type="button"
                   variant="outline"

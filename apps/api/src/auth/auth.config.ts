@@ -204,14 +204,88 @@ function createAuthRedisClient(): Redis {
   return createRedisClientWithFallback(
     () =>
       new Redis(env.REDIS_URL, {
-        maxRetriesPerRequest: 1,
-        connectTimeout: 500,
-        retryStrategy: () => null,
-        enableReadyCheck: false,
+        maxRetriesPerRequest: 2,
+        connectTimeout: 5000,
+        commandTimeout: 5000,
+        retryStrategy: (times) => Math.min(times * 250, 5000),
+        enableReadyCheck: true,
         lazyConnect: true,
       }),
-    { label: "AuthRedis" },
+    {
+      label: "AuthRedis",
+      reconnect: true,
+      failWhenUnavailable: env.NODE_ENV === "production",
+    },
   );
+}
+
+/**
+ * Wraps Better Auth's Redis secondaryStorage so cached `verification:*` values
+ * whose serialized ISO `expiresAt` timestamp has already passed are evicted
+ * immediately instead of being returned to Better Auth (which compares
+ * `expiresAt < new Date()` against strings and treats expired OTPs as invalid).
+ */
+export function createVerificationSafeSecondaryStorage<
+  T extends {
+    get: (key: string) => Promise<string | null>;
+    delete: (key: string) => Promise<void>;
+  },
+>(storage: T): T {
+  return {
+    ...storage,
+    async get(key: string): Promise<string | null> {
+      const value = await storage.get(key);
+      if (value && key.startsWith("verification:")) {
+        try {
+          const parsed = JSON.parse(value) as { expiresAt?: unknown };
+          if (parsed && parsed.expiresAt !== undefined && parsed.expiresAt !== null) {
+            const ts =
+              typeof parsed.expiresAt === "number"
+                ? parsed.expiresAt
+                : Date.parse(String(parsed.expiresAt));
+            if (Number.isFinite(ts) && ts <= Date.now()) {
+              await storage.delete(key).catch(() => undefined);
+              return null;
+            }
+          }
+        } catch {
+          // Leave non-JSON entries untouched
+        }
+      }
+      return value;
+    },
+  };
+}
+
+export async function resolveSessionActiveOrganizationId(
+  session: { userId: string; activeOrganizationId?: string | null },
+  memberRepo: Pick<typeof prisma.member, "findFirst"> = prisma.member,
+): Promise<string | null> {
+  const requestedOrgId =
+    typeof session.activeOrganizationId === "string"
+      ? session.activeOrganizationId.trim()
+      : "";
+
+  if (requestedOrgId) {
+    const validMembership = await memberRepo.findFirst({
+      where: {
+        userId: session.userId,
+        organizationId: requestedOrgId,
+      },
+      select: { organizationId: true },
+    });
+    if (validMembership?.organizationId) {
+      return validMembership.organizationId;
+    }
+  }
+
+  const defaultMembership = await memberRepo.findFirst({
+    where: { userId: session.userId },
+    orderBy: { createdAt: "asc" },
+    select: { organizationId: true },
+  });
+
+  return defaultMembership?.organizationId ?? null;
 }
 
 export const authRedisClient: Redis = createAuthRedisClient();
@@ -655,10 +729,12 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
-  secondaryStorage: redisStorage({
-    client: authRedisClient,
-    keyPrefix: "better-auth:",
-  }),
+  secondaryStorage: createVerificationSafeSecondaryStorage(
+    redisStorage({
+      client: authRedisClient,
+      keyPrefix: "better-auth:",
+    }),
+  ),
   session: {
     storeSessionInDatabase: true,
     expiresIn: 60 * 60 * 24 * 7,
@@ -770,16 +846,14 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
     session: {
       create: {
         before: async (session) => {
-          const defaultMembership = await prisma.member.findFirst({
-            where: { userId: session.userId },
-            orderBy: { createdAt: "asc" },
-            select: { organizationId: true },
-          });
+          const activeOrganizationId = await resolveSessionActiveOrganizationId(
+            session as { userId: string; activeOrganizationId?: string | null },
+          );
 
           return {
             data: {
               ...session,
-              activeOrganizationId: defaultMembership?.organizationId ?? null,
+              activeOrganizationId,
             },
           };
         },
@@ -801,6 +875,7 @@ export const auth = wrapAuthWithEmailDeliveryErrors(
       otpLength: 6,
       expiresIn: 600,
       allowedAttempts: 5,
+      disableSignUp: true,
       sendVerificationOnSignUp: false,
       async sendVerificationOTP({ email, otp, type }) {
         await emailDelivery.sendEmailOtp({

@@ -44,6 +44,12 @@ export interface TenantAccessError {
   message: string;
 }
 
+export interface ProfileLoadError {
+  message: string;
+  statusCode?: number;
+  timestamp: number;
+}
+
 export interface AuthSession {
   authMethod?: AuthSessionMethod;
   user: AuthUser;
@@ -53,8 +59,30 @@ export interface AuthSession {
   permissions?: Record<string, string[]> | null;
   tenantAccessError?: TenantAccessError | null;
   emailVerificationRequired?: boolean;
+  profileLoadError?: ProfileLoadError | null;
   apiBaseUrl: string;
   authPortalUrl: string;
+}
+
+export function extractProfileLoadError(err: unknown): ProfileLoadError {
+  const statusCode = isScaceApiError(err) ? err.statusCode : undefined;
+  let message = 'Unable to load your account profile and organizations. Please try again.';
+  if (err instanceof Error && err.message.trim().length > 0) {
+    message = err.message.trim();
+  } else if (
+    typeof err === 'object' &&
+    err !== null &&
+    'message' in err &&
+    typeof (err as { message?: unknown }).message === 'string' &&
+    (err as { message: string }).message.trim().length > 0
+  ) {
+    message = (err as { message: string }).message.trim();
+  }
+  return {
+    message,
+    ...(typeof statusCode === 'number' ? { statusCode } : {}),
+    timestamp: Date.now(),
+  };
 }
 
 export interface PendingPkcePayload {
@@ -583,7 +611,9 @@ export function subscribeAuthSessionChanges(listener: AuthSessionListener): () =
 
 export function isSessionAuthenticated(session: AuthSession | null | undefined): boolean {
   if (!session?.user?.id) return false;
-  if (session.tenantAccessError || session.emailVerificationRequired) return false;
+  if (session.tenantAccessError || session.emailVerificationRequired || session.profileLoadError) {
+    return false;
+  }
   if (session.authMethod === 'cookie') return true;
   return Boolean(session.tokens?.accessToken);
 }
@@ -962,6 +992,7 @@ export async function switchSessionOrganization(
       : { permissions: undefined }),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
+    profileLoadError: null,
   };
   saveStoredSession(updated);
   return updated;
@@ -1040,6 +1071,7 @@ export async function completeDirectAuthSession(options: {
     : undefined;
 
   let meRes: RawMeResponse | null = null;
+  let profileLoadError: ProfileLoadError | null = null;
   try {
     meRes = (await client.auth.me()) as RawMeResponse;
   } catch (err) {
@@ -1051,8 +1083,9 @@ export async function completeDirectAuthSession(options: {
     try {
       meRes = (await client.auth.me()) as RawMeResponse;
     } catch (retryErr) {
+      profileLoadError = extractProfileLoadError(retryErr);
       console.warn(
-        'Could not fetch /api/v1/me after direct ERP sign-in, using session user identity:',
+        'Could not fetch /api/v1/me after direct ERP sign-in; keeping session token for retry:',
         retryErr,
       );
     }
@@ -1062,13 +1095,12 @@ export async function completeDirectAuthSession(options: {
     tenantSlug,
     fallback: {
       user: fallbackUser,
-      organization: options.activeOrganizationId
-        ? { id: options.activeOrganizationId, name: '', slug: '' }
-        : null,
+      organization: null,
     },
   });
 
   if (
+    !profileLoadError &&
     identity.organization?.id &&
     !identity.tenantAccessError &&
     !meRes?.activeOrganizationId &&
@@ -1088,11 +1120,12 @@ export async function completeDirectAuthSession(options: {
       tokenType: 'Bearer',
       scope: 'session',
     },
-    organization: identity.organization,
-    organizations: identity.organizations,
+    organization: profileLoadError ? null : identity.organization,
+    organizations: profileLoadError ? [] : identity.organizations,
     ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
+    profileLoadError,
     apiBaseUrl,
     authPortalUrl,
   };
@@ -1184,9 +1217,9 @@ export async function verifyPasswordOtpAndHydrate(options: {
 
   const verified = await client.auth.verifyPasswordOtp(
     {
-      challengeId: options.challengeId,
+      challengeId: options.challengeId.trim(),
       email: options.email.trim(),
-      otp: options.otp.trim(),
+      otp: options.otp.replace(/\D/g, ''),
       rememberMe: options.rememberMe ?? true,
     },
     {
@@ -1258,7 +1291,7 @@ export async function verifySignInEmailOtpAndHydrate(options: {
   const result = await client.auth.signInWithEmailOtp(
     {
       email: options.email.trim(),
-      otp: options.otp.trim(),
+      otp: options.otp.replace(/\D/g, ''),
     },
     {
       credentials: 'include',
@@ -1270,9 +1303,18 @@ export async function verifySignInEmailOtpAndHydrate(options: {
   );
 
   if (result?.token) {
+    const resultWithOrg = result as {
+      activeOrganizationId?: string | null;
+      session?: { activeOrganizationId?: string | null; expiresAt?: string | number | null } | null;
+    };
     return completeDirectAuthSession({
       token: result.token,
+      expiresAt: resultWithOrg.session?.expiresAt ?? null,
       fallbackUser: result.user,
+      activeOrganizationId:
+        resultWithOrg.activeOrganizationId ??
+        resultWithOrg.session?.activeOrganizationId ??
+        null,
       apiBaseUrl,
       authPortalUrl,
       fetchFn: options.fetchFn,
@@ -1287,6 +1329,9 @@ export async function verifySignInEmailOtpAndHydrate(options: {
   });
   if (cookieProbe.status === 'ok') {
     return cookieProbe.session;
+  }
+  if (cookieProbe.status === 'error') {
+    throw new Error(extractProfileLoadError(cookieProbe.error).message);
   }
 
   throw new Error('Verification succeeded, but an active session could not be established.');
@@ -1441,6 +1486,7 @@ export async function handleOAuthCallback(
     emailVerificationRequired: false,
   };
 
+  let profileLoadError: ProfileLoadError | null = null;
   try {
     const meRes = (await client.auth.me()) as RawMeResponse;
     identity = hydrateIdentityFromMe(meRes, { tenantSlug });
@@ -1454,8 +1500,9 @@ export async function handleOAuthCallback(
       const retryMeRes = (await client.auth.me()) as RawMeResponse;
       identity = hydrateIdentityFromMe(retryMeRes, { tenantSlug });
     } catch (retryErr) {
+      profileLoadError = extractProfileLoadError(retryErr);
       console.warn(
-        'Could not fetch /api/v1/me after token exchange, using token identity:',
+        'Could not fetch /api/v1/me after token exchange; keeping token for retry:',
         retryErr,
       );
     }
@@ -1471,11 +1518,12 @@ export async function handleOAuthCallback(
       tokenType: tokenResponse.token_type || 'Bearer',
       scope: tokenResponse.scope || '',
     },
-    organization: identity.organization,
-    organizations: identity.organizations,
+    organization: profileLoadError ? null : identity.organization,
+    organizations: profileLoadError ? [] : identity.organizations,
     ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
+    profileLoadError,
     apiBaseUrl: pending.apiBaseUrl,
     authPortalUrl: pending.authPortalUrl,
   };
@@ -1510,6 +1558,7 @@ export async function syncSessionProfile(
     ...(identity.permissions !== undefined ? { permissions: identity.permissions } : {}),
     tenantAccessError: identity.tenantAccessError,
     emailVerificationRequired: identity.emailVerificationRequired,
+    profileLoadError: null,
   };
   saveStoredSession(updated);
   return updated;
