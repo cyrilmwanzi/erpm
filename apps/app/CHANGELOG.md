@@ -1,5 +1,13 @@
 # app
 
+## 0.1.12
+
+### Patch Changes
+
+- 10dc931: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [10dc931]
+  - @scace/sdk@1.2.14
+
 ## 0.1.11
 
 ### Patch Changes
