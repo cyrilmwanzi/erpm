@@ -262,7 +262,9 @@ function CreateItemPage() {
 
     if (!name.trim()) {
       errors.name =
-        effectiveType === 'service' ? 'Service name is required.' : 'Catalog item name is required.';
+        effectiveType === 'service'
+          ? 'Service name is required.'
+          : 'Catalog item name is required.';
     }
     if (!isValidCatalogSku(effectiveSku)) {
       errors.sku = 'Use 1–64 letters, numbers, dots, underscores, or hyphens.';
@@ -272,7 +274,8 @@ function CreateItemPage() {
     }
     if (
       effectiveType !== 'bundle' &&
-      (costBasis.trim() !== '' && (!Number.isFinite(costNum) || costNum < 0))
+      costBasis.trim() !== '' &&
+      (!Number.isFinite(costNum) || costNum < 0)
     ) {
       errors.costBasis = 'Enter a valid non-negative cost.';
     }
@@ -436,7 +439,8 @@ function CreateItemPage() {
         },
         serviceDurationMins:
           effectiveType === 'service' ? Number.parseInt(durationMins, 10) || 30 : undefined,
-        slaTier: effectiveType === 'service' ? slaTier.trim() || 'Same-Day Flagship SLA' : undefined,
+        slaTier:
+          effectiveType === 'service' ? slaTier.trim() || 'Same-Day Flagship SLA' : undefined,
         serviceConfig:
           effectiveType === 'service'
             ? {
@@ -534,7 +538,8 @@ function CreateItemPage() {
       <div className="rounded-[6px] border border-border bg-surface-subtle px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
           <span>
-            Fields marked with <RequiredMark /> are <strong className="text-foreground">required</strong>
+            Fields marked with <RequiredMark /> are{' '}
+            <strong className="text-foreground">required</strong>
           </span>
           <span className="inline-flex items-center gap-1.5">
             <AutoTag label="Auto-generated" />
@@ -543,7 +548,8 @@ function CreateItemPage() {
         </div>
         {missingRequiredCount > 0 ? (
           <span className="text-[11px] font-medium text-status-warning-fg tabular-nums">
-            {missingRequiredCount} required {missingRequiredCount === 1 ? 'field' : 'fields'} remaining
+            {missingRequiredCount} required {missingRequiredCount === 1 ? 'field' : 'fields'}{' '}
+            remaining
           </span>
         ) : (
           <span className="text-[11px] font-medium text-status-success-fg inline-flex items-center gap-1">

@@ -404,7 +404,9 @@ describe('Items & Services API-connected ERP routes', () => {
 
     renderRoute('/items/new');
 
-    const skuInput = (await screen.findByPlaceholderText(/e\.g\. CSH-BNE-CHR/i)) as HTMLInputElement;
+    const skuInput = (await screen.findByPlaceholderText(
+      /e\.g\. CSH-BNE-CHR/i,
+    )) as HTMLInputElement;
     expect(skuInput.value).toMatch(/^ITM-[A-Z0-9]+$/);
     const initialSku = skuInput.value;
 

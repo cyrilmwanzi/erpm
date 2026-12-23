@@ -356,7 +356,8 @@ function ItemDetailPage() {
 
   const parsedTierQty = Number.parseInt(tierMinQty, 10);
   const parsedTierPrice = Number.parseFloat(tierPrice);
-  const tierQtyError = !Number.isFinite(parsedTierQty) || parsedTierQty < 1 ? 'Min qty >= 1.' : null;
+  const tierQtyError =
+    !Number.isFinite(parsedTierQty) || parsedTierQty < 1 ? 'Min qty >= 1.' : null;
   const tierPriceError =
     tierPrice.trim() === '' || !Number.isFinite(parsedTierPrice) || parsedTierPrice < 0
       ? 'Enter a valid tier unit price.'
@@ -421,7 +422,12 @@ function ItemDetailPage() {
     setEditError(null);
 
     const validationError =
-      editNameError ?? editSkuError ?? editUnitError ?? editPriceError ?? editCostError ?? editWholesaleError;
+      editNameError ??
+      editSkuError ??
+      editUnitError ??
+      editPriceError ??
+      editCostError ??
+      editWholesaleError;
     if (validationError) {
       setEditError(validationError);
       return;
@@ -1432,9 +1438,7 @@ function ItemDetailPage() {
                     Retail {editMarginPreview}%
                   </span>
                   {editWholesaleMarginPreview !== null ? (
-                    <span className="text-muted-foreground">
-                      B2B {editWholesaleMarginPreview}%
-                    </span>
+                    <span className="text-muted-foreground">B2B {editWholesaleMarginPreview}%</span>
                   ) : null}
                 </div>
               </div>
@@ -1445,11 +1449,11 @@ function ItemDetailPage() {
                 <Label htmlFor="edit-item-supplier" className="text-xs">
                   Primary Supplier
                 </Label>
-                <Select
-                  value={editSupplierId}
-                  onValueChange={(v) => v && setEditSupplierId(v)}
-                >
-                  <SelectTrigger id="edit-item-supplier" className="h-9 rounded-[4px] text-xs w-full">
+                <Select value={editSupplierId} onValueChange={(v) => v && setEditSupplierId(v)}>
+                  <SelectTrigger
+                    id="edit-item-supplier"
+                    className="h-9 rounded-[4px] text-xs w-full"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1499,9 +1503,7 @@ function ItemDetailPage() {
                 </Label>
                 <Select
                   value={editBundleAssembly}
-                  onValueChange={(v) =>
-                    v && setEditBundleAssembly(v as 'virtual' | 'physical')
-                  }
+                  onValueChange={(v) => v && setEditBundleAssembly(v as 'virtual' | 'physical')}
                 >
                   <SelectTrigger
                     id="edit-bundle-assembly"
