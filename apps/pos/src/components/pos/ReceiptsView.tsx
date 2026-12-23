@@ -20,7 +20,14 @@ import {
   TableRow,
 } from '@/src/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/src/components/ui/tabs';
-import { cn, formatKsh } from '@/src/lib/utils';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/src/components/ui/select';
+import { cn, formatKsh, roundCurrency } from '@/src/lib/utils';
 import type {
   Customer,
   NewPreorderRequest,
@@ -28,6 +35,7 @@ import type {
   PrintJob,
   Product,
   Receipt,
+  ReceiptRefundLineInput,
   RecordPreorderPaymentRequest,
   ShiftSession,
   UpdatePreorderRequest,
@@ -45,7 +53,15 @@ interface ReceiptsViewProps {
   requireManagerPin: boolean;
   onOpenHeldOrders: () => void;
   onReprintReceipt: (receipt: Receipt) => Promise<void>;
-  onRefundReceipt: (receiptId: string, managerPin?: string) => Promise<void>;
+  onRefundReceipt: (
+    receiptId: string,
+    managerPin?: string,
+    options?: {
+      reason?: string;
+      refundMethod?: 'ORIGINAL' | 'CASH' | 'MPESA_MANUAL' | 'AIRTEL_MONEY' | 'CARD';
+      lines?: ReceiptRefundLineInput[];
+    },
+  ) => Promise<void>;
   onPrintZReport: () => Promise<void>;
   onCreatePreorder?: (req: NewPreorderRequest) => Promise<void>;
   onUpdatePreorder?: (req: UpdatePreorderRequest) => Promise<void>;
@@ -66,7 +82,7 @@ export function ReceiptsView({
   products = [],
   printJobs = [],
   heldCount,
-  requireManagerPin,
+  requireManagerPin: _requireManagerPin,
   onOpenHeldOrders,
   onReprintReceipt,
   onRefundReceipt,
@@ -82,9 +98,60 @@ export function ReceiptsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [tenderFilter, setTenderFilter] = useState<TenderFilter>('All');
   const [refundTarget, setRefundTarget] = useState<Receipt | null>(null);
+  const [refundMode, setRefundMode] = useState<'full' | 'partial'>('full');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundMethod, setRefundMethod] = useState<
+    'ORIGINAL' | 'CASH' | 'MPESA_MANUAL' | 'AIRTEL_MONEY' | 'CARD'
+  >('ORIGINAL');
+  const [lineSelections, setLineSelections] = useState<
+    Record<string, { qty: number; disposition: 'RESTOCK' | 'DAMAGED' }>
+  >({});
   const [managerPin, setManagerPin] = useState('');
   const [refundError, setRefundError] = useState('');
   const [refunding, setRefunding] = useState(false);
+
+  const previouslyRefundedByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!refundTarget?.refunds) return map;
+    for (const rf of refundTarget.refunds) {
+      for (const l of rf.lines) {
+        if (l.orderLineId) {
+          map.set(l.orderLineId, (map.get(l.orderLineId) ?? 0) + l.quantity);
+        }
+        if (l.sku) {
+          map.set(`sku:${l.sku}`, (map.get(`sku:${l.sku}`) ?? 0) + l.quantity);
+        }
+      }
+    }
+    return map;
+  }, [refundTarget]);
+
+  const getLineKey = (item: Receipt['items'][number], idx: number) =>
+    item.orderLineId || `${item.sku || item.productId}-${idx}`;
+
+  const getRemainingQty = (item: Receipt['items'][number]) => {
+    const prev =
+      (item.orderLineId ? previouslyRefundedByKey.get(item.orderLineId) : undefined) ??
+      (item.sku ? previouslyRefundedByKey.get(`sku:${item.sku}`) : undefined) ??
+      0;
+    return Math.max(0, item.quantity - prev);
+  };
+
+  const estimatedRefundAmount = useMemo(() => {
+    if (!refundTarget) return 0;
+    const remainingTotal = Math.max(
+      0,
+      roundCurrency(refundTarget.totalAmount - (refundTarget.refundedAmount ?? 0)),
+    );
+    if (refundMode === 'full') return remainingTotal;
+    const sum = refundTarget.items.reduce((acc, item, idx) => {
+      const key = getLineKey(item, idx);
+      const sel = lineSelections[key];
+      if (!sel || sel.qty <= 0 || item.quantity <= 0) return acc;
+      return acc + roundCurrency((item.lineTotal * sel.qty) / item.quantity);
+    }, 0);
+    return Math.min(remainingTotal, roundCurrency(sum));
+  }, [refundTarget, refundMode, lineSelections]);
 
   const counts = useMemo(() => {
     const all = receipts.length;
@@ -127,11 +194,46 @@ export function ReceiptsView({
     e.preventDefault();
     if (!refundTarget) return;
     setRefundError('');
+    if (managerPin.trim().length < 4) {
+      setRefundError('Manager PIN (4+ digits) is required to authorize this refund.');
+      return;
+    }
+    let selectedLines: ReceiptRefundLineInput[] | undefined;
+    if (refundMode === 'partial') {
+      const built: ReceiptRefundLineInput[] = [];
+      refundTarget.items.forEach((item, idx) => {
+        const key = getLineKey(item, idx);
+        const sel = lineSelections[key];
+        if (!sel || sel.qty <= 0) return;
+        built.push({
+          ...(item.orderLineId ? { orderLineId: item.orderLineId } : {}),
+          ...(item.sku ? { sku: item.sku } : {}),
+          quantity: sel.qty,
+          disposition: sel.disposition,
+        });
+      });
+      if (built.length === 0) {
+        setRefundError('Select at least one item quantity to refund.');
+        return;
+      }
+      selectedLines = built;
+    }
     setRefunding(true);
     try {
-      await onRefundReceipt(refundTarget.id, requireManagerPin ? managerPin : undefined);
+      await onRefundReceipt(
+        refundTarget.id,
+        managerPin.trim() || undefined,
+        {
+          reason: refundReason.trim() || undefined,
+          refundMethod,
+          ...(selectedLines ? { lines: selectedLines } : {}),
+        },
+      );
       setRefundTarget(null);
       setManagerPin('');
+      setRefundReason('');
+      setLineSelections({});
+      setRefundMode('full');
     } catch (err) {
       setRefundError(err instanceof Error ? err.message : 'Refund failed');
     } finally {
@@ -411,7 +513,7 @@ export function ReceiptsView({
                           <span
                             className={cn(
                               'inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap',
-                              isRefunded
+                              isRefunded || receipt.status === 'Partially Refunded'
                                 ? 'bg-warning-container text-on-warning-container'
                                 : 'bg-success-container text-on-success-container',
                             )}
@@ -438,13 +540,21 @@ export function ReceiptsView({
                                 size="sm"
                                 onClick={() => {
                                   setRefundTarget(receipt);
+                                  setRefundMode(receipt.status === 'Partially Refunded' ? 'partial' : 'full');
+                                  setRefundReason('');
+                                  setRefundMethod('ORIGINAL');
+                                  const init: Record<string, { qty: number; disposition: 'RESTOCK' | 'DAMAGED' }> = {};
+                                  receipt.items.forEach((item, idx) => {
+                                    init[getLineKey(item, idx)] = { qty: 0, disposition: 'RESTOCK' };
+                                  });
+                                  setLineSelections(init);
                                   setManagerPin('');
                                   setRefundError('');
                                 }}
                                 className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
                               >
                                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                                <span>Refund</span>
+                                <span>{receipt.status === 'Partially Refunded' ? 'Refund More' : 'Refund'}</span>
                               </Button>
                             )}
                           </div>
@@ -460,34 +570,151 @@ export function ReceiptsView({
       </main>
 
       <Dialog open={refundTarget !== null} onOpenChange={(o) => !o && setRefundTarget(null)}>
-        <DialogContent>
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Authorize Refund</DialogTitle>
             <DialogDescription>
               {refundTarget?.receiptNumber} · {refundTarget ? formatKsh(refundTarget.totalAmount) : ''}
+              {refundTarget?.refundedAmount ? ` (Already refunded ${formatKsh(refundTarget.refundedAmount)})` : ''}
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleConfirmRefund} className="p-6 flex flex-col gap-4">
-            <p className="text-xs text-muted-foreground">
-              Refunding this receipt restores line-item inventory counts for{' '}
-              <span className="font-medium text-foreground">{refundTarget?.customerName}</span>.
-            </p>
+          <form onSubmit={handleConfirmRefund} className="p-6 flex flex-col gap-4 max-h-[75vh] overflow-y-auto">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRefundMode('full')}
+                className={cn(
+                  'py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
+                  refundMode === 'full'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-border bg-card text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Full Remaining Refund
+              </button>
+              <button
+                type="button"
+                onClick={() => setRefundMode('partial')}
+                className={cn(
+                  'py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
+                  refundMode === 'partial'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-border bg-card text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Partial (Select Items)
+              </button>
+            </div>
 
-            {requireManagerPin && (
-              <div className="space-y-1.5">
-                <Label htmlFor="manager-pin">Supervisor Approval PIN</Label>
-                <Input
-                  id="manager-pin"
-                  type="password"
-                  value={managerPin}
-                  onChange={(e) => setManagerPin(e.target.value)}
-                  placeholder="Enter Manager PIN"
-                  className="font-mono-tabular"
-                  required
-                />
+            {refundMode === 'partial' && refundTarget && (
+              <div className="border border-border rounded divide-y divide-border bg-surface-low max-h-56 overflow-y-auto">
+                {refundTarget.items.map((item, idx) => {
+                  const key = getLineKey(item, idx);
+                  const remaining = getRemainingQty(item);
+                  const sel = lineSelections[key] ?? { qty: 0, disposition: 'RESTOCK' as const };
+                  return (
+                    <div key={key} className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-foreground truncate">{item.name}</p>
+                        <p className="text-[11px] text-muted-foreground font-mono-tabular">
+                          {remaining} of {item.quantity} refundable · {formatKsh(item.unitPrice)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Input
+                          type="number"
+                          min="0"
+                          max={remaining}
+                          value={sel.qty}
+                          disabled={remaining === 0}
+                          onChange={(e) => {
+                            const next = Math.max(0, Math.min(remaining, Math.floor(Number(e.target.value) || 0)));
+                            setLineSelections((prev) => ({
+                              ...prev,
+                              [key]: { ...sel, qty: next },
+                            }));
+                          }}
+                          aria-label={`Refund quantity for ${item.name}`}
+                          className="h-7 w-14 text-xs font-mono-tabular px-2"
+                        />
+                        <button
+                          type="button"
+                          disabled={remaining === 0 || sel.qty === 0}
+                          onClick={() =>
+                            setLineSelections((prev) => ({
+                              ...prev,
+                              [key]: {
+                                ...sel,
+                                disposition: sel.disposition === 'RESTOCK' ? 'DAMAGED' : 'RESTOCK',
+                              },
+                            }))
+                          }
+                          className={cn(
+                            'h-7 px-2 rounded text-[10px] font-medium cursor-pointer disabled:opacity-40',
+                            sel.disposition === 'RESTOCK'
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-warning-container text-on-warning-container',
+                          )}
+                        >
+                          {sel.disposition === 'RESTOCK' ? 'Restock' : 'Damaged'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="refund-method">Refund Method</Label>
+                <Select
+                  value={refundMethod}
+                  onValueChange={(v) => setRefundMethod(v as typeof refundMethod)}
+                >
+                  <SelectTrigger id="refund-method" className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ORIGINAL">Original Tender</SelectItem>
+                    <SelectItem value="CASH">Cash</SelectItem>
+                    <SelectItem value="MPESA_MANUAL">M-Pesa</SelectItem>
+                    <SelectItem value="AIRTEL_MONEY">Airtel Money</SelectItem>
+                    <SelectItem value="CARD">Card</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Estimated Refund</Label>
+                <div className="h-9 rounded border border-border bg-surface-low px-3 flex items-center font-mono-tabular text-sm font-semibold text-foreground">
+                  {formatKsh(estimatedRefundAmount)}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="refund-reason">Reason (optional)</Label>
+              <Input
+                id="refund-reason"
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                placeholder="e.g. Damaged packaging, customer returned item"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="manager-pin">Supervisor Approval PIN (required)</Label>
+              <Input
+                id="manager-pin"
+                type="password"
+                value={managerPin}
+                onChange={(e) => setManagerPin(e.target.value)}
+                placeholder="Enter Manager PIN"
+                className="font-mono-tabular"
+                required
+              />
+            </div>
 
             {refundError && (
               <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
@@ -499,8 +726,12 @@ export function ReceiptsView({
               <Button type="button" variant="outline" onClick={() => setRefundTarget(null)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="destructive" disabled={refunding}>
-                {refunding ? 'Refunding...' : 'Confirm Refund'}
+              <Button type="submit" variant="destructive" disabled={refunding || estimatedRefundAmount <= 0}>
+                {refunding
+                  ? 'Refunding...'
+                  : refundMode === 'partial'
+                    ? `Refund ${formatKsh(estimatedRefundAmount)}`
+                    : 'Confirm Full Refund'}
               </Button>
             </DialogFooter>
           </form>

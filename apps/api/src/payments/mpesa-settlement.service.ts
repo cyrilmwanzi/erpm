@@ -628,6 +628,7 @@ export class MpesaSettlementService {
         resolvedOrder?.notes ?? resolvedInvoice?.notes ?? null;
       const resolvedLines = resolvedOrder
         ? resolvedOrder.lines.map((l) => ({
+            orderLineId: l.id,
             sku: l.sku,
             description: l.description || l.name,
             unitOfMeasure: l.unitOfMeasure,
@@ -671,13 +672,53 @@ export class MpesaSettlementService {
         },
       });
 
+      const orderMeta =
+        resolvedOrder?.metadata &&
+        typeof resolvedOrder.metadata === "object" &&
+        !Array.isArray(resolvedOrder.metadata)
+          ? (resolvedOrder.metadata as Record<string, unknown>)
+          : null;
+      const existingTenders = Array.isArray(orderMeta?.tenders)
+        ? (orderMeta!.tenders as Array<Record<string, unknown>>)
+        : null;
+      const settledTenders = existingTenders
+        ? existingTenders.map((t) =>
+            t.channel === "MPESA_STK" && t.status === "PENDING"
+              ? {
+                  ...t,
+                  reference: input.mpesaReceiptNumber,
+                  phoneNumber: input.phoneNumber ?? txRecord.phoneNumber ?? t.phoneNumber ?? null,
+                  paymentId: payment.id,
+                  paymentNumber,
+                  status: "COMPLETED",
+                }
+              : t,
+          )
+        : undefined;
+      const isSplitOrder = Boolean(settledTenders && settledTenders.length > 1);
+      const totalTenderedCents = isSplitOrder
+        ? settledTenders!.reduce(
+            (sum, t) => sum + Number(t.cashTenderedCents ?? t.amountCents ?? 0),
+            0,
+          )
+        : amountAppliedCents;
+      const totalChangeCents = isSplitOrder
+        ? settledTenders!.reduce(
+            (sum, t) => sum + Number(t.changeGivenCents ?? 0),
+            0,
+          )
+        : 0;
+      const splitLabel = isSplitOrder
+        ? `Split (${settledTenders!.map((t) => String(t.label ?? t.channel)).join(" + ")})`
+        : PaymentMethod.MPESA;
+
       const receiptSnapshot: PrintableReceiptDocument = {
         receiptNumber,
         paymentNumber,
         orderNumber: resolvedOrder?.orderNumber ?? resolvedInvoice!.invoiceNumber,
         invoiceNumber: resolvedInvoiceNumber,
         channel: resolvedChannel,
-        paymentMethod: PaymentMethod.MPESA,
+        paymentMethod: splitLabel,
         reference: input.mpesaReceiptNumber,
         mpesaReceiptNumber: input.mpesaReceiptNumber,
         phoneNumber: input.phoneNumber ?? txRecord.phoneNumber ?? null,
@@ -689,10 +730,23 @@ export class MpesaSettlementService {
         discountTotalCents: resolvedDiscountTotalCents,
         taxCents: resolvedTaxCents,
         totalCents: resolvedTotalCents,
-        amountAppliedCents,
-        cashTenderedCents: amountAppliedCents,
-        changeGivenCents: 0,
+        amountAppliedCents: isSplitOrder ? resolvedTotalCents : amountAppliedCents,
+        cashTenderedCents: totalTenderedCents,
+        changeGivenCents: totalChangeCents,
         notes: resolvedNotes,
+        ...(settledTenders ? { tenders: settledTenders as unknown as PrintableReceiptDocument["tenders"] } : {}),
+        ...(Array.isArray(orderMeta?.manualDiscounts)
+          ? {
+              manualDiscounts:
+                orderMeta!.manualDiscounts as unknown as PrintableReceiptDocument["manualDiscounts"],
+            }
+          : {}),
+        ...(typeof orderMeta?.managerApprovedByUserId === "string"
+          ? { managerApprovedByUserId: orderMeta.managerApprovedByUserId }
+          : {}),
+        refundedAmountCents: 0,
+        refundStatus: "NONE",
+        refunds: [],
         organization: {
           name: org?.name ?? "Organization",
           companyName: settings?.companyLegalName ?? org?.name ?? "Organization",
@@ -721,13 +775,25 @@ export class MpesaSettlementService {
           channel: resolvedChannel,
           currency: resolvedCurrency,
           totalCents: resolvedTotalCents,
-          cashTenderedCents: amountAppliedCents,
-          changeGivenCents: 0,
+          cashTenderedCents: totalTenderedCents,
+          changeGivenCents: totalChangeCents,
           snapshot: receiptSnapshot as unknown as Prisma.InputJsonValue,
           issuedAt: now,
           issuedByUserId: input.actorUserId ?? txRecord.initiatedByUserId ?? null,
         },
       });
+
+      if (resolvedOrder && settledTenders) {
+        await tx.order.update({
+          where: { id: resolvedOrder.id },
+          data: {
+            metadata: {
+              ...(orderMeta ?? {}),
+              tenders: settledTenders,
+            } as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
 
       const claimedTx = await tx.paymentTransaction.updateMany({
         where: {

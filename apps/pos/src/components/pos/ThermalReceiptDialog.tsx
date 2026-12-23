@@ -316,6 +316,21 @@ export function ThermalReceiptDialog({
                       <span>Tender</span>
                       <span className="text-foreground">{receipt.tenderMethod}</span>
                     </div>
+                    {receipt.tenders && receipt.tenders.length > 1 && (
+                      <div className="space-y-0.5 pt-0.5 pb-0.5 border-t border-dashed border-border">
+                        {receipt.tenders.map((t, idx) => (
+                          <div key={`${t.channel}-${idx}`} className="flex justify-between text-[10px]">
+                            <span className="truncate">
+                              {t.label}
+                              {t.reference ? ` (${t.reference})` : ''}
+                            </span>
+                            <span className="text-foreground tabular-nums shrink-0">
+                              {formatKsh(t.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span>Tendered</span>
                       <span className="text-foreground tabular-nums">
@@ -340,6 +355,14 @@ export function ThermalReceiptDialog({
                       <div className="flex justify-between">
                         <span>Payment Code</span>
                         <span className="text-foreground">{receipt.paymentCode}</span>
+                      </div>
+                    )}
+                    {receipt.refundedAmount !== undefined && receipt.refundedAmount > 0 && (
+                      <div className="flex justify-between pt-1 mt-1 border-t border-dashed border-border text-destructive font-semibold">
+                        <span>
+                          Refunded ({receipt.refundStatus === 'REFUNDED' ? 'Full' : 'Partial'})
+                        </span>
+                        <span className="tabular-nums">-{formatKsh(receipt.refundedAmount)}</span>
                       </div>
                     )}
                   </div>

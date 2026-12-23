@@ -41,6 +41,8 @@ import type {
   NewStockRequest,
   PosConnectionMode,
   Preorder,
+  ManualDiscount,
+  PosSplitTenderInput,
   PreorderItem,
   PreorderPayment,
   Product,
@@ -48,6 +50,9 @@ import type {
   ProductLocationStock,
   ProductVariant,
   Receipt,
+  ReceiptRefundLineInput,
+  ReceiptRefundRecord,
+  ReceiptTender,
   RecordPreorderPaymentRequest,
   ScaceAddonGroup,
   ScaceAddonOption,
@@ -455,12 +460,21 @@ export function mapScaceReceipt(
       .filter((a) => Boolean(a.name));
 
     return {
+      orderLineId:
+        typeof line.orderLineId === 'string'
+          ? line.orderLineId
+          : typeof line.id === 'string'
+            ? line.id
+            : null,
       productId: String(line.itemId ?? line.productId ?? ''),
       sku: String(line.sku ?? line.itemSku ?? ''),
       name: String(line.description ?? line.itemName ?? line.name ?? 'Item'),
       variantLabel,
       ...(addons.length > 0 ? { addons } : {}),
       unitPrice,
+      ...(line.discountCents !== undefined
+        ? { discountAmount: centsToCurrency(line.discountCents) }
+        : {}),
       quantity: qty,
       lineTotal,
     };
@@ -481,8 +495,17 @@ export function mapScaceReceipt(
   const paymentMethodUpper = paymentMethodRaw.toUpperCase();
   const paymentNotesUpper = String(paymentObj?.notes ?? snap?.notes ?? '').toUpperCase();
 
+  const hasMultipleTenders =
+    (Array.isArray(snap?.tenders) && snap.tenders.length > 1) ||
+    (Array.isArray(raw.tenders) && raw.tenders.length > 1);
   let tenderMethod: string;
   if (
+    hasMultipleTenders ||
+    paymentChannelUpper === 'SPLIT' ||
+    paymentMethodUpper === 'SPLIT'
+  ) {
+    tenderMethod = 'Split';
+  } else if (
     paymentChannelUpper === 'AIRTEL_MONEY' ||
     paymentMethodUpper.includes('AIRTEL') ||
     (paymentMethodUpper === 'MPESA' && paymentNotesUpper.includes('AIRTEL'))
@@ -567,6 +590,66 @@ export function mapScaceReceipt(
         ? snap.phoneNumber
         : null;
 
+  const rawTenders = Array.isArray(snap?.tenders)
+    ? (snap!.tenders as Array<Record<string, unknown>>)
+    : Array.isArray(raw.tenders)
+      ? (raw.tenders as Array<Record<string, unknown>>)
+      : [];
+  const tenders: ReceiptTender[] = rawTenders.map((t) => ({
+    channel: String(t.channel ?? 'CASH') as ReceiptTender['channel'],
+    label: String(t.label ?? t.channel ?? 'Cash'),
+    amount: centsToCurrency(t.amountCents ?? 0),
+    cashTendered: centsToCurrency(t.cashTenderedCents ?? t.amountCents ?? 0),
+    changeGiven: centsToCurrency(t.changeGivenCents ?? 0),
+    reference: typeof t.reference === 'string' ? t.reference : null,
+    phoneNumber: typeof t.phoneNumber === 'string' ? t.phoneNumber : null,
+    paymentNumber: typeof t.paymentNumber === 'string' ? t.paymentNumber : null,
+    status: typeof t.status === 'string' ? t.status : undefined,
+  }));
+
+  const rawRefunds = Array.isArray(snap?.refunds)
+    ? (snap!.refunds as Array<Record<string, unknown>>)
+    : Array.isArray(raw.refunds)
+      ? (raw.refunds as Array<Record<string, unknown>>)
+      : [];
+  const refunds: ReceiptRefundRecord[] = rawRefunds.map((rf, idx) => ({
+    id: String(rf.id ?? `rfnd-${idx}`),
+    refundedAt: String(rf.refundedAt ?? createdAt),
+    amount: centsToCurrency(rf.amountCents ?? 0),
+    refundMethod: String(rf.refundMethod ?? 'ORIGINAL'),
+    reason: String(rf.reason ?? ''),
+    isPartial: Boolean(rf.isPartial),
+    lines: Array.isArray(rf.lines)
+      ? (rf.lines as Array<Record<string, unknown>>).map((rl) => ({
+          orderLineId: String(rl.orderLineId ?? ''),
+          sku: String(rl.sku ?? ''),
+          name: String(rl.name ?? rl.sku ?? 'Item'),
+          quantity: Number(rl.quantity ?? 0),
+          amount: centsToCurrency(rl.amountCents ?? 0),
+          disposition: rl.disposition === 'DAMAGED' ? 'DAMAGED' : 'RESTOCK',
+        }))
+      : [],
+  }));
+
+  const rawRefundStatus = String(
+    snap?.refundStatus ?? raw.refundStatus ?? (isRefunded ? 'REFUNDED' : 'NONE'),
+  ).toUpperCase();
+  const refundStatus: Receipt['refundStatus'] =
+    rawRefundStatus === 'REFUNDED' || isRefunded
+      ? 'REFUNDED'
+      : rawRefundStatus === 'PARTIALLY_REFUNDED'
+        ? 'PARTIALLY_REFUNDED'
+        : 'NONE';
+  const refundedAmount = centsToCurrency(
+    snap?.refundedAmountCents ?? raw.refundedAmountCents ?? 0,
+  );
+  const displayStatus: Receipt['status'] =
+    refundStatus === 'REFUNDED'
+      ? 'Refunded'
+      : refundStatus === 'PARTIALLY_REFUNDED'
+        ? 'Partially Refunded'
+        : 'Paid';
+
   return {
     id,
     cloudReceiptId: id,
@@ -583,6 +666,7 @@ export function mapScaceReceipt(
     itemCount: items.reduce((s, l) => s + l.quantity, 0) || Number(raw.itemCount ?? 1),
     items,
     tenderMethod,
+    ...(tenders.length > 0 ? { tenders } : {}),
     subtotal: subtotal || totalAmount,
     discountAmount,
     taxAmount,
@@ -591,7 +675,10 @@ export function mapScaceReceipt(
     changeDue,
     mpesaPhone,
     paymentCode,
-    status: isRefunded ? 'Refunded' : 'Paid',
+    status: displayStatus,
+    refundStatus,
+    refundedAmount,
+    ...(refunds.length > 0 ? { refunds } : {}),
     cashierName,
   };
 }
@@ -1144,12 +1231,29 @@ export function mapScaceOrderToPreorder(raw: Record<string, unknown>): Preorder 
   };
 }
 
-export function buildScaceQuoteLines(items: CartItem[]) {
+export function buildScaceQuoteLines(items: CartItem[], includeManualDiscounts = false) {
   return items.map((item) => ({
     itemId: item.variantId || item.productId,
     quantity: item.quantity,
     packId: null,
-    overrideUnitPriceCents: null,
+    overrideUnitPriceCents:
+      typeof item.overrideUnitPrice === 'number' && item.overrideUnitPrice >= 0
+        ? currencyToCents(item.overrideUnitPrice)
+        : null,
+    ...(includeManualDiscounts && item.manualDiscount && item.manualDiscount.value > 0
+      ? {
+          manualDiscount: {
+            type: item.manualDiscount.type,
+            value:
+              item.manualDiscount.type === 'FIXED'
+                ? currencyToCents(item.manualDiscount.value)
+                : item.manualDiscount.value,
+            ...(item.manualDiscount.reason?.trim()
+              ? { reason: item.manualDiscount.reason.trim() }
+              : {}),
+          },
+        }
+      : {}),
     description: item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name,
     addonSelections:
       item.addonSelections && item.addonSelections.length > 0
@@ -2356,6 +2460,8 @@ export const scaceBridge = {
     reference?: string | null;
     mpesaPhone?: string | null;
     notes?: string | null;
+    cartDiscount?: ManualDiscount | null;
+    managerPin?: string | null;
   }): Promise<{ receipt: Receipt }> => {
     const isManualMobile =
       params.paymentChannel === 'MPESA_MANUAL' ||
@@ -2376,8 +2482,23 @@ export const scaceBridge = {
       ...(params.reference?.trim() ? { reference: params.reference.trim() } : {}),
       ...(params.mpesaPhone?.trim() ? { mpesaPhoneNumber: params.mpesaPhone.trim() } : {}),
       ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+      ...(params.cartDiscount && params.cartDiscount.value > 0
+        ? {
+            cartDiscount: {
+              type: params.cartDiscount.type,
+              value:
+                params.cartDiscount.type === 'FIXED'
+                  ? currencyToCents(params.cartDiscount.value)
+                  : params.cartDiscount.value,
+              ...(params.cartDiscount.reason?.trim()
+                ? { reason: params.cartDiscount.reason.trim() }
+                : {}),
+            },
+          }
+        : {}),
+      ...(params.managerPin?.trim() ? { managerPin: params.managerPin.trim() } : {}),
       cashTenderedCents: currencyToCents(params.cashTendered),
-      lines: buildScaceQuoteLines(params.items),
+      lines: buildScaceQuoteLines(params.items, true),
     };
 
     try {
@@ -2437,6 +2558,8 @@ export const scaceBridge = {
     items: CartItem[];
     mpesaPhone: string;
     totalDue: number;
+    cartDiscount?: ManualDiscount | null;
+    managerPin?: string | null;
   }): Promise<ScacePendingMpesaCheckout> => {
     const normalizedPhone = normalizeKenyaMpesaPhone(params.mpesaPhone);
     const body = {
@@ -2450,7 +2573,22 @@ export const scaceBridge = {
       taxCents: 0,
       paymentMethod: 'MPESA',
       mpesaPhoneNumber: normalizedPhone,
-      lines: buildScaceQuoteLines(params.items),
+      ...(params.cartDiscount && params.cartDiscount.value > 0
+        ? {
+            cartDiscount: {
+              type: params.cartDiscount.type,
+              value:
+                params.cartDiscount.type === 'FIXED'
+                  ? currencyToCents(params.cartDiscount.value)
+                  : params.cartDiscount.value,
+              ...(params.cartDiscount.reason?.trim()
+                ? { reason: params.cartDiscount.reason.trim() }
+                : {}),
+            },
+          }
+        : {}),
+      ...(params.managerPin?.trim() ? { managerPin: params.managerPin.trim() } : {}),
+      lines: buildScaceQuoteLines(params.items, true),
     };
 
     const res = isTauriRuntime()
@@ -2484,6 +2622,109 @@ export const scaceBridge = {
           ? stk.customerMessage
           : 'Check customer phone for M-Pesa PIN prompt.',
       simulated: Boolean(stk.simulated),
+    };
+  },
+
+  checkoutSplit: async (params: {
+    orderNumber: string;
+    heldOrderId?: string | null;
+    locationId: string;
+    customerId?: string | null;
+    promoCodes?: string[];
+    items: CartItem[];
+    tenders: PosSplitTenderInput[];
+    branchName: string;
+    cashierName: string;
+    totalDue: number;
+    cartDiscount?: ManualDiscount | null;
+    managerPin?: string | null;
+    notes?: string | null;
+  }): Promise<
+    | { mode: 'COMPLETED'; receipt: Receipt }
+    | { mode: 'PENDING_MPESA'; pending: ScacePendingMpesaCheckout }
+  > => {
+    const formattedTenders = params.tenders.map((t) => ({
+      channel: t.channel,
+      amountCents: currencyToCents(t.amount),
+      ...(t.channel === 'CASH'
+        ? { cashTenderedCents: currencyToCents(t.cashTendered ?? t.amount) }
+        : {}),
+      ...(t.reference?.trim() ? { reference: t.reference.trim() } : {}),
+      ...(t.phoneNumber?.trim()
+        ? { phoneNumber: normalizeKenyaMpesaPhone(t.phoneNumber) }
+        : {}),
+    }));
+    const body = {
+      orderNumber: params.orderNumber,
+      ...(params.heldOrderId ? { heldOrderId: params.heldOrderId } : {}),
+      locationId: params.locationId,
+      customerId: params.customerId ?? null,
+      priceBookId: null,
+      promoCodes: params.promoCodes ?? [],
+      currency: 'KES',
+      taxCents: 0,
+      tenders: formattedTenders,
+      ...(params.notes?.trim() ? { notes: params.notes.trim() } : {}),
+      ...(params.cartDiscount && params.cartDiscount.value > 0
+        ? {
+            cartDiscount: {
+              type: params.cartDiscount.type,
+              value:
+                params.cartDiscount.type === 'FIXED'
+                  ? currencyToCents(params.cartDiscount.value)
+                  : params.cartDiscount.value,
+              ...(params.cartDiscount.reason?.trim()
+                ? { reason: params.cartDiscount.reason.trim() }
+                : {}),
+            },
+          }
+        : {}),
+      ...(params.managerPin?.trim() ? { managerPin: params.managerPin.trim() } : {}),
+      lines: buildScaceQuoteLines(params.items, true),
+    };
+
+    const res = isTauriRuntime()
+      ? await tauriBackend.posCheckout(body)
+      : ((await scaceSdk.orders.posCheckout(body as never)) as unknown as Record<
+          string,
+          unknown
+        >);
+
+    if (res.checkoutStatus === 'PENDING_MPESA_CONFIRMATION') {
+      const order = (res.order as Record<string, unknown> | undefined) ?? {};
+      const tx = (res.transaction as Record<string, unknown> | undefined) ?? {};
+      const stk = (res.stkResponse as Record<string, unknown> | undefined) ?? {};
+      const stkLeg = formattedTenders.find((t) => t.channel === 'MPESA_STK');
+      return {
+        mode: 'PENDING_MPESA',
+        pending: {
+          orderId: String(order.id ?? ''),
+          orderNumber: String(order.orderNumber ?? params.orderNumber),
+          totalDue: centsToCurrency(order.totalCents ?? currencyToCents(params.totalDue)),
+          transaction: {
+            id: String(tx.id ?? ''),
+            transactionNumber:
+              typeof tx.transactionNumber === 'string' ? tx.transactionNumber : undefined,
+            status: String(tx.status ?? 'PENDING'),
+            checkoutRequestId:
+              typeof tx.checkoutRequestId === 'string' ? tx.checkoutRequestId : undefined,
+            amountCents: Number(tx.amountCents ?? stkLeg?.amountCents ?? currencyToCents(params.totalDue)),
+            phoneNumber: String(tx.phoneNumber ?? stkLeg?.phoneNumber ?? ''),
+            expiresAt: typeof tx.expiresAt === 'string' ? tx.expiresAt : undefined,
+          },
+          customerMessage:
+            typeof stk.customerMessage === 'string'
+              ? stk.customerMessage
+              : 'Check customer phone for M-Pesa PIN prompt.',
+          simulated: Boolean(stk.simulated),
+        },
+      };
+    }
+
+    const receiptRaw = (res.receipt as Record<string, unknown> | undefined) ?? res;
+    return {
+      mode: 'COMPLETED',
+      receipt: mapScaceReceipt(receiptRaw, params.branchName, params.cashierName),
     };
   },
 
@@ -2839,13 +3080,24 @@ export const scaceBridge = {
 
   refundReceipt: async (
     receiptId: string,
-    params?: { reason?: string; managerPin?: string },
+    params: {
+      reason?: string;
+      managerPin: string;
+      refundMethod?: 'ORIGINAL' | 'CASH' | 'MPESA_MANUAL' | 'AIRTEL_MONEY' | 'CARD';
+      lines?: ReceiptRefundLineInput[];
+    },
     branchName = 'Scace Branch',
     cashierName = 'Cashier',
   ): Promise<Receipt> => {
+    const trimmedPin = params?.managerPin?.trim() ?? '';
+    if (trimmedPin.length < 4) {
+      throw new Error('Manager PIN (4+ digits) is required to authorize a refund.');
+    }
     const body = {
-      ...(params?.reason ? { reason: params.reason } : { reason: 'Customer refund at POS' }),
-      ...(params?.managerPin ? { managerPin: params.managerPin } : {}),
+      ...(params.reason ? { reason: params.reason } : { reason: 'Customer refund at POS' }),
+      managerPin: trimmedPin,
+      ...(params.refundMethod ? { refundMethod: params.refundMethod } : {}),
+      ...(params.lines && params.lines.length > 0 ? { lines: params.lines } : {}),
     };
     const res = isTauriRuntime()
       ? await tauriBackend.posRefundReceipt(receiptId, body)
@@ -2987,16 +3239,33 @@ export const scaceBridge = {
   ): Promise<ZReportSummary> => {
     let mpesaTotal = 0;
     let cashTotal = 0;
+    let cardTotal = 0;
     let refundedCount = 0;
     for (const r of receipts) {
       if (r.status === 'Refunded') {
         refundedCount += 1;
         continue;
       }
-      if (r.tenderMethod.includes('M-Pesa') || r.tenderMethod.includes('Airtel')) {
-        mpesaTotal += r.totalAmount;
+      if (r.status === 'Partially Refunded') {
+        refundedCount += 1;
+      }
+      const netRatio =
+        r.totalAmount > 0 && r.refundedAmount
+          ? Math.max(0, (r.totalAmount - r.refundedAmount) / r.totalAmount)
+          : 1;
+      if (r.tenders && r.tenders.length > 0) {
+        for (const t of r.tenders) {
+          const val = t.amount * netRatio;
+          if (t.channel === 'CASH') cashTotal += val;
+          else if (t.channel === 'CARD') cardTotal += val;
+          else mpesaTotal += val;
+        }
+      } else if (r.tenderMethod.includes('M-Pesa') || r.tenderMethod.includes('Airtel')) {
+        mpesaTotal += r.totalAmount * netRatio;
+      } else if (r.tenderMethod.includes('Card')) {
+        cardTotal += r.totalAmount * netRatio;
       } else {
-        cashTotal += r.totalAmount;
+        cashTotal += r.totalAmount * netRatio;
       }
     }
 
@@ -3040,7 +3309,7 @@ export const scaceBridge = {
       // Fall back to computed live receipts total if sales-mpesa report endpoint is unavailable
     }
 
-    const grossSales = roundCurrency(mpesaTotal + cashTotal);
+    const grossSales = roundCurrency(mpesaTotal + cashTotal + cardTotal);
     return {
       shiftId: context.checkInSession?.id ?? 'CLOUD-SHIFT',
       branchName: context.branch?.name ?? 'Scace Branch',
@@ -3052,7 +3321,7 @@ export const scaceBridge = {
       totalSalesCount: receipts.filter((r) => r.status !== 'Refunded').length,
       refundedCount,
       grossSales,
-      cardTotal: 0,
+      cardTotal: roundCurrency(cardTotal),
       mpesaTotal: roundCurrency(mpesaTotal),
       cashTotal: roundCurrency(cashTotal),
       openingFloat: 0,

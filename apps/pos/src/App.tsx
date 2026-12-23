@@ -5,6 +5,7 @@ import { CameraScannerDialog } from '@/src/components/pos/CameraScannerDialog';
 import { CashTenderDialog } from '@/src/components/pos/CashTenderDialog';
 import { CustomersView } from '@/src/components/pos/CustomersView';
 import { DeliveriesView } from '@/src/components/pos/DeliveriesView';
+import { DiscountDialog } from '@/src/components/pos/DiscountDialog';
 import { HeldOrdersView } from '@/src/components/pos/HeldOrdersView';
 import { MobileMoneyDialog } from '@/src/components/pos/MobileMoneyDialog';
 import { ProductConfigureSheet } from '@/src/components/pos/ProductConfigureSheet';
@@ -14,6 +15,7 @@ import { SalesRegisterView } from '@/src/components/pos/SalesRegisterView';
 import { SettingsView } from '@/src/components/pos/SettingsView';
 import { SidebarRail } from '@/src/components/pos/SidebarRail';
 import { SignInView } from '@/src/components/pos/SignInView';
+import { SplitPaymentDialog } from '@/src/components/pos/SplitPaymentDialog';
 import { StockReceivingView } from '@/src/components/pos/StockReceivingView';
 import { ThermalReceiptDialog } from '@/src/components/pos/ThermalReceiptDialog';
 import { Toaster } from '@/src/components/ui/sonner';
@@ -43,15 +45,18 @@ import type {
   DeliveryAttachment,
   DeliveryOrder,
   HeldOrder,
+  ManualDiscount,
   NewCustomerRequest,
   NewDeliveryAttachmentRequest,
   NewPreorderRequest,
   NewStockRequest,
   PosScreen,
+  PosSplitTenderInput,
   Preorder,
   PrintJob,
   Product,
   Receipt,
+  ReceiptRefundLineInput,
   RecordPreorderPaymentRequest,
   ScaceAuthUser,
   ScaceBranchInfo,
@@ -211,6 +216,14 @@ export default function App() {
   const [selectedTender, setSelectedTender] = useState<'Cash' | 'Mobile'>('Cash');
   const [cashDialogOpen, setCashDialogOpen] = useState(false);
   const [mobileDialogOpen, setMobileDialogOpen] = useState(false);
+  const [pendingSplitStk, setPendingSplitStk] = useState<ScacePendingMpesaCheckout | null>(null);
+  const [splitDialogOpen, setSplitDialogOpen] = useState(false);
+  const [discountDialogState, setDiscountDialogState] = useState<{
+    open: boolean;
+    mode: 'cart' | 'line';
+    lineKey?: string;
+  }>({ open: false, mode: 'cart' });
+  const [managerApprovedPin, setManagerApprovedPin] = useState<string>('');
   const [cameraDialogOpen, setCameraDialogOpen] = useState(false);
   const [branchConfigureProduct, setBranchConfigureProduct] = useState<Product | null>(null);
 
@@ -667,7 +680,11 @@ export default function App() {
       nextItems: CartItem[],
       customer: { id?: string | null; name: string; segment?: string | null },
       promoCodes: string[],
-      overrides?: { orderNumber?: string; heldOrderId?: string | null },
+      overrides?: {
+        orderNumber?: string;
+        heldOrderId?: string | null;
+        cartDiscount?: ManualDiscount | null;
+      },
     ) => {
       const itemCount = nextItems.reduce((sum, i) => sum + i.quantity, 0);
       const localSubtotal = roundCurrency(nextItems.reduce((sum, i) => sum + i.lineTotal, 0));
@@ -680,6 +697,56 @@ export default function App() {
       const nextHeldOrderId =
         overrides?.heldOrderId !== undefined ? overrides.heldOrderId : (cart.heldOrderId ?? null);
 
+      const effectiveCartDiscount =
+        overrides?.cartDiscount !== undefined
+          ? overrides.cartDiscount
+          : (cart.cartDiscount ?? null);
+      const calcManualTotals = (
+        itemsList: CartItem[],
+        cartDisc: ManualDiscount | null,
+        quotedSubtotal: number,
+        quotedDiscount: number,
+        quotedTax: number,
+      ) => {
+        const lineManualSum = itemsList.reduce((sum, item) => {
+          const unit = typeof item.overrideUnitPrice === 'number' ? item.overrideUnitPrice : item.unitPrice;
+          const lineBase = roundCurrency(unit * item.quantity);
+          if (!item.manualDiscount || item.manualDiscount.value <= 0) return sum;
+          const d =
+            item.manualDiscount.type === 'PERCENT'
+              ? roundCurrency((lineBase * Math.min(100, item.manualDiscount.value)) / 100)
+              : roundCurrency(Math.min(lineBase, item.manualDiscount.value));
+          return sum + d;
+        }, 0);
+        const subtotalAfterTierAndLine = Math.max(
+          0,
+          roundCurrency(quotedSubtotal - quotedDiscount - lineManualSum),
+        );
+        const cartManual =
+          cartDisc && cartDisc.value > 0
+            ? cartDisc.type === 'PERCENT'
+              ? roundCurrency((subtotalAfterTierAndLine * Math.min(100, cartDisc.value)) / 100)
+              : roundCurrency(Math.min(subtotalAfterTierAndLine, cartDisc.value))
+            : 0;
+        const manualDiscountAmount = roundCurrency(lineManualSum + cartManual);
+        const hasManualAdjustment =
+          Boolean(cartDisc && cartDisc.value > 0) ||
+          itemsList.some(
+            (i) =>
+              typeof i.overrideUnitPrice === 'number' ||
+              Boolean(i.manualDiscount && i.manualDiscount.value > 0),
+          );
+        const totalDiscount = roundCurrency(quotedDiscount + manualDiscountAmount);
+        const totalDue = Math.max(0, roundCurrency(quotedSubtotal - totalDiscount + quotedTax));
+        return {
+          manualDiscountAmount,
+          hasManualAdjustment,
+          discountAmount: totalDiscount,
+          totalDue,
+        };
+      };
+
+      const localManual = calcManualTotals(nextItems, effectiveCartDiscount, localSubtotal, 0, 0);
       const baseCart: CartState = {
         orderNumber: nextOrderNumber,
         heldOrderId: nextHeldOrderId,
@@ -687,19 +754,23 @@ export default function App() {
         customerId: customer.id ?? null,
         customerSegment: customer.segment ?? null,
         promoCodes,
+        cartDiscount: effectiveCartDiscount,
+        manualDiscountAmount: localManual.manualDiscountAmount,
+        hasManualAdjustment: localManual.hasManualAdjustment,
         quoteCurrency: 'KES',
         items: nextItems,
         itemCount,
         subtotal: localSubtotal,
         discountRate: 0,
-        discountAmount: 0,
+        discountAmount: localManual.discountAmount,
         taxRate: 0,
         taxAmount: 0,
-        totalDue: localSubtotal,
+        totalDue: localManual.totalDue,
       };
       setCart(baseCart);
 
       if (nextItems.length === 0) {
+        setManagerApprovedPin('');
         return;
       }
 
@@ -713,14 +784,26 @@ export default function App() {
         });
         if (quoteSeqRef.current !== seq) return;
         setCloudOnline(true);
-        setCart((prev) => ({
-          ...prev,
-          subtotal: quoted.subtotal || prev.subtotal,
-          discountAmount: quoted.discountAmount,
-          taxAmount: quoted.taxAmount,
-          totalDue: quoted.totalDue || prev.totalDue,
-          quoteCurrency: quoted.currency,
-        }));
+        setCart((prev) => {
+          const nextSubtotal = quoted.subtotal || prev.subtotal;
+          const manual = calcManualTotals(
+            prev.items,
+            prev.cartDiscount ?? null,
+            nextSubtotal,
+            quoted.discountAmount,
+            quoted.taxAmount,
+          );
+          return {
+            ...prev,
+            subtotal: nextSubtotal,
+            discountAmount: manual.discountAmount,
+            manualDiscountAmount: manual.manualDiscountAmount,
+            hasManualAdjustment: manual.hasManualAdjustment,
+            taxAmount: quoted.taxAmount,
+            totalDue: manual.totalDue,
+            quoteCurrency: quoted.currency,
+          };
+        });
       } catch (err) {
         const apiErr = scaceBridge.formatError(err);
         if (apiErr.statusCode === 0) {
@@ -732,7 +815,7 @@ export default function App() {
         }
       }
     },
-    [cart.heldOrderId, cart.items.length, cart.orderNumber],
+    [cart.cartDiscount, cart.heldOrderId, cart.items.length, cart.orderNumber],
   );
 
   const handleAddToCart = useCallback(
@@ -1577,6 +1660,7 @@ export default function App() {
     async (receipt: Receipt) => {
       setReceipts((prev) => [receipt, ...prev.filter((r) => r.id !== receipt.id)]);
       setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
+      setManagerApprovedPin('');
       toast.success(`Sale ${receipt.receiptNumber} completed`);
 
       if (activeLocationId) {
@@ -1613,6 +1697,8 @@ export default function App() {
           cashTendered: amountTendered ?? cart.totalDue,
           branchName: shift.branchName,
           cashierName: shift.cashierName,
+          cartDiscount: cart.cartDiscount ?? null,
+          managerPin: managerApprovedPin || null,
         });
         await finalizeCloudReceipt(receipt);
         return;
@@ -1635,6 +1721,8 @@ export default function App() {
         reference: paymentCode ?? null,
         mpesaPhone: mpesaPhone ?? null,
         notes: `${tenderMethod} confirmation ${paymentCode ?? ''}`.trim(),
+        cartDiscount: cart.cartDiscount ?? null,
+        managerPin: managerApprovedPin || null,
       });
       await finalizeCloudReceipt({
         ...receipt,
@@ -1646,6 +1734,134 @@ export default function App() {
       capturePosException(err, { area: 'checkout', screen: 'sales', extra: { tenderMethod } });
       toast.error(err instanceof Error ? err.message : 'Checkout failed');
     }
+  };
+
+  const handleCompleteSplitCheckout = async (
+    tenders: PosSplitTenderInput[],
+    pinOverride?: string,
+  ) => {
+    if (!activeLocationId) {
+      throw new Error('Terminal is not bound to an active branch.');
+    }
+    const orderNumber = cart.orderNumber.startsWith('POS-')
+      ? cart.orderNumber
+      : buildDeterministicOrderNumber();
+    const res = await scaceBridge.checkoutSplit({
+      orderNumber,
+      heldOrderId: cart.heldOrderId,
+      locationId: activeLocationId,
+      customerId: cart.customerId ?? null,
+      promoCodes: cart.promoCodes ?? [],
+      items: cart.items,
+      tenders,
+      branchName: shift.branchName,
+      cashierName: shift.cashierName,
+      totalDue: cart.totalDue,
+      cartDiscount: cart.cartDiscount ?? null,
+      managerPin: pinOverride || managerApprovedPin || null,
+    });
+    if (res.mode === 'COMPLETED') {
+      await finalizeCloudReceipt(res.receipt);
+      return;
+    }
+    setPendingSplitStk(res.pending);
+    toast.info('Split payment recorded; waiting for M-Pesa STK confirmation.');
+    setMobileDialogOpen(true);
+  };
+
+  const handleApplyDiscountAdjustment = (payload: {
+    discount: ManualDiscount | null;
+    overrideUnitPrice?: number | null;
+    managerPin: string;
+  }) => {
+    setManagerApprovedPin(payload.managerPin);
+    if (discountDialogState.mode === 'cart') {
+      setCart((prev) => {
+        const lineManualSum = prev.items.reduce((sum, item) => {
+          const unit = typeof item.overrideUnitPrice === 'number' ? item.overrideUnitPrice : item.unitPrice;
+          const lineBase = roundCurrency(unit * item.quantity);
+          if (!item.manualDiscount || item.manualDiscount.value <= 0) return sum;
+          return (
+            sum +
+            (item.manualDiscount.type === 'PERCENT'
+              ? roundCurrency((lineBase * Math.min(100, item.manualDiscount.value)) / 100)
+              : roundCurrency(Math.min(lineBase, item.manualDiscount.value)))
+          );
+        }, 0);
+        const afterLine = Math.max(0, roundCurrency(prev.subtotal - lineManualSum));
+        const cartManual =
+          payload.discount && payload.discount.value > 0
+            ? payload.discount.type === 'PERCENT'
+              ? roundCurrency((afterLine * Math.min(100, payload.discount.value)) / 100)
+              : roundCurrency(Math.min(afterLine, payload.discount.value))
+            : 0;
+        const manualDiscountAmount = roundCurrency(lineManualSum + cartManual);
+        return {
+          ...prev,
+          cartDiscount: payload.discount,
+          manualDiscountAmount,
+          hasManualAdjustment: true,
+          discountAmount: manualDiscountAmount,
+          totalDue: Math.max(0, roundCurrency(prev.subtotal - manualDiscountAmount + prev.taxAmount)),
+        };
+      });
+      toast.success('Cart discount applied (manager approved)');
+      return;
+    }
+
+    const targetKey = discountDialogState.lineKey;
+    if (!targetKey) return;
+    setCart((prev) => {
+      const nextItems = prev.items.map((item) => {
+        const key = item.lineKey || item.productId;
+        if (key !== targetKey) return item;
+        const unit =
+          typeof payload.overrideUnitPrice === 'number' ? payload.overrideUnitPrice : item.unitPrice;
+        return {
+          ...item,
+          overrideUnitPrice:
+            typeof payload.overrideUnitPrice === 'number' ? payload.overrideUnitPrice : null,
+          manualDiscount: payload.discount,
+          lineTotal: roundCurrency(unit * item.quantity),
+        };
+      });
+      const subtotal = roundCurrency(
+        nextItems.reduce((sum, i) => {
+          const u = typeof i.overrideUnitPrice === 'number' ? i.overrideUnitPrice : i.unitPrice;
+          return sum + roundCurrency(u * i.quantity);
+        }, 0),
+      );
+      const lineManualSum = nextItems.reduce((sum, item) => {
+        const u = typeof item.overrideUnitPrice === 'number' ? item.overrideUnitPrice : item.unitPrice;
+        const lineBase = roundCurrency(u * item.quantity);
+        if (!item.manualDiscount || item.manualDiscount.value <= 0) return sum;
+        return (
+          sum +
+          (item.manualDiscount.type === 'PERCENT'
+            ? roundCurrency((lineBase * Math.min(100, item.manualDiscount.value)) / 100)
+            : roundCurrency(Math.min(lineBase, item.manualDiscount.value)))
+        );
+      }, 0);
+      const afterLine = Math.max(0, roundCurrency(subtotal - lineManualSum));
+      const cartDisc = prev.cartDiscount ?? null;
+      const cartManual =
+        cartDisc && cartDisc.value > 0
+          ? cartDisc.type === 'PERCENT'
+            ? roundCurrency((afterLine * Math.min(100, cartDisc.value)) / 100)
+            : roundCurrency(Math.min(afterLine, cartDisc.value))
+          : 0;
+      const manualDiscountAmount = roundCurrency(lineManualSum + cartManual);
+      return {
+        ...prev,
+        items: nextItems,
+        subtotal,
+        manualDiscountAmount,
+        hasManualAdjustment: true,
+        discountAmount: manualDiscountAmount,
+        totalDue: Math.max(0, roundCurrency(subtotal - manualDiscountAmount + prev.taxAmount)),
+      };
+    });
+    toast.success('Line adjustment applied (manager approved)');
   };
 
   const handleStartCloudStk = async (phone: string): Promise<ScacePendingMpesaCheckout> => {
@@ -1663,6 +1879,8 @@ export default function App() {
       items: cart.items,
       mpesaPhone: phone,
       totalDue: cart.totalDue,
+      cartDiscount: cart.cartDiscount ?? null,
+      managerPin: managerApprovedPin || null,
     });
   };
 
@@ -1768,10 +1986,23 @@ export default function App() {
     setPreviewReceipt(receipt);
   };
 
-  const handleRefundReceipt = async (receiptId: string, managerPin?: string) => {
+  const handleRefundReceipt = async (
+    receiptId: string,
+    managerPin?: string,
+    options?: {
+      reason?: string;
+      refundMethod?: 'ORIGINAL' | 'CASH' | 'MPESA_MANUAL' | 'AIRTEL_MONEY' | 'CARD';
+      lines?: ReceiptRefundLineInput[];
+    },
+  ) => {
     const refunded = await scaceBridge.refundReceipt(
       receiptId,
-      { managerPin },
+      {
+        managerPin: managerPin?.trim() ?? '',
+        ...(options?.reason ? { reason: options.reason } : {}),
+        ...(options?.refundMethod ? { refundMethod: options.refundMethod } : {}),
+        ...(options?.lines ? { lines: options.lines } : {}),
+      },
       shift.branchName,
       shift.cashierName,
     );
@@ -1789,7 +2020,11 @@ export default function App() {
     ]);
     setReceipts(updatedReceipts);
     setProducts(refreshedProducts);
-    toast.success(`Receipt ${refunded.receiptNumber} refunded & stock restored`);
+    toast.success(
+      options?.lines?.length
+        ? `Partial refund processed on ${refunded.receiptNumber}`
+        : `Receipt ${refunded.receiptNumber} refunded & stock updated`,
+    );
   };
 
   const handlePrintZReport = async () => {
@@ -2115,6 +2350,29 @@ export default function App() {
               onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
               onApplyPromoCode={handleApplyPromoCode}
               onRemovePromoCode={handleRemovePromoCode}
+              onOpenCartDiscount={() => setDiscountDialogState({ open: true, mode: 'cart' })}
+              onRemoveCartDiscount={() => {
+                void recalculateCloudCart(
+                  cart.items,
+                  {
+                    id: cart.customerId ?? null,
+                    name: cart.customerName,
+                    segment: cart.customerSegment ?? null,
+                  },
+                  cart.promoCodes ?? [],
+                  { cartDiscount: null },
+                );
+              }}
+              onOpenLineDiscount={(lineKey) =>
+                setDiscountDialogState({ open: true, mode: 'line', lineKey })
+              }
+              onOpenSplitPayment={() => {
+                if (cart.items.length === 0) return;
+                if (!cart.orderNumber.startsWith('POS-')) {
+                  setCart((prev) => ({ ...prev, orderNumber: buildDeterministicOrderNumber() }));
+                }
+                setSplitDialogOpen(true);
+              }}
               onQuickCreateCustomer={handleQuickCreateCustomer}
               onClockInShift={handleClockInShift}
               onToggleShiftBreak={handleToggleShiftBreak}
@@ -2294,10 +2552,14 @@ export default function App() {
 
       <MobileMoneyDialog
         open={mobileDialogOpen}
-        onOpenChange={setMobileDialogOpen}
+        onOpenChange={(open) => {
+          setMobileDialogOpen(open);
+          if (!open) setPendingSplitStk(null);
+        }}
+        initialPendingCheckout={pendingSplitStk}
         orderNumber={cart.orderNumber}
         tillNumber={settings.mpesaTill}
-        totalDue={cart.totalDue}
+        totalDue={pendingSplitStk ? pendingSplitStk.totalDue : cart.totalDue}
         defaultPhone={selectedCustomerObj?.phone || undefined}
         onConfirm={(provider, phone, paymentCode) =>
           finalizeSale(provider, undefined, phone, paymentCode)
@@ -2321,6 +2583,93 @@ export default function App() {
         onSwitchToCash={() => {
           setSelectedTender('Cash');
           setCashDialogOpen(true);
+        }}
+      />
+
+      <SplitPaymentDialog
+        open={splitDialogOpen}
+        onOpenChange={setSplitDialogOpen}
+        orderNumber={cart.orderNumber}
+        totalDue={cart.totalDue}
+        defaultPhone={selectedCustomerObj?.phone || ''}
+        requiresManagerPin={Boolean(cart.hasManualAdjustment)}
+        initialManagerPin={managerApprovedPin}
+        onConfirm={handleCompleteSplitCheckout}
+      />
+
+      <DiscountDialog
+        open={discountDialogState.open}
+        onOpenChange={(open) => setDiscountDialogState((prev) => ({ ...prev, open }))}
+        mode={discountDialogState.mode}
+        title={
+          discountDialogState.mode === 'cart'
+            ? `${cart.orderNumber} · Subtotal ${cart.subtotal.toFixed(2)}`
+            : (() => {
+                const target = cart.items.find(
+                  (i) => (i.lineKey || i.productId) === discountDialogState.lineKey,
+                );
+                return target ? `${target.name} × ${target.quantity}` : 'Line Item';
+              })()
+        }
+        baseAmount={
+          discountDialogState.mode === 'cart'
+            ? cart.subtotal
+            : (() => {
+                const target = cart.items.find(
+                  (i) => (i.lineKey || i.productId) === discountDialogState.lineKey,
+                );
+                return target ? roundCurrency(target.unitPrice * target.quantity) : 0;
+              })()
+        }
+        baseUnitPrice={
+          discountDialogState.mode === 'line'
+            ? cart.items.find((i) => (i.lineKey || i.productId) === discountDialogState.lineKey)
+                ?.unitPrice
+            : undefined
+        }
+        quantity={
+          discountDialogState.mode === 'line'
+            ? cart.items.find((i) => (i.lineKey || i.productId) === discountDialogState.lineKey)
+                ?.quantity
+            : 1
+        }
+        initialDiscount={
+          discountDialogState.mode === 'cart'
+            ? cart.cartDiscount
+            : cart.items.find((i) => (i.lineKey || i.productId) === discountDialogState.lineKey)
+                ?.manualDiscount
+        }
+        initialOverrideUnitPrice={
+          discountDialogState.mode === 'line'
+            ? cart.items.find((i) => (i.lineKey || i.productId) === discountDialogState.lineKey)
+                ?.overrideUnitPrice
+            : undefined
+        }
+        onApply={handleApplyDiscountAdjustment}
+        onClear={() => {
+          const customerRef = {
+            id: cart.customerId ?? null,
+            name: cart.customerName,
+            segment: cart.customerSegment ?? null,
+          };
+          if (discountDialogState.mode === 'cart') {
+            void recalculateCloudCart(cart.items, customerRef, cart.promoCodes ?? [], {
+              cartDiscount: null,
+            });
+          } else if (discountDialogState.lineKey) {
+            const keyToClear = discountDialogState.lineKey;
+            const nextItems = cart.items.map((item) =>
+              (item.lineKey || item.productId) === keyToClear
+                ? {
+                    ...item,
+                    overrideUnitPrice: null,
+                    manualDiscount: null,
+                    lineTotal: roundCurrency(item.unitPrice * item.quantity),
+                  }
+                : item,
+            );
+            void recalculateCloudCart(nextItems, customerRef, cart.promoCodes ?? []);
+          }
         }}
       />
 

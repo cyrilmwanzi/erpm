@@ -45,12 +45,27 @@ const docNumberSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9._-]+$/);
 
+const manualDiscountSchema = z.object({
+  type: z.enum(["PERCENT", "FIXED"]),
+  value: z.number().finite().positive().max(1_000_000_000),
+  reason: z.string().trim().max(240).nullable().optional(),
+});
+
+const posTenderSchema = z.object({
+  channel: z.enum(["CASH", "MPESA_STK", "MPESA_MANUAL", "AIRTEL_MONEY", "CARD"]),
+  amountCents: z.number().int().min(1).max(1_000_000_000),
+  cashTenderedCents: z.number().int().min(0).max(1_000_000_000).optional(),
+  reference: z.string().trim().max(120).nullable().optional(),
+  phoneNumber: z.string().trim().min(9).max(20).nullable().optional(),
+});
+
 const orderLineSchema = z.object({
   itemId: z.string().trim().min(1),
   quantity: z.number().int().min(1).max(1_000_000),
   packId: z.string().trim().min(1).nullable().optional(),
   servicePlanId: z.string().trim().min(1).nullable().optional(),
   overrideUnitPriceCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  manualDiscount: manualDiscountSchema.nullable().optional(),
   description: z.string().trim().max(300).nullable().optional(),
   addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
 });
@@ -69,6 +84,9 @@ const posCheckoutSchema = z.object({
   paymentChannel: z
     .enum(["CASH", "MPESA_STK", "MPESA_MANUAL", "AIRTEL_MONEY", "CARD"])
     .optional(),
+  tenders: z.array(posTenderSchema).min(1).max(6).optional(),
+  cartDiscount: manualDiscountSchema.nullable().optional(),
+  managerPin: z.string().trim().min(4).max(12).optional(),
   mpesaPhoneNumber: z.string().trim().min(9).max(20).nullable().optional(),
   mpesaAccountReference: z.string().trim().max(32).nullable().optional(),
   mpesaTransactionDesc: z.string().trim().max(64).nullable().optional(),
