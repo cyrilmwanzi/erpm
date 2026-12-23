@@ -17,7 +17,7 @@ services:
     networks:
       - scace-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scace} -d ${POSTGRES_DB:-scace_db}"]
+      test: ["CMD-SHELL", "pg_isready -q -U ${POSTGRES_USER:-scace} -d ${POSTGRES_DB:-scace_db} > /dev/null 2>&1 || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -35,7 +35,7 @@ services:
     networks:
       - scace-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping > /dev/null 2>&1 || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -59,7 +59,7 @@ services:
     networks:
       - scace-network
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -fsSL http://localhost:9000/minio/health/live > /dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
