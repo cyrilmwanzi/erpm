@@ -1312,9 +1312,7 @@ export async function verifySignInEmailOtpAndHydrate(options: {
       expiresAt: resultWithOrg.session?.expiresAt ?? null,
       fallbackUser: result.user,
       activeOrganizationId:
-        resultWithOrg.activeOrganizationId ??
-        resultWithOrg.session?.activeOrganizationId ??
-        null,
+        resultWithOrg.activeOrganizationId ?? resultWithOrg.session?.activeOrganizationId ?? null,
       apiBaseUrl,
       authPortalUrl,
       fetchFn: options.fetchFn,
