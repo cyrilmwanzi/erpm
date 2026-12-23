@@ -146,9 +146,6 @@ jobs:
     name: Production App Tests, TypeScript & Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/production
 
     steps:
       - name: Checkout repository
@@ -159,22 +156,27 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
       - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build @scace/db and @scace/sdk
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund
-          fi
+          bun --filter @scace/db build
+          bun --filter @scace/sdk build
 
       - name: Run lint / TypeScript checks
-        run: npm run lint
+        run: bun run --cwd apps/production lint
 
       - name: Run unit tests
-        run: npm test
+        run: bun run --cwd apps/production test
 
       - name: Build production bundle
-        run: npm run build
+        run: bun run --cwd apps/production build
 
   production-rust:
     name: Production App Tauri Rust Checks

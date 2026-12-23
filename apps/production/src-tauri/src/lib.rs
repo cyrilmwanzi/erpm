@@ -463,10 +463,7 @@ async fn api_proxy(
     let status_code = response.status();
     let status = status_code.as_u16();
     let ok = status_code.is_success();
-    let status_text = status_code
-        .canonical_reason()
-        .unwrap_or("")
-        .to_string();
+    let status_text = status_code.canonical_reason().unwrap_or("").to_string();
 
     let mut resp_headers = HashMap::new();
     for (name, value) in response.headers().iter() {
@@ -566,7 +563,10 @@ mod tests {
 
     #[test]
     fn allows_only_relative_paths_within_configured_origin() -> Result<(), String> {
-        let ok = build_target_url("https://api.scace.io", "/api/v1/production/batches?limit=25")?;
+        let ok = build_target_url(
+            "https://api.scace.io",
+            "/api/v1/production/batches?limit=25",
+        )?;
         assert_eq!(ok.scheme(), "https");
         assert_eq!(ok.host_str(), Some("api.scace.io"));
         assert_eq!(ok.path(), "/api/v1/production/batches");
