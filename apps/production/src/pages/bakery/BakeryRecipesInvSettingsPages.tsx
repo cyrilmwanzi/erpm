@@ -273,7 +273,18 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
     }
   }, [recipe?.id]);
 
-  if (!recipe) return null;
+  if (!recipe) {
+    return (
+      <Card>
+        <EmptyState
+          title="No recipe selected"
+          description="No recipes or BOM formulas are currently loaded from the API."
+          actionLabel="Back to Recipes"
+          onAction={() => navigate("b-recipes")}
+        />
+      </Card>
+    );
+  }
 
   const activeData = editing ? draft : recipe;
   const totalPct = activeData.ingredients.reduce((acc, ing) => acc + (Number(ing.bakersPct) || 0), 0);
@@ -1705,7 +1716,7 @@ export function BakeryFulfillmentPage() {
 }
 
 export function BakerySettingsPage() {
-  const { bakerySettings, formatBakeryBatchId, saveBakerySettings, navigate, resetDemoData } = useScace();
+  const { bakerySettings, formatBakeryBatchId, saveBakerySettings, navigate, refreshAll } = useScace();
   const [draft, setDraft] = useState<BakerySettingsState>(bakerySettings);
 
   useEffect(() => {
@@ -1956,8 +1967,8 @@ export function BakerySettingsPage() {
               Switch Facility / API Setup
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="outline" className="w-full text-destructive" onClick={resetDemoData}>
-              Reset Mock Demo Data
+            <Button variant="outline" className="w-full" onClick={() => void refreshAll()}>
+              Reload Live Data
             </Button>
           </CardContent>
         </Card>

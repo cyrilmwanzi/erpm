@@ -1,9 +1,11 @@
 import { Toaster } from "sonner";
+import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/src/components/ui/tooltip";
 import { ScaceProvider, useScace } from "@/src/store/useScaceStore";
 import { AppShell } from "@/src/components/layout/AppShell";
 import { SetupPage } from "@/src/pages/SetupPage";
 import { SignInPage } from "@/src/pages/SignInPage";
+import { NotFoundPage } from "@/src/pages/NotFoundPage";
 import { ShortageBoardPage } from "@/src/pages/ShortageBoardPage";
 import { FactoryCommandPage } from "@/src/pages/factory/FactoryCommandPage";
 import { FactoryOrderDetailPage, FactoryOrdersPage } from "@/src/pages/factory/FactoryOrdersPages";
@@ -57,12 +59,28 @@ import {
   BakeryRecipesPage,
   BakerySettingsPage,
 } from "@/src/pages/bakery/BakeryRecipesInvSettingsPages";
+import { isPublicRoute } from "@/src/lib/routing";
 
 function ScaceRouter() {
-  const { nav } = useScace();
+  const { nav, authChecked, isAuthenticated } = useScace();
 
   if (nav.route === "setup") return <SetupPage />;
-  if (nav.route === "signin") return <SignInPage />;
+  if (nav.route === "not-found") return <NotFoundPage />;
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-workspace flex items-center justify-center">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          Checking session...
+        </div>
+      </div>
+    );
+  }
+
+  if (nav.route === "signin" || (!isAuthenticated && !isPublicRoute(nav.route))) {
+    return <SignInPage />;
+  }
 
   const renderPage = () => {
     switch (nav.route) {
@@ -112,7 +130,7 @@ function ScaceRouter() {
       case "f-settings":
         return <FactorySettingsPage />;
 
-      // Bakery (16 screens)
+      // Bakery (20 screens including Bakery-scoped governance)
       case "b-command":
         return <BakeryCommandPage />;
       case "b-orders":
@@ -145,10 +163,19 @@ function ScaceRouter() {
         return <ShortageBoardPage facility="bakery" />;
       case "b-fulfillment":
         return <BakeryFulfillmentPage />;
+      case "b-approvals":
+        return <FactoryApprovalsPage />;
+      case "b-approval-detail":
+        return <FactoryApprovalDetailPage approvalId={nav.entityId} />;
+      case "b-workflows":
+        return <FactoryWorkflowsPage />;
+      case "b-workflow-detail":
+        return <FactoryWorkflowDetailPage workflowId={nav.entityId} />;
       case "b-settings":
         return <BakerySettingsPage />;
+
       default:
-        return <FactoryCommandPage />;
+        return <NotFoundPage />;
     }
   };
 

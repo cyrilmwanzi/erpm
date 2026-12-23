@@ -1,4 +1,4 @@
-import type { RoleKey } from "@/src/types/scace";
+import type { RoleKey, SessionUser } from "@/src/types/scace";
 
 export interface RoleDefinition {
   key: RoleKey;
@@ -120,15 +120,70 @@ export const ROLE_ORDER: RoleKey[] = [
   "READ_ONLY",
 ];
 
+function hasPerm(perms: Record<string, string[]> | undefined, resource: string, action: string): boolean {
+  if (!perms) return false;
+  const list = perms[resource];
+  return Array.isArray(list) && list.includes(action);
+}
+
+/**
+ * Resolves UI capability flags strictly from the server-returned permissions matrix
+ * when present, falling back to the mapped role definition only for pure unit helpers.
+ */
+export function resolveUserPermissions(user?: Pick<SessionUser, "roleKey" | "permissions">): RoleDefinition["permissions"] {
+  if (user?.permissions) {
+    const p = user.permissions;
+    return {
+      launchBatch: hasPerm(p, "production", "create") || hasPerm(p, "production", "release"),
+      executeStation: hasPerm(p, "production", "update") || hasPerm(p, "production", "consume"),
+      signQa: hasPerm(p, "production", "qc"),
+      editSpecs: hasPerm(p, "production", "create") || hasPerm(p, "production", "update"),
+      manageInventory: hasPerm(p, "inventory", "adjust") || hasPerm(p, "inventory", "transfer"),
+      dispatch: hasPerm(p, "deliveryRun", "dispatch") || hasPerm(p, "fulfillment", "update") || hasPerm(p, "production", "schedule"),
+      approveGovernance: hasPerm(p, "workflow", "manage") || hasPerm(p, "inventory", "approveTransfer") || hasPerm(p, "workShift", "approve"),
+      editSettings: hasPerm(p, "organizationSettings", "update"),
+      quarantineLot: hasPerm(p, "inventory", "manageExpiry") || hasPerm(p, "inventory", "writeOff"),
+      overrideShortage: hasPerm(p, "production", "release") && hasPerm(p, "inventory", "adjust"),
+    };
+  }
+  return getRolePermissions(user?.roleKey);
+}
+
 export function getRolePermissions(roleKey?: RoleKey): RoleDefinition["permissions"] {
-  return ROLE_DEFINITIONS[roleKey ?? "SUPERVISOR"].permissions;
+  return ROLE_DEFINITIONS[roleKey ?? "READ_ONLY"].permissions;
 }
 
 export function inferRoleKeyFromTitle(title: string): RoleKey {
   const lower = title.toLowerCase();
+  if (lower.includes("owner") || lower.includes("admin") || lower.includes("manager") && !lower.includes("qa") && !lower.includes("quality")) {
+    return "SUPERVISOR";
+  }
   if (lower.includes("qa") || lower.includes("quality")) return "QA_MANAGER";
   if (lower.includes("planner") || lower.includes("schedule")) return "PLANNER";
-  if (lower.includes("auditor") || lower.includes("read")) return "READ_ONLY";
-  if (lower.includes("operator") || lower.includes("line baker")) return "OPERATOR";
+  if (lower.includes("auditor") || lower.includes("viewer") || lower.includes("read")) return "READ_ONLY";
+  if (lower.includes("operator") || lower.includes("line baker") || lower.includes("member") || lower.includes("staff")) {
+    return "OPERATOR";
+  }
   return "SUPERVISOR";
+}
+
+export function inferRoleKeyFromServerPermissions(
+  role: string,
+  perms?: Record<string, string[]>,
+): RoleKey {
+  const r = role.toLowerCase();
+  if (r === "owner" || r === "admin") return "SUPERVISOR";
+  if (r === "viewer" || r === "auditor") return "READ_ONLY";
+  if (perms) {
+    const canSettings = hasPerm(perms, "organizationSettings", "update");
+    const canQc = hasPerm(perms, "production", "qc");
+    const canCreateProd = hasPerm(perms, "production", "create");
+    const canUpdateProd = hasPerm(perms, "production", "update");
+    if (canSettings) return "SUPERVISOR";
+    if (canQc && !canCreateProd) return "QA_MANAGER";
+    if (canCreateProd) return "PLANNER";
+    if (canUpdateProd) return "OPERATOR";
+    return "READ_ONLY";
+  }
+  return inferRoleKeyFromTitle(role);
 }

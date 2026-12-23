@@ -44,7 +44,13 @@ export type RouteId =
   | "b-inventory"
   | "b-shortages"
   | "b-fulfillment"
-  | "b-settings";
+  | "b-approvals"
+  | "b-approval-detail"
+  | "b-workflows"
+  | "b-workflow-detail"
+  | "b-settings"
+  // Fallback
+  | "not-found";
 
 export interface NavState {
   route: RouteId;
@@ -53,10 +59,28 @@ export interface NavState {
 
 export type StatusTone = "success" | "warning" | "info" | "destructive" | "secondary" | "tertiary" | "neutral";
 
+export interface ApiOrganization {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+  memberId?: string;
+  logo?: string | null;
+}
+
+export interface ApiLocation {
+  id: string;
+  code: string;
+  name: string;
+  type: "RETAIL_STORE" | "WAREHOUSE" | string;
+}
+
 export interface ConnectionConfig {
   baseUrl: string;
   facilityMode: FacilityMode;
   orgId: string;
+  orgSlug?: string;
+  orgName?: string;
   branchId: string;
   branchName: string;
   tlsPinning: boolean;
@@ -76,6 +100,8 @@ export interface SessionUser {
   terminalId: string;
   email: string;
   facility: FacilityMode;
+  serverRole?: string;
+  permissions?: Record<string, string[]>;
 }
 
 export interface ScrapReworkEntry {

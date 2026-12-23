@@ -11,7 +11,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import { computeFactoryBatchCosting, formatCurrency } from "@/src/lib/productionMetrics";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { BatchYieldCostPanel } from "@/src/components/shared/BatchYieldCostPanel";
@@ -125,7 +125,7 @@ export function FactoryQaPage() {
 
 export function FactoryQaDetailPage({ batchId }: { batchId?: string }) {
   const { user, qaInspections, toggleQaCheckpoint, setQaDisposition, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const qa = qaInspections.find((q) => q.batchId === batchId || q.id === batchId) ?? qaInspections[0];
   const [modalOpen, setModalOpen] = useState(false);
   const [decision, setDecision] = useState<QaInspection["status"]>("RELEASED");
@@ -345,7 +345,7 @@ export function FactoryBatchesPage() {
     createFactoryBatch,
     navigate,
   } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -662,7 +662,7 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
     unloadFactoryBatchToQa,
     navigate,
   } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const batch = factoryBatches.find((b) => b.id === batchId) ?? factoryBatches[0];
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 

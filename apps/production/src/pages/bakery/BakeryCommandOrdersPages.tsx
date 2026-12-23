@@ -13,7 +13,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions, ROLE_DEFINITIONS } from "@/src/lib/permissions";
+import { resolveUserPermissions, ROLE_DEFINITIONS } from "@/src/lib/permissions";
 import { checkBakeryItemMaterials, checkBakeryOrderAggregateMaterials, type MaterialRequirement } from "@/src/lib/materialCheck";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
@@ -419,7 +419,7 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
     navigate,
   } = useScace();
   const order = bakeryOrders.find((o) => o.id === orderId) ?? bakeryOrders[0];
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
 
   const [priority, setPriority] = useState<"STANDARD" | "RUSH">("STANDARD");
   const [justQueued, setJustQueued] = useState(false);

@@ -1,4 +1,4 @@
-import type { NavState, RouteId } from "@/src/types/scace";
+import type { FacilityMode, NavState, RouteId } from "@/src/types/scace";
 
 const ROUTE_TO_PATH: Record<RouteId, string> = {
   setup: "/setup",
@@ -45,7 +45,14 @@ const ROUTE_TO_PATH: Record<RouteId, string> = {
   "b-inventory": "/b/inventory",
   "b-shortages": "/b/shortages",
   "b-fulfillment": "/b/fulfillment",
+  "b-approvals": "/b/approvals",
+  "b-approval-detail": "/b/approvals",
+  "b-workflows": "/b/workflows",
+  "b-workflow-detail": "/b/workflows",
   "b-settings": "/b/settings",
+
+  // Fallback
+  "not-found": "/not-found",
 };
 
 const DETAIL_MAP: Record<string, RouteId> = {
@@ -62,11 +69,15 @@ const DETAIL_MAP: Record<string, RouteId> = {
   "/b/qa": "b-qa-detail",
   "/b/batches": "b-batch-detail",
   "/b/recipes": "b-recipe-detail",
+  "/b/approvals": "b-approval-detail",
+  "/b/workflows": "b-workflow-detail",
 };
 
 const EXACT_MAP: Record<string, RouteId> = {
   "/setup": "setup",
   "/signin": "signin",
+  "/login": "signin",
+  "/not-found": "not-found",
   "/f": "f-command",
   "/f/command": "f-command",
   "/f/orders": "f-orders",
@@ -94,12 +105,41 @@ const EXACT_MAP: Record<string, RouteId> = {
   "/b/inventory": "b-inventory",
   "/b/shortages": "b-shortages",
   "/b/fulfillment": "b-fulfillment",
+  "/b/approvals": "b-approvals",
+  "/b/workflows": "b-workflows",
   "/b/settings": "b-settings",
 };
 
+const DETAIL_ROUTE_SET = new Set<RouteId>(Object.values(DETAIL_MAP));
+
+export function isPublicRoute(route: RouteId): boolean {
+  return route === "setup" || route === "signin";
+}
+
+export function getRouteFacility(route: RouteId): FacilityMode | null {
+  if (route.startsWith("b-")) return "bakery";
+  if (route.startsWith("f-")) return "factory";
+  return null;
+}
+
+export function getDefaultRouteForFacility(mode: FacilityMode): RouteId {
+  return mode === "bakery" ? "b-command" : "f-command";
+}
+
+export function isDetailRoute(route: RouteId): boolean {
+  return DETAIL_ROUTE_SET.has(route);
+}
+
 export function navToHash(nav: NavState): string {
-  const base = ROUTE_TO_PATH[nav.route] ?? "/f/command";
-  if (nav.entityId && nav.route !== "b-new-batch" && nav.route !== "b-create-recipe") {
+  const base = ROUTE_TO_PATH[nav.route] ?? "/not-found";
+  if (
+    nav.entityId &&
+    nav.route !== "b-new-batch" &&
+    nav.route !== "b-create-recipe" &&
+    nav.route !== "setup" &&
+    nav.route !== "signin" &&
+    nav.route !== "not-found"
+  ) {
     return `#${base}/${encodeURIComponent(nav.entityId)}`;
   }
   return `#${base}`;
@@ -108,7 +148,9 @@ export function navToHash(nav: NavState): string {
 export function hashToNav(rawHash: string): NavState | null {
   const clean = rawHash.replace(/^#/, "").trim();
   if (!clean || clean === "/") return null;
-  const path = clean.startsWith("/") ? clean : `/${clean}`;
+  const withoutQuery = clean.split("?")[0] ?? clean;
+  const normalized = withoutQuery.replace(/\/+$/, "") || "/";
+  const path = normalized.startsWith("/") ? normalized : `/${normalized}`;
 
   if (EXACT_MAP[path]) {
     return { route: EXACT_MAP[path] };
@@ -117,7 +159,12 @@ export function hashToNav(rawHash: string): NavState | null {
   const segments = path.split("/").filter(Boolean);
   if (segments.length >= 3) {
     const parent = `/${segments[0]}/${segments[1]}`;
-    const entityId = decodeURIComponent(segments.slice(2).join("/"));
+    let entityId = "";
+    try {
+      entityId = decodeURIComponent(segments.slice(2).join("/"));
+    } catch {
+      return null;
+    }
     const detailRoute = DETAIL_MAP[parent];
     if (detailRoute && entityId) {
       return { route: detailRoute, entityId };

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, PackagePlus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import {
   computeBakeryShortageBoard,
   computeFactoryShortageBoard,
@@ -42,7 +42,7 @@ export function ShortageBoardPage({ facility }: { facility: "factory" | "bakery"
     navigate,
   } = useScace();
 
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const [filter, setFilter] = useState<"ALL" | "SHORTFALL" | "BLOCKED" | "LOW_STOCK">("ALL");
   const [query, setQuery] = useState("");
   const [receiveTarget, setReceiveTarget] = useState<ConsolidatedShortageItem | null>(null);

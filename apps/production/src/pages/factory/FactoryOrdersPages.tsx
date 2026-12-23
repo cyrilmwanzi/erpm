@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, FileText, Flame, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions, ROLE_DEFINITIONS } from "@/src/lib/permissions";
+import { resolveUserPermissions, ROLE_DEFINITIONS } from "@/src/lib/permissions";
 import { checkFactoryItemMaterials, checkFactoryOrderAggregateMaterials } from "@/src/lib/materialCheck";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
@@ -197,7 +197,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
     navigate,
   } = useScace();
   const order = factoryOrders.find((o) => o.id === orderId) ?? factoryOrders[0];
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
 
   const [launchOpen, setLaunchOpen] = useState(false);
   const [launchItem, setLaunchItem] = useState<FactoryOrderLineItem | null>(null);

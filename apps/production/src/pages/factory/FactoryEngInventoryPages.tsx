@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
@@ -35,7 +35,7 @@ import type { EngineeringSpec, InventoryLot } from "@/src/types/scace";
 
 export function FactoryEngineeringPage() {
   const { user, specs, createSpec, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -192,7 +192,7 @@ function scaleQtyLabel(qtyPerUnit: string, scale: number): string {
 
 export function FactorySpecDetailPage({ specId }: { specId?: string }) {
   const { user, specs, updateSpec, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const spec = specs.find((s) => s.id === specId) ?? specs[0];
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<EngineeringSpec>(spec);
@@ -512,7 +512,7 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
 
 export function FactoryInventoryPage() {
   const { user, lots, receiveFactoryLot, adjustFactoryLotQty, updateFactoryLotStatus, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [receiveOpen, setReceiveOpen] = useState(false);

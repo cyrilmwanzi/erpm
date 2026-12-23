@@ -17,7 +17,7 @@ import {
   Wind,
 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import { computeBakeryBatchCosting, formatCurrency } from "@/src/lib/productionMetrics";
 import {
   PRODUCT_TEMPLATES,
@@ -304,7 +304,7 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
     startBakeryBatch,
     navigate,
   } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const batch = bakeryBatches.find((b) => b.id === batchId) ?? bakeryBatches[0];
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 

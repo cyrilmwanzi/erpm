@@ -1,17 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashToNav, navToHash } from "../src/lib/routing.ts";
-import { getRolePermissions, inferRoleKeyFromTitle } from "../src/lib/permissions.ts";
-import { createScaceApiClient } from "../src/lib/scaceApi.ts";
+import {
+  getDefaultRouteForFacility,
+  getRouteFacility,
+  hashToNav,
+  isPublicRoute,
+  navToHash,
+} from "../src/lib/routing.ts";
+import {
+  getRolePermissions,
+  inferRoleKeyFromServerPermissions,
+  inferRoleKeyFromTitle,
+  resolveUserPermissions,
+} from "../src/lib/permissions.ts";
+import {
+  createScaceFetchAdapter,
+  normalizeApiBaseUrl,
+  validateApiBaseUrl,
+  type TauriProxyRequestPayload,
+} from "../src/lib/tauriBridge.ts";
+import {
+  extractList,
+  mapBatchesToBakery,
+  mapBatchesToFactory,
+  mapLotsToBakery,
+  mapLotsToFactory,
+} from "../src/lib/apiMappers.ts";
 import { formatTime } from "../src/lib/utils.ts";
-import type { ConnectionConfig } from "../src/types/scace.ts";
 
-test("routing round-trips shared, factory, and bakery routes", () => {
+test("routing round-trips shared, factory, bakery, and governance routes", () => {
   assert.equal(navToHash({ route: "setup" }), "#/setup");
   assert.deepEqual(hashToNav("#/setup"), { route: "setup" });
 
   assert.equal(navToHash({ route: "signin" }), "#/signin");
   assert.deepEqual(hashToNav("#/signin"), { route: "signin" });
+  assert.deepEqual(hashToNav("#/login"), { route: "signin" });
 
   assert.equal(navToHash({ route: "f-batch-detail", entityId: "BCH-2612-001" }), "#/f/batches/BCH-2612-001");
   assert.deepEqual(hashToNav("#/f/batches/BCH-2612-001"), {
@@ -25,13 +48,38 @@ test("routing round-trips shared, factory, and bakery routes", () => {
     entityId: "RCP-SRD-04",
   });
 
+  assert.equal(navToHash({ route: "b-approvals" }), "#/b/approvals");
+  assert.deepEqual(hashToNav("#/b/approvals/"), { route: "b-approvals" });
+  assert.equal(navToHash({ route: "b-approval-detail", entityId: "APR-9" }), "#/b/approvals/APR-9");
+  assert.deepEqual(hashToNav("#/b/approvals/APR-9?tab=diff"), {
+    route: "b-approval-detail",
+    entityId: "APR-9",
+  });
+
+  assert.equal(navToHash({ route: "b-workflows" }), "#/b/workflows");
+  assert.deepEqual(hashToNav("#/b/workflows"), { route: "b-workflows" });
+  assert.equal(navToHash({ route: "b-workflow-detail", entityId: "WF-02" }), "#/b/workflows/WF-02");
+  assert.deepEqual(hashToNav("#/b/workflows/WF-02"), {
+    route: "b-workflow-detail",
+    entityId: "WF-02",
+  });
+
   assert.equal(navToHash({ route: "b-new-batch" }), "#/b/batches/new");
   assert.deepEqual(hashToNav("#/b/batches/new"), { route: "b-new-batch" });
 
+  assert.equal(isPublicRoute("setup"), true);
+  assert.equal(isPublicRoute("signin"), true);
+  assert.equal(isPublicRoute("f-batches"), false);
+  assert.equal(getRouteFacility("b-approvals"), "bakery");
+  assert.equal(getRouteFacility("f-approvals"), "factory");
+  assert.equal(getDefaultRouteForFacility("bakery"), "b-command");
+  assert.equal(getDefaultRouteForFacility("factory"), "f-command");
+
   assert.equal(hashToNav("#/nonexistent/route"), null);
+  assert.equal(hashToNav("#/f/batches/%E0%A4%A"), null);
 });
 
-test("RBAC permissions enforce role boundaries", () => {
+test("RBAC permissions enforce role boundaries and server permission overrides", () => {
   const sup = getRolePermissions("SUPERVISOR");
   assert.equal(sup.signQa, true);
   assert.equal(sup.launchBatch, true);
@@ -54,6 +102,31 @@ test("RBAC permissions enforce role boundaries", () => {
   assert.equal(ro.signQa, false);
   assert.equal(ro.manageInventory, false);
 
+  const resolvedFromServer = resolveUserPermissions({
+    roleKey: "READ_ONLY",
+    permissions: {
+      production: ["qc"],
+      inventory: ["manageExpiry"],
+      workflow: ["manage"],
+    },
+  });
+  assert.equal(resolvedFromServer.signQa, true);
+  assert.equal(resolvedFromServer.quarantineLot, true);
+  assert.equal(resolvedFromServer.approveGovernance, true);
+  assert.equal(resolvedFromServer.launchBatch, false);
+  assert.equal(resolvedFromServer.editSettings, false);
+
+  assert.equal(
+    inferRoleKeyFromServerPermissions("MEMBER", { organizationSettings: ["update"] }),
+    "SUPERVISOR",
+  );
+  assert.equal(
+    inferRoleKeyFromServerPermissions("MEMBER", { production: ["qc"] }),
+    "QA_MANAGER",
+  );
+  assert.equal(inferRoleKeyFromServerPermissions("MEMBER", { production: ["update"] }), "OPERATOR");
+  assert.equal(inferRoleKeyFromServerPermissions("VIEWER", {}), "READ_ONLY");
+
   assert.equal(inferRoleKeyFromTitle("QA & Food Safety Manager"), "QA_MANAGER");
   assert.equal(inferRoleKeyFromTitle("Production Planner"), "PLANNER");
   assert.equal(inferRoleKeyFromTitle("Line Baker"), "OPERATOR");
@@ -61,30 +134,119 @@ test("RBAC permissions enforce role boundaries", () => {
   assert.equal(inferRoleKeyFromTitle("Head Baker"), "SUPERVISOR");
 });
 
-test("typed scaceApi client resolves mock envelopes cleanly without network I/O", async () => {
-  const config: ConnectionConfig = {
-    baseUrl: "https://api.scace.io/v4/production",
-    facilityMode: "factory",
-    orgId: "ORG-SCACE-MFG-01",
-    branchId: "BR-NYC-01",
-    branchName: "Newark Plant",
-    tlsPinning: true,
-    mockMode: true,
-    schemaVersion: "v4.2",
-    lastCheckedAt: "2026-12-21T00:00:00.000Z",
-  };
-  const api = createScaceApiClient(() => config);
+test("API base URL validation enforces HTTPS remote hosts and loopback HTTP only", () => {
+  assert.equal(normalizeApiBaseUrl("https://api.scace.io/api/v1/"), "https://api.scace.io");
+  assert.equal(normalizeApiBaseUrl("http://localhost:3001/"), "http://localhost:3001");
 
-  const health = await api.health();
-  assert.equal(health.ok, true);
-  assert.equal(health.status, 200);
-  assert.equal(health.source, "mock");
+  assert.equal(validateApiBaseUrl("https://api.scace.io").ok, true);
+  assert.equal(validateApiBaseUrl("https://staging.example.com:8443").ok, true);
+  assert.equal(validateApiBaseUrl("http://localhost:3001").ok, true);
+  assert.equal(validateApiBaseUrl("http://127.0.0.1:4000").ok, true);
+  assert.equal(validateApiBaseUrl("http://[::1]:4000").ok, true);
 
-  const orders = await api.factory.listOrders();
-  assert.equal(orders.ok, true);
+  assert.equal(validateApiBaseUrl("http://api.scace.io").ok, false);
+  assert.equal(validateApiBaseUrl("https://user:pass@api.scace.io").ok, false);
+  assert.equal(validateApiBaseUrl("https://api.scace.io?debug=1").ok, false);
+  assert.equal(validateApiBaseUrl("https://api.scace.io#hash").ok, false);
+  assert.equal(validateApiBaseUrl("ftp://api.scace.io").ok, false);
+  assert.equal(validateApiBaseUrl("http://169.254.169.254").ok, false);
+});
 
-  const recall = await api.recall.traceLot("bakery", "LOT-FLR-882");
-  assert.equal(recall.ok, true);
+test("createScaceFetchAdapter routes through Tauri api_proxy with allowlisted headers", async () => {
+  const captured: Array<{ cmd: string; payload: TauriProxyRequestPayload }> = [];
+
+  const fetchAdapter = createScaceFetchAdapter(
+    () => ({
+      baseUrl: "https://api.scace.io",
+      orgId: "org_123",
+      orgSlug: "acme-bake",
+      branchId: "loc_456",
+    }),
+    {
+      forceTauri: true,
+      invoker: async <T>(cmd: string, args?: Record<string, unknown>) => {
+        const payload = (args as { request: TauriProxyRequestPayload }).request;
+        captured.push({ cmd, payload });
+        return {
+          ok: true,
+          status: 200,
+          status_text: "OK",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ data: [{ id: "b1" }] }),
+        } as T;
+      },
+    },
+  );
+
+  const res = await fetchAdapter("https://api.scace.io/api/v1/production/batches?limit=10", {
+    method: "GET",
+    headers: {
+      Authorization: "Bearer spoofed",
+      Cookie: "session=spoofed",
+      Accept: "application/json",
+    },
+  });
+
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { data: Array<{ id: string }> };
+  assert.equal(body.data[0].id, "b1");
+
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].cmd, "api_proxy");
+  const req = captured[0].payload;
+  assert.equal(req.method, "GET");
+  assert.equal(req.path, "/api/v1/production/batches?limit=10");
+  assert.equal(req.skip_auth, false);
+  assert.equal(req.org_id, "org_123");
+  assert.equal(req.org_slug, "acme-bake");
+  assert.equal(req.location_id, "loc_456");
+  assert.equal(req.headers?.["authorization"], undefined);
+  assert.equal(req.headers?.["cookie"], undefined);
+
+  await fetchAdapter("https://api.scace.io/api/v1/health", { method: "GET" });
+  assert.equal(captured[1].payload.skip_auth, true);
+});
+
+test("apiMappers normalize unified production envelopes for Factory and Bakery views", () => {
+  assert.equal(extractList({ items: [{ id: 1 }] }).length, 1);
+  assert.equal(extractList({ data: [{ id: 1 }, { id: 2 }] }).length, 2);
+  assert.equal(extractList(null).length, 0);
+
+  const rawBatches = [
+    {
+      id: "batch_01",
+      batchNumber: "BCH-2612-001",
+      productName: "Country Sourdough",
+      status: "IN_PROGRESS",
+      plannedOutputQty: 120,
+      actualOutputQty: 118,
+      unit: "loaves",
+      bom: { code: "BOM-SRD-01", name: "Country Sourdough" },
+      workCenter: { name: "Deck Oven 1" },
+    },
+  ];
+  const factoryBatches = mapBatchesToFactory(rawBatches);
+  assert.equal(factoryBatches.length, 1);
+  assert.equal(factoryBatches[0].id, "batch_01");
+  assert.equal(factoryBatches[0].outputTarget, 120);
+
+  const bakeryBatches = mapBatchesToBakery(rawBatches);
+  assert.equal(bakeryBatches.length, 1);
+  assert.equal(bakeryBatches[0].id, "batch_01");
+  assert.equal(bakeryBatches[0].yieldTarget, 120);
+
+  const rawLots = [
+    {
+      id: "lot_01",
+      lotNumber: "LOT-FLR-884",
+      productName: "Organic Bread Flour",
+      onHandQty: 450,
+      unit: "kg",
+      status: "AVAILABLE",
+    },
+  ];
+  assert.equal(mapLotsToFactory(rawLots)[0].qtyOnHand, 450);
+  assert.equal(mapLotsToBakery(rawLots)[0].qtyOnHand, 450);
 });
 
 test("formatTime renders MM:SS reliably", () => {

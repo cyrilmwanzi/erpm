@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Activity,
+  AlertCircle,
   AlertTriangle,
   Bell,
   BookOpen,
@@ -17,6 +18,7 @@ import {
   LogOut,
   Menu,
   Package,
+  RefreshCw,
   Search,
   Server,
   Settings,
@@ -25,11 +27,10 @@ import {
   UserCheck,
   Utensils,
 } from "lucide-react";
-import { BRANCH_OPTIONS } from "@/src/data/mockData";
 import { useScace } from "@/src/store/useScaceStore";
 import { cn } from "@/src/lib/utils";
 import { isTauriDesktop } from "@/src/lib/tauriBridge";
-import { ROLE_DEFINITIONS, ROLE_ORDER } from "@/src/lib/permissions";
+import { ROLE_DEFINITIONS } from "@/src/lib/permissions";
 import { computeBakeryShortageBoard, computeFactoryShortageBoard } from "@/src/lib/productionMetrics";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
@@ -60,8 +61,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     navigate,
     connection,
     user,
+    organizations,
+    locations,
+    isLoadingData,
+    syncError,
+    sectionErrors,
+    selectOrganization,
     setBranch,
-    setUserRole,
+    refreshAll,
+    signOut,
     setCommandOpen,
     factoryOrders,
     specs,
@@ -87,6 +95,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const bakeryShortCount = computeBakeryShortageBoard(bakeryOrders, bakeryRecipes, bakeryLots).filter(
     (s) => s.status !== "LOW_STOCK",
   ).length;
+
+  const sectionErrorCount = Object.keys(sectionErrors).length;
 
   const factoryNav: NavItem[] = [
     { route: "f-command", label: "Command Center", icon: LayoutDashboard, matches: ["f-command"] },
@@ -115,18 +125,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { route: "b-recipes", label: "Recipes & Formulas", icon: BookOpen, matches: ["b-recipes", "b-recipe-detail", "b-create-recipe"] },
     { route: "b-inventory", label: "Inventory & Lots", icon: Package, matches: ["b-inventory"] },
     { route: "b-fulfillment", label: "Fulfillment", icon: Truck, matches: ["b-fulfillment"] },
-    { route: "f-approvals", label: "Approvals", icon: CheckCircle2, badge: pendingApprovals, matches: ["f-approvals", "f-approval-detail"] },
-    { route: "f-workflows", label: "Workflows", icon: GitBranch, matches: ["f-workflows", "f-workflow-detail"] },
+    { route: "b-approvals", label: "Approvals", icon: CheckCircle2, badge: pendingApprovals, matches: ["b-approvals", "b-approval-detail"] },
+    { route: "b-workflows", label: "Workflows", icon: GitBranch, matches: ["b-workflows", "b-workflow-detail"] },
     { route: "b-settings", label: "Settings", icon: Settings, matches: ["b-settings"] },
   ];
 
   const navItems = isBakery ? bakeryNav : factoryNav;
-  const branchOptions = BRANCH_OPTIONS[connection.facilityMode];
   const desktopRuntime = isTauriDesktop();
+  const roleInfo = ROLE_DEFINITIONS[user.roleKey ?? "READ_ONLY"];
 
   const renderSidebar = (onSelect?: () => void) => (
     <div className="flex h-full flex-col bg-card text-foreground">
-      {/* Brand header */}
       <div className="flex h-14 items-center gap-2.5 border-b border-border px-3.5 shrink-0">
         <img
           src="/assets/aistudio/logo_bb241547.jpeg"
@@ -134,17 +143,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="h-7 w-7 rounded-[5px] object-cover bg-black border border-border shrink-0 shadow-xs"
         />
         <div className="min-w-0 leading-tight">
-          <div className="font-display text-xs font-bold tracking-tight truncate flex items-center gap-1.5">
-            <span>{isBakery ? "Scace Bakery" : "Scace Production"}</span>
+          <div className="font-display text-xs font-bold tracking-tight truncate">
+            {isBakery ? "Scace Bakery" : "Scace Production"}
           </div>
           <div className="font-mono text-[10px] text-muted-foreground tracking-wide flex items-center gap-1.5">
-            <span>{isBakery ? "BAKERY · v4.2" : "MES · v4.2"}</span>
-            <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">scace.io</span>
+            <span>{isBakery ? "BAKERY" : "MES"}</span>
+            <span className="text-[9px] font-semibold text-primary truncate">
+              {connection.orgSlug || "live"}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Nav list */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5">
         {navItems.map((item) => {
           const active = item.matches.includes(nav.route);
@@ -183,7 +193,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      {/* Active Facility Footer (switch exclusively in Setup) */}
       <div className="border-t border-border p-2.5 space-y-1.5 shrink-0 bg-background/60">
         <div className="flex items-center gap-2 rounded-[4px] border border-border bg-surface-container/60 px-2.5 py-1.5 text-[11px] font-medium">
           {isBakery ? (
@@ -196,7 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </div>
         <div className="flex items-center justify-between gap-1 px-1 text-[10px] text-muted-foreground font-mono">
-          <span className="truncate">{isBakery ? "Scace Bakery Org" : "Scace Mfg Org"}</span>
+          <span className="truncate">{connection.orgName || "No org selected"}</span>
           <button
             type="button"
             onClick={() => {
@@ -214,12 +223,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-workspace">
-      {/* Desktop persistent 224px sidebar */}
       <aside className="hidden lg:block w-56 shrink-0 border-r border-border h-full">
         {renderSidebar()}
       </aside>
 
-      {/* Mobile slide-out drawer */}
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
         <SheetContent side="left" className="w-60 p-0">
           <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
@@ -227,9 +234,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      {/* Main Content Column */}
       <div className="flex flex-1 flex-col min-w-0 h-full">
-        {/* Top 56px Header */}
         <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-card px-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
@@ -241,20 +246,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-4 w-4" />
             </Button>
 
-            <div className="w-[210px] hidden sm:block">
-              <Select value={connection.branchId} onValueChange={setBranch}>
-                <SelectTrigger className="h-8 bg-background text-[11px] font-medium">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {branchOptions.map((b) => (
-                    <SelectItem key={b.id} value={b.id}>
-                      {b.id} · {b.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {locations.length > 0 && (
+              <div className="w-[210px] hidden sm:block">
+                <Select value={connection.branchId} onValueChange={setBranch}>
+                  <SelectTrigger className="h-8 bg-background text-[11px] font-medium">
+                    <SelectValue placeholder="Select location" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {locations.map((loc) => (
+                      <SelectItem key={loc.id} value={loc.id}>
+                        {loc.code} · {loc.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <button
               type="button"
@@ -272,27 +279,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden xl:flex items-center">
-              <Select value={user.roleKey ?? "SUPERVISOR"} onValueChange={(v) => setUserRole(v as keyof typeof ROLE_DEFINITIONS)}>
-                <SelectTrigger className="h-8 w-[142px] bg-background text-[11px] font-medium" title="Switch active RBAC role">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ROLE_ORDER.map((rk) => (
-                    <SelectItem key={rk} value={rk}>
-                      {ROLE_DEFINITIONS[rk].shortLabel}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <Badge variant="info" className="hidden xl:inline-flex">
+              {user.serverRole ? `${user.serverRole} · ${roleInfo.shortLabel}` : roleInfo.shortLabel}
+            </Badge>
 
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => navigate(isBakery ? "b-qa" : "f-approvals")}
+              onClick={() => void refreshAll()}
+              disabled={isLoadingData}
+              title="Refresh live data"
+            >
+              <RefreshCw className={cn("h-4 w-4", isLoadingData && "animate-spin")} />
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => navigate(isBakery ? "b-approvals" : "f-approvals")}
               className="relative"
-              title="Notifications"
+              title="Approvals"
             >
               <Bell className="h-4 w-4" />
               {pendingApprovals > 0 && (
@@ -309,44 +315,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="flex items-center gap-2 rounded-[4px] border border-border bg-background px-2.5 h-8 text-xs hover:bg-surface-container transition-colors cursor-pointer"
                 >
                   <span className="font-mono text-[10px] text-muted-foreground hidden sm:inline">
-                    {user.terminalId}
+                    {desktopRuntime ? "DESKTOP" : "WEB"}
                   </span>
                   <span className="h-3.5 w-px bg-border hidden sm:inline" />
                   <span className="font-medium text-foreground whitespace-nowrap">{user.name}</span>
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuContent align="end" className="w-64">
                 <DropdownMenuLabel className="flex items-center justify-between gap-2">
-                  <span>{user.role}</span>
-                  <Badge variant="info" className="text-[9px]">
-                    {ROLE_DEFINITIONS[user.roleKey ?? "SUPERVISOR"].shortLabel}
+                  <span className="truncate">{roleInfo.label}</span>
+                  <Badge variant="info" className="text-[9px] shrink-0">
+                    {user.serverRole ?? roleInfo.shortLabel}
                   </Badge>
                 </DropdownMenuLabel>
-                <div className="px-2 pb-1.5 text-[10px] font-mono text-muted-foreground">
-                  {user.email} · {desktopRuntime ? "Desktop Tauri" : "Web Mock"}
+                <div className="px-2 pb-1.5 text-[10px] font-mono text-muted-foreground truncate">
+                  {user.email}
                 </div>
+                {organizations.length > 1 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[10px] font-normal text-muted-foreground py-1">
+                      Switch Organization
+                    </DropdownMenuLabel>
+                    {organizations.map((org) => (
+                      <DropdownMenuItem
+                        key={org.id}
+                        onClick={() => void selectOrganization(org.id)}
+                        className={cn(
+                          "text-xs",
+                          connection.orgId === org.id && "bg-secondary-container/60 text-primary font-semibold",
+                        )}
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        <span className="truncate">{org.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[10px] font-normal text-muted-foreground py-1">
-                  Switch Permission Role
-                </DropdownMenuLabel>
-                {ROLE_ORDER.map((rk) => (
-                  <DropdownMenuItem
-                    key={rk}
-                    onClick={() => setUserRole(rk)}
-                    className={cn(
-                      "text-xs",
-                      (user.roleKey ?? "SUPERVISOR") === rk && "bg-secondary-container/60 text-primary font-semibold",
-                    )}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    {ROLE_DEFINITIONS[rk].label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => navigate("signin")}>
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Switch Operator / Sign In
-                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => navigate("setup")}>
                   <Server className="h-3.5 w-3.5" />
                   API &amp; Instance Setup
@@ -356,16 +362,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {isBakery ? "Bakery Settings" : "Production Settings"}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => navigate("signin")}>
+                <DropdownMenuItem onClick={() => void signOut()} className="text-destructive focus:text-destructive">
                   <LogOut className="h-3.5 w-3.5" />
-                  Lock Terminal
+                  Sign Out
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </header>
 
-        {/* Scrollable Workspace Viewport */}
+        {(syncError || sectionErrorCount > 0) && (
+          <div className="flex items-center justify-between gap-3 border-b border-warning/30 bg-warning-bg px-4 py-2 text-xs text-warning-fg shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {syncError ?? `${sectionErrorCount} API section(s) failed to load: ${Object.keys(sectionErrors).join(", ")}`}
+              </span>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => void refreshAll()} disabled={isLoadingData}>
+              Retry
+            </Button>
+          </div>
+        )}
+
         <main className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
           <div className="mx-auto max-w-[1440px]">{children}</div>
         </main>

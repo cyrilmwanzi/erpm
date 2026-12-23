@@ -1,21 +1,33 @@
-import type { ConnectionConfig } from "@/src/types/scace";
-
-export interface ScaceApiRequest {
-  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export interface TauriProxyRequestPayload {
+  method: string;
   path: string;
-  body?: unknown;
-  orgId?: string;
-  branchId?: string;
+  headers?: Record<string, string>;
+  body?: string | null;
+  org_id?: string | null;
+  org_slug?: string | null;
+  location_id?: string | null;
+  skip_auth?: boolean;
+  timeout_ms?: number;
 }
 
-export interface ScaceApiResponse<T = unknown> {
+export interface TauriProxyResponsePayload {
   ok: boolean;
   status: number;
-  latencyMs: number;
-  source: "mock" | "tauri-proxy";
-  data: T;
-  error?: string;
+  status_text: string;
+  headers: Record<string, string>;
+  body: string;
+  error?: string | null;
 }
+
+export interface DesktopInfo {
+  version: string;
+  os: string;
+  arch: string;
+  api_base_url: string;
+  has_session: boolean;
+}
+
+export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 declare global {
   interface Window {
@@ -23,69 +35,263 @@ declare global {
   }
 }
 
+export const DEFAULT_SCACE_API_URL = "https://api.scace.io";
+
+const ALLOWED_CLIENT_HEADERS = new Set([
+  "accept",
+  "content-type",
+  "x-organization-id",
+  "x-organization-slug",
+  "x-location-id",
+  "x-request-id",
+  "x-requested-with",
+  "x-device-checkin-token",
+  "if-none-match",
+  "if-match",
+]);
+
+const PUBLIC_UNAUTH_PATHS = [
+  "/api/v1/health",
+  "/api/auth/ok",
+  "/api/v1/auth/erp/sign-in/password-otp/start",
+  "/api/v1/auth/erp/sign-in/password-otp/resend",
+  "/api/v1/auth/erp/sign-in/password-otp/verify",
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-in/email-otp",
+  "/api/auth/sign-in/social",
+];
+
 export function isTauriDesktop(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
 
+function isLoopbackHost(host: string): boolean {
+  const lower = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "::1";
+}
+
+function isBlockedMetadataHost(host: string): boolean {
+  const stripped = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    stripped === "0.0.0.0" ||
+    stripped === "::" ||
+    stripped.startsWith("169.254.")
+  );
+}
+
 /**
- * Platform-aware transport bridge for Scace Production.
- * In mock mode (default for testing), requests resolve immediately without network I/O.
- * In desktop Tauri v2 builds with live mode enabled later, requests route strictly
- * through the Rust `api_proxy` command to prevent browser CORS errors and keep tokens
- * isolated in the operating system's encrypted credential store.
+ * Strips legacy path suffixes (e.g. /v4/production, /v4/bakery, /api/v1) so the SDK
+ * always targets the canonical API origin.
  */
-export async function scaceProxyRequest<T>(
-  req: ScaceApiRequest,
-  config: ConnectionConfig,
-): Promise<ScaceApiResponse<T>> {
-  const started = performance.now();
-
-  if (config.mockMode || !isTauriDesktop()) {
-    return {
-      ok: true,
-      status: 200,
-      latencyMs: Math.max(12, Math.round(performance.now() - started + 16)),
-      source: "mock",
-      data: {
-        mock: true,
-        path: req.path,
-        baseUrl: config.baseUrl,
-        schema: config.schemaVersion,
-      } as T,
-    };
+export function normalizeApiBaseUrl(raw: string): string {
+  const trimmed = (raw || DEFAULT_SCACE_API_URL).trim().replace(/\/+$/, "");
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.origin;
+  } catch {
+    return trimmed
+      .replace(/\/v4\/(production|bakery)$/i, "")
+      .replace(/\/api\/v1$/i, "")
+      .replace(/\/+$/, "");
   }
+}
 
-  const { invoke } = await import("@tauri-apps/api/core");
-  const response = await invoke<ScaceApiResponse<T>>("api_proxy", {
-    request: {
-      method: req.method,
-      path: req.path,
-      body: req.body ?? null,
-      org_id: req.orgId ?? config.orgId,
-      branch_id: req.branchId ?? config.branchId,
-    },
-  });
-
+export function validateApiBaseUrl(
+  raw: string,
+): { ok: true; normalized: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "API endpoint URL cannot be empty." };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Enter a valid URL (for example https://api.scace.io)." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Credentials inside the API URL are not allowed." };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, error: "API base URL must not include query parameters or hashes." };
+  }
+  if (isBlockedMetadataHost(parsed.hostname)) {
+    return { ok: false, error: "Link-local and unspecified IP addresses are not permitted." };
+  }
+  if (parsed.protocol === "https:") {
+    return { ok: true, normalized: parsed.origin };
+  }
+  if (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)) {
+    return { ok: true, normalized: parsed.origin };
+  }
   return {
-    ...response,
-    source: "tauri-proxy",
-    latencyMs: Math.round(performance.now() - started),
+    ok: false,
+    error: "Use HTTPS for remote APIs, or HTTP only for localhost / 127.0.0.1 development.",
   };
 }
 
-export async function saveDesktopCredential(key: string, secretValue: string): Promise<boolean> {
-  if (!isTauriDesktop()) {
-    // Web preview stays strictly mock-only and never persists real API tokens in browser storage.
-    return false;
-  }
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_UNAUTH_PATHS.some((p) => pathname === p);
+}
+
+async function getTauriInvoke(): Promise<TauriInvokeFn> {
   const { invoke } = await import("@tauri-apps/api/core");
+  return invoke as TauriInvokeFn;
+}
+
+export interface TransportContext {
+  baseUrl: string;
+  orgId?: string;
+  orgSlug?: string;
+  branchId?: string;
+}
+
+/**
+ * Builds a standards-compliant `fetch` adapter that routes every `@scace/sdk` request
+ * through the Tauri v2 Rust `api_proxy` command on desktop (with OS keyring auth injection),
+ * or delegates to standard `globalThis.fetch` in web preview mode.
+ */
+export function createScaceFetchAdapter(
+  getContext: () => TransportContext,
+  options?: {
+    invoker?: TauriInvokeFn;
+    forceTauri?: boolean;
+  },
+): typeof globalThis.fetch {
+  const useTauri = options?.forceTauri ?? isTauriDesktop();
+
+  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (!useTauri) {
+      return globalThis.fetch(input, init);
+    }
+
+    const rawUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const parsedUrl = new URL(rawUrl);
+    const relativePath = `${parsedUrl.pathname}${parsedUrl.search}`;
+
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const rawHeaders = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    const safeHeaders: Record<string, string> = {};
+    rawHeaders.forEach((value, key) => {
+      const lower = key.toLowerCase();
+      if (ALLOWED_CLIENT_HEADERS.has(lower)) {
+        safeHeaders[lower] = value;
+      }
+    });
+
+    let serializedBody: string | null = null;
+    if (init?.body !== undefined && init?.body !== null) {
+      if (typeof init.body === "string") {
+        serializedBody = init.body;
+      } else if (init.body instanceof URLSearchParams) {
+        serializedBody = init.body.toString();
+      } else if (init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)) {
+        const bytes =
+          init.body instanceof ArrayBuffer
+            ? new Uint8Array(init.body)
+            : new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength);
+        serializedBody = new TextDecoder().decode(bytes);
+      } else {
+        serializedBody = String(init.body);
+      }
+    }
+
+    const ctx = getContext();
+    const invoker = options?.invoker ?? (await getTauriInvoke());
+    const proxyRes = await invoker<TauriProxyResponsePayload>("api_proxy", {
+      request: {
+        method,
+        path: relativePath,
+        headers: safeHeaders,
+        body: serializedBody,
+        org_id: safeHeaders["x-organization-id"] ?? (ctx.orgId || null),
+        org_slug: safeHeaders["x-organization-slug"] ?? (ctx.orgSlug || null),
+        location_id: safeHeaders["x-location-id"] ?? (ctx.branchId || null),
+        skip_auth: isPublicPath(parsedUrl.pathname),
+      } satisfies TauriProxyRequestPayload,
+    });
+
+    const responseHeaders = new Headers();
+    for (const [k, v] of Object.entries(proxyRes.headers ?? {})) {
+      if (k.trim()) {
+        responseHeaders.set(k, v);
+      }
+    }
+
+    const emptyBodyStatus =
+      proxyRes.status === 204 || proxyRes.status === 205 || proxyRes.status === 304;
+
+    return new Response(emptyBodyStatus ? null : proxyRes.body, {
+      status: proxyRes.status,
+      statusText: proxyRes.status_text || (proxyRes.ok ? "OK" : "Error"),
+      headers: responseHeaders,
+    });
+  }) as typeof globalThis.fetch;
+}
+
+export async function getDesktopInfo(): Promise<DesktopInfo | null> {
+  if (!isTauriDesktop()) return null;
+  const invoke = await getTauriInvoke();
+  return invoke<DesktopInfo>("desktop_info");
+}
+
+export async function getDesktopApiBaseUrl(): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  const invoke = await getTauriInvoke();
+  return invoke<string>("config_get_api_base_url");
+}
+
+export async function setDesktopApiBaseUrl(url: string): Promise<string> {
+  const checked = validateApiBaseUrl(url);
+  if (!checked.ok) {
+    throw new Error(checked.error);
+  }
+  if (!isTauriDesktop()) {
+    return checked.normalized;
+  }
+  const invoke = await getTauriInvoke();
+  return invoke<string>("config_set_api_base_url", { url: checked.normalized });
+}
+
+export async function hasDesktopSession(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("auth_has_session");
+}
+
+export async function setDesktopSessionToken(token: string): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("auth_set_session_token", { token });
+}
+
+export async function clearDesktopSession(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("auth_clear_session");
+}
+
+export async function saveDesktopCredential(key: string, secretValue: string): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
   return invoke<boolean>("vault_set_secret", { key, value: secretValue });
 }
 
 export async function hasDesktopCredential(key: string): Promise<boolean> {
-  if (!isTauriDesktop()) {
-    return false;
-  }
-  const { invoke } = await import("@tauri-apps/api/core");
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
   return invoke<boolean>("vault_has_secret", { key });
+}
+
+export async function deleteDesktopCredential(key: string): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("vault_delete_secret", { key });
 }

@@ -11,7 +11,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
+import { EmptyState } from "@/src/components/shared/EmptyState";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
@@ -22,7 +23,7 @@ import { Input } from "@/src/components/ui/input";
 import { Label } from "@/src/components/ui/label";
 import { Switch } from "@/src/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/src/components/ui/table";
-import { INITIAL_FACTORY_SETTINGS } from "@/src/data/mockData";
+import { DEFAULT_FACTORY_SETTINGS } from "@/src/lib/defaults";
 import type { FactorySettingsState } from "@/src/types/scace";
 
 export function FactoryFulfillmentPage() {
@@ -78,11 +79,22 @@ export function FactoryFulfillmentPage() {
 
 export function FactoryFulfillmentDetailPage({ orderId }: { orderId?: string }) {
   const { user, fulfillments, toggleFulfillmentCheck, updateFulfillmentStatus, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const item = fulfillments.find((f) => f.id === orderId) ?? fulfillments[0];
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 
-  if (!item) return null;
+  if (!item) {
+    return (
+      <Card>
+        <EmptyState
+          title="No fulfillment record selected"
+          description="No shipment records are currently loaded from the API for this organization."
+          actionLabel="Back to Fulfillment"
+          onAction={() => navigate("f-fulfillment")}
+        />
+      </Card>
+    );
+  }
 
   const isHold = item.status === "HOLD";
 
@@ -216,7 +228,8 @@ export function FactoryFulfillmentDetailPage({ orderId }: { orderId?: string }) 
 }
 
 export function FactoryApprovalsPage() {
-  const { approvals, navigate } = useScace();
+  const { approvals, connection, navigate } = useScace();
+  const detailRoute = connection.facilityMode === "bakery" ? "b-approval-detail" : "f-approval-detail";
 
   return (
     <div className="space-y-4">
@@ -242,8 +255,14 @@ export function FactoryApprovalsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {approvals.map((a) => (
-                <TableRow key={a.id} className="cursor-pointer" onClick={() => navigate("f-approval-detail", a.id)}>
+              {approvals.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-xs text-muted-foreground">
+                    No pending approvals returned by the API.
+                  </TableCell>
+                </TableRow>
+              ) : approvals.map((a) => (
+                <TableRow key={a.id} className="cursor-pointer" onClick={() => navigate(detailRoute, a.id)}>
                   <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">{a.id}</TableCell>
                   <TableCell>
                     <div className="font-medium">{a.title}</div>
@@ -267,10 +286,22 @@ export function FactoryApprovalsPage() {
 }
 
 export function FactoryApprovalDetailPage({ approvalId }: { approvalId?: string }) {
-  const { user, approvals, decideApproval, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const { user, approvals, connection, decideApproval, navigate } = useScace();
+  const perms = resolveUserPermissions(user);
+  const listRoute = connection.facilityMode === "bakery" ? "b-approvals" : "f-approvals";
   const item = approvals.find((a) => a.id === approvalId) ?? approvals[0];
-  if (!item) return null;
+  if (!item) {
+    return (
+      <Card>
+        <EmptyState
+          title="No approval request selected"
+          description="No approval records are currently loaded from the API."
+          actionLabel="Back to Approvals"
+          onAction={() => navigate(listRoute)}
+        />
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -279,7 +310,7 @@ export function FactoryApprovalDetailPage({ approvalId }: { approvalId?: string 
         subtitle={`Requested by ${item.requestedBy} (${item.submittedAt}) · Ref ${item.refId}`}
         meta={<StatusBadge status={item.status} />}
         backLabel="Back to Approvals"
-        onBack={() => navigate("f-approvals")}
+        onBack={() => navigate(listRoute)}
         actions={
           item.status === "PENDING" ? (
             <>
@@ -340,7 +371,7 @@ export function FactoryApprovalDetailPage({ approvalId }: { approvalId?: string 
             </div>
             {!perms.approveGovernance && item.status === "PENDING" && (
               <div className="mt-2 rounded-[4px] border border-warning/40 bg-warning-bg/40 p-2.5 text-[11px] text-warning-fg">
-                Switch role to <strong>Supervisor</strong> or <strong>QA Manager</strong> to sign this approval.
+                Your server-assigned role does not include governance approval permissions.
               </div>
             )}
           </CardContent>
@@ -351,8 +382,9 @@ export function FactoryApprovalDetailPage({ approvalId }: { approvalId?: string 
 }
 
 export function FactoryWorkflowsPage() {
-  const { user, workflows, toggleWorkflow, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const { user, workflows, connection, toggleWorkflow, navigate } = useScace();
+  const perms = resolveUserPermissions(user);
+  const detailRoute = connection.facilityMode === "bakery" ? "b-workflow-detail" : "f-workflow-detail";
 
   return (
     <div className="space-y-4">
@@ -377,8 +409,14 @@ export function FactoryWorkflowsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workflows.map((w) => (
-                <TableRow key={w.id} className="cursor-pointer" onClick={() => navigate("f-workflow-detail", w.id)}>
+              {workflows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                    No automation workflows returned by the API.
+                  </TableCell>
+                </TableRow>
+              ) : workflows.map((w) => (
+                <TableRow key={w.id} className="cursor-pointer" onClick={() => navigate(detailRoute, w.id)}>
                   <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">{w.id}</TableCell>
                   <TableCell>
                     <div className="font-medium">{w.name}</div>
@@ -405,10 +443,22 @@ export function FactoryWorkflowsPage() {
 }
 
 export function FactoryWorkflowDetailPage({ workflowId }: { workflowId?: string }) {
-  const { user, workflows, toggleWorkflow, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const { user, workflows, connection, toggleWorkflow, navigate } = useScace();
+  const perms = resolveUserPermissions(user);
+  const listRoute = connection.facilityMode === "bakery" ? "b-workflows" : "f-workflows";
   const wf = workflows.find((w) => w.id === workflowId) ?? workflows[0];
-  if (!wf) return null;
+  if (!wf) {
+    return (
+      <Card>
+        <EmptyState
+          title="No workflow selected"
+          description="No workflow automation rules are currently loaded from the API."
+          actionLabel="Back to Workflows"
+          onAction={() => navigate(listRoute)}
+        />
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -417,7 +467,7 @@ export function FactoryWorkflowDetailPage({ workflowId }: { workflowId?: string 
         subtitle={`Trigger: ${wf.trigger} · Action: ${wf.action}`}
         meta={<StatusBadge status={wf.enabled ? "RUNNING" : "PAUSED"} tone={wf.enabled ? "success" : "warning"} />}
         backLabel="Back to Workflows"
-        onBack={() => navigate("f-workflows")}
+        onBack={() => navigate(listRoute)}
         actions={
           <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card px-3 h-8">
             <span className="text-xs font-medium">Rule Active</span>
@@ -473,8 +523,8 @@ export function FactoryWorkflowDetailPage({ workflowId }: { workflowId?: string 
 }
 
 export function FactorySettingsPage() {
-  const { user, factorySettings, saveFactorySettings, formatFactoryBatchPreview, resetDemoData, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const { user, factorySettings, saveFactorySettings, formatFactoryBatchPreview, refreshAll, navigate } = useScace();
+  const perms = resolveUserPermissions(user);
   const [draft, setDraft] = useState<FactorySettingsState>(factorySettings);
 
   const previewBatch = formatFactoryBatchPreview(draft);
@@ -489,13 +539,13 @@ export function FactorySettingsPage() {
         subtitle="Configure plant-wide defaults, batch & lot numbering formats, EBR compliance rules, and shift thresholds."
         actions={
           <>
-            <Button variant="outline" disabled={!perms.editSettings} onClick={() => setDraft(INITIAL_FACTORY_SETTINGS)}>
+            <Button variant="outline" disabled={!perms.editSettings} onClick={() => setDraft(DEFAULT_FACTORY_SETTINGS)}>
               <RotateCcw className="h-3.5 w-3.5" />
               Reset Defaults
             </Button>
             <Button
               disabled={!perms.editSettings}
-              title={!perms.editSettings ? "Requires Supervisor role" : "Save plant settings"}
+              title={!perms.editSettings ? "Requires settings permission" : "Save plant settings"}
               onClick={() => saveFactorySettings(draft)}
             >
               <Save className="h-3.5 w-3.5" />
@@ -507,7 +557,7 @@ export function FactorySettingsPage() {
 
       {!perms.editSettings && (
         <div className="rounded-[4px] border border-warning/40 bg-warning-bg/40 px-3.5 py-2 text-xs text-warning-fg">
-          Read-only view for current role. Switch to <strong>Production Supervisor</strong> in the header to edit settings.
+          Read-only view for your current server-assigned permissions.
         </div>
       )}
 
@@ -636,14 +686,14 @@ export function FactorySettingsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Instance &amp; Demo Controls</CardTitle>
+              <CardTitle>Instance &amp; Sync Controls</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               <Button variant="outline" className="w-full" onClick={() => navigate("setup")}>
                 Open API &amp; Facility Setup
               </Button>
-              <Button variant="outline" className="w-full text-destructive" onClick={resetDemoData}>
-                Reset All Mock Demo Data
+              <Button variant="outline" className="w-full" onClick={() => void refreshAll()}>
+                Reload Live Data
               </Button>
             </CardContent>
           </Card>

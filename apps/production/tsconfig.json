@@ -19,6 +19,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@scace/sdk": [
+        "../../packages/sdk/dist/esm/index.d.ts"
       ]
     },
     "allowImportingTsExtensions": true,

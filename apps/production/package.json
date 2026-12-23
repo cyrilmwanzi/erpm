@@ -4,15 +4,21 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
     "dev": "vite --port=3000 --host=0.0.0.0",
+    "prebuild": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "prelint": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
     "lint": "tsc --noEmit",
+    "pretypecheck": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
     "typecheck": "tsc --noEmit",
+    "pretest": "node ../../scripts/run-workspace.mjs --if-missing --seq @scace/db:build @scace/sdk:build",
     "test": "tsx --test tests/**/*.test.ts"
   },
   "dependencies": {
+    "@scace/sdk": "*",
     "@google/genai": "^2.4.0",
     "@radix-ui/react-checkbox": "^1.4.6",
     "@radix-ui/react-dialog": "^1.3.6",

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, KeyRound, Pause, Play, Printer, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
@@ -26,7 +26,7 @@ import type { FactoryBatch } from "@/src/types/scace";
 
 export function FactoryDispatchPage() {
   const { user, factoryBatches, assignBatchOperator, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const unassigned = factoryBatches.filter((b) => b.operator === "Unassigned" || b.status === "SCHEDULED");
 
   const [assignBatch, setAssignBatch] = useState<FactoryBatch | null>(null);
@@ -317,7 +317,7 @@ export function FactoryOperatorPage() {
 
 export function FactoryTaskDetailPage({ taskId }: { taskId?: string }) {
   const { user, operatorTasks, toggleTaskInstruction, updateTaskReading, updateTaskStatus, navigate } = useScace();
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
   const task = operatorTasks.find((t) => t.id === taskId) ?? operatorTasks[0];
   const [seconds, setSeconds] = useState(task?.elapsedSeconds ?? 0);
   const [running, setRunning] = useState(task?.status === "IN_PROGRESS");

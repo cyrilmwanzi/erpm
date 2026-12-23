@@ -37,6 +37,7 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+        '@scace/sdk': path.resolve(__dirname, '../../packages/sdk/dist/esm/index.js'),
       },
     },
     server: {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, ArrowRight, GitFork, ShieldAlert, Truck } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
-import { getRolePermissions } from "@/src/lib/permissions";
+import { resolveUserPermissions } from "@/src/lib/permissions";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { Button } from "@/src/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/src/components/ui/card";
@@ -45,7 +45,7 @@ export function LotRecallPanel({
 
   const [quarantineOpen, setQuarantineOpen] = useState(false);
   const [reason, setReason] = useState("Supplier quality notification / preventive lot recall hold.");
-  const perms = getRolePermissions(user.roleKey);
+  const perms = resolveUserPermissions(user);
 
   // Reverse genealogy graph computation
   const isFactory = facility === "factory";
