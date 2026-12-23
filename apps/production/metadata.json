@@ -1,0 +1,6 @@
+{
+  "name": "Scace Production",
+  "description": "Dual web and Tauri v2 desktop Manufacturing Execution System supporting Factory Discrete Manufacturing and Commercial Bakery operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
