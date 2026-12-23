@@ -147,11 +147,7 @@ export function getCatalogSkuPrefix(type: ItemType): string {
   return 'ITM';
 }
 
-export function generateCatalogSku(
-  type: ItemType,
-  name?: string,
-  uniqueSeed?: string,
-): string {
+export function generateCatalogSku(type: ItemType, name?: string, uniqueSeed?: string): string {
   const prefix = getCatalogSkuPrefix(type);
   const tokens = (name ?? '')
     .toUpperCase()

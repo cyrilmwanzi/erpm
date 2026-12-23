@@ -945,9 +945,7 @@ function ServiceDetailPage() {
                     Standard {editMarginPreview}%
                   </span>
                   {editWholesaleMarginPreview !== null ? (
-                    <span className="text-muted-foreground">
-                      B2B {editWholesaleMarginPreview}%
-                    </span>
+                    <span className="text-muted-foreground">B2B {editWholesaleMarginPreview}%</span>
                   ) : null}
                 </div>
               </div>
@@ -996,10 +994,7 @@ function ServiceDetailPage() {
                 <Label htmlFor="edit-srv-hub" className="text-xs">
                   Primary Service Hub
                 </Label>
-                <Select
-                  value={editHubBranchId}
-                  onValueChange={(v) => v && setEditHubBranchId(v)}
-                >
+                <Select value={editHubBranchId} onValueChange={(v) => v && setEditHubBranchId(v)}>
                   <SelectTrigger id="edit-srv-hub" className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue />
                   </SelectTrigger>
