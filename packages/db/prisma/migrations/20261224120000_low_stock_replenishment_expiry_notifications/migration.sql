@@ -2,6 +2,30 @@
 -- item target stock qty, and EXPIRY / LOW_STOCK staff notification categories.
 
 DO $$ BEGIN
+  CREATE TYPE "StaffNotificationCategory" AS ENUM (
+    'SHIFT',
+    'TASK',
+    'APPROVAL',
+    'LEAVE',
+    'HANDOVER',
+    'EXPIRY',
+    'LOW_STOCK',
+    'SYSTEM'
+  );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  CREATE TYPE "NotificationSeverity" AS ENUM ('INFO', 'SUCCESS', 'WARNING', 'CRITICAL');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  CREATE TYPE "PushDevicePlatform" AS ENUM ('ANDROID', 'IOS', 'WEB');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
   ALTER TYPE "StaffNotificationCategory" ADD VALUE IF NOT EXISTS 'EXPIRY';
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
@@ -43,6 +67,78 @@ ALTER TABLE "stock_balance"
   ADD COLUMN IF NOT EXISTS "reorderPointOverride" INTEGER,
   ADD COLUMN IF NOT EXISTS "targetStockQtyOverride" INTEGER,
   ADD COLUMN IF NOT EXISTS "lowStockAlertsEnabled" BOOLEAN NOT NULL DEFAULT true;
+
+CREATE TABLE IF NOT EXISTS "staff_notification" (
+  "id" TEXT NOT NULL,
+  "organizationId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "staffId" TEXT,
+  "category" "StaffNotificationCategory" NOT NULL DEFAULT 'SYSTEM',
+  "severity" "NotificationSeverity" NOT NULL DEFAULT 'INFO',
+  "title" TEXT NOT NULL,
+  "body" TEXT NOT NULL,
+  "targetType" TEXT,
+  "referenceId" TEXT,
+  "metadata" JSONB,
+  "readAt" TIMESTAMP(3),
+  "dedupeKey" TEXT,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "staff_notification_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "staff_notification_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organization"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "staff_notification_userId_fkey" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "staff_notification_staffId_fkey" FOREIGN KEY ("staffId") REFERENCES "staff_profile"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "staff_notification_organizationId_userId_dedupeKey_key" ON "staff_notification"("organizationId", "userId", "dedupeKey");
+CREATE INDEX IF NOT EXISTS "staff_notification_organizationId_userId_readAt_createdAt_idx" ON "staff_notification"("organizationId", "userId", "readAt", "createdAt");
+CREATE INDEX IF NOT EXISTS "staff_notification_organizationId_userId_category_createdAt_idx" ON "staff_notification"("organizationId", "userId", "category", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "push_device_token" (
+  "id" TEXT NOT NULL,
+  "organizationId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "staffId" TEXT,
+  "token" TEXT NOT NULL,
+  "platform" "PushDevicePlatform" NOT NULL DEFAULT 'ANDROID',
+  "deviceLabel" TEXT,
+  "appVersion" TEXT,
+  "enabled" BOOLEAN NOT NULL DEFAULT true,
+  "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "push_device_token_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "push_device_token_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organization"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "push_device_token_userId_fkey" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "push_device_token_staffId_fkey" FOREIGN KEY ("staffId") REFERENCES "staff_profile"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "push_device_token_token_key" ON "push_device_token"("token");
+CREATE INDEX IF NOT EXISTS "push_device_token_organizationId_userId_enabled_idx" ON "push_device_token"("organizationId", "userId", "enabled");
+CREATE INDEX IF NOT EXISTS "push_device_token_userId_enabled_idx" ON "push_device_token"("userId", "enabled");
+
+CREATE TABLE IF NOT EXISTS "notification_preference" (
+  "id" TEXT NOT NULL,
+  "organizationId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "shiftsEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "tasksEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "approvalsEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "leaveEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "handoversEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "expiryEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "lowStockEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "systemEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "pushEnabled" BOOLEAN NOT NULL DEFAULT true,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "notification_preference_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "notification_preference_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organization"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "notification_preference_userId_fkey" FOREIGN KEY ("userId") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "notification_preference_organizationId_userId_key" ON "notification_preference"("organizationId", "userId");
+CREATE INDEX IF NOT EXISTS "notification_preference_userId_idx" ON "notification_preference"("userId");
 
 ALTER TABLE "notification_preference"
   ADD COLUMN IF NOT EXISTS "expiryEnabled" BOOLEAN NOT NULL DEFAULT true,
