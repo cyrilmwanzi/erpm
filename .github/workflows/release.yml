@@ -29,6 +29,39 @@ on:
         description: "Validate release flow without publishing npm packages, tags, or images"
         type: boolean
         default: false
+      publish_play_store:
+        description: "Publish signed Android App Bundle (.aab) to Google Play when credentials are configured"
+        type: boolean
+        default: true
+      play_store_track:
+        description: "Google Play track for Android app uploads"
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+        default: internal
+      play_store_release_status:
+        description: "Google Play release status for Android app uploads"
+        type: choice
+        options:
+          - completed
+          - draft
+          - inProgress
+        default: completed
+      publish_microsoft_store:
+        description: "Publish POS and Production Windows apps to Microsoft Store when credentials are configured"
+        type: boolean
+        default: true
+      msstore_no_commit:
+        description: "Stage Microsoft Store submissions as drafts without committing live"
+        type: boolean
+        default: false
+      msstore_flight_id:
+        description: "Optional Microsoft Store flight ID override for testing submissions"
+        type: string
+        default: ""
 
 concurrency:
   group: release-${{ github.ref }}
@@ -469,6 +502,59 @@ jobs:
         with:
           workspaces: apps/pos/src-tauri -> target
 
+      - name: Configure optional desktop signing & notarization
+        shell: bash
+        env:
+          RUNNER_PLATFORM: ${{ matrix.platform }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          export_if_set() {
+            local name="$1"
+            local val="${!name:-}"
+            if [ -n "$(printf '%s' "$val" | tr -d '[:space:]')" ]; then
+              local delim="EOF_${RANDOM}_${RANDOM}"
+              {
+                echo "${name}<<${delim}"
+                printf '%s\n' "$val"
+                echo "${delim}"
+              } >> "$GITHUB_ENV"
+              return 0
+            fi
+            return 1
+          }
+
+          TAURI_SIGNED="false"
+          MACOS_SIGNED="false"
+          if export_if_set TAURI_SIGNING_PRIVATE_KEY; then
+            export_if_set TAURI_SIGNING_PRIVATE_KEY_PASSWORD || true
+            TAURI_SIGNED="true"
+          fi
+          if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
+            if export_if_set APPLE_CERTIFICATE; then
+              export_if_set APPLE_CERTIFICATE_PASSWORD || true
+              export_if_set APPLE_SIGNING_IDENTITY || true
+              export_if_set APPLE_ID || true
+              export_if_set APPLE_PASSWORD || true
+              export_if_set APPLE_TEAM_ID || true
+              MACOS_SIGNED="true"
+            fi
+          fi
+          {
+            echo "### POS Desktop Signing (\`${RUNNER_PLATFORM}\`)"
+            echo "- **Tauri updater signing**: \`${TAURI_SIGNED}\`"
+            if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
+              echo "- **macOS certificate/notarization**: \`${MACOS_SIGNED}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build POS Tauri installer
         run: bun --filter pos tauri build ${{ matrix.args }}
 
@@ -648,6 +734,59 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/production/src-tauri -> target
+
+      - name: Configure optional desktop signing & notarization
+        shell: bash
+        env:
+          RUNNER_PLATFORM: ${{ matrix.platform }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          export_if_set() {
+            local name="$1"
+            local val="${!name:-}"
+            if [ -n "$(printf '%s' "$val" | tr -d '[:space:]')" ]; then
+              local delim="EOF_${RANDOM}_${RANDOM}"
+              {
+                echo "${name}<<${delim}"
+                printf '%s\n' "$val"
+                echo "${delim}"
+              } >> "$GITHUB_ENV"
+              return 0
+            fi
+            return 1
+          }
+
+          TAURI_SIGNED="false"
+          MACOS_SIGNED="false"
+          if export_if_set TAURI_SIGNING_PRIVATE_KEY; then
+            export_if_set TAURI_SIGNING_PRIVATE_KEY_PASSWORD || true
+            TAURI_SIGNED="true"
+          fi
+          if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
+            if export_if_set APPLE_CERTIFICATE; then
+              export_if_set APPLE_CERTIFICATE_PASSWORD || true
+              export_if_set APPLE_SIGNING_IDENTITY || true
+              export_if_set APPLE_ID || true
+              export_if_set APPLE_PASSWORD || true
+              export_if_set APPLE_TEAM_ID || true
+              MACOS_SIGNED="true"
+            fi
+          fi
+          {
+            echo "### Production Desktop Signing (\`${RUNNER_PLATFORM}\`)"
+            echo "- **Tauri updater signing**: \`${TAURI_SIGNED}\`"
+            if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
+              echo "- **macOS certificate/notarization**: \`${MACOS_SIGNED}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Production Tauri installer
         working-directory: apps/production
@@ -934,7 +1073,8 @@ jobs:
           }
           run_gradle_with_retry :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Versioned Android APK & Checksum
+      - name: Build Versioned Android APK, AAB & Checksums
+        id: android_build
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -965,12 +1105,22 @@ jobs:
             done
           }
 
+          HAS_SIGNED_AAB="false"
           if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            run_gradle_with_retry :app:assembleRelease \
+            run_gradle_with_retry :app:assembleRelease :app:bundleRelease \
               -PversionName="$VERSION" \
               -PversionCode="$CODE" \
               --no-daemon
             APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            AAB_FILE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            if [ -n "$AAB_FILE" ] && [ -f "$AAB_FILE" ]; then
+              cp "$AAB_FILE" "release-artifacts/scace-v${VERSION}.aab"
+              (cd release-artifacts && sha256sum "scace-v${VERSION}.aab" > "scace-v${VERSION}.aab.sha256")
+              echo "Built signed AAB: release-artifacts/scace-v${VERSION}.aab"
+              HAS_SIGNED_AAB="true"
+            else
+              echo "::warning::Release build completed without an .aab artifact."
+            fi
           else
             run_gradle_with_retry :app:assembleDebug \
               -PversionName="$VERSION" \
@@ -979,7 +1129,7 @@ jobs:
             APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
 
-          if [ -f "$APK_FILE" ]; then
+          if [ -n "$APK_FILE" ] && [ -f "$APK_FILE" ]; then
             cp "$APK_FILE" "release-artifacts/scace-v${VERSION}.apk"
             (cd release-artifacts && sha256sum "scace-v${VERSION}.apk" > "scace-v${VERSION}.apk.sha256")
             echo "Built APK: release-artifacts/scace-v${VERSION}.apk"
@@ -988,7 +1138,9 @@ jobs:
             exit 1
           fi
 
-      - name: Attach Android APK & Checksum to Unified GitHub Release
+          echo "has_signed_aab=$HAS_SIGNED_AAB" >> "$GITHUB_OUTPUT"
+
+      - name: Attach Android Artifacts & Checksums to Unified GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -999,6 +1151,97 @@ jobs:
             gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes
           fi
           gh release upload "$TAG" release-artifacts/* --repo "$GH_REPO" --clobber
+
+      - name: Evaluate Google Play upload readiness
+        id: play_check
+        env:
+          HAS_SIGNED_AAB: ${{ steps.android_build.outputs.has_signed_aab }}
+          GLOBAL_ENABLED: ${{ vars.PLAY_STORE_PUBLISH_ENABLED }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_ENABLED: ${{ inputs.publish_play_store }}
+          SA_RAW: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          SA_B64: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 }}
+          TRACK: ${{ (github.event_name == 'workflow_dispatch' && inputs.play_store_track) || vars.PLAY_STORE_TRACK || 'internal' }}
+          RELEASE_STATUS: ${{ (github.event_name == 'workflow_dispatch' && inputs.play_store_release_status) || vars.PLAY_STORE_RELEASE_STATUS || 'completed' }}
+          PACKAGE_NAME: ${{ vars.ANDROID_PLAY_PACKAGE_NAME || 'android.scace.io' }}
+          VERSION: ${{ needs.check-changesets.outputs.current_version }}
+          CODE: ${{ needs.check-changesets.outputs.android_version_code }}
+        run: |
+          set -euo pipefail
+          CAN_PUBLISH="false"
+          SKIP_REASON=""
+          if [ "$GLOBAL_ENABLED" = "false" ]; then
+            SKIP_REASON="PLAY_STORE_PUBLISH_ENABLED variable is set to false"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_ENABLED" = "false" ]; then
+            SKIP_REASON="publish_play_store input is false"
+          elif [ "$HAS_SIGNED_AAB" != "true" ]; then
+            SKIP_REASON="signed .aab not built (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD missing)"
+          elif [ -z "$(printf '%s' "$SA_RAW" | tr -d '[:space:]')" ] && [ -z "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+            SKIP_REASON="PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 / PLAY_STORE_SERVICE_ACCOUNT_JSON not configured"
+          else
+            CAN_PUBLISH="true"
+            SA_FILE="${RUNNER_TEMP}/android-play-service-account.json"
+            if [ -n "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+              printf '%s' "$SA_B64" | tr -d '[:space:]' | base64 -d > "$SA_FILE"
+            else
+              printf '%s\n' "$SA_RAW" > "$SA_FILE"
+            fi
+            chmod 600 "$SA_FILE"
+            if command -v jq >/dev/null 2>&1; then
+              jq empty "$SA_FILE"
+            elif command -v python3 >/dev/null 2>&1; then
+              python3 -m json.tool "$SA_FILE" >/dev/null
+            fi
+            echo "SA_FILE=${SA_FILE}" >> "$GITHUB_ENV"
+          fi
+
+          {
+            echo "can_publish=$CAN_PUBLISH"
+            echo "track=$TRACK"
+            echo "release_status=$RELEASE_STATUS"
+            echo "package_name=$PACKAGE_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Android Google Play Publishing"
+            echo "- **Package**: \`${PACKAGE_NAME}\`"
+            echo "- **Version**: \`v${VERSION}\` (versionCode \`${CODE}\`)"
+            echo "- **Track / Status**: \`${TRACK}\` / \`${RELEASE_STATUS}\`"
+            if [ "$CAN_PUBLISH" = "true" ]; then
+              echo "- **Status**: Uploading signed \`.aab\` to Google Play"
+            else
+              echo "- **Status**: Skipped — ${SKIP_REASON}. See \`docs/INTERNAL_STORE_PUBLISHING.md\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Android AAB to Google Play (standard release status)
+        if: steps.play_check.outputs.can_publish == 'true' && steps.play_check.outputs.release_status != 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.play_check.outputs.package_name }}
+          releaseFiles: apps/android/release-artifacts/scace-v${{ needs.check-changesets.outputs.current_version }}.aab
+          track: ${{ steps.play_check.outputs.track }}
+          status: ${{ steps.play_check.outputs.release_status }}
+
+      - name: Upload Android AAB to Google Play (staged rollout)
+        if: steps.play_check.outputs.can_publish == 'true' && steps.play_check.outputs.release_status == 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.play_check.outputs.package_name }}
+          releaseFiles: apps/android/release-artifacts/scace-v${{ needs.check-changesets.outputs.current_version }}.aab
+          track: ${{ steps.play_check.outputs.track }}
+          status: inProgress
+          userFraction: "0.1"
+
+      - name: Clean up temporary Android signing & Play Store credentials
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/android-play-service-account.json"
+          rm -f my-upload-key.jks
+          rm -f app/google-services.json
+          rm -f ../../.env
 
   docker-release:
     name: Smoke Test & Push Release GHCR Images
@@ -1014,4 +1257,40 @@ jobs:
       major_minor: ${{ needs.check-changesets.outputs.major_minor }}
       should_tag_version: true
       push_latest: ${{ github.ref == 'refs/heads/main' }}
+    secrets: inherit
+
+  pos-microsoft-store-release:
+    name: Publish POS to Microsoft Store (if enabled)
+    needs: [check-changesets, ci, publish-release, pos-desktop-release]
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' && needs.pos-desktop-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && vars.MSSTORE_PUBLISH_ENABLED != 'false' && (github.event_name != 'workflow_dispatch' || inputs.publish_microsoft_store) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-microsoft-store.yml
+    with:
+      app: pos
+      version: ${{ needs.check-changesets.outputs.current_version }}
+      app_id: ${{ vars.POS_MSSTORE_APP_ID || '' }}
+      artifact_name: scace-pos-windows-latest
+      flight_id: ${{ (github.event_name == 'workflow_dispatch' && inputs.msstore_flight_id) || vars.POS_MSSTORE_FLIGHT_ID || '' }}
+      no_commit: ${{ (github.event_name == 'workflow_dispatch' && inputs.msstore_no_commit) || vars.MSSTORE_NO_COMMIT == 'true' }}
+      enabled: ${{ vars.POS_MSSTORE_ENABLED == 'true' }}
+      dry_run: false
+    secrets: inherit
+
+  production-microsoft-store-release:
+    name: Publish Production to Microsoft Store (if enabled)
+    needs: [check-changesets, ci, publish-release, production-desktop-release]
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' && needs.production-desktop-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) && vars.MSSTORE_PUBLISH_ENABLED != 'false' && (github.event_name != 'workflow_dispatch' || inputs.publish_microsoft_store) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-microsoft-store.yml
+    with:
+      app: production
+      version: ${{ needs.check-changesets.outputs.current_version }}
+      app_id: ${{ vars.PRODUCTION_MSSTORE_APP_ID || '' }}
+      artifact_name: scace-production-windows-latest
+      flight_id: ${{ (github.event_name == 'workflow_dispatch' && inputs.msstore_flight_id) || vars.PRODUCTION_MSSTORE_FLIGHT_ID || '' }}
+      no_commit: ${{ (github.event_name == 'workflow_dispatch' && inputs.msstore_no_commit) || vars.MSSTORE_NO_COMMIT == 'true' }}
+      enabled: ${{ vars.PRODUCTION_MSSTORE_ENABLED == 'true' }}
+      dry_run: false
     secrets: inherit

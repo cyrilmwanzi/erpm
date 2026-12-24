@@ -1,0 +1,326 @@
+name: Reusable Microsoft Store Publish (POS & Production)
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: "Target desktop app identifier (pos or production)"
+        required: true
+        type: string
+      version:
+        description: "Semantic version string without leading v (e.g. 4.12.0)"
+        required: true
+        type: string
+      app_id:
+        description: "Microsoft Store Product ID (e.g. 9N...)"
+        required: false
+        type: string
+        default: ""
+      artifact_name:
+        description: "Optional GitHub Actions artifact name containing Windows installers from the current run"
+        required: false
+        type: string
+        default: ""
+      flight_id:
+        description: "Optional Microsoft Store flight ID for beta/testing submissions"
+        required: false
+        type: string
+        default: ""
+      no_commit:
+        description: "Stage submission in Partner Center without committing it live"
+        required: false
+        type: boolean
+        default: false
+      enabled:
+        description: "Feature flag allowing callers to gate publishing without failing"
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: "Validate credentials and readiness without submitting to Microsoft Store"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      MSSTORE_TENANT_ID:
+        required: false
+      MSSTORE_SELLER_ID:
+        required: false
+      MSSTORE_CLIENT_ID:
+        required: false
+      MSSTORE_CLIENT_SECRET:
+        required: false
+      POS_MSSTORE_APP_ID:
+        required: false
+      PRODUCTION_MSSTORE_APP_ID:
+        required: false
+      WINDOWS_CERTIFICATE_BASE64:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-microsoft-store:
+    name: Publish ${{ inputs.app }} to Microsoft Store
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Pre-flight credential and readiness check
+        id: preflight
+        shell: pwsh
+        env:
+          APP_ID_NAME: ${{ inputs.app }}
+          VERSION: ${{ inputs.version }}
+          INPUT_STORE_ID: ${{ inputs.app_id }}
+          POS_STORE_ID: ${{ secrets.POS_MSSTORE_APP_ID }}
+          PROD_STORE_ID: ${{ secrets.PRODUCTION_MSSTORE_APP_ID }}
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          FLIGHT_ID: ${{ inputs.flight_id }}
+          NO_COMMIT: ${{ inputs.no_commit }}
+          ENABLED: ${{ inputs.enabled }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          WIN_CERT_B64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if ($env:APP_ID_NAME -notin @('pos', 'production')) {
+            Write-Error "Unsupported app '$($env:APP_ID_NAME)'. Microsoft Store publishing is strictly for 'pos' or 'production' (never 'android')."
+            exit 1
+          }
+
+          $appSecretId = if ($env:APP_ID_NAME -eq 'pos') { $env:POS_STORE_ID } else { $env:PROD_STORE_ID }
+          $resolvedStoreId = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_STORE_ID)) {
+            $env:INPUT_STORE_ID.Trim()
+          } elseif (-not [string]::IsNullOrWhiteSpace($appSecretId)) {
+            $appSecretId.Trim()
+          } else {
+            ''
+          }
+
+          $missing = @()
+          if ([string]::IsNullOrWhiteSpace($env:TENANT_ID)) { $missing += 'MSSTORE_TENANT_ID' }
+          if ([string]::IsNullOrWhiteSpace($env:SELLER_ID)) { $missing += 'MSSTORE_SELLER_ID' }
+          if ([string]::IsNullOrWhiteSpace($env:CLIENT_ID)) { $missing += 'MSSTORE_CLIENT_ID' }
+          if ([string]::IsNullOrWhiteSpace($env:CLIENT_SECRET)) { $missing += 'MSSTORE_CLIENT_SECRET' }
+          if ([string]::IsNullOrWhiteSpace($resolvedStoreId)) {
+            $varName = if ($env:APP_ID_NAME -eq 'pos') { 'POS_MSSTORE_APP_ID' } else { 'PRODUCTION_MSSTORE_APP_ID' }
+            $missing += $varName
+          }
+
+          $hasCreds = ($missing.Count -eq 0)
+          $hasCert = (-not [string]::IsNullOrWhiteSpace($env:WIN_CERT_B64))
+          $canPublish = $false
+          $skipReason = ''
+
+          if ($env:ENABLED -ne 'true') {
+            $skipReason = "disabled via enabled=false / *_MSSTORE_ENABLED repository variable"
+          } elseif ($env:DRY_RUN -eq 'true') {
+            $skipReason = "dry_run=true (pre-flight validation only)"
+          } elseif (-not $hasCreds) {
+            $skipReason = "missing Microsoft Store credentials: $($missing -join ', ')"
+          } else {
+            $canPublish = $true
+          }
+
+          "store_id=$resolvedStoreId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "can_publish=$(([string]$canPublish).ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "has_cert=$(([string]$hasCert).ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "skip_reason=$skipReason" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $summary = @(
+            "### Microsoft Store Pre-Flight (``$($env:APP_ID_NAME)``)"
+            ""
+            "- **Version**: ``v$($env:VERSION)``"
+            "- **Store Product ID configured**: ``$([string](-not [string]::IsNullOrWhiteSpace($resolvedStoreId)))``"
+            "- **Partner Center API credentials configured**: ``$([string]($missing.Count -eq 0 -or ($missing.Count -eq 1 -and $missing[0] -like '*_MSSTORE_APP_ID')))``"
+            "- **Windows Authenticode cert configured**: ``$([string]$hasCert)``"
+            "- **Flight ID**: ``$(if ($env:FLIGHT_ID) { $env:FLIGHT_ID } else { 'none (default release)' })``"
+            "- **No-commit (draft review)**: ``$($env:NO_COMMIT)``"
+            "- **Publish to Microsoft Store**: ``$([string]$canPublish)``"
+          )
+          if ($skipReason) {
+            $summary += "- **Note**: Skipped — $skipReason. See ``docs/INTERNAL_STORE_PUBLISHING.md``."
+          }
+          $summary -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          if (-not $canPublish) {
+            Write-Host "Microsoft Store publish skipped for '$($env:APP_ID_NAME)': $skipReason"
+          }
+
+      - name: Download Windows installer artifact from current run
+        if: steps.preflight.outputs.can_publish == 'true' && inputs.artifact_name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: msstore-input
+
+      - name: Download Windows package from GitHub Release (when no run artifact provided)
+        if: steps.preflight.outputs.can_publish == 'true' && inputs.artifact_name == ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          APP_ID_NAME: ${{ inputs.app }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path msstore-input | Out-Null
+          $tag = "v$($env:VERSION)"
+          gh release download $tag `
+            --repo $env:GH_REPO `
+            --dir msstore-input `
+            --pattern "*.msixupload" `
+            --pattern "*.msix" `
+            --pattern "*.msi" `
+            --pattern "*.exe" `
+            --clobber
+          $files = Get-ChildItem -Path msstore-input -File
+          if (-not $files) {
+            Write-Error "No Windows installer assets (.msixupload, .msix, .msi, .exe) found in GitHub Release $tag."
+            exit 1
+          }
+
+      - name: Select best Windows package for Microsoft Store
+        id: pkg
+        if: steps.preflight.outputs.can_publish == 'true'
+        shell: pwsh
+        env:
+          APP_ID_NAME: ${{ inputs.app }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageDir = Join-Path $PWD "msstore-stage"
+          if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          $allFiles = Get-ChildItem -Path msstore-input -File -Recurse
+          # Prefer packaged MSIX/MSIXUPLOAD first, then MSI, then EXE
+          $candidate = $allFiles | Where-Object { $_.Extension -ieq '.msixupload' } | Sort-Object Name | Select-Object -First 1
+          if (-not $candidate) {
+            $candidate = $allFiles | Where-Object { $_.Extension -ieq '.msix' } | Sort-Object Name | Select-Object -First 1
+          }
+          if (-not $candidate) {
+            $expectedPrefix = if ($env:APP_ID_NAME -eq 'pos') { 'POS' } else { 'Production' }
+            $appScoped = $allFiles | Where-Object { $_.Name -match $expectedPrefix -or $_.Name -match $env:APP_ID_NAME }
+            $pool = if ($appScoped) { $appScoped } else { $allFiles }
+            $candidate = $pool | Where-Object { $_.Extension -ieq '.msi' } | Sort-Object Name | Select-Object -First 1
+            if (-not $candidate) {
+              $candidate = $pool | Where-Object { $_.Extension -ieq '.exe' } | Sort-Object Name | Select-Object -First 1
+            }
+          }
+
+          if (-not $candidate) {
+            Write-Error "No suitable Microsoft Store package (.msixupload, .msix, .msi, .exe) found in msstore-input."
+            exit 1
+          }
+
+          $dest = Join-Path $stageDir $candidate.Name
+          Copy-Item -Path $candidate.FullName -Destination $dest -Force
+          $ext = $candidate.Extension.ToLowerInvariant()
+          "package_path=$dest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "package_name=$($candidate.Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "package_ext=$ext" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Selected package for Microsoft Store: $($candidate.Name) ($ext)"
+
+      - name: Sign Windows package with Authenticode (if certificate configured)
+        if: steps.preflight.outputs.can_publish == 'true' && steps.preflight.outputs.has_cert == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          PACKAGE_PATH: ${{ steps.pkg.outputs.package_path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfxPath = Join-Path $env:RUNNER_TEMP "scace-windows-signing.pfx"
+          $cleanB64 = ($env:WINDOWS_CERTIFICATE_BASE64 -replace '\s+', '')
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($cleanB64))
+
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) {
+            Write-Error "signtool.exe was not found on the runner."
+            exit 1
+          }
+
+          & $signtool.FullName sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $env:PACKAGE_PATH
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Authenticode signing failed with exit code $LASTEXITCODE."
+            exit $LASTEXITCODE
+          }
+          Write-Host "Successfully Authenticode-signed $($env:PACKAGE_PATH)."
+
+      - name: Setup Microsoft Store Developer CLI
+        if: steps.preflight.outputs.can_publish == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Authenticate and publish to Microsoft Store
+        if: steps.preflight.outputs.can_publish == 'true'
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          STORE_ID: ${{ steps.preflight.outputs.store_id }}
+          PACKAGE_PATH: ${{ steps.pkg.outputs.package_path }}
+          PACKAGE_NAME: ${{ steps.pkg.outputs.package_name }}
+          PACKAGE_EXT: ${{ steps.pkg.outputs.package_ext }}
+          FLIGHT_ID: ${{ inputs.flight_id }}
+          NO_COMMIT: ${{ inputs.no_commit }}
+          APP_ID_NAME: ${{ inputs.app }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          msstore reconfigure `
+            --tenantId $env:MSSTORE_TENANT_ID `
+            --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID `
+            --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to configure Microsoft Store Developer CLI credentials."
+            exit $LASTEXITCODE
+          }
+
+          $publishArgs = @(
+            'publish',
+            '--appId', $env:STORE_ID,
+            '--input', $env:PACKAGE_PATH
+          )
+          if (-not [string]::IsNullOrWhiteSpace($env:FLIGHT_ID)) {
+            $publishArgs += @('--flight', $env:FLIGHT_ID.Trim())
+          }
+          if ($env:NO_COMMIT -eq 'true') {
+            $publishArgs += '--no-commit'
+          }
+
+          msstore @publishArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "msstore publish failed for $($env:APP_ID_NAME) with exit code $LASTEXITCODE."
+            exit $LASTEXITCODE
+          }
+
+          $mode = if ($env:NO_COMMIT -eq 'true') { 'draft (no-commit)' } else { 'committed' }
+          @(
+            ""
+            "Published ``$($env:APP_ID_NAME)`` **v$($env:VERSION)** (``$($env:PACKAGE_NAME)``) to Microsoft Store (**$mode**)."
+          ) -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Clean up temporary certificates and staged installers
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "scace-windows-signing.pfx"
+          if (Test-Path $pfxPath) { Remove-Item -Force $pfxPath -ErrorAction SilentlyContinue }
+          if (Test-Path "msstore-stage") { Remove-Item -Recurse -Force "msstore-stage" -ErrorAction SilentlyContinue }
+          if (Test-Path "msstore-input") { Remove-Item -Recurse -Force "msstore-input" -ErrorAction SilentlyContinue }

@@ -31,6 +31,30 @@ on:
         required: false
         type: string
         default: ''
+      publish_play_store:
+        description: 'Upload signed .aab to Google Play when credentials are configured'
+        required: false
+        type: boolean
+        default: true
+      play_store_track:
+        description: 'Google Play track'
+        required: false
+        type: choice
+        default: 'internal'
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      play_store_release_status:
+        description: 'Google Play release status'
+        required: false
+        type: choice
+        default: 'completed'
+        options:
+          - completed
+          - draft
+          - inProgress
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -115,9 +139,10 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Restore or create debug keystore
+      - name: Restore or create debug and upload keystores
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
 
@@ -197,6 +222,12 @@ jobs:
             chmod 600 debug.keystore
           fi
 
+          if [ -n "$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]')" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            chmod 600 my-upload-key.jks
+            echo "Restored upload keystore my-upload-key.jks."
+          fi
+
       - name: Configure environment secrets (if set)
         env:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -253,23 +284,48 @@ jobs:
       - name: Run Test Suite
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Application APK
+      - name: Build Application APK & AAB
+        id: android_build
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION: ${{ steps.versioning.outputs.target_version }}
+          CODE: ${{ steps.versioning.outputs.version_code }}
         run: |
-          ./gradlew :app:assembleDebug \
-            -PversionName="${{ steps.versioning.outputs.target_version }}" \
-            -PversionCode="${{ steps.versioning.outputs.version_code }}" \
-            --no-daemon
-
-      - name: Prepare Release Artifact
-        run: |
+          set -euo pipefail
           mkdir -p release-artifacts
-          APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          if [ -f "$APK_FILE" ]; then
-            cp "$APK_FILE" "release-artifacts/scace-v${{ steps.versioning.outputs.target_version }}.apk"
-            echo "Artifact ready: release-artifacts/scace-v${{ steps.versioning.outputs.target_version }}.apk"
+          HAS_SIGNED_AAB="false"
+
+          if [ -f my-upload-key.jks ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            ./gradlew :app:assembleRelease :app:bundleRelease \
+              -PversionName="$VERSION" \
+              -PversionCode="$CODE" \
+              --no-daemon
+            APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            AAB_FILE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            if [ -n "$AAB_FILE" ] && [ -f "$AAB_FILE" ]; then
+              cp "$AAB_FILE" "release-artifacts/scace-v${VERSION}.aab"
+              (cd release-artifacts && sha256sum "scace-v${VERSION}.aab" > "scace-v${VERSION}.aab.sha256")
+              echo "Artifact ready: release-artifacts/scace-v${VERSION}.aab"
+              HAS_SIGNED_AAB="true"
+            fi
+          else
+            ./gradlew :app:assembleDebug \
+              -PversionName="$VERSION" \
+              -PversionCode="$CODE" \
+              --no-daemon
+            APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+
+          if [ -n "$APK_FILE" ] && [ -f "$APK_FILE" ]; then
+            cp "$APK_FILE" "release-artifacts/scace-v${VERSION}.apk"
+            (cd release-artifacts && sha256sum "scace-v${VERSION}.apk" > "scace-v${VERSION}.apk.sha256")
+            echo "Artifact ready: release-artifacts/scace-v${VERSION}.apk"
           else
             echo "Error: APK not found!" && exit 1
           fi
+
+          echo "has_signed_aab=$HAS_SIGNED_AAB" >> "$GITHUB_OUTPUT"
 
       - name: Generate Changelog & Release Notes
         id: changelog
@@ -308,8 +364,102 @@ jobs:
           tag_name: ${{ steps.versioning.outputs.tag_name }}
           name: ${{ github.event.inputs.release_title || format('Scace Workforce {0}', steps.versioning.outputs.tag_name) }}
           body_path: release_notes.md
-          files: release-artifacts/*.apk
+          files: |
+            release-artifacts/*.apk
+            release-artifacts/*.aab
+            release-artifacts/*.sha256
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Evaluate Google Play upload readiness
+        id: play_check
+        env:
+          HAS_SIGNED_AAB: ${{ steps.android_build.outputs.has_signed_aab }}
+          GLOBAL_ENABLED: ${{ vars.PLAY_STORE_PUBLISH_ENABLED }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_ENABLED: ${{ inputs.publish_play_store }}
+          SA_RAW: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          SA_B64: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 }}
+          TRACK: ${{ (github.event_name == 'workflow_dispatch' && inputs.play_store_track) || vars.PLAY_STORE_TRACK || 'internal' }}
+          RELEASE_STATUS: ${{ (github.event_name == 'workflow_dispatch' && inputs.play_store_release_status) || vars.PLAY_STORE_RELEASE_STATUS || 'completed' }}
+          PACKAGE_NAME: ${{ vars.ANDROID_PLAY_PACKAGE_NAME || 'android.scace.io' }}
+          VERSION: ${{ steps.versioning.outputs.target_version }}
+          CODE: ${{ steps.versioning.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          CAN_PUBLISH="false"
+          SKIP_REASON=""
+          if [ "$GLOBAL_ENABLED" = "false" ]; then
+            SKIP_REASON="PLAY_STORE_PUBLISH_ENABLED variable is set to false"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_ENABLED" = "false" ]; then
+            SKIP_REASON="publish_play_store input is false"
+          elif [ "$HAS_SIGNED_AAB" != "true" ]; then
+            SKIP_REASON="signed .aab not built (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD missing)"
+          elif [ -z "$(printf '%s' "$SA_RAW" | tr -d '[:space:]')" ] && [ -z "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+            SKIP_REASON="PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 / PLAY_STORE_SERVICE_ACCOUNT_JSON not configured"
+          else
+            CAN_PUBLISH="true"
+            SA_FILE="${RUNNER_TEMP}/android-play-service-account.json"
+            if [ -n "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+              printf '%s' "$SA_B64" | tr -d '[:space:]' | base64 -d > "$SA_FILE"
+            else
+              printf '%s\n' "$SA_RAW" > "$SA_FILE"
+            fi
+            chmod 600 "$SA_FILE"
+            if command -v jq >/dev/null 2>&1; then
+              jq empty "$SA_FILE"
+            elif command -v python3 >/dev/null 2>&1; then
+              python3 -m json.tool "$SA_FILE" >/dev/null
+            fi
+            echo "SA_FILE=${SA_FILE}" >> "$GITHUB_ENV"
+          fi
+
+          {
+            echo "can_publish=$CAN_PUBLISH"
+            echo "track=$TRACK"
+            echo "release_status=$RELEASE_STATUS"
+            echo "package_name=$PACKAGE_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Android Google Play Publishing"
+            echo "- **Package**: \`${PACKAGE_NAME}\`"
+            echo "- **Version**: \`v${VERSION}\` (versionCode \`${CODE}\`)"
+            echo "- **Track / Status**: \`${TRACK}\` / \`${RELEASE_STATUS}\`"
+            if [ "$CAN_PUBLISH" = "true" ]; then
+              echo "- **Status**: Uploading signed \`.aab\` to Google Play"
+            else
+              echo "- **Status**: Skipped — ${SKIP_REASON}."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Android AAB to Google Play (standard release status)
+        if: steps.play_check.outputs.can_publish == 'true' && steps.play_check.outputs.release_status != 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.play_check.outputs.package_name }}
+          releaseFiles: release-artifacts/scace-v${{ steps.versioning.outputs.target_version }}.aab
+          track: ${{ steps.play_check.outputs.track }}
+          status: ${{ steps.play_check.outputs.release_status }}
+
+      - name: Upload Android AAB to Google Play (staged rollout)
+        if: steps.play_check.outputs.can_publish == 'true' && steps.play_check.outputs.release_status == 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.play_check.outputs.package_name }}
+          releaseFiles: release-artifacts/scace-v${{ steps.versioning.outputs.target_version }}.aab
+          track: ${{ steps.play_check.outputs.track }}
+          status: inProgress
+          userFraction: "0.1"
+
+      - name: Clean up temporary signing & Play Store credentials
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/android-play-service-account.json"
+          rm -f my-upload-key.jks
+          rm -f app/google-services.json
+          rm -f ../../.env

@@ -1,0 +1,367 @@
+name: Reusable Google Play Store Publish (Android Only)
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Semantic version string without leading v (e.g. 4.12.0)"
+        required: true
+        type: string
+      version_code:
+        description: "Monotonic Android integer versionCode"
+        required: true
+        type: string
+      package_name:
+        description: "Optional Google Play package name override (defaults to android.scace.io)"
+        required: false
+        type: string
+        default: "android.scace.io"
+      track:
+        description: "Google Play track (internal, alpha, beta, production)"
+        required: false
+        type: string
+        default: "internal"
+      release_status:
+        description: "Google Play release status (completed, draft, inProgress, halted)"
+        required: false
+        type: string
+        default: "completed"
+      rollout_fraction:
+        description: "Staged rollout fraction between 0 and 1 (used when release_status is inProgress)"
+        required: false
+        type: string
+        default: ""
+      attach_to_release:
+        description: "Attach the built .aab and .sha256 checksum to the v<version> GitHub Release"
+        required: false
+        type: boolean
+        default: true
+      enabled:
+        description: "Feature flag allowing callers to gate publishing without failing"
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: "Run pre-flight checks only without building or uploading"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      PLAY_STORE_SERVICE_ACCOUNT_JSON:
+        required: false
+      PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64:
+        required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      STORE_PASSWORD:
+        required: false
+      KEY_PASSWORD:
+        required: false
+      GOOGLE_SERVICES_JSON:
+        required: false
+      GOOGLE_SERVICES_JSON_BASE64:
+        required: false
+      SENTRY_DSN:
+        required: false
+      POSTHOG_API_KEY:
+        required: false
+      POSTHOG_HOST:
+        required: false
+      SCACE_OAUTH_CLIENT_ID:
+        required: false
+      SCACE_API_BASE_URL:
+        required: false
+      SCACE_AUTH_BASE_URL:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish-android-aab:
+    name: Build & Publish Scace Android AAB to Google Play
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Pre-flight credential and readiness check
+        id: preflight
+        env:
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          PACKAGE_NAME_INPUT: ${{ inputs.package_name }}
+          TRACK: ${{ inputs.track }}
+          RELEASE_STATUS: ${{ inputs.release_status }}
+          ENABLED: ${{ inputs.enabled }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SA_RAW: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          SA_B64: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.STORE_PASSWORD }}
+          KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          case "$TRACK" in
+            internal|alpha|beta|production) ;;
+            *)
+              echo "ERROR: Invalid Play Store track '$TRACK'."
+              exit 1
+              ;;
+          esac
+
+          case "$RELEASE_STATUS" in
+            completed|draft|inProgress|halted) ;;
+            *)
+              echo "ERROR: Invalid Play Store release status '$RELEASE_STATUS'."
+              exit 1
+              ;;
+          esac
+
+          if ! printf '%s' "$VERSION_CODE" | grep -Eq '^[0-9]+$'; then
+            echo "ERROR: Invalid Android versionCode '$VERSION_CODE'. Must be a positive integer."
+            exit 1
+          fi
+
+          RESOLVED_PKG="${PACKAGE_NAME_INPUT:-android.scace.io}"
+          ARTIFACT_NAME="scace-v${VERSION}.aab"
+          HAS_KS="false"
+          HAS_SA="false"
+
+          if [ -n "$(printf '%s' "$KS_B64" | tr -d '[:space:]')" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_PW" ]; then
+            HAS_KS="true"
+          fi
+          if [ -n "$(printf '%s' "$SA_RAW" | tr -d '[:space:]')" ] || [ -n "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+            HAS_SA="true"
+          fi
+
+          CAN_BUILD_AAB="false"
+          CAN_PUBLISH_PLAY="false"
+          MISSING=()
+
+          if [ "$ENABLED" != "true" ]; then
+            SKIP_REASON="disabled via enabled=false / PLAY_STORE_PUBLISH_ENABLED variable"
+          elif [ "$DRY_RUN" = "true" ]; then
+            SKIP_REASON="dry_run=true (pre-flight validation only)"
+          elif [ "$HAS_KS" != "true" ]; then
+            [ -z "$(printf '%s' "$KS_B64" | tr -d '[:space:]')" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+            [ -z "$STORE_PW" ] && MISSING+=("STORE_PASSWORD")
+            [ -z "$KEY_PW" ] && MISSING+=("KEY_PASSWORD")
+            SKIP_REASON="missing signing secrets: $(IFS=', '; echo "${MISSING[*]}")"
+          else
+            CAN_BUILD_AAB="true"
+            if [ "$HAS_SA" = "true" ]; then
+              CAN_PUBLISH_PLAY="true"
+              SKIP_REASON=""
+            else
+              SKIP_REASON="missing PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 / PLAY_STORE_SERVICE_ACCOUNT_JSON (signed .aab will still be built)"
+            fi
+          fi
+
+          {
+            echo "package_name=$RESOLVED_PKG"
+            echo "artifact_name=$ARTIFACT_NAME"
+            echo "can_build_aab=$CAN_BUILD_AAB"
+            echo "can_publish_play=$CAN_PUBLISH_PLAY"
+            echo "skip_reason=$SKIP_REASON"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Google Play Pre-Flight (\`android\`)"
+            echo ""
+            echo "- **Package**: \`${RESOLVED_PKG}\`"
+            echo "- **Version**: \`v${VERSION}\` (versionCode \`${VERSION_CODE}\`)"
+            echo "- **Track / Status**: \`${TRACK}\` / \`${RELEASE_STATUS}\`"
+            echo "- **Upload keystore configured**: \`${HAS_KS}\`"
+            echo "- **Play Store service account configured**: \`${HAS_SA}\`"
+            echo "- **Build signed AAB**: \`${CAN_BUILD_AAB}\`"
+            echo "- **Upload to Google Play**: \`${CAN_PUBLISH_PLAY}\`"
+            if [ -n "$SKIP_REASON" ]; then
+              echo "- **Note**: Skipped — ${SKIP_REASON}. See \`docs/INTERNAL_STORE_PUBLISHING.md\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$ENABLED" != "true" ] || [ "$CAN_BUILD_AAB" != "true" ]; then
+            echo "Play Store step skipped for Android: ${SKIP_REASON}"
+          elif [ "$CAN_PUBLISH_PLAY" != "true" ]; then
+            echo "Play Store upload skipped for Android: ${SKIP_REASON}"
+          fi
+
+      - name: Set up JDK 21
+        if: steps.preflight.outputs.can_build_aab == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache Robolectric Maven Artifacts
+        if: steps.preflight.outputs.can_build_aab == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-m2-robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-m2-robolectric-
+
+      - name: Setup Gradle
+        if: steps.preflight.outputs.can_build_aab == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-root-directory: apps/android
+
+      - name: Restore signing keystore and config
+        if: steps.preflight.outputs.can_build_aab == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST || vars.POSTHOG_HOST }}
+          SCACE_OAUTH_CLIENT_ID: ${{ secrets.SCACE_OAUTH_CLIENT_ID }}
+          SCACE_API_BASE_URL: ${{ secrets.SCACE_API_BASE_URL || vars.SCACE_API_BASE_URL }}
+          SCACE_AUTH_BASE_URL: ${{ secrets.SCACE_AUTH_BASE_URL || vars.SCACE_AUTH_BASE_URL }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+          chmod 600 my-upload-key.jks
+
+          : > ../../.env
+          for var_name in SENTRY_DSN POSTHOG_API_KEY POSTHOG_HOST SCACE_OAUTH_CLIENT_ID SCACE_API_BASE_URL SCACE_AUTH_BASE_URL; do
+            val="${!var_name}"
+            if [ -n "$(printf '%s' "$val" | tr -d '[:space:]')" ]; then
+              printf '%s=%s\n' "$var_name" "$val" >> ../../.env
+            fi
+          done
+
+          mkdir -p app
+          RAW_GS_NONBLANK=$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]')
+          B64_GS_CLEAN=$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ')
+          if [ -n "$RAW_GS_NONBLANK" ]; then
+            if printf '%s' "$RAW_GS_NONBLANK" | grep -q '^{'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+            fi
+          elif [ -n "$B64_GS_CLEAN" ]; then
+            printf '%s' "$B64_GS_CLEAN" | base64 -d > app/google-services.json
+          fi
+
+      - name: Build signed Android App Bundle
+        if: steps.preflight.outputs.can_build_aab == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION: ${{ inputs.version }}
+          CODE: ${{ inputs.version_code }}
+          ARTIFACT_NAME: ${{ steps.preflight.outputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          ./gradlew :app:bundleRelease \
+            -PversionName="$VERSION" \
+            -PversionCode="$CODE" \
+            --no-daemon
+          AAB_FILE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          if [ -z "$AAB_FILE" ] || [ ! -f "$AAB_FILE" ]; then
+            echo "ERROR: Built Android .aab file was not found!"
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          cp "$AAB_FILE" "release-artifacts/${ARTIFACT_NAME}"
+          (cd release-artifacts && sha256sum "$ARTIFACT_NAME" > "${ARTIFACT_NAME}.sha256")
+          echo "Built signed AAB: apps/android/release-artifacts/${ARTIFACT_NAME}"
+
+      - name: Attach AAB & checksum to GitHub Release
+        if: steps.preflight.outputs.can_build_aab == 'true' && inputs.attach_to_release && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          ARTIFACT_NAME: ${{ steps.preflight.outputs.artifact_name }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GH_REPO" --title "Scace ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            "release-artifacts/${ARTIFACT_NAME}" \
+            "release-artifacts/${ARTIFACT_NAME}.sha256" \
+            --repo "$GH_REPO" \
+            --clobber
+
+      - name: Prepare Google Play service account credentials
+        if: steps.preflight.outputs.can_publish_play == 'true'
+        env:
+          SA_RAW: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          SA_B64: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          SA_FILE="${RUNNER_TEMP}/play-service-account.json"
+          if [ -n "$(printf '%s' "$SA_B64" | tr -d '[:space:]')" ]; then
+            printf '%s' "$SA_B64" | tr -d '[:space:]' | base64 -d > "$SA_FILE"
+          elif [ -n "$(printf '%s' "$SA_RAW" | tr -d '[:space:]')" ]; then
+            printf '%s\n' "$SA_RAW" > "$SA_FILE"
+          else
+            echo "ERROR: No Play Store service account credential found."
+            exit 1
+          fi
+          chmod 600 "$SA_FILE"
+          if command -v jq >/dev/null 2>&1; then
+            jq empty "$SA_FILE"
+          elif command -v python3 >/dev/null 2>&1; then
+            python3 -m json.tool "$SA_FILE" >/dev/null
+          fi
+          echo "SA_FILE=${SA_FILE}" >> "$GITHUB_ENV"
+
+      - name: Upload AAB to Google Play (standard release status)
+        if: steps.preflight.outputs.can_publish_play == 'true' && inputs.release_status != 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.preflight.outputs.package_name }}
+          releaseFiles: apps/android/release-artifacts/${{ steps.preflight.outputs.artifact_name }}
+          track: ${{ inputs.track }}
+          status: ${{ inputs.release_status }}
+
+      - name: Upload AAB to Google Play (staged rollout)
+        if: steps.preflight.outputs.can_publish_play == 'true' && inputs.release_status == 'inProgress'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ env.SA_FILE }}
+          packageName: ${{ steps.preflight.outputs.package_name }}
+          releaseFiles: apps/android/release-artifacts/${{ steps.preflight.outputs.artifact_name }}
+          track: ${{ inputs.track }}
+          status: inProgress
+          userFraction: ${{ inputs.rollout_fraction || '0.1' }}
+
+      - name: Record Google Play publish result
+        if: steps.preflight.outputs.can_publish_play == 'true'
+        env:
+          PACKAGE_NAME: ${{ steps.preflight.outputs.package_name }}
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          TRACK: ${{ inputs.track }}
+          RELEASE_STATUS: ${{ inputs.release_status }}
+        run: |
+          {
+            echo ""
+            echo "Uploaded \`android\` (\`${PACKAGE_NAME}\`) **v${VERSION}** (versionCode \`${VERSION_CODE}\`) to Google Play track **\`${TRACK}\`** with status **\`${RELEASE_STATUS}\`**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary signing and Play Store credentials
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/play-service-account.json"
+          rm -f my-upload-key.jks
+          rm -f app/google-services.json
+          rm -f ../../.env

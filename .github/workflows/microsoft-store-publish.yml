@@ -1,0 +1,104 @@
+name: Publish Desktop Apps to Microsoft Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Desktop app(s) to publish to Microsoft Store"
+        type: choice
+        options:
+          - pos
+          - production
+          - both
+        default: both
+      version:
+        description: "Optional release version override without leading v (leave blank for current version)"
+        type: string
+        default: ""
+      flight_id:
+        description: "Optional Microsoft Store flight ID for beta/testing submissions"
+        type: string
+        default: ""
+      no_commit:
+        description: "Stage submission in Partner Center without committing it live"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validate credentials and readiness without submitting to Microsoft Store"
+        type: boolean
+        default: false
+
+concurrency:
+  group: msstore-publish-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute version
+        id: meta
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')" ]; then
+            VERSION="$(printf '%s' "$VERSION_INPUT" | tr -d '[:space:]')"
+            VERSION="${VERSION#v}"
+          else
+            node scripts/release.mjs check --github-commit > /tmp/release-meta.log 2>&1 || cat /tmp/release-meta.log
+            VERSION=$(grep '^current_version=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2 || true)
+            if [ -z "$VERSION" ]; then
+              VERSION=$(node -p "require('./package.json').version")
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Microsoft Store Publish Target"
+            echo ""
+            echo "- **Version**: \`v${VERSION}\`"
+            echo "- **Target**: \`${{ inputs.target }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-pos:
+    name: Publish Scace POS to Microsoft Store
+    needs: resolve-version
+    if: inputs.target == 'pos' || inputs.target == 'both'
+    uses: ./.github/workflows/reusable-microsoft-store.yml
+    with:
+      app: pos
+      version: ${{ needs.resolve-version.outputs.version }}
+      app_id: ${{ vars.POS_MSSTORE_APP_ID || '' }}
+      flight_id: ${{ inputs.flight_id || vars.POS_MSSTORE_FLIGHT_ID || '' }}
+      no_commit: ${{ inputs.no_commit }}
+      enabled: ${{ inputs.target == 'pos' || vars.POS_MSSTORE_ENABLED == 'true' }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit
+
+  publish-production:
+    name: Publish Scace Production to Microsoft Store
+    needs: resolve-version
+    if: inputs.target == 'production' || inputs.target == 'both'
+    uses: ./.github/workflows/reusable-microsoft-store.yml
+    with:
+      app: production
+      version: ${{ needs.resolve-version.outputs.version }}
+      app_id: ${{ vars.PRODUCTION_MSSTORE_APP_ID || '' }}
+      flight_id: ${{ inputs.flight_id || vars.PRODUCTION_MSSTORE_FLIGHT_ID || '' }}
+      no_commit: ${{ inputs.no_commit }}
+      enabled: ${{ inputs.target == 'production' || vars.PRODUCTION_MSSTORE_ENABLED == 'true' }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit

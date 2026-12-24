@@ -1,0 +1,114 @@
+name: Publish Android to Google Play Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Google Play track"
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+        default: internal
+      release_status:
+        description: "Google Play release status"
+        type: choice
+        options:
+          - completed
+          - draft
+          - inProgress
+        default: completed
+      rollout_fraction:
+        description: "Staged rollout fraction (0 < x < 1, e.g. 0.1) when release_status is inProgress"
+        type: string
+        default: ""
+      version_code_override:
+        description: "Optional integer versionCode override (leave blank to compute from package version)"
+        type: string
+        default: ""
+      attach_to_release:
+        description: "Also attach built .aab and .sha256 to the matching v<version> GitHub Release"
+        type: boolean
+        default: true
+      dry_run:
+        description: "Validate configuration and credentials without building or uploading"
+        type: boolean
+        default: false
+
+concurrency:
+  group: play-store-publish-android-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version & Android versionCode
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute version and versionCode
+        id: meta
+        env:
+          VERSION_CODE_OVERRIDE: ${{ inputs.version_code_override }}
+        run: |
+          set -euo pipefail
+          node scripts/release.mjs check --github-commit > /tmp/release-meta.log 2>&1 || cat /tmp/release-meta.log
+          VERSION=$(grep '^current_version=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2 || true)
+          CODE=$(grep '^android_version_code=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2 || true)
+
+          if [ -z "$VERSION" ]; then
+            VERSION=$(node -p "require('./package.json').version")
+          fi
+          if [ -n "$(printf '%s' "$VERSION_CODE_OVERRIDE" | tr -d '[:space:]')" ]; then
+            CODE="$(printf '%s' "$VERSION_CODE_OVERRIDE" | tr -d '[:space:]')"
+          elif [ -z "$CODE" ]; then
+            IFS='.' read -r MAJ MIN PAT <<< "$VERSION"
+            PAT="${PAT%%-*}"
+            CODE=$(( ${MAJ:-1} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
+          fi
+
+          if ! printf '%s' "$CODE" | grep -Eq '^[0-9]+$'; then
+            echo "ERROR: versionCode '$CODE' must be a positive integer."
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Google Play Publish Target (Android)"
+            echo ""
+            echo "- **Version**: \`v${VERSION}\`"
+            echo "- **versionCode**: \`${CODE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-android:
+    name: Publish Scace Workforce (Android)
+    needs: resolve-version
+    uses: ./.github/workflows/reusable-play-store.yml
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
+      version_code: ${{ needs.resolve-version.outputs.version_code }}
+      package_name: ${{ vars.ANDROID_PLAY_PACKAGE_NAME || 'android.scace.io' }}
+      track: ${{ inputs.track }}
+      release_status: ${{ inputs.release_status }}
+      rollout_fraction: ${{ inputs.rollout_fraction }}
+      attach_to_release: ${{ inputs.attach_to_release }}
+      enabled: true
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit
