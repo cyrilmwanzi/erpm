@@ -342,7 +342,12 @@ fn read_or_create_device_identifier() -> Result<String, String> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let pid = std::process::id();
-    let generated = format!("scace-prod-{}-{}-{:x}-{pid:x}", std::env::consts::OS, std::env::consts::ARCH, nanos);
+    let generated = format!(
+        "scace-prod-{}-{}-{:x}-{pid:x}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        nanos
+    );
     let _ = write_keyring_value(DEVICE_IDENTIFIER_KEY, &generated);
     Ok(generated)
 }
@@ -462,7 +467,11 @@ fn device_get_status(state: State<'_, AppRuntimeState>) -> Result<DeviceStatusPa
         .clone();
     let provisioned = read_device_credential().is_some();
     let has_checkin = provisioned && read_device_checkin_token().is_some();
-    let context_json = if provisioned { read_device_context() } else { None };
+    let context_json = if provisioned {
+        read_device_context()
+    } else {
+        None
+    };
     Ok(DeviceStatusPayload {
         provisioned,
         has_checkin,
@@ -476,7 +485,8 @@ async fn device_initialize(
     request: DeviceInitializeRequest,
     state: State<'_, AppRuntimeState>,
 ) -> Result<String, String> {
-    let (field_name, normalized_secret) = build_setup_credential_payload(&request.setup_credential)?;
+    let (field_name, normalized_secret) =
+        build_setup_credential_payload(&request.setup_credential)?;
     let base_url = state
         .api_base_url
         .lock()
@@ -497,7 +507,10 @@ async fn device_initialize(
     if let Some(name) = request.name {
         let trimmed = name.trim();
         if !trimmed.is_empty() {
-            payload.insert("name".to_string(), serde_json::Value::String(trimmed.to_string()));
+            payload.insert(
+                "name".to_string(),
+                serde_json::Value::String(trimmed.to_string()),
+            );
         }
     }
     payload.insert(
@@ -522,7 +535,10 @@ async fn device_initialize(
         .body(serde_json::Value::Object(payload).to_string())
         .send()
         .await
-        .map_err(|_| "Unable to reach the Scace server. Check your internet connection and try again.".to_string())?;
+        .map_err(|_| {
+            "Unable to reach the Scace server. Check your internet connection and try again."
+                .to_string()
+        })?;
 
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
@@ -559,8 +575,9 @@ async fn device_check_in(
     request: DeviceCheckInRequest,
     state: State<'_, AppRuntimeState>,
 ) -> Result<String, String> {
-    let device_cred = read_device_credential()
-        .ok_or_else(|| "This device must be set up with a setup code before signing in.".to_string())?;
+    let device_cred = read_device_credential().ok_or_else(|| {
+        "This device must be set up with a setup code before signing in.".to_string()
+    })?;
     let base_url = state
         .api_base_url
         .lock()
@@ -572,25 +589,37 @@ async fn device_check_in(
     if let Some(pin) = request.pin {
         let cleaned = pin.trim();
         if !cleaned.is_empty() {
-            payload.insert("pin".to_string(), serde_json::Value::String(cleaned.to_string()));
+            payload.insert(
+                "pin".to_string(),
+                serde_json::Value::String(cleaned.to_string()),
+            );
         }
     }
     if let Some(badge) = request.badge_code {
         let cleaned = badge.trim();
         if !cleaned.is_empty() {
-            payload.insert("badgeCode".to_string(), serde_json::Value::String(cleaned.to_string()));
+            payload.insert(
+                "badgeCode".to_string(),
+                serde_json::Value::String(cleaned.to_string()),
+            );
         }
     }
     if let Some(emp) = request.employee_code {
         let cleaned = emp.trim();
         if !cleaned.is_empty() {
-            payload.insert("employeeCode".to_string(), serde_json::Value::String(cleaned.to_string()));
+            payload.insert(
+                "employeeCode".to_string(),
+                serde_json::Value::String(cleaned.to_string()),
+            );
         }
     }
     if let Some(staff_id) = request.staff_id {
         let cleaned = staff_id.trim();
         if !cleaned.is_empty() {
-            payload.insert("staffId".to_string(), serde_json::Value::String(cleaned.to_string()));
+            payload.insert(
+                "staffId".to_string(),
+                serde_json::Value::String(cleaned.to_string()),
+            );
         }
     }
 
@@ -605,16 +634,22 @@ async fn device_check_in(
         .body(serde_json::Value::Object(payload).to_string())
         .send()
         .await
-        .map_err(|_| "Unable to reach the Scace server. Check your connection and try again.".to_string())?;
+        .map_err(|_| {
+            "Unable to reach the Scace server. Check your connection and try again.".to_string()
+        })?;
 
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(extract_error_message(&body, "Incorrect PIN. Please try again."));
+        return Err(extract_error_message(
+            &body,
+            "Incorrect PIN. Please try again.",
+        ));
     }
 
     let (maybe_token, redacted) = extract_and_strip_field(&body, "checkInToken");
-    let token = maybe_token.ok_or_else(|| "Server did not return an operator session.".to_string())?;
+    let token =
+        maybe_token.ok_or_else(|| "Server did not return an operator session.".to_string())?;
     write_keyring_value(DEVICE_CHECKIN_TOKEN_KEY, &token)?;
     Ok(redacted)
 }
@@ -1032,7 +1067,8 @@ mod tests {
 
     #[test]
     fn redacts_device_credential_and_checkin_token() {
-        let init_raw = r#"{"credential":"scace_dev_secret_999","device":{"id":"d1"},"branch":{"id":"b1"}}"#;
+        let init_raw =
+            r#"{"credential":"scace_dev_secret_999","device":{"id":"d1"},"branch":{"id":"b1"}}"#;
         let (cred, init_redacted) = super::extract_and_strip_field(init_raw, "credential");
         assert_eq!(cred.as_deref(), Some("scace_dev_secret_999"));
         assert!(!init_redacted.contains("scace_dev_secret_999"));
