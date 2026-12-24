@@ -101,6 +101,25 @@ function isS3NotFoundError(error: unknown): boolean {
   );
 }
 
+function isS3AccessDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const err = error as {
+    name?: unknown;
+    code?: unknown;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const name = typeof err.name === "string" ? err.name : "";
+  const code = typeof err.code === "string" ? err.code : "";
+  return (
+    name === "AccessDenied" ||
+    code === "AccessDenied" ||
+    name === "Forbidden" ||
+    code === "Forbidden"
+  );
+}
+
 function isBucketAlreadyExistsError(error: unknown): boolean {
   if (!error || typeof error !== "object") {
     return false;
@@ -196,18 +215,43 @@ export class RustfsService {
     }
   }
 
+  private async probeLiveEndpoint(): Promise<boolean> {
+    try {
+      const url = `${this.env.RUSTFS_ENDPOINT.replace(/\/+$/, "")}/minio/health/live`;
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async ping(): Promise<boolean> {
     if (this.useMock || !this.internalClient) {
       return true;
     }
 
     try {
-      await this.internalClient.send(new ListBucketsCommand({}));
+      await this.internalClient.send(new ListBucketsCommand({}), {
+        abortSignal: AbortSignal.timeout(3000),
+      });
       return true;
     } catch (error) {
+      const errName =
+        error && typeof error === "object"
+          ? (error as { name?: unknown }).name
+          : undefined;
+      if (errName === "TimeoutError" || errName === "AbortError") {
+        throw error;
+      }
       if (isS3ConnectionError(error)) {
         this.switchToMock(error instanceof Error ? error.message : undefined);
         return true;
+      }
+      if (isS3AccessDeniedError(error)) {
+        const live = await this.probeLiveEndpoint();
+        if (live) {
+          return true;
+        }
       }
       throw error;
     }

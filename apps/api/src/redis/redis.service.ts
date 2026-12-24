@@ -49,9 +49,30 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
-  async ping(): Promise<"PONG"> {
-    await this.ensureConnected();
-    return this.client.ping();
+  async ping(timeoutMs?: number): Promise<"PONG"> {
+    const run = async (): Promise<"PONG"> => {
+      await this.ensureConnected();
+      return this.client.ping();
+    };
+    if (!timeoutMs || timeoutMs <= 0) {
+      return run();
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        run(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Redis PING timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
   }
 
   async getJson<T>(key: string): Promise<T | null> {
