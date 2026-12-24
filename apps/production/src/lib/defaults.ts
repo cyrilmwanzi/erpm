@@ -5,7 +5,13 @@ import type {
   SessionUser,
 } from "@/src/types/scace";
 
-export const DEFAULT_API_BASE_URL = "https://api.scace.io";
+const ENV_API_BASE_URL =
+  typeof import.meta !== "undefined" &&
+  typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SCACE_API_URL === "string"
+    ? (import.meta as { env: Record<string, string | undefined> }).env.VITE_SCACE_API_URL?.trim() || ""
+    : "";
+
+export const DEFAULT_API_BASE_URL = ENV_API_BASE_URL || "https://api.scace.io";
 
 export const DEFAULT_CONNECTION: ConnectionConfig = {
   baseUrl: DEFAULT_API_BASE_URL,

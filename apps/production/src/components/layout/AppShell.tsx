@@ -29,7 +29,6 @@ import {
 } from "lucide-react";
 import { useScace } from "@/src/store/useScaceStore";
 import { cn } from "@/src/lib/utils";
-import { isTauriDesktop } from "@/src/lib/tauriBridge";
 import { ROLE_DEFINITIONS } from "@/src/lib/permissions";
 import { computeBakeryShortageBoard, computeFactoryShortageBoard } from "@/src/lib/productionMetrics";
 import { Badge } from "@scace/ui/badge";
@@ -143,7 +142,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   const navItems = isBakery ? bakeryNav : factoryNav;
-  const desktopRuntime = isTauriDesktop();
   const roleInfo = ROLE_DEFINITIONS[user.roleKey ?? "READ_ONLY"];
 
   const renderSidebar = (onSelect?: () => void) => (
@@ -216,8 +214,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {isBakery ? "Commercial Bakery" : "Factory Mode"}
           </span>
         </div>
-        <div className="flex items-center justify-between gap-1 px-1 text-[10px] text-muted-foreground font-mono">
-          <span className="truncate">{connection.orgName || "No org selected"}</span>
+        <div className="flex items-center justify-between gap-1 px-1 text-[10px] text-muted-foreground">
+          <span className="truncate">{connection.branchName || connection.orgName || "Workspace"}</span>
           <button
             type="button"
             onClick={() => {
@@ -226,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }}
             className="text-primary hover:underline cursor-pointer shrink-0 font-semibold"
           >
-            Setup
+            Preferences
           </button>
         </div>
       </div>
@@ -329,10 +327,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   />
                 }
               >
-                <span className="font-mono text-[10px] text-muted-foreground hidden sm:inline">
-                  {desktopRuntime ? "DESKTOP" : "WEB"}
-                </span>
-                <span className="h-3.5 w-px bg-border hidden sm:inline" />
                 <span className="font-medium text-foreground whitespace-nowrap">{user.name}</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
@@ -369,7 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => navigate("setup")}>
                   <Server className="h-3.5 w-3.5" />
-                  API &amp; Instance Setup
+                  Workspace Preferences
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => navigate(isBakery ? "b-settings" : "f-settings")}>
                   <Settings className="h-3.5 w-3.5" />
@@ -390,7 +384,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2 min-w-0">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {syncError ?? `${sectionErrorCount} API section(s) failed to load: ${Object.keys(sectionErrors).join(", ")}`}
+                {syncError ?? `Some workspace data could not be loaded (${sectionErrorCount}).`}
               </span>
             </div>
             <Button variant="outline" size="sm" onClick={() => void refreshAll()} disabled={isLoadingData}>

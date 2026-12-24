@@ -15,11 +15,28 @@ const KEYRING_SERVICE: &str = "io.scace.production.vault";
 const SESSION_TOKEN_KEY: &str = "scace_session_token";
 const LEGACY_API_TOKEN_KEY: &str = "scace_api_token";
 const API_BASE_URL_KEY: &str = "scace_api_base_url";
+const DEVICE_CREDENTIAL_KEY: &str = "scace_device_credential";
+const DEVICE_CHECKIN_TOKEN_KEY: &str = "scace_device_checkin_token";
+const DEVICE_CONTEXT_KEY: &str = "scace_device_context";
+const DEVICE_IDENTIFIER_KEY: &str = "scace_device_identifier";
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MIN_TIMEOUT_MS: u64 = 1_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const PASSWORD_OTP_VERIFY_PATH: &str = "/api/v1/auth/erp/sign-in/password-otp/verify";
 const SIGN_OUT_PATH: &str = "/api/auth/sign-out";
+const DEVICE_INITIALIZE_PATH: &str = "/api/v1/devices/initialize";
+const DEVICE_CHECK_IN_PATH: &str = "/api/v1/devices/check-in";
+const DEVICE_CHECK_OUT_PATH: &str = "/api/v1/devices/check-out";
+
+fn resolve_default_api_base_url() -> String {
+    let raw = option_env!("SCACE_API_BASE_URL")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_API_BASE_URL);
+    validate_api_base_url(raw)
+        .map(|u| normalize_origin(&u))
+        .unwrap_or_else(|_| DEFAULT_API_BASE_URL.to_string())
+}
 
 pub struct AppRuntimeState {
     api_base_url: Mutex<String>,
@@ -32,7 +49,7 @@ impl Default for AppRuntimeState {
             .and_then(|entry| entry.get_password().ok())
             .and_then(|raw| validate_api_base_url(&raw).ok())
             .map(|u| normalize_origin(&u))
-            .unwrap_or_else(|| DEFAULT_API_BASE_URL.to_string());
+            .unwrap_or_else(resolve_default_api_base_url);
         Self {
             api_base_url: Mutex::new(initial),
         }
@@ -69,6 +86,31 @@ pub struct DesktopInfo {
     pub arch: String,
     pub api_base_url: String,
     pub has_session: bool,
+    pub is_provisioned: bool,
+    pub has_checkin: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeviceStatusPayload {
+    pub provisioned: bool,
+    pub has_checkin: bool,
+    pub api_base_url: String,
+    pub context_json: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceInitializeRequest {
+    pub setup_credential: String,
+    pub name: Option<String>,
+    pub app_version: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceCheckInRequest {
+    pub pin: Option<String>,
+    pub badge_code: Option<String>,
+    pub employee_code: Option<String>,
+    pub staff_id: Option<String>,
 }
 
 fn validate_secret_key(key: &str) -> Result<(), String> {
@@ -243,10 +285,84 @@ fn delete_session_tokens() {
     }
 }
 
-/// Captures the session token from the Password+OTP verification response inside Rust,
-/// stores it directly in the OS keyring, and replaces the raw secret with a marker so the
-/// token never persists in browser JavaScript memory.
-fn extract_and_strip_session_token(body: &str) -> (Option<String>, String) {
+fn read_keyring_value(key: &str) -> Option<String> {
+    let entry = Entry::new(KEYRING_SERVICE, key).ok()?;
+    let val = entry.get_password().ok()?;
+    let cleaned = val.trim();
+    if cleaned.is_empty() || cleaned.chars().any(char::is_control) {
+        return None;
+    }
+    Some(cleaned.to_string())
+}
+
+fn write_keyring_value(key: &str, value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Credential value cannot be empty".into());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("Credential value contains invalid control characters".into());
+    }
+    let entry = Entry::new(KEYRING_SERVICE, key).map_err(|e| e.to_string())?;
+    entry.set_password(trimmed).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn delete_keyring_value(key: &str) {
+    if let Ok(entry) = Entry::new(KEYRING_SERVICE, key) {
+        let _ = entry.delete_credential();
+    }
+}
+
+fn read_device_credential() -> Option<String> {
+    read_keyring_value(DEVICE_CREDENTIAL_KEY)
+}
+
+fn read_device_checkin_token() -> Option<String> {
+    read_keyring_value(DEVICE_CHECKIN_TOKEN_KEY)
+}
+
+fn read_device_context() -> Option<String> {
+    let entry = Entry::new(KEYRING_SERVICE, DEVICE_CONTEXT_KEY).ok()?;
+    let val = entry.get_password().ok()?;
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn read_or_create_device_identifier() -> Result<String, String> {
+    if let Some(existing) = read_keyring_value(DEVICE_IDENTIFIER_KEY) {
+        return Ok(existing);
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let generated = format!("scace-prod-{}-{}-{:x}-{pid:x}", std::env::consts::OS, std::env::consts::ARCH, nanos);
+    let _ = write_keyring_value(DEVICE_IDENTIFIER_KEY, &generated);
+    Ok(generated)
+}
+
+fn build_setup_credential_payload(raw: &str) -> Result<(&'static str, String), String> {
+    let cleaned = raw.trim();
+    if cleaned.is_empty() {
+        return Err("Enter your setup code or setup token.".into());
+    }
+    if cleaned.chars().any(char::is_control) {
+        return Err("Setup credential contains invalid characters.".into());
+    }
+    if cleaned.starts_with("scace_dsetup_") {
+        Ok(("setupToken", cleaned.to_string()))
+    } else {
+        Ok(("setupCode", cleaned.to_ascii_uppercase()))
+    }
+}
+
+fn extract_and_strip_field(body: &str, field: &str) -> (Option<String>, String) {
     let Ok(mut json) = serde_json::from_str::<serde_json::Value>(body) else {
         return (None, body.to_string());
     };
@@ -254,13 +370,13 @@ fn extract_and_strip_session_token(body: &str) -> (Option<String>, String) {
         return (None, body.to_string());
     };
     let extracted = obj
-        .get("token")
+        .get(field)
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     if extracted.is_some() {
         obj.insert(
-            "token".to_string(),
+            field.to_string(),
             serde_json::Value::String("[stored-in-os-keyring]".to_string()),
         );
         let redacted = serde_json::to_string(&json).unwrap_or_else(|_| body.to_string());
@@ -268,6 +384,55 @@ fn extract_and_strip_session_token(body: &str) -> (Option<String>, String) {
     } else {
         (None, body.to_string())
     }
+}
+
+/// Captures the session token from the Password+OTP verification response inside Rust,
+/// stores it directly in the OS keyring, and replaces the raw secret with a marker so the
+/// token never persists in browser JavaScript memory.
+fn extract_and_strip_session_token(body: &str) -> (Option<String>, String) {
+    extract_and_strip_field(body, "token")
+}
+
+fn extract_error_message(body: &str, fallback: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(msg) = json.get("message") {
+            if let Some(s) = msg.as_str() {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            }
+            if let Some(arr) = msg.as_array() {
+                let joined: Vec<&str> = arr.iter().filter_map(|v| v.as_str()).collect();
+                if !joined.is_empty() {
+                    return joined.join(" ");
+                }
+            }
+        }
+        if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+            if !err.trim().is_empty() {
+                return err.trim().to_string();
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+fn build_redacted_device_context(json: &serde_json::Value) -> serde_json::Value {
+    let mut ctx = serde_json::Map::new();
+    for key in ["device", "branch", "workCenter", "requireUserCheckIn"] {
+        if let Some(val) = json.get(key) {
+            ctx.insert(key.to_string(), val.clone());
+        }
+    }
+    serde_json::Value::Object(ctx)
+}
+
+fn build_http_client(timeout_ms: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(timeout_ms))
+        .build()
+        .map_err(|e| format!("Failed to initialize secure connection: {e}"))
 }
 
 #[tauri::command]
@@ -283,7 +448,220 @@ fn desktop_info(state: State<'_, AppRuntimeState>) -> Result<DesktopInfo, String
         arch: std::env::consts::ARCH.to_string(),
         api_base_url: base_url,
         has_session: read_session_token().is_some(),
+        is_provisioned: read_device_credential().is_some(),
+        has_checkin: read_device_checkin_token().is_some(),
     })
+}
+
+#[tauri::command]
+fn device_get_status(state: State<'_, AppRuntimeState>) -> Result<DeviceStatusPayload, String> {
+    let base_url = state
+        .api_base_url
+        .lock()
+        .map_err(|_| "Failed to access runtime configuration".to_string())?
+        .clone();
+    let provisioned = read_device_credential().is_some();
+    let has_checkin = provisioned && read_device_checkin_token().is_some();
+    let context_json = if provisioned { read_device_context() } else { None };
+    Ok(DeviceStatusPayload {
+        provisioned,
+        has_checkin,
+        api_base_url: base_url,
+        context_json,
+    })
+}
+
+#[tauri::command]
+async fn device_initialize(
+    request: DeviceInitializeRequest,
+    state: State<'_, AppRuntimeState>,
+) -> Result<String, String> {
+    let (field_name, normalized_secret) = build_setup_credential_payload(&request.setup_credential)?;
+    let base_url = state
+        .api_base_url
+        .lock()
+        .map_err(|_| "Failed to read runtime configuration".to_string())?
+        .clone();
+    let url = build_target_url(&base_url, DEVICE_INITIALIZE_PATH)?;
+    let device_identifier = read_or_create_device_identifier()?;
+
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        field_name.to_string(),
+        serde_json::Value::String(normalized_secret),
+    );
+    payload.insert(
+        "deviceIdentifier".to_string(),
+        serde_json::Value::String(device_identifier),
+    );
+    if let Some(name) = request.name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            payload.insert("name".to_string(), serde_json::Value::String(trimmed.to_string()));
+        }
+    }
+    payload.insert(
+        "osVersion".to_string(),
+        serde_json::Value::String(format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH)),
+    );
+    payload.insert(
+        "appVersion".to_string(),
+        serde_json::Value::String(
+            request
+                .app_version
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        ),
+    );
+
+    let client = build_http_client(DEFAULT_TIMEOUT_MS)?;
+    let response = client
+        .post(url)
+        .header(CONTENT_TYPE, "application/json")
+        .header("accept", "application/json")
+        .body(serde_json::Value::Object(payload).to_string())
+        .send()
+        .await
+        .map_err(|_| "Unable to reach the Scace server. Check your internet connection and try again.".to_string())?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(extract_error_message(
+            &body,
+            "Invalid or expired setup code. Ask your administrator for a new setup code.",
+        ));
+    }
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "Unexpected response from server.".to_string())?;
+    let credential = parsed
+        .get("credential")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Server did not return a device credential.".to_string())?;
+
+    write_keyring_value(DEVICE_CREDENTIAL_KEY, credential)?;
+    delete_keyring_value(DEVICE_CHECKIN_TOKEN_KEY);
+    delete_session_tokens();
+
+    let context = build_redacted_device_context(&parsed);
+    let context_str = serde_json::to_string(&context).map_err(|e| e.to_string())?;
+    let entry = Entry::new(KEYRING_SERVICE, DEVICE_CONTEXT_KEY).map_err(|e| e.to_string())?;
+    entry.set_password(&context_str).map_err(|e| e.to_string())?;
+
+    Ok(context_str)
+}
+
+#[tauri::command]
+async fn device_check_in(
+    request: DeviceCheckInRequest,
+    state: State<'_, AppRuntimeState>,
+) -> Result<String, String> {
+    let device_cred = read_device_credential()
+        .ok_or_else(|| "This device must be set up with a setup code before signing in.".to_string())?;
+    let base_url = state
+        .api_base_url
+        .lock()
+        .map_err(|_| "Failed to read runtime configuration".to_string())?
+        .clone();
+    let url = build_target_url(&base_url, DEVICE_CHECK_IN_PATH)?;
+
+    let mut payload = serde_json::Map::new();
+    if let Some(pin) = request.pin {
+        let cleaned = pin.trim();
+        if !cleaned.is_empty() {
+            payload.insert("pin".to_string(), serde_json::Value::String(cleaned.to_string()));
+        }
+    }
+    if let Some(badge) = request.badge_code {
+        let cleaned = badge.trim();
+        if !cleaned.is_empty() {
+            payload.insert("badgeCode".to_string(), serde_json::Value::String(cleaned.to_string()));
+        }
+    }
+    if let Some(emp) = request.employee_code {
+        let cleaned = emp.trim();
+        if !cleaned.is_empty() {
+            payload.insert("employeeCode".to_string(), serde_json::Value::String(cleaned.to_string()));
+        }
+    }
+    if let Some(staff_id) = request.staff_id {
+        let cleaned = staff_id.trim();
+        if !cleaned.is_empty() {
+            payload.insert("staffId".to_string(), serde_json::Value::String(cleaned.to_string()));
+        }
+    }
+
+    let client = build_http_client(DEFAULT_TIMEOUT_MS)?;
+    let auth_header = HeaderValue::from_str(&format!("Bearer {device_cred}"))
+        .map_err(|_| "Invalid device credential state.".to_string())?;
+    let response = client
+        .post(url)
+        .header(AUTHORIZATION, auth_header)
+        .header(CONTENT_TYPE, "application/json")
+        .header("accept", "application/json")
+        .body(serde_json::Value::Object(payload).to_string())
+        .send()
+        .await
+        .map_err(|_| "Unable to reach the Scace server. Check your connection and try again.".to_string())?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(extract_error_message(&body, "Incorrect PIN. Please try again."));
+    }
+
+    let (maybe_token, redacted) = extract_and_strip_field(&body, "checkInToken");
+    let token = maybe_token.ok_or_else(|| "Server did not return an operator session.".to_string())?;
+    write_keyring_value(DEVICE_CHECKIN_TOKEN_KEY, &token)?;
+    Ok(redacted)
+}
+
+#[tauri::command]
+async fn device_check_out(
+    reason: Option<String>,
+    state: State<'_, AppRuntimeState>,
+) -> Result<bool, String> {
+    let maybe_device = read_device_credential();
+    let maybe_checkin = read_device_checkin_token();
+    if let (Some(device_cred), Some(checkin_token)) = (maybe_device, maybe_checkin) {
+        if let Ok(base_url) = state.api_base_url.lock().map(|g| g.clone()) {
+            if let Ok(url) = build_target_url(&base_url, DEVICE_CHECK_OUT_PATH) {
+                if let Ok(client) = build_http_client(10_000) {
+                    let body = serde_json::json!({
+                        "reason": reason.unwrap_or_else(|| "Operator signed out".to_string())
+                    })
+                    .to_string();
+                    if let (Ok(auth_val), Ok(ci_val)) = (
+                        HeaderValue::from_str(&format!("Bearer {device_cred}")),
+                        HeaderValue::from_str(&checkin_token),
+                    ) {
+                        let _ = client
+                            .post(url)
+                            .header(AUTHORIZATION, auth_val)
+                            .header("x-device-checkin-token", ci_val)
+                            .header(CONTENT_TYPE, "application/json")
+                            .body(body)
+                            .send()
+                            .await;
+                    }
+                }
+            }
+        }
+    }
+    delete_keyring_value(DEVICE_CHECKIN_TOKEN_KEY);
+    Ok(true)
+}
+
+#[tauri::command]
+fn device_unpair() -> Result<bool, String> {
+    delete_keyring_value(DEVICE_CREDENTIAL_KEY);
+    delete_keyring_value(DEVICE_CHECKIN_TOKEN_KEY);
+    delete_keyring_value(DEVICE_CONTEXT_KEY);
+    delete_session_tokens();
+    Ok(true)
 }
 
 #[tauri::command]
@@ -423,9 +801,21 @@ async fn api_proxy(
         }
     }
 
-    // Inject bearer session token exclusively inside Rust from the OS encrypted keyring.
+    // Inject device credential + operator check-in token (preferred on provisioned desktop)
+    // or user session token exclusively inside Rust from the OS encrypted keyring.
     if !request.skip_auth.unwrap_or(false) {
-        if let Some(token) = read_session_token() {
+        if let Some(device_cred) = read_device_credential() {
+            if let Ok(val) = HeaderValue::from_str(&format!("Bearer {device_cred}")) {
+                headers.insert(AUTHORIZATION, val);
+            }
+            if !headers.contains_key("x-device-checkin-token") {
+                if let Some(checkin_token) = read_device_checkin_token() {
+                    if let Ok(val) = HeaderValue::from_str(&checkin_token) {
+                        headers.insert("x-device-checkin-token", val);
+                    }
+                }
+            }
+        } else if let Some(token) = read_session_token() {
             if let Ok(val) = HeaderValue::from_str(&format!("Bearer {token}")) {
                 headers.insert(AUTHORIZATION, val);
             }
@@ -438,11 +828,7 @@ async fn api_proxy(
         .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
 
     // Disable automatic redirects so upstream cannot redirect credentials off the allowlisted origin.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(timeout_ms))
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+    let client = build_http_client(timeout_ms)?;
 
     let has_content_type = headers.contains_key(CONTENT_TYPE);
     let mut builder = client.request(method.clone(), url.clone()).headers(headers);
@@ -486,6 +872,21 @@ async fn api_proxy(
         } else {
             raw_body
         }
+    } else if ok && method == Method::POST && path_only == DEVICE_INITIALIZE_PATH {
+        let (maybe_cred, redacted) = extract_and_strip_field(&raw_body, "credential");
+        if let Some(cred) = maybe_cred {
+            write_keyring_value(DEVICE_CREDENTIAL_KEY, &cred)?;
+        }
+        redacted
+    } else if ok && method == Method::POST && path_only == DEVICE_CHECK_IN_PATH {
+        let (maybe_tok, redacted) = extract_and_strip_field(&raw_body, "checkInToken");
+        if let Some(tok) = maybe_tok {
+            write_keyring_value(DEVICE_CHECKIN_TOKEN_KEY, &tok)?;
+        }
+        redacted
+    } else if method == Method::POST && path_only == DEVICE_CHECK_OUT_PATH {
+        delete_keyring_value(DEVICE_CHECKIN_TOKEN_KEY);
+        raw_body
     } else if method == Method::POST && path_only == SIGN_OUT_PATH {
         delete_session_tokens();
         raw_body
@@ -518,6 +919,11 @@ pub fn run() {
             auth_has_session,
             auth_set_session_token,
             auth_clear_session,
+            device_get_status,
+            device_initialize,
+            device_check_in,
+            device_check_out,
+            device_unpair,
             api_proxy,
             vault_set_secret,
             vault_has_secret,
@@ -608,5 +1014,32 @@ mod tests {
         assert_eq!(tok.as_deref(), Some("secret-session-123"));
         assert!(!redacted.contains("secret-session-123"));
         assert!(redacted.contains("[stored-in-os-keyring]"));
+    }
+
+    #[test]
+    fn classifies_setup_tokens_and_short_codes() -> Result<(), String> {
+        let (field_tok, val_tok) = super::build_setup_credential_payload(" scace_dsetup_abc123 ")?;
+        assert_eq!(field_tok, "setupToken");
+        assert_eq!(val_tok, "scace_dsetup_abc123");
+
+        let (field_code, val_code) = super::build_setup_credential_payload(" abcd-1234 ")?;
+        assert_eq!(field_code, "setupCode");
+        assert_eq!(val_code, "ABCD-1234");
+
+        assert!(super::build_setup_credential_payload("   ").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn redacts_device_credential_and_checkin_token() {
+        let init_raw = r#"{"credential":"scace_dev_secret_999","device":{"id":"d1"},"branch":{"id":"b1"}}"#;
+        let (cred, init_redacted) = super::extract_and_strip_field(init_raw, "credential");
+        assert_eq!(cred.as_deref(), Some("scace_dev_secret_999"));
+        assert!(!init_redacted.contains("scace_dev_secret_999"));
+
+        let ci_raw = r#"{"checkInToken":"scace_chk_secret_111","operator":{"displayName":"Ada"}}"#;
+        let (chk, ci_redacted) = super::extract_and_strip_field(ci_raw, "checkInToken");
+        assert_eq!(chk.as_deref(), Some("scace_chk_secret_111"));
+        assert!(!ci_redacted.contains("scace_chk_secret_111"));
     }
 }

@@ -60,7 +60,6 @@ export function scrubStringValue(value: string): string {
   return value
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
     .replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, "Basic [REDACTED]")
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^:@\s/]*:[^@\s/]+@/gi, "$1[REDACTED]@")
     .replace(/\bscace_pat_[A-Za-z0-9_-]+/g, "[REDACTED_PAT]")
     .replace(/\bph[csx]_[A-Za-z0-9_-]+/g, "[REDACTED_POSTHOG_KEY]")
     .replace(

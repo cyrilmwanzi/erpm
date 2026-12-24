@@ -25,6 +25,63 @@ export interface DesktopInfo {
   arch: string;
   api_base_url: string;
   has_session: boolean;
+  is_provisioned?: boolean;
+  has_checkin?: boolean;
+}
+
+export interface DesktopDeviceContext {
+  device?: {
+    id: string;
+    name: string;
+    deviceCode?: string | null;
+    deviceType?: string;
+    organizationId?: string;
+    locationId?: string | null;
+    workCenterId?: string | null;
+    idleTimeoutMinutes?: number | null;
+    requireUserCheckIn?: boolean;
+  };
+  branch?: {
+    id: string;
+    name: string;
+    code?: string;
+  } | null;
+  workCenter?: {
+    id: string;
+    name: string;
+    code?: string;
+  } | null;
+  requireUserCheckIn?: boolean;
+}
+
+export interface DesktopDeviceStatus {
+  provisioned: boolean;
+  has_checkin: boolean;
+  api_base_url: string;
+  context: DesktopDeviceContext | null;
+}
+
+export interface DesktopOperatorCheckInResult {
+  checkInSession?: {
+    id: string;
+    status?: string;
+    checkedInAt?: string;
+    expiresAt?: string;
+  };
+  expiresAt?: string;
+  device?: DesktopDeviceContext["device"];
+  branch?: DesktopDeviceContext["branch"];
+  workCenter?: DesktopDeviceContext["workCenter"];
+  operator?: {
+    staffId?: string;
+    displayName?: string;
+    employeeCode?: string | null;
+    jobTitle?: string | null;
+    role?: string | null;
+    email?: string | null;
+    userId?: string;
+    memberId?: string;
+  };
 }
 
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -53,7 +110,12 @@ export function getRuntimeProductionConfig(): ProductionRuntimeConfig | null {
 
 export function getDefaultWebApiBaseUrl(): string {
   const cfg = getRuntimeProductionConfig();
-  const raw = cfg?.publicApiUrl?.trim() || cfg?.apiUrl?.trim() || "";
+  const envUrl =
+    typeof import.meta !== "undefined" &&
+    typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SCACE_API_URL === "string"
+      ? (import.meta as { env: Record<string, string | undefined> }).env.VITE_SCACE_API_URL?.trim() || ""
+      : "";
+  const raw = cfg?.publicApiUrl?.trim() || cfg?.apiUrl?.trim() || envUrl;
   if (raw) {
     return normalizeApiBaseUrl(raw);
   }
@@ -82,6 +144,7 @@ const PUBLIC_UNAUTH_PATHS = [
   "/api/auth/sign-in/email",
   "/api/auth/sign-in/email-otp",
   "/api/auth/sign-in/social",
+  "/api/v1/devices/initialize",
 ];
 
 export function isTauriDesktop(): boolean {
@@ -124,22 +187,22 @@ export function validateApiBaseUrl(
 ): { ok: true; normalized: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { ok: false, error: "API endpoint URL cannot be empty." };
+    return { ok: false, error: "Server address cannot be empty." };
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, error: "Enter a valid URL (for example https://api.scace.io)." };
+    return { ok: false, error: "Enter a valid server address." };
   }
   if (parsed.username || parsed.password) {
-    return { ok: false, error: "Credentials inside the API URL are not allowed." };
+    return { ok: false, error: "Credentials inside the server address are not allowed." };
   }
   if (parsed.search || parsed.hash) {
-    return { ok: false, error: "API base URL must not include query parameters or hashes." };
+    return { ok: false, error: "Server address must not include query parameters or hashes." };
   }
   if (isBlockedMetadataHost(parsed.hostname)) {
-    return { ok: false, error: "Link-local and unspecified IP addresses are not permitted." };
+    return { ok: false, error: "This server address is not permitted." };
   }
   if (parsed.protocol === "https:") {
     return { ok: true, normalized: parsed.origin };
@@ -149,7 +212,7 @@ export function validateApiBaseUrl(
   }
   return {
     ok: false,
-    error: "Use HTTPS for remote APIs, or HTTP only for localhost / 127.0.0.1 development.",
+    error: "A secure connection is required for remote servers.",
   };
 }
 
@@ -317,4 +380,92 @@ export async function deleteDesktopCredential(key: string): Promise<boolean> {
   if (!isTauriDesktop()) return false;
   const invoke = await getTauriInvoke();
   return invoke<boolean>("vault_delete_secret", { key });
+}
+
+function parseDeviceContext(raw: string | null | undefined): DesktopDeviceContext | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as DesktopDeviceContext;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getDesktopDeviceStatus(): Promise<DesktopDeviceStatus> {
+  if (!isTauriDesktop()) {
+    return {
+      provisioned: false,
+      has_checkin: false,
+      api_base_url: getDefaultWebApiBaseUrl(),
+      context: null,
+    };
+  }
+  const invoke = await getTauriInvoke();
+  const res = await invoke<{
+    provisioned: boolean;
+    has_checkin: boolean;
+    api_base_url: string;
+    context_json?: string | null;
+  }>("device_get_status");
+  return {
+    provisioned: Boolean(res.provisioned),
+    has_checkin: Boolean(res.has_checkin),
+    api_base_url: res.api_base_url || getDefaultWebApiBaseUrl(),
+    context: parseDeviceContext(res.context_json),
+  };
+}
+
+export async function initializeDesktopDevice(payload: {
+  setupCredential: string;
+  name?: string;
+}): Promise<DesktopDeviceContext> {
+  if (!isTauriDesktop()) {
+    throw new Error("Setup tokens are only available in the desktop app.");
+  }
+  const invoke = await getTauriInvoke();
+  const rawContext = await invoke<string>("device_initialize", {
+    request: {
+      setup_credential: payload.setupCredential.trim(),
+      name: payload.name?.trim() || null,
+    },
+  });
+  return parseDeviceContext(rawContext) ?? {};
+}
+
+export async function checkInDesktopOperator(payload: {
+  pin?: string;
+  badgeCode?: string;
+  employeeCode?: string;
+  staffId?: string;
+}): Promise<DesktopOperatorCheckInResult> {
+  if (!isTauriDesktop()) {
+    throw new Error("PIN sign-in is only available on provisioned desktop stations.");
+  }
+  const invoke = await getTauriInvoke();
+  const raw = await invoke<string>("device_check_in", {
+    request: {
+      pin: payload.pin?.trim() || null,
+      badge_code: payload.badgeCode?.trim() || null,
+      employee_code: payload.employeeCode?.trim() || null,
+      staff_id: payload.staffId?.trim() || null,
+    },
+  });
+  try {
+    return JSON.parse(raw) as DesktopOperatorCheckInResult;
+  } catch {
+    return {};
+  }
+}
+
+export async function checkOutDesktopOperator(reason?: string): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("device_check_out", { reason: reason ?? "Operator signed out" });
+}
+
+export async function unpairDesktopDevice(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  return invoke<boolean>("device_unpair");
 }

@@ -101,6 +101,7 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
     return { section: 'Operations', page: 'Suppliers & Vendors' };
   if (pathname.startsWith('/branches/')) return { section: 'Branches', page: 'Branch Detail' };
   if (pathname.startsWith('/branches')) return { section: 'Operations', page: 'Branches & Zones' };
+  if (pathname.startsWith('/devices')) return { section: 'Operations', page: 'Devices' };
   if (pathname.startsWith('/workflows'))
     return { section: 'Operations', page: 'Workflows & Automation' };
   if (pathname.startsWith('/staff/')) return { section: 'Workforce', page: 'Staff Profile' };
@@ -259,6 +260,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           label: 'Branches & Zones',
           icon: Building2,
           requiredPermission: { location: ['read'] },
+        },
+        {
+          to: '/devices',
+          label: 'Devices',
+          icon: Monitor,
+          requiredPermission: { device: ['read'] },
         },
         {
           to: '/workflows',

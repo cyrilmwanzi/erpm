@@ -714,19 +714,10 @@ describe('Scace Cloud UI Flows', () => {
     await waitFor(() => expect(onConfirmWebBranch).toHaveBeenCalledWith('loc-nairobi'));
   });
 
-  it('uses Machine Auth exclusively in Desktop Tauri runtime (Setup Code, RFC 8628 Device Code, and Cashier Check-In)', async () => {
+  it('requires Setup Code / Token exclusively on unprovisioned Desktop Tauri runtime before Cashier PIN Check-In', async () => {
     vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(true);
 
     const onPairTerminal = vi.fn().mockResolvedValue(undefined);
-    const onStartDeviceCode = vi.fn().mockResolvedValue({
-      deviceCode: 'dev-code-xyz',
-      userCode: 'WXYZ-1234',
-      verificationUri: 'https://auth.scace.io/oauth/device',
-      verificationUriComplete: 'https://auth.scace.io/oauth/device?user_code=WXYZ-1234',
-      expiresIn: 600,
-      interval: 5,
-    });
-    const onPollDeviceCode = vi.fn().mockResolvedValue({ status: 'APPROVED' });
     const onOperatorCheckIn = vi
       .fn()
       .mockRejectedValueOnce(new Error('Multiple staff share that PIN. Provide employee code.'))
@@ -736,14 +727,15 @@ describe('Scace Cloud UI Flows', () => {
       <SignInView
         isPaired={false}
         onPairTerminal={onPairTerminal}
-        onStartDeviceCode={onStartDeviceCode}
-        onPollDeviceCode={onPollDeviceCode}
         onOperatorCheckIn={onOperatorCheckIn}
       />,
     );
 
     expect(screen.queryByRole('button', { name: /sign in with scace auth/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /switch to local demo/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /device code/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /account sign-in/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/scace api host/i)).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/setup code or setup token/i), {
       target: { value: 'ABCD-1234' },
@@ -757,14 +749,6 @@ describe('Scace Cloud UI Flows', () => {
         }),
       ),
     );
-
-    // Verify RFC 8628 Device Code tab
-    fireEvent.click(screen.getByRole('tab', { name: /device code \(rfc 8628\)/i }));
-    fireEvent.click(screen.getByRole('button', { name: /request device code/i }));
-
-    await waitFor(() => expect(screen.getByText('WXYZ-1234')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /check approval now/i }));
-    await waitFor(() => expect(onPollDeviceCode).toHaveBeenCalledWith('dev-code-xyz'));
 
     // Paired state transitions to Cashier PIN / Badge Check-In
     rerender(
@@ -979,7 +963,7 @@ describe('Scace Cloud UI Flows', () => {
     );
   });
 
-  it('supports Email Sign-In on Web and Organization Account Sign-In + Branch Selection on Desktop', async () => {
+  it('supports Email Sign-In on Web and hides Account Sign-In on unprovisioned Desktop', async () => {
     vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
     const onSignInWebWithEmail = vi.fn().mockResolvedValue(undefined);
 
@@ -1009,48 +993,17 @@ describe('Scace Cloud UI Flows', () => {
     unmount();
 
     vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(true);
-    const onSignInDesktopUser = vi.fn().mockResolvedValue(undefined);
-    const onConfirmDesktopBranch = vi.fn().mockResolvedValue(undefined);
-
-    const { rerender } = render(
+    render(
       <SignInView
         apiBaseUrl="https://api.scace.io"
         isPaired={false}
-        onSignInDesktopUser={onSignInDesktopUser}
+        onPairTerminal={vi.fn().mockResolvedValue(undefined)}
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /account sign-in/i }));
-    fireEvent.change(screen.getByLabelText(/organization email/i), {
-      target: { value: 'desk@meridian.co.ke' },
-    });
-    fireEvent.change(screen.getByLabelText(/^password$/i), {
-      target: { value: 'DeskPass!' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /sign in to organization/i }));
-    await waitFor(() =>
-      expect(onSignInDesktopUser).toHaveBeenCalledWith({
-        apiBaseUrl: 'https://api.scace.io',
-        email: 'desk@meridian.co.ke',
-        password: 'DeskPass!',
-      }),
-    );
-
-    rerender(
-      <SignInView
-        isPaired={false}
-        desktopUser={{ id: 'usr-desk', name: 'Grace Wanjiku', email: 'desk@meridian.co.ke' }}
-        organizations={[{ id: 'org-1', name: 'Meridian Retail', role: 'CASHIER' }]}
-        selectedOrganizationId="org-1"
-        locations={[{ id: 'loc-nbo', code: 'NBO-01', name: 'Nairobi Flagship' }]}
-        selectedLocationId="loc-nbo"
-        onConfirmDesktopBranch={onConfirmDesktopBranch}
-      />,
-    );
-
-    expect(screen.getByText(/select workspace & branch/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /open register/i }));
-    await waitFor(() => expect(onConfirmDesktopBranch).toHaveBeenCalledWith('loc-nbo'));
+    expect(screen.queryByRole('tab', { name: /account sign-in/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /device code/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/setup code or setup token/i)).toBeInTheDocument();
   });
 
   it('highlights available scheduled shift check-in in SalesRegisterView', async () => {

@@ -9,13 +9,17 @@ import {
   setWebSessionToken,
 } from "@/src/lib/scaceApi";
 import {
+  checkInDesktopOperator,
+  checkOutDesktopOperator,
   clearDesktopSession,
+  type DesktopDeviceContext,
   getDefaultWebApiBaseUrl,
-  getDesktopApiBaseUrl,
-  hasDesktopSession,
+  getDesktopDeviceStatus,
+  initializeDesktopDevice,
   isTauriDesktop,
   normalizeApiBaseUrl,
   setDesktopApiBaseUrl,
+  unpairDesktopDevice,
 } from "@/src/lib/tauriBridge";
 import {
   getDefaultRouteForFacility,
@@ -187,6 +191,8 @@ interface ScaceContextValue {
   organizations: ApiOrganization[];
   locations: ApiLocation[];
   isAuthenticated: boolean;
+  isDeviceProvisioned: boolean;
+  deviceContext: DesktopDeviceContext | null;
   authChecked: boolean;
   isLoadingData: boolean;
   syncError: string | null;
@@ -207,6 +213,9 @@ interface ScaceContextValue {
   updateConnection: (patch: Partial<ConnectionConfig>) => void;
   configureApiBaseUrl: (rawUrl: string) => Promise<string>;
   testHealth: (candidateUrl?: string) => Promise<HealthProbeResult>;
+  provisionDevice: (setupCredential: string, name?: string) => Promise<DesktopDeviceContext>;
+  checkInWithPin: (payload: { pin: string; employeeCode?: string }) => Promise<void>;
+  unpairDevice: () => Promise<void>;
   startPasswordOtp: (email: string, password: string, rememberMe?: boolean) => Promise<PasswordOtpChallenge>;
   resendPasswordOtp: (challengeId: string, email: string) => Promise<PasswordOtpChallenge>;
   verifyPasswordOtp: (challengeId: string, email: string, otp: string, rememberMe?: boolean) => Promise<void>;
@@ -417,6 +426,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const [organizations, setOrganizations] = useState<ApiOrganization[]>([]);
   const [locations, setLocations] = useState<ApiLocation[]>([]);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isDeviceProvisioned, setIsDeviceProvisioned] = useState(false);
+  const [deviceContext, setDeviceContext] = useState<DesktopDeviceContext | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -528,11 +539,18 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const isDeviceProvisionedRef = useRef(isDeviceProvisioned);
+  isDeviceProvisionedRef.current = isDeviceProvisioned;
+
   const handleUnauthorized = useCallback(() => {
     if (unauthorizedHandledRef.current) return;
     unauthorizedHandledRef.current = true;
     clearWebSessionToken();
-    void clearDesktopSession().catch(() => undefined);
+    if (isTauriDesktop() && isDeviceProvisionedRef.current) {
+      void checkOutDesktopOperator("Session expired").catch(() => undefined);
+    } else {
+      void clearDesktopSession().catch(() => undefined);
+    }
     setIsAuthenticated(false);
     setUser(EMPTY_USER);
     resetOperationalState();
@@ -909,43 +927,113 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     [hydrateLocationsAndData, resetOperationalState],
   );
 
-  // Initial desktop config + session probe on mount
+  const hydrateProvisionedDeviceSession = useCallback(
+    async (client: ScaceSdk, fallbackCtx?: DesktopDeviceContext | null): Promise<void> => {
+      const currentRes = await client.devices.getCurrentContext();
+      const rec = currentRes as unknown as {
+        device?: DesktopDeviceContext["device"];
+        branch?: DesktopDeviceContext["branch"];
+        workCenter?: DesktopDeviceContext["workCenter"];
+        operator?: {
+          staffId?: string;
+          displayName?: string;
+          employeeCode?: string | null;
+          jobTitle?: string | null;
+          role?: string | null;
+          email?: string | null;
+          userId?: string;
+        } | null;
+      };
+      const dev = rec.device ?? fallbackCtx?.device;
+      const br = rec.branch ?? fallbackCtx?.branch ?? null;
+      const op = rec.operator ?? null;
+      if (!op) {
+        throw new Error("Operator sign-in required.");
+      }
+      const orgId = dev?.organizationId || connectionRef.current.orgId || "";
+      const roleKey = inferRoleKeyFromServerPermissions(op.role ?? "member", undefined);
+      setDeviceContext({
+        device: dev,
+        branch: br,
+        workCenter: rec.workCenter ?? fallbackCtx?.workCenter ?? null,
+        requireUserCheckIn: dev?.requireUserCheckIn ?? fallbackCtx?.requireUserCheckIn ?? true,
+      });
+      setUser({
+        id: String(op.userId ?? op.staffId ?? "operator"),
+        name: String(op.displayName || op.email || "Operator"),
+        role: op.jobTitle || ROLE_DEFINITIONS[roleKey].label,
+        roleKey,
+        serverRole: op.role ?? "operator",
+        badgeId: op.employeeCode ?? "",
+        terminalId: dev?.deviceCode ?? dev?.name ?? "STATION",
+        email: op.email ?? "",
+        facility: connectionRef.current.facilityMode,
+      });
+      connectionRef.current = {
+        ...connectionRef.current,
+        orgId,
+        branchId: br?.id ?? dev?.locationId ?? "",
+        branchName: br?.name ?? "",
+      };
+      setConnection((prev) => ({
+        ...prev,
+        orgId,
+        branchId: br?.id ?? dev?.locationId ?? "",
+        branchName: br?.name ?? "",
+      }));
+      setIsAuthenticated(true);
+      if (orgId) {
+        await hydrateLocationsAndData(client, orgId, br?.id ?? dev?.locationId ?? undefined);
+      }
+    },
+    [hydrateLocationsAndData],
+  );
+
+  // Initial desktop provisioning + session probe on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         if (isTauriDesktop()) {
-          const savedUrl = await getDesktopApiBaseUrl();
-          if (!cancelled && savedUrl) {
-            const normalized = normalizeApiBaseUrl(savedUrl);
+          const status = await getDesktopDeviceStatus();
+          if (cancelled) return;
+          if (status.api_base_url) {
+            const normalized = normalizeApiBaseUrl(status.api_base_url);
             connectionRef.current = { ...connectionRef.current, baseUrl: normalized };
             setConnection((prev) => ({ ...prev, baseUrl: normalized }));
           }
-          const hasTok = await hasDesktopSession();
-          if (hasTok && !cancelled) {
+          setIsDeviceProvisioned(status.provisioned);
+          setDeviceContext(status.context);
+          if (status.context?.device?.organizationId) {
+            const orgId = status.context.device.organizationId;
+            const branchId = status.context.branch?.id ?? status.context.device.locationId ?? "";
+            const branchName = status.context.branch?.name ?? "";
+            connectionRef.current = { ...connectionRef.current, orgId, branchId, branchName };
+            setConnection((prev) => ({ ...prev, orgId, branchId, branchName }));
+          }
+
+          if (status.provisioned && status.has_checkin) {
             const client = createScaceApiClient(() => connectionRef.current, {
               onUnauthorized: handleUnauthorized,
             });
             try {
-              const resolvedOrgId = await hydrateSession(client, connectionRef.current.orgId || undefined);
+              await hydrateProvisionedDeviceSession(client, status.context);
               if (!cancelled) {
-                const target = !resolvedOrgId
-                  ? { route: "setup" as RouteId }
-                  : (pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) });
+                const target =
+                  pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
                 navigate(target.route, target.entityId);
                 setPendingDeepLink(null);
               }
             } catch {
-              await clearDesktopSession().catch(() => undefined);
+              await checkOutDesktopOperator("Session expired").catch(() => undefined);
               if (!cancelled) {
                 setIsAuthenticated(false);
-                if (!isPublicRoute(nav.route)) navigate("signin");
+                navigate("signin");
               }
             }
-          } else if (!cancelled && !isPublicRoute(nav.route) && nav.route !== "not-found") {
+          } else if (!cancelled) {
+            setIsAuthenticated(false);
             navigate("signin");
-          } else if (!cancelled && typeof window !== "undefined" && (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/")) {
-            window.location.hash = navToHash(nav);
           }
         } else {
           const hasTok = hasWebSessionToken();
@@ -1051,6 +1139,97 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const provisionDevice = useCallback(
+    async (setupCredential: string, name?: string): Promise<DesktopDeviceContext> => {
+      const ctx = await initializeDesktopDevice({ setupCredential, name });
+      setIsDeviceProvisioned(true);
+      setDeviceContext(ctx);
+      const orgId = ctx.device?.organizationId ?? "";
+      const branchId = ctx.branch?.id ?? ctx.device?.locationId ?? "";
+      const branchName = ctx.branch?.name ?? "";
+      if (orgId || branchId) {
+        connectionRef.current = {
+          ...connectionRef.current,
+          ...(orgId ? { orgId } : {}),
+          branchId,
+          branchName,
+        };
+        setConnection((prev) => ({
+          ...prev,
+          ...(orgId ? { orgId } : {}),
+          branchId,
+          branchName,
+        }));
+      }
+      return ctx;
+    },
+    [],
+  );
+
+  const checkInWithPin = useCallback(
+    async (payload: { pin: string; employeeCode?: string }): Promise<void> => {
+      const res = await checkInDesktopOperator({
+        pin: payload.pin,
+        employeeCode: payload.employeeCode,
+      });
+      const dev = res.device ?? deviceContext?.device;
+      const br = res.branch ?? deviceContext?.branch ?? null;
+      const op = res.operator;
+      const orgId = dev?.organizationId || connectionRef.current.orgId || "";
+      const roleKey = inferRoleKeyFromServerPermissions(op?.role ?? "member", undefined);
+      setDeviceContext({
+        device: dev,
+        branch: br,
+        workCenter: res.workCenter ?? deviceContext?.workCenter ?? null,
+        requireUserCheckIn: dev?.requireUserCheckIn ?? true,
+      });
+      setUser({
+        id: String(op?.userId ?? op?.staffId ?? "operator"),
+        name: String(op?.displayName || op?.email || "Operator"),
+        role: op?.jobTitle || ROLE_DEFINITIONS[roleKey].label,
+        roleKey,
+        serverRole: op?.role ?? "operator",
+        badgeId: op?.employeeCode ?? "",
+        terminalId: dev?.deviceCode ?? dev?.name ?? "STATION",
+        email: op?.email ?? "",
+        facility: connectionRef.current.facilityMode,
+      });
+      connectionRef.current = {
+        ...connectionRef.current,
+        orgId,
+        branchId: br?.id ?? dev?.locationId ?? "",
+        branchName: br?.name ?? "",
+      };
+      setConnection((prev) => ({
+        ...prev,
+        orgId,
+        branchId: br?.id ?? dev?.locationId ?? "",
+        branchName: br?.name ?? "",
+      }));
+      setIsAuthenticated(true);
+      if (orgId) {
+        await hydrateLocationsAndData(api, orgId, br?.id ?? dev?.locationId ?? undefined);
+      }
+      const next = pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
+      setPendingDeepLink(null);
+      navigate(next.route, next.entityId);
+    },
+    [api, deviceContext, hydrateLocationsAndData, navigate, pendingDeepLink],
+  );
+
+  const unpairDevice = useCallback(async (): Promise<void> => {
+    await unpairDesktopDevice();
+    setIsDeviceProvisioned(false);
+    setDeviceContext(null);
+    setIsAuthenticated(false);
+    setUser(EMPTY_USER);
+    setOrganizations([]);
+    setLocations([]);
+    resetOperationalState();
+    navigate("signin");
+    toast.success("Station unlinked");
+  }, [navigate, resetOperationalState]);
+
   const startPasswordOtp = useCallback(
     async (email: string, password: string, rememberMe = true): Promise<PasswordOtpChallenge> => {
       const res = await api.auth.startPasswordOtpSignIn({
@@ -1097,7 +1276,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       const resolvedOrgId = await hydrateSession(api, res.activeOrganizationId ?? undefined);
       if (!resolvedOrgId) {
         navigate("setup");
-        toast.info("Select or configure an organization to continue.");
+        toast.info("Select an organization to continue.");
         return;
       }
       const next = pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
@@ -1108,6 +1287,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    if (isTauriDesktop() && isDeviceProvisionedRef.current) {
+      await checkOutDesktopOperator("Operator signed out").catch(() => undefined);
+      setIsAuthenticated(false);
+      setUser(EMPTY_USER);
+      resetOperationalState();
+      navigate("signin");
+      toast.success("Signed out");
+      return;
+    }
     try {
       await api.auth.signOut();
     } catch {
@@ -1121,7 +1309,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     setLocations([]);
     resetOperationalState();
     navigate("signin");
-    toast.success("Signed out and session cleared");
+    toast.success("Signed out");
   }, [api, navigate, resetOperationalState]);
 
   const selectOrganization = useCallback(
@@ -2240,6 +2428,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         organizations,
         locations,
         isAuthenticated,
+        isDeviceProvisioned,
+        deviceContext,
         authChecked,
         isLoadingData,
         syncError,
@@ -2258,6 +2448,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         updateConnection,
         configureApiBaseUrl,
         testHealth,
+        provisionDevice,
+        checkInWithPin,
+        unpairDevice,
         startPasswordOtp,
         resendPasswordOtp,
         verifyPasswordOtp,

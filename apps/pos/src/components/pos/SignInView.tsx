@@ -2,10 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   Building2,
-  Check,
   Cloud,
-  Copy,
-  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -16,10 +13,8 @@ import {
   MapPin,
   RefreshCw,
   Settings2,
-  Smartphone,
   Unlink,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@scace/ui/button';
 import { Input } from '@scace/ui/input';
 import { Label } from '@scace/ui/label';
@@ -108,11 +103,11 @@ export function SignInView({
   onSignInDesktopUser,
   onSelectDesktopOrganization,
   onConfirmDesktopBranch,
-  onSignOutDesktopUser,
+  onSignOutDesktopUser: _onSignOutDesktopUser,
   onRefreshLocations,
   onPairTerminal,
-  onStartDeviceCode,
-  onPollDeviceCode,
+  onStartDeviceCode: _onStartDeviceCode,
+  onPollDeviceCode: _onPollDeviceCode,
   onOperatorCheckIn,
   onUnpairTerminal,
 }: SignInViewProps) {
@@ -131,15 +126,9 @@ export function SignInView({
   const [accountPassword, setAccountPassword] = useState('');
   const [showAccountPassword, setShowAccountPassword] = useState(false);
 
-  // Desktop pairing tabs: setup code/token, RFC 8628 device code, or organization account sign-in
-  const [pairingTab, setPairingTab] = useState<'setup' | 'device-code' | 'user-signin'>('setup');
+  // Desktop pairing: setup code or setup token only
   const [pairingCredentialInput, setPairingCredentialInput] = useState('');
   const [terminalName, setTerminalName] = useState('Front Counter Till #1');
-  const [deviceOrgSlug, setDeviceOrgSlug] = useState('');
-  const [deviceChallenge, setDeviceChallenge] = useState<ScaceDeviceCodeStart | null>(null);
-  const [devicePollStatus, setDevicePollStatus] = useState<string>('idle');
-  const [devicePollIntervalSec, setDevicePollIntervalSec] = useState<number>(5);
-  const [copiedCode, setCopiedCode] = useState(false);
 
   // Desktop Operator Check-In state
   const [checkInMethod, setCheckInMethod] = useState<'pin' | 'badge'>('pin');
@@ -169,61 +158,15 @@ export function SignInView({
     }
   }, [locations, selectedLocationId, branchSelection]);
 
-  // RFC 8628 Device Code polling loop (Desktop only)
-  useEffect(() => {
-    if (!inTauri || isPaired || !deviceChallenge || !onPollDeviceCode) return;
-    if (devicePollStatus === 'DENIED' || devicePollStatus === 'EXPIRED' || devicePollStatus === 'APPROVED') {
-      return;
-    }
-
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      if (cancelled) return;
-      try {
-        const res = await onPollDeviceCode(deviceChallenge.deviceCode);
-        if (cancelled) return;
-        const normalized = res.status.toUpperCase();
-        setDevicePollStatus(normalized);
-        if (normalized === 'SLOW_DOWN') {
-          setDevicePollIntervalSec((prev) => prev + 5);
-        } else if (normalized === 'DENIED' || normalized === 'EXPIRED') {
-          setErrorMsg(
-            res.message ||
-              (normalized === 'EXPIRED'
-                ? 'Device authorization code expired. Request a new code.'
-                : 'Device authorization was denied.'),
-          );
-        } else if (normalized === 'APPROVED') {
-          setDeviceChallenge(null);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to check device authorization status.');
-      }
-    }, Math.max(2, devicePollIntervalSec) * 1000);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [
-    inTauri,
-    isPaired,
-    deviceChallenge,
-    devicePollStatus,
-    devicePollIntervalSec,
-    onPollDeviceCode,
-  ]);
-
   useEffect(() => {
     setSubmitting(false);
   }, [webUser, desktopUser, isPaired, oauthBusy]);
 
   const activeError = errorMsg || oauthError || '';
-  const activeAccountUser = !inTauri ? webUser : !isPaired ? desktopUser : null;
+  const activeAccountUser = !inTauri ? webUser : null;
   const activeOrgHandler = !inTauri ? onSelectWebOrganization : onSelectDesktopOrganization;
   const activeConfirmBranchHandler = !inTauri ? onConfirmWebBranch : onConfirmDesktopBranch;
-  const activeSignOutHandler = !inTauri ? onSignOutWeb : onSignOutDesktopUser;
+  const activeSignOutHandler = !inTauri ? onSignOutWeb : _onSignOutDesktopUser;
 
   const handleStartWebSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -308,61 +251,6 @@ export function SignInView({
     }
   };
 
-  const handleStartDeviceCodeFlow = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onStartDeviceCode) return;
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      const started = await onStartDeviceCode({
-        apiBaseUrl: cloudUrl.trim() || DEFAULT_SCACE_API_URL,
-        organizationSlug: deviceOrgSlug.trim() || undefined,
-        terminalName: terminalName.trim() || undefined,
-      });
-      setDeviceChallenge(started);
-      setDevicePollStatus('PENDING');
-      setDevicePollIntervalSec(Math.max(3, started.interval || 5));
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to request device authorization code.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleManualPollDeviceCode = async () => {
-    if (!deviceChallenge || !onPollDeviceCode) return;
-    setErrorMsg('');
-    setSubmitting(true);
-    try {
-      const res = await onPollDeviceCode(deviceChallenge.deviceCode);
-      const normalized = res.status.toUpperCase();
-      setDevicePollStatus(normalized);
-      if (normalized === 'APPROVED') {
-        setDeviceChallenge(null);
-      } else if (normalized === 'DENIED' || normalized === 'EXPIRED') {
-        setErrorMsg(res.message || `Device code ${normalized.toLowerCase()}.`);
-      } else {
-        toast.info('Still awaiting approval in Scace Auth.');
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to poll device code.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleCopyUserCode = async () => {
-    if (!deviceChallenge) return;
-    try {
-      await navigator.clipboard.writeText(deviceChallenge.userCode);
-      setCopiedCode(true);
-      toast.success('Device code copied');
-      setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      toast.error('Clipboard access unavailable');
-    }
-  };
-
   const handleCheckInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onOperatorCheckIn) return;
@@ -434,9 +322,7 @@ export function SignInView({
                 {inTauri
                   ? isPaired
                     ? `${deviceContext?.branch?.name ?? 'Bound Branch'} · ${deviceContext?.device?.deviceCode ?? 'Desktop Terminal'}`
-                    : desktopUser
-                      ? `${desktopUser.email || desktopUser.name || 'Signed In'} · Select Branch`
-                      : 'Desktop Terminal & Organization Auth'
+                    : 'Desktop Terminal Setup'
                   : webUser
                     ? `${webUser.email || webUser.name || 'Signed In'} · Select Branch`
                     : 'Web Register Sign-In'}
@@ -448,7 +334,7 @@ export function SignInView({
             className={cn(
               'text-[11px] font-medium whitespace-nowrap',
               inTauri
-                ? isPaired || desktopUser
+                ? isPaired
                   ? 'text-success'
                   : 'text-info'
                 : webUser
@@ -461,9 +347,7 @@ export function SignInView({
                 ? machineAuthStatus?.authKind === 'OAUTH_BEARER'
                   ? 'Device Authorized'
                   : 'Terminal Paired'
-                : desktopUser
-                  ? 'Account Authorized'
-                  : 'Unpaired'
+                : 'Setup Required'
               : webUser
                 ? 'Authorized'
                 : webAuthTab === 'email'
@@ -824,340 +708,64 @@ export function SignInView({
           </section>
         )}
 
-        {/* DESKTOP POS AUTHORIZATION (Setup Code / Token + RFC 8628 Device Code + Account Sign-In) */}
-        {inTauri && !isPaired && !desktopUser && (
+        {/* DESKTOP POS AUTHORIZATION (Setup Code / Token ONLY before PIN sign-in) */}
+        {inTauri && !isPaired && (
           <section className="bg-card border border-border rounded-md p-6 flex flex-col gap-4">
             <div>
               <h1 className="font-display text-lg font-semibold text-foreground">
                 Authorize Desktop Terminal
               </h1>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Pair this machine with a setup credential, device code, or sign in to your
-                organization account.
+                Enter the one-time setup code or setup token created by your administrator in
+                Devices. After pairing, cashiers sign in with their PIN.
               </p>
             </div>
 
-            <div
-              role="tablist"
-              aria-label="Desktop authorization method"
-              className="grid grid-cols-3 gap-1 rounded-md bg-muted p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pairingTab === 'setup'}
-                onClick={() => {
-                  setPairingTab('setup');
-                  setErrorMsg('');
-                }}
-                className={cn(
-                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
-                  pairingTab === 'setup'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Setup Code / Token
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pairingTab === 'device-code'}
-                onClick={() => {
-                  setPairingTab('device-code');
-                  setErrorMsg('');
-                }}
-                className={cn(
-                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
-                  pairingTab === 'device-code'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Device Code (RFC 8628)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pairingTab === 'user-signin'}
-                onClick={() => {
-                  setPairingTab('user-signin');
-                  setErrorMsg('');
-                }}
-                className={cn(
-                  'py-1.5 px-2 rounded-sm text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap',
-                  pairingTab === 'user-signin'
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                Account Sign-In
-              </button>
-            </div>
-
-            {pairingTab === 'setup' ? (
-              <form onSubmit={handlePairingSubmit} className="flex flex-col gap-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-api-url">Scace API Host</Label>
-                  <Input
-                    id="scace-api-url"
-                    type="url"
-                    value={cloudUrl}
-                    onChange={(e) => setCloudUrl(e.target.value)}
-                    placeholder="https://api.scace.io"
-                    className="font-mono-tabular text-xs"
-                    required
+            <form onSubmit={handlePairingSubmit} className="flex flex-col gap-3.5">
+              <div className="space-y-1.5">
+                <Label htmlFor="scace-setup-credential">Setup Code or Setup Token</Label>
+                <div className="relative">
+                  <Link2
+                    className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
                   />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-setup-credential">Setup Code or Setup Token</Label>
-                  <div className="relative">
-                    <Link2
-                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      id="scace-setup-credential"
-                      type="text"
-                      value={pairingCredentialInput}
-                      onChange={(e) => setPairingCredentialInput(e.target.value)}
-                      placeholder="ABCD-EFGH or scace_dsetup_..."
-                      className="pl-9 font-mono-tabular text-xs"
-                      autoComplete="off"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-terminal-name">Terminal Label (Optional)</Label>
                   <Input
-                    id="scace-terminal-name"
+                    id="scace-setup-credential"
                     type="text"
-                    value={terminalName}
-                    onChange={(e) => setTerminalName(e.target.value)}
-                    placeholder="Front Counter Till #1"
-                    className="text-xs"
-                  />
-                </div>
-
-                {activeError && (
-                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                    {activeError}
-                  </p>
-                )}
-
-                <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
-                  <Cloud className="w-4 h-4" aria-hidden="true" />
-                  <span>{submitting ? 'Pairing Terminal...' : 'Initialize & Pair Terminal'}</span>
-                </Button>
-              </form>
-            ) : pairingTab === 'user-signin' ? (
-              <form onSubmit={handleAccountEmailSubmit} className="flex flex-col gap-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="desktop-user-api-url">Scace API Host</Label>
-                  <Input
-                    id="desktop-user-api-url"
-                    type="url"
-                    value={cloudUrl}
-                    onChange={(e) => setCloudUrl(e.target.value)}
-                    placeholder="https://api.scace.io"
-                    className="font-mono-tabular text-xs"
+                    value={pairingCredentialInput}
+                    onChange={(e) => setPairingCredentialInput(e.target.value)}
+                    placeholder="ABCD-EFGH or scace_dsetup_..."
+                    className="pl-9 font-mono-tabular text-xs"
+                    autoComplete="off"
+                    autoFocus
                     required
                   />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="desktop-user-email">Organization Email</Label>
-                  <Input
-                    id="desktop-user-email"
-                    type="email"
-                    value={accountEmail}
-                    onChange={(e) => setAccountEmail(e.target.value)}
-                    placeholder="cashier@company.com"
-                    autoComplete="email"
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="desktop-user-password">Password</Label>
-                  <div className="relative">
-                    <KeyRound
-                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      id="desktop-user-password"
-                      type={showAccountPassword ? 'text' : 'password'}
-                      value={accountPassword}
-                      onChange={(e) => setAccountPassword(e.target.value)}
-                      placeholder="Enter account password"
-                      className="pl-9 pr-9"
-                      autoComplete="current-password"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAccountPassword((v) => !v)}
-                      aria-label={showAccountPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                      {showAccountPassword ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {activeError && (
-                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                    {activeError}
-                  </p>
-                )}
-
-                <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
-                  <LogIn className="w-4 h-4" aria-hidden="true" />
-                  <span>{submitting ? 'Signing In...' : 'Sign In to Organization'}</span>
-                </Button>
-              </form>
-            ) : !deviceChallenge ? (
-              <form onSubmit={handleStartDeviceCodeFlow} className="flex flex-col gap-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-device-api-url">Scace API Host</Label>
-                  <Input
-                    id="scace-device-api-url"
-                    type="url"
-                    value={cloudUrl}
-                    onChange={(e) => setCloudUrl(e.target.value)}
-                    placeholder="https://api.scace.io"
-                    className="font-mono-tabular text-xs"
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-device-org">Organization Slug (Optional)</Label>
-                  <Input
-                    id="scace-device-org"
-                    type="text"
-                    value={deviceOrgSlug}
-                    onChange={(e) => setDeviceOrgSlug(e.target.value)}
-                    placeholder="e.g. meridian-logistics"
-                    className="font-mono-tabular text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="scace-device-terminal-name">Terminal Label (Optional)</Label>
-                  <Input
-                    id="scace-device-terminal-name"
-                    type="text"
-                    value={terminalName}
-                    onChange={(e) => setTerminalName(e.target.value)}
-                    placeholder="Front Counter Till #1"
-                    className="text-xs"
-                  />
-                </div>
-
-                {activeError && (
-                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                    {activeError}
-                  </p>
-                )}
-
-                <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
-                  <Smartphone className="w-4 h-4" aria-hidden="true" />
-                  <span>{submitting ? 'Requesting Code...' : 'Request Device Code'}</span>
-                </Button>
-              </form>
-            ) : (
-              <div className="flex flex-col gap-4">
-                <div className="rounded-md border border-border bg-surface-low p-4 text-center space-y-2">
-                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
-                    Enter this code in Scace Auth
-                  </p>
-                  <div className="flex items-center justify-center gap-2">
-                    <span className="font-mono-tabular text-2xl font-bold tracking-widest text-foreground">
-                      {deviceChallenge.userCode}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      aria-label="Copy device user code"
-                      onClick={() => void handleCopyUserCode()}
-                    >
-                      {copiedCode ? (
-                        <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Visit{' '}
-                    <span className="font-mono-tabular font-medium text-foreground break-all">
-                      {deviceChallenge.verificationUri}
-                    </span>{' '}
-                    on another device and pick the branch for this terminal.
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground px-1">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" aria-hidden="true" />
-                    <span>
-                      {devicePollStatus === 'SLOW_DOWN'
-                        ? 'Slowing poll interval...'
-                        : 'Waiting for authorization...'}
-                    </span>
-                  </span>
-                  <a
-                    href={deviceChallenge.verificationUriComplete || deviceChallenge.verificationUri}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-primary font-medium hover:underline"
-                  >
-                    <span>Open Verification</span>
-                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  </a>
-                </div>
-
-                {activeError && (
-                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                    {activeError}
-                  </p>
-                )}
-
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setDeviceChallenge(null);
-                      setDevicePollStatus('idle');
-                      setErrorMsg('');
-                    }}
-                  >
-                    Start Over
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={submitting}
-                    onClick={() => void handleManualPollDeviceCode()}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Check Approval Now</span>
-                  </Button>
                 </div>
               </div>
-            )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="scace-terminal-name">Terminal Label (Optional)</Label>
+                <Input
+                  id="scace-terminal-name"
+                  type="text"
+                  value={terminalName}
+                  onChange={(e) => setTerminalName(e.target.value)}
+                  placeholder="Front Counter Till #1"
+                  className="text-xs"
+                />
+              </div>
+
+              {activeError && (
+                <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                  {activeError}
+                </p>
+              )}
+
+              <Button type="submit" size="lg" disabled={submitting} className="w-full mt-1">
+                <Cloud className="w-4 h-4" aria-hidden="true" />
+                <span>{submitting ? 'Pairing Terminal...' : 'Initialize & Pair Terminal'}</span>
+              </Button>
+            </form>
           </section>
         )}
 

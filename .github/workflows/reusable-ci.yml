@@ -176,6 +176,9 @@ jobs:
         run: bun run --cwd apps/production test
 
       - name: Build production bundle
+        env:
+          SCACE_API_BASE_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
+          VITE_SCACE_API_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
         run: bun run --cwd apps/production build
 
   production-rust:

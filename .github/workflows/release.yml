@@ -426,6 +426,9 @@ jobs:
         run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
 
       - name: Build POS web bundle
+        env:
+          SCACE_API_BASE_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
+          VITE_SCACE_API_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
         run: bun --filter pos build
 
       - name: Package POS web bundle
@@ -556,6 +559,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build POS Tauri installer
+        env:
+          SCACE_API_BASE_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
+          VITE_SCACE_API_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
         run: bun --filter pos tauri build ${{ matrix.args }}
 
       - name: Stage POS desktop installers
@@ -657,6 +663,9 @@ jobs:
         run: bun run db:generate && bun --filter @scace/db build && bun --filter @scace/sdk build
 
       - name: Build Production web bundle
+        env:
+          SCACE_API_BASE_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
+          VITE_SCACE_API_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
         run: bun --filter react-example build
 
       - name: Package Production web bundle
@@ -790,6 +799,9 @@ jobs:
 
       - name: Build Production Tauri installer
         working-directory: apps/production
+        env:
+          SCACE_API_BASE_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
+          VITE_SCACE_API_URL: ${{ vars.SCACE_API_BASE_URL || secrets.SCACE_API_BASE_URL || 'https://api.scace.io' }}
         run: bunx --yes @tauri-apps/cli@2.12.6 build ${{ matrix.args }}
 
       - name: Stage Production desktop installers
