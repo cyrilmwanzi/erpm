@@ -287,7 +287,7 @@ export class MeController {
       },
       activeOrganizationId: effectiveActiveOrganizationId,
       activePermissions,
-      ...(requestedOrganization ? { requestedOrganization } : {}),
+      requestedOrganization: requestedOrganization ?? null,
       authContext: authContext ?? null,
       crmPlatformConfigured,
       organizations: orderedMemberships.map((m) => {

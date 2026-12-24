@@ -169,6 +169,8 @@ function isRealActorUserId(userId?: string | null): userId is string {
 interface StoredPreorderWorkflowMeta {
   stage?:
     | "INITIALIZING"
+    | "AWAITING_DEPOSIT"
+    | "MANUAL_QUEUE"
     | "AWAITING_RESTOCK"
     | "MATERIALS_READY"
     | "IN_PRODUCTION"

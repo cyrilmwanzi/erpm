@@ -733,7 +733,7 @@ describe("ErpAuth Password + OTP Flow", () => {
 
   it("surfaces Resend delivery failures on /api/auth/organization/invite-member", async () => {
     const wrapped = wrapAuthWithEmailDeliveryErrors({
-      async handler() {
+      async handler(_req: Request) {
         const prevEnv = process.env.NODE_ENV;
         const prevKey = process.env.RESEND_API_KEY;
         process.env.NODE_ENV = "production";

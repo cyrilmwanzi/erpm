@@ -1212,6 +1212,8 @@ export interface PreorderWorkflowState {
   orderNumber: string | null;
   stage:
     | "INITIALIZING"
+    | "AWAITING_DEPOSIT"
+    | "MANUAL_QUEUE"
     | "AWAITING_RESTOCK"
     | "MATERIALS_READY"
     | "IN_PRODUCTION"

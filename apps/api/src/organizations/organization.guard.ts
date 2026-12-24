@@ -96,7 +96,7 @@ export class OrganizationGuard implements CanActivate {
       !authContext?.isServicePrincipal &&
       !authContext?.requestedOrganizationSlug
     ) {
-      const memberRepo = this.prismaService.raw.member as {
+      const memberRepo = (this.prismaService.raw.member as unknown) as {
         findFirst?: (args: {
           where: { userId: string };
           orderBy: { createdAt: "asc" };

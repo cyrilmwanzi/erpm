@@ -418,6 +418,8 @@ export interface PreorderWorkflowOverviewResponse {
   workflowId: string;
   stage:
     | "INITIALIZING"
+    | "AWAITING_DEPOSIT"
+    | "MANUAL_QUEUE"
     | "AWAITING_RESTOCK"
     | "MATERIALS_READY"
     | "IN_PRODUCTION"
