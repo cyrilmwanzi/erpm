@@ -462,16 +462,24 @@ function ItemDetailPage() {
       (editSupplierId === NO_SUPPLIER_VALUE ? '' : editSupplierId) !== (item.supplierId ?? '') ||
       (Number.isFinite(parsedEditReorder) ? Math.max(0, parsedEditReorder) : 0) !==
         item.reorderPoint ||
-      (editTargetStock.trim() === '' ? null : Math.max(0, Number.parseInt(editTargetStock, 10) || 0)) !==
+      (editTargetStock.trim() === ''
+        ? null
+        : Math.max(0, Number.parseInt(editTargetStock, 10) || 0)) !==
         (item.targetStockQty ?? null) ||
       (Number.isFinite(parsedEditLeadTime) ? Math.max(0, parsedEditLeadTime) : 0) !==
         (item.leadTimeDays ?? 7) ||
       editTrackExpiry !== Boolean(item.trackExpiry) ||
-      (editShelfLifeDays.trim() === '' ? null : Math.max(1, Number.parseInt(editShelfLifeDays, 10) || 1)) !==
+      (editShelfLifeDays.trim() === ''
+        ? null
+        : Math.max(1, Number.parseInt(editShelfLifeDays, 10) || 1)) !==
         (item.shelfLifeDays ?? null) ||
-      (editExpiryWarningDays.trim() === '' ? null : Math.max(1, Number.parseInt(editExpiryWarningDays, 10) || 1)) !==
+      (editExpiryWarningDays.trim() === ''
+        ? null
+        : Math.max(1, Number.parseInt(editExpiryWarningDays, 10) || 1)) !==
         (item.expiryWarningDays ?? null) ||
-      (editExpiryCriticalDays.trim() === '' ? null : Math.max(0, Number.parseInt(editExpiryCriticalDays, 10) || 0)) !==
+      (editExpiryCriticalDays.trim() === ''
+        ? null
+        : Math.max(0, Number.parseInt(editExpiryCriticalDays, 10) || 0)) !==
         (item.expiryCriticalDays ?? null) ||
       editLotStrategy !== (item.lotAllocationStrategy === 'FIFO' ? 'FIFO' : 'FEFO') ||
       editTaxClass.trim() !== (item.taxClass ?? 'Standard Tax') ||

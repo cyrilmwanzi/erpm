@@ -155,8 +155,10 @@ export function InventoryOverviewPage() {
       await upsertLocationThresholdOverride(session, {
         itemId: thresholdItem.id,
         locationId: thresholdBranchId,
-        reorderPointOverride: reorderRaw === '' ? null : Math.max(0, Number.parseInt(reorderRaw, 10) || 0),
-        targetStockQtyOverride: targetRaw === '' ? null : Math.max(0, Number.parseInt(targetRaw, 10) || 0),
+        reorderPointOverride:
+          reorderRaw === '' ? null : Math.max(0, Number.parseInt(reorderRaw, 10) || 0),
+        targetStockQtyOverride:
+          targetRaw === '' ? null : Math.max(0, Number.parseInt(targetRaw, 10) || 0),
         lowStockAlertsEnabled: thresholdAlertsEnabled,
       });
       toast.success(`Updated low-stock threshold for ${thresholdItem.sku}`);
@@ -769,10 +771,7 @@ export function InventoryOverviewPage() {
         </SheetContent>
       </Sheet>
 
-      <Sheet
-        open={Boolean(thresholdItem)}
-        onOpenChange={(open) => !open && setThresholdItem(null)}
-      >
+      <Sheet open={Boolean(thresholdItem)} onOpenChange={(open) => !open && setThresholdItem(null)}>
         <SheetContent className="sm:max-w-md">
           <SheetHeader>
             <SheetTitle className="font-headline">Low-Stock Threshold Override</SheetTitle>

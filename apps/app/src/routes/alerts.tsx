@@ -1,4 +1,15 @@
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import { Button } from '@scace/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@scace/ui/dialog';
+import { Input } from '@scace/ui/input';
+import { Label } from '@scace/ui/label';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
   CalendarClock,
@@ -13,23 +24,15 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import {
-  type ExpiryAlertRow,
-  type ExpiryEnforcementMode,
-  type ExpiryLotRow,
-  type ExpiryPolicyDto,
-  type LotExpiryBucket,
-  type LotOrigin,
-  type LowStockAlertRow,
-  type LowStockPolicyDto,
-  type PoPreviewResponse,
-  type ReplenishmentDraftDetail,
-  type ReplenishmentDraftScope,
-  type ReplenishmentDraftSummary,
   actOnExpiryAlert,
   actOnLowStockAlert,
   addReplenishmentDraftLine,
   createReplenishmentDraft,
   deleteReplenishmentDraftLine,
+  type ExpiryAlertRow,
+  type ExpiryEnforcementMode,
+  type ExpiryLotRow,
+  type ExpiryPolicyDto,
   extendLotExpiryDate,
   fetchActiveSuppliersList,
   fetchExpiryAlerts,
@@ -41,9 +44,17 @@ import {
   fetchReplenishmentDrafts,
   generateDraftPurchaseOrders,
   getApiErrorMessage,
+  type LotExpiryBucket,
+  type LotOrigin,
+  type LowStockAlertRow,
+  type LowStockPolicyDto,
+  type PoPreviewResponse,
   populateReplenishmentDraft,
   previewDraftPurchaseOrders,
   quarantineExpiryLot,
+  type ReplenishmentDraftDetail,
+  type ReplenishmentDraftScope,
+  type ReplenishmentDraftSummary,
   triggerExpiryScan,
   triggerLowStockScan,
   updateExpiryPolicy,
@@ -51,22 +62,13 @@ import {
   writeOffExpiryLot,
 } from '@/lib/alerts-replenishment-api';
 import { useAuth } from '@/lib/auth-context';
-import { useWorkspace } from '@/lib/store';
 import { formatCurrency } from '@/lib/erp-logic';
-import { Button } from '@scace/ui/button';
-import { Input } from '@scace/ui/input';
-import { Label } from '@scace/ui/label';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@scace/ui/dialog';
+import { useWorkspace } from '@/lib/store';
 
 export const Route = createFileRoute('/alerts')({
-  validateSearch: (search: Record<string, unknown>): { tab?: 'expiry' | 'low-stock' | 'drafts'; draftId?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { tab?: 'expiry' | 'low-stock' | 'drafts'; draftId?: string } => ({
     tab:
       search.tab === 'low-stock' || search.tab === 'drafts' || search.tab === 'expiry'
         ? (search.tab as 'expiry' | 'low-stock' | 'drafts')
@@ -118,9 +120,10 @@ function AlertsReplenishmentPage() {
   const [scanning, setScanning] = React.useState(false);
 
   const [expiryPolicy, setExpiryPolicy] = React.useState<ExpiryPolicyDto | null>(null);
-  const [expiryBuckets, setExpiryBuckets] = React.useState<
-    Record<LotExpiryBucket, { lotCount: number; onHandQty: number; quarantinedQty: number; valueAtRiskCents: number }> | null
-  >(null);
+  const [expiryBuckets, setExpiryBuckets] = React.useState<Record<
+    LotExpiryBucket,
+    { lotCount: number; onHandQty: number; quarantinedQty: number; valueAtRiskCents: number }
+  > | null>(null);
   const [expiryLots, setExpiryLots] = React.useState<ExpiryLotRow[]>([]);
   const [expiryAlerts, setExpiryAlerts] = React.useState<ExpiryAlertRow[]>([]);
 
@@ -139,7 +142,13 @@ function AlertsReplenishmentPage() {
   >([]);
   const [receivingLocationId, setReceivingLocationId] = React.useState<string>('');
   const [generatedPos, setGeneratedPos] = React.useState<
-    Array<{ id: string; poNumber: string; supplier: { name: string }; totalCents: number; currency: string }>
+    Array<{
+      id: string;
+      poNumber: string;
+      supplier: { name: string };
+      totalCents: number;
+      currency: string;
+    }>
   >([]);
 
   // Lot action modal state
@@ -216,7 +225,11 @@ function AlertsReplenishmentPage() {
       setDrafts(draftList.items);
       setSuppliers(supList);
 
-      const targetDraftId = activeDraftId ?? draftList.items.find((d) => d.status === 'DRAFT')?.id ?? draftList.items[0]?.id ?? null;
+      const targetDraftId =
+        activeDraftId ??
+        draftList.items.find((d) => d.status === 'DRAFT')?.id ??
+        draftList.items[0]?.id ??
+        null;
       if (targetDraftId) {
         setActiveDraftId(targetDraftId);
         const detail = await fetchReplenishmentDraft(session, targetDraftId);
@@ -237,7 +250,15 @@ function AlertsReplenishmentPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, locationFilter, itemTypeFilter, originFilter, bucketFilter, activeDraftId, receivingLocationId]);
+  }, [
+    session,
+    locationFilter,
+    itemTypeFilter,
+    originFilter,
+    bucketFilter,
+    activeDraftId,
+    receivingLocationId,
+  ]);
 
   React.useEffect(() => {
     void loadAll();
@@ -400,11 +421,7 @@ function AlertsReplenishmentPage() {
       const updated = await updateReplenishmentDraftLine(session, activeDraft.id, lineId, patch);
       setActiveDraft(updated);
       setPoPreview(
-        await previewDraftPurchaseOrders(
-          session,
-          updated.id,
-          receivingLocationId || undefined,
-        ),
+        await previewDraftPurchaseOrders(session, updated.id, receivingLocationId || undefined),
       );
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Failed to update draft line.'));
@@ -418,11 +435,7 @@ function AlertsReplenishmentPage() {
       setActiveDraft(updated);
       if (updated.lines.length > 0) {
         setPoPreview(
-          await previewDraftPurchaseOrders(
-            session,
-            updated.id,
-            receivingLocationId || undefined,
-          ),
+          await previewDraftPurchaseOrders(session, updated.id, receivingLocationId || undefined),
         );
       } else {
         setPoPreview(null);
@@ -462,7 +475,8 @@ function AlertsReplenishmentPage() {
             Alerts &amp; Replenishment Center
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Track expiry risk across raw materials, produced goods, and sellable items. Draft low-stock lists and generate supplier-grouped draft POs.
+            Track expiry risk across raw materials, produced goods, and sellable items. Draft
+            low-stock lists and generate supplier-grouped draft POs.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -506,7 +520,9 @@ function AlertsReplenishmentPage() {
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="p-3.5 rounded-[4px] border border-border bg-surface-base">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Expired Lots</p>
+          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            Expired Lots
+          </p>
           <p className="text-xl font-mono font-semibold text-status-error-fg mt-1">
             {expiryBuckets?.EXPIRED.lotCount ?? 0}
           </p>
@@ -515,7 +531,9 @@ function AlertsReplenishmentPage() {
           </p>
         </div>
         <div className="p-3.5 rounded-[4px] border border-border bg-surface-base">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Critical Expiry</p>
+          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            Critical Expiry
+          </p>
           <p className="text-xl font-mono font-semibold text-status-warning-fg mt-1">
             {expiryBuckets?.CRITICAL.lotCount ?? 0}
           </p>
@@ -524,7 +542,9 @@ function AlertsReplenishmentPage() {
           </p>
         </div>
         <div className="p-3.5 rounded-[4px] border border-border bg-surface-base">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Near-Expiry Warning</p>
+          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            Near-Expiry Warning
+          </p>
           <p className="text-xl font-mono font-semibold text-foreground mt-1">
             {expiryBuckets?.WARNING.lotCount ?? 0}
           </p>
@@ -533,7 +553,9 @@ function AlertsReplenishmentPage() {
           </p>
         </div>
         <div className="p-3.5 rounded-[4px] border border-border bg-surface-base">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Open Low-Stock</p>
+          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            Open Low-Stock
+          </p>
           <p className="text-xl font-mono font-semibold text-status-warning-fg mt-1">
             {lowStockOpenCount}
           </p>
@@ -542,7 +564,9 @@ function AlertsReplenishmentPage() {
           </p>
         </div>
         <div className="p-3.5 rounded-[4px] border border-border bg-surface-base">
-          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Active Restock Drafts</p>
+          <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+            Active Restock Drafts
+          </p>
           <p className="text-xl font-mono font-semibold text-primary mt-1">
             {drafts.filter((d) => d.status === 'DRAFT').length}
           </p>
@@ -661,7 +685,9 @@ function AlertsReplenishmentPage() {
                   <ShieldAlert className="size-3.5 text-status-error" />
                   Active Expiry Alerts ({expiryAlerts.length})
                 </span>
-                <span className="text-[11px] text-muted-foreground">In-app notifications active</span>
+                <span className="text-[11px] text-muted-foreground">
+                  In-app notifications active
+                </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -685,8 +711,10 @@ function AlertsReplenishmentPage() {
                           </div>
                         </td>
                         <td className="px-3 py-2">
-                          <span className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold ${badgeClass('info')}`}>
-                            {alert.origin === 'PRODUCED' ? 'PRODUCED' : alert.item.type ?? 'ITEM'}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold ${badgeClass('info')}`}
+                          >
+                            {alert.origin === 'PRODUCED' ? 'PRODUCED' : (alert.item.type ?? 'ITEM')}
                           </span>
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">{alert.location.name}</td>
@@ -764,7 +792,8 @@ function AlertsReplenishmentPage() {
                   {expiryLots.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
-                        No active lots match these filters. Enable Track Expiry on items and receive or produce lots with expiry dates.
+                        No active lots match these filters. Enable Track Expiry on items and receive
+                        or produce lots with expiry dates.
                       </td>
                     </tr>
                   ) : (
@@ -777,8 +806,10 @@ function AlertsReplenishmentPage() {
                           </div>
                         </td>
                         <td className="px-3 py-2">
-                          <span className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium ${badgeClass(lot.origin === 'PRODUCED' ? 'info' : 'neutral')}`}>
-                            {lot.origin === 'PRODUCED' ? 'PRODUCED' : lot.item.type ?? 'MANUAL'}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium ${badgeClass(lot.origin === 'PRODUCED' ? 'info' : 'neutral')}`}
+                          >
+                            {lot.origin === 'PRODUCED' ? 'PRODUCED' : (lot.item.type ?? 'MANUAL')}
                           </span>
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">{lot.location.name}</td>
@@ -829,7 +860,9 @@ function AlertsReplenishmentPage() {
                               setActionDate(
                                 lot.expiresAt
                                   ? lot.expiresAt.slice(0, 10)
-                                  : new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+                                  : new Date(Date.now() + 30 * 86_400_000)
+                                      .toISOString()
+                                      .slice(0, 10),
                               );
                               setActionReason('');
                               setLotAction({ kind: 'extend', lot });
@@ -915,7 +948,8 @@ function AlertsReplenishmentPage() {
                   {lowStockAlerts.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
-                        No open low-stock alerts. Click &ldquo;Run Scan Now&rdquo; to evaluate current inventory against org, item, and location thresholds.
+                        No open low-stock alerts. Click &ldquo;Run Scan Now&rdquo; to evaluate
+                        current inventory against org, item, and location thresholds.
                       </td>
                     </tr>
                   ) : (
@@ -954,13 +988,19 @@ function AlertsReplenishmentPage() {
                             </span>
                           </td>
                           <td className="px-3 py-2 text-right font-mono">
-                            <span className={alert.availableQty <= 0 ? 'text-status-error-fg font-semibold' : ''}>
+                            <span
+                              className={
+                                alert.availableQty <= 0 ? 'text-status-error-fg font-semibold' : ''
+                              }
+                            >
                               {alert.availableQty}
                             </span>{' '}
                             / {alert.effectiveThreshold} {alert.item.unitOfMeasure}
                           </td>
                           <td className="px-3 py-2">
-                            <span className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium ${badgeClass(alert.thresholdSource === 'LOCATION' ? 'info' : 'neutral')}`}>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium ${badgeClass(alert.thresholdSource === 'LOCATION' ? 'info' : 'neutral')}`}
+                            >
                               {alert.thresholdSource === 'LOCATION'
                                 ? 'Location'
                                 : alert.thresholdSource === 'ITEM'
@@ -1028,7 +1068,8 @@ function AlertsReplenishmentPage() {
             </div>
             {drafts.length === 0 ? (
               <div className="p-6 text-center rounded-[4px] border border-dashed border-border bg-surface-base text-xs text-muted-foreground">
-                No replenishment drafts yet. Create a Location-Only or Organization-Wide draft to compile low-stock items and generate draft POs grouped by supplier.
+                No replenishment drafts yet. Create a Location-Only or Organization-Wide draft to
+                compile low-stock items and generate draft POs grouped by supplier.
               </div>
             ) : (
               drafts.map((d) => (
@@ -1043,7 +1084,9 @@ function AlertsReplenishmentPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-foreground truncate">{d.title}</span>
+                    <span className="text-xs font-semibold text-foreground truncate">
+                      {d.title}
+                    </span>
                     <span
                       className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold ${badgeClass(
                         d.status === 'CONVERTED' ? 'success' : 'info',
@@ -1054,7 +1097,8 @@ function AlertsReplenishmentPage() {
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1 font-mono">
                     <span>
-                      {d.draftNumber} · {d.scope === 'LOCATION' ? d.location?.name ?? 'Branch' : 'Org-Wide'}
+                      {d.draftNumber} ·{' '}
+                      {d.scope === 'LOCATION' ? (d.location?.name ?? 'Branch') : 'Org-Wide'}
                     </span>
                     <span>{d.lineCount} lines</span>
                   </div>
@@ -1071,7 +1115,8 @@ function AlertsReplenishmentPage() {
           <div className="lg:col-span-8 space-y-4">
             {!activeDraft ? (
               <div className="p-10 text-center rounded-[4px] border border-border bg-surface-base text-xs text-muted-foreground">
-                Select or create a replenishment draft to edit quantities, assign suppliers, and preview supplier-grouped draft POs.
+                Select or create a replenishment draft to edit quantities, assign suppliers, and
+                preview supplier-grouped draft POs.
               </div>
             ) : (
               <>
@@ -1079,9 +1124,15 @@ function AlertsReplenishmentPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-semibold text-foreground">{activeDraft.title}</h3>
-                        <span className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold ${badgeClass(activeDraft.scope === 'ORGANIZATION' ? 'info' : 'neutral')}`}>
-                          {activeDraft.scope === 'ORGANIZATION' ? 'ORG-WIDE' : `LOCATION: ${activeDraft.location?.name ?? ''}`}
+                        <h3 className="text-sm font-semibold text-foreground">
+                          {activeDraft.title}
+                        </h3>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold ${badgeClass(activeDraft.scope === 'ORGANIZATION' ? 'info' : 'neutral')}`}
+                        >
+                          {activeDraft.scope === 'ORGANIZATION'
+                            ? 'ORG-WIDE'
+                            : `LOCATION: ${activeDraft.location?.name ?? ''}`}
                         </span>
                       </div>
                       <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
@@ -1096,7 +1147,9 @@ function AlertsReplenishmentPage() {
                           onClick={async () => {
                             if (!session) return;
                             const res = await populateReplenishmentDraft(session, activeDraft.id);
-                            toast.success(`Synced ${res.addedOrUpdatedCount} open low-stock alert(s).`);
+                            toast.success(
+                              `Synced ${res.addedOrUpdatedCount} open low-stock alert(s).`,
+                            );
                             await handleSelectDraft(activeDraft.id);
                           }}
                         >
@@ -1129,7 +1182,8 @@ function AlertsReplenishmentPage() {
                             params={{ poId: po.id }}
                             className="text-xs font-mono px-2 py-1 rounded-[3px] bg-surface-base border border-border text-primary hover:underline"
                           >
-                            {po.poNumber} · {po.supplier.name} ({formatCents(po.totalCents, po.currency)})
+                            {po.poNumber} · {po.supplier.name} (
+                            {formatCents(po.totalCents, po.currency)})
                           </Link>
                         ))}
                       </div>
@@ -1153,7 +1207,8 @@ function AlertsReplenishmentPage() {
                         {activeDraft.lines.length === 0 ? (
                           <tr>
                             <td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">
-                              Draft is empty. Click &ldquo;Sync Low-Stock&rdquo; or add rows from the Low-Stock Alerts tab.
+                              Draft is empty. Click &ldquo;Sync Low-Stock&rdquo; or add rows from
+                              the Low-Stock Alerts tab.
                             </td>
                           </tr>
                         ) : (
@@ -1161,9 +1216,13 @@ function AlertsReplenishmentPage() {
                             <tr key={line.id}>
                               <td className="px-3 py-2">
                                 <div className="font-medium text-foreground">{line.item.name}</div>
-                                <div className="font-mono text-[11px] text-muted-foreground">{line.item.sku}</div>
+                                <div className="font-mono text-[11px] text-muted-foreground">
+                                  {line.item.sku}
+                                </div>
                               </td>
-                              <td className="px-3 py-2 text-muted-foreground">{line.location.name}</td>
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {line.location.name}
+                              </td>
                               <td className="px-3 py-2 text-right font-mono">
                                 {line.currentAvailableQty} / {line.effectiveThreshold}
                               </td>
@@ -1195,7 +1254,9 @@ function AlertsReplenishmentPage() {
                                       })
                                     }
                                     className={`h-7 px-2 rounded-[4px] border text-xs bg-surface-base ${
-                                      !line.supplierId ? 'border-status-warning text-status-warning-fg' : 'border-border text-foreground'
+                                      !line.supplierId
+                                        ? 'border-status-warning text-status-warning-fg'
+                                        : 'border-border text-foreground'
                                     }`}
                                   >
                                     <option value="">Select supplier...</option>
@@ -1249,10 +1310,12 @@ function AlertsReplenishmentPage() {
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div>
                         <h4 className="text-xs font-semibold uppercase tracking-wide text-foreground">
-                          Supplier Grouping Preview ({poPreview.supplierGroups.length} Draft PO{poPreview.supplierGroups.length === 1 ? '' : 's'})
+                          Supplier Grouping Preview ({poPreview.supplierGroups.length} Draft PO
+                          {poPreview.supplierGroups.length === 1 ? '' : 's'})
                         </h4>
                         <p className="text-[11px] text-muted-foreground">
-                          Items are automatically grouped by supplier into one draft purchase order per supplier.
+                          Items are automatically grouped by supplier into one draft purchase order
+                          per supplier.
                         </p>
                       </div>
                       {activeDraft.scope === 'ORGANIZATION' && branches.length > 0 && (
@@ -1265,7 +1328,11 @@ function AlertsReplenishmentPage() {
                               setReceivingLocationId(nextLoc);
                               if (session) {
                                 setPoPreview(
-                                  await previewDraftPurchaseOrders(session, activeDraft.id, nextLoc),
+                                  await previewDraftPurchaseOrders(
+                                    session,
+                                    activeDraft.id,
+                                    nextLoc,
+                                  ),
                                 );
                               }
                             }}
@@ -1284,21 +1351,29 @@ function AlertsReplenishmentPage() {
                     {poPreview.unassignedLines.length > 0 && (
                       <div className="p-2.5 rounded-[4px] bg-status-warning-bg text-status-warning-fg text-xs">
                         Assign a supplier before generating POs:{' '}
-                        {poPreview.unassignedLines.map((u) => `${u.itemName} (${u.locationName})`).join(', ')}
+                        {poPreview.unassignedLines
+                          .map((u) => `${u.itemName} (${u.locationName})`)
+                          .join(', ')}
                       </div>
                     )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {poPreview.supplierGroups.map((g) => (
-                        <div key={g.supplierId} className="p-3 rounded-[4px] border border-border bg-surface-subtle space-y-1.5">
+                        <div
+                          key={g.supplierId}
+                          className="p-3 rounded-[4px] border border-border bg-surface-subtle space-y-1.5"
+                        >
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-foreground">{g.supplierName}</span>
+                            <span className="text-xs font-semibold text-foreground">
+                              {g.supplierName}
+                            </span>
                             <span className="text-xs font-mono font-semibold">
                               {formatCents(g.estimatedSubtotalCents, g.currency)}
                             </span>
                           </div>
                           <div className="text-[11px] text-muted-foreground font-mono">
-                            {g.itemCount} SKU(s) · {g.totalUnits} units · Deliver to {g.destinationLocationName}
+                            {g.itemCount} SKU(s) · {g.totalUnits} units · Deliver to{' '}
+                            {g.destinationLocationName}
                           </div>
                           <ul className="text-[11px] text-muted-foreground space-y-0.5 pt-1 border-t border-border/60">
                             {g.items.map((it) => (
@@ -1339,7 +1414,9 @@ function AlertsReplenishmentPage() {
           <div className="space-y-3 py-2">
             {lotAction?.kind === 'extend' ? (
               <div className="space-y-1">
-                <Label htmlFor="lot-extend-date" className="text-xs">New Expiry Date</Label>
+                <Label htmlFor="lot-extend-date" className="text-xs">
+                  New Expiry Date
+                </Label>
                 <Input
                   id="lot-extend-date"
                   type="date"
@@ -1349,7 +1426,9 @@ function AlertsReplenishmentPage() {
               </div>
             ) : (
               <div className="space-y-1">
-                <Label htmlFor="lot-action-qty" className="text-xs">Quantity</Label>
+                <Label htmlFor="lot-action-qty" className="text-xs">
+                  Quantity
+                </Label>
                 <Input
                   id="lot-action-qty"
                   type="number"
@@ -1360,7 +1439,9 @@ function AlertsReplenishmentPage() {
               </div>
             )}
             <div className="space-y-1">
-              <Label htmlFor="lot-action-reason" className="text-xs">Reason</Label>
+              <Label htmlFor="lot-action-reason" className="text-xs">
+                Reason
+              </Label>
               <Input
                 id="lot-action-reason"
                 value={actionReason}
@@ -1370,7 +1451,9 @@ function AlertsReplenishmentPage() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setLotAction(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setLotAction(null)}>
+              Cancel
+            </Button>
             <Button onClick={handleLotActionSubmit}>Confirm</Button>
           </DialogFooter>
         </DialogContent>
@@ -1382,12 +1465,15 @@ function AlertsReplenishmentPage() {
           <DialogHeader>
             <DialogTitle>New Replenishment Draft</DialogTitle>
             <DialogDescription>
-              Create a location-only or organization-wide low-stock draft list to review before generating supplier-grouped draft POs.
+              Create a location-only or organization-wide low-stock draft list to review before
+              generating supplier-grouped draft POs.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1">
-              <Label htmlFor="draft-title" className="text-xs">Draft Title (Optional)</Label>
+              <Label htmlFor="draft-title" className="text-xs">
+                Draft Title (Optional)
+              </Label>
               <Input
                 id="draft-title"
                 value={newDraftTitle}
@@ -1432,7 +1518,9 @@ function AlertsReplenishmentPage() {
             </label>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateDraftOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setCreateDraftOpen(false)}>
+              Cancel
+            </Button>
             <Button onClick={handleCreateDraft}>Create Draft</Button>
           </DialogFooter>
         </DialogContent>

@@ -1,4 +1,4 @@
-import { createAuthenticatedScaceClient, type AuthSession } from '@/lib/auth';
+import { type AuthSession, createAuthenticatedScaceClient } from '@/lib/auth';
 import { getApiErrorMessage } from '@/lib/catalog-api';
 
 export { getApiErrorMessage };
@@ -284,14 +284,9 @@ export async function updateExpiryPolicy(
   })) as unknown as ExpiryPolicyDto;
 }
 
-export async function fetchExpirySummary(
-  session: AuthSession,
-  locationId?: string,
-) {
+export async function fetchExpirySummary(session: AuthSession, locationId?: string) {
   const client = createAuthenticatedScaceClient(session);
-  return (await client.expiry.getSummary(
-    locationId ? { locationId } : undefined,
-  )) as unknown as {
+  return (await client.expiry.getSummary(locationId ? { locationId } : undefined)) as unknown as {
     openAlertCount: number;
     totalActiveLots: number;
     policy: ExpiryPolicyDto;
@@ -560,10 +555,7 @@ export async function createReplenishmentDraft(
   return (await client.replenishment.createDraft(body)) as unknown as ReplenishmentDraftDetail;
 }
 
-export async function populateReplenishmentDraft(
-  session: AuthSession,
-  draftId: string,
-) {
+export async function populateReplenishmentDraft(session: AuthSession, draftId: string) {
   const client = createAuthenticatedScaceClient(session);
   return (await client.replenishment.populateDraft(draftId)) as unknown as {
     addedOrUpdatedCount: number;
@@ -583,7 +575,10 @@ export async function addReplenishmentDraftLine(
   },
 ): Promise<ReplenishmentDraftDetail> {
   const client = createAuthenticatedScaceClient(session);
-  return (await client.replenishment.addDraftLine(draftId, body)) as unknown as ReplenishmentDraftDetail;
+  return (await client.replenishment.addDraftLine(
+    draftId,
+    body,
+  )) as unknown as ReplenishmentDraftDetail;
 }
 
 export async function updateReplenishmentDraftLine(
@@ -593,7 +588,11 @@ export async function updateReplenishmentDraftLine(
   body: { orderQty?: number; supplierId?: string | null; unitCostCents?: number },
 ): Promise<ReplenishmentDraftDetail> {
   const client = createAuthenticatedScaceClient(session);
-  return (await client.replenishment.updateDraftLine(draftId, lineId, body)) as unknown as ReplenishmentDraftDetail;
+  return (await client.replenishment.updateDraftLine(
+    draftId,
+    lineId,
+    body,
+  )) as unknown as ReplenishmentDraftDetail;
 }
 
 export async function deleteReplenishmentDraftLine(
@@ -602,7 +601,10 @@ export async function deleteReplenishmentDraftLine(
   lineId: string,
 ): Promise<ReplenishmentDraftDetail> {
   const client = createAuthenticatedScaceClient(session);
-  return (await client.replenishment.deleteDraftLine(draftId, lineId)) as unknown as ReplenishmentDraftDetail;
+  return (await client.replenishment.deleteDraftLine(
+    draftId,
+    lineId,
+  )) as unknown as ReplenishmentDraftDetail;
 }
 
 export async function previewDraftPurchaseOrders(

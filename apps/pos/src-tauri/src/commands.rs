@@ -1354,7 +1354,12 @@ pub async fn pos_update_fulfillment_settings(
     body: Value,
 ) -> Result<Value, ScaceApiErrorPayload> {
     state
-        .request_json(Method::PUT, "/api/v1/fulfillments/settings", Some(&body), true)
+        .request_json(
+            Method::PUT,
+            "/api/v1/fulfillments/settings",
+            Some(&body),
+            true,
+        )
         .await
 }
 

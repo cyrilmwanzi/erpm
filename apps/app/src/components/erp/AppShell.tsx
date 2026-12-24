@@ -53,10 +53,10 @@ import {
 import * as React from 'react';
 import { CommandSearchDialog } from '@/components/erp/CommandSearchDialog';
 import {
-  type StaffNotificationDto,
   fetchInAppNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  type StaffNotificationDto,
 } from '@/lib/alerts-replenishment-api';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
@@ -186,7 +186,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     void loadNotifications();
-  }, [loadNotifications, organization?.id, pathname]);
+  }, [loadNotifications]);
 
   const branches = metrics.branches.length > 0 ? metrics.branches : state.branches;
   const activeBranch = branches.find((b) => b.id === state.activeBranchId);

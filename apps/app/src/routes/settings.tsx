@@ -233,7 +233,10 @@ export function WorkspaceSettingsPage() {
       );
 
       const warnDays = Math.max(1, Number.parseInt(expiryWarningDays, 10) || 30);
-      const critDays = Math.max(0, Math.min(warnDays, Number.parseInt(expiryCriticalDays, 10) || 7));
+      const critDays = Math.max(
+        0,
+        Math.min(warnDays, Number.parseInt(expiryCriticalDays, 10) || 7),
+      );
       const defaultReorder = Math.max(0, Number.parseInt(policyDefaultReorderPoint, 10) || 0);
       const targetRaw = policyDefaultTargetStockQty.trim();
       const defaultTarget =

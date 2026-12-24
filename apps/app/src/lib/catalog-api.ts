@@ -623,7 +623,8 @@ function mapApiItemToCatalogItem(
     trackExpiry: Boolean((apiItem as { trackExpiry?: boolean }).trackExpiry),
     shelfLifeDays: (apiItem as { shelfLifeDays?: number | null }).shelfLifeDays ?? null,
     expiryWarningDays: (apiItem as { expiryWarningDays?: number | null }).expiryWarningDays ?? null,
-    expiryCriticalDays: (apiItem as { expiryCriticalDays?: number | null }).expiryCriticalDays ?? null,
+    expiryCriticalDays:
+      (apiItem as { expiryCriticalDays?: number | null }).expiryCriticalDays ?? null,
     lotAllocationStrategy:
       (apiItem as { lotAllocationStrategy?: 'FEFO' | 'FIFO' }).lotAllocationStrategy ?? 'FEFO',
     leadTimeDays: erpMeta.leadTimeDays ?? 10,
@@ -1259,13 +1260,8 @@ export async function updateCatalogEntry(
             : null
           : undefined,
       trackExpiry:
-        patch.trackExpiry !== undefined
-          ? trackInventory
-            ? patch.trackExpiry
-            : false
-          : undefined,
-      shelfLifeDays:
-        patch.shelfLifeDays !== undefined ? patch.shelfLifeDays : undefined,
+        patch.trackExpiry !== undefined ? (trackInventory ? patch.trackExpiry : false) : undefined,
+      shelfLifeDays: patch.shelfLifeDays !== undefined ? patch.shelfLifeDays : undefined,
       expiryWarningDays:
         patch.expiryWarningDays !== undefined ? patch.expiryWarningDays : undefined,
       expiryCriticalDays:

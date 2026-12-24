@@ -1417,7 +1417,9 @@ function CreateItemPage() {
                 {trackExpiry && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="space-y-1">
-                      <Label htmlFor="item-shelf-life" className="text-xs">Shelf Life (days)</Label>
+                      <Label htmlFor="item-shelf-life" className="text-xs">
+                        Shelf Life (days)
+                      </Label>
                       <Input
                         id="item-shelf-life"
                         type="number"
@@ -1429,7 +1431,9 @@ function CreateItemPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="item-expiry-warn" className="text-xs">Warn (days before)</Label>
+                      <Label htmlFor="item-expiry-warn" className="text-xs">
+                        Warn (days before)
+                      </Label>
                       <Input
                         id="item-expiry-warn"
                         type="number"
@@ -1441,7 +1445,9 @@ function CreateItemPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="item-expiry-crit" className="text-xs">Critical (days before)</Label>
+                      <Label htmlFor="item-expiry-crit" className="text-xs">
+                        Critical (days before)
+                      </Label>
                       <Input
                         id="item-expiry-crit"
                         type="number"
@@ -1453,11 +1459,15 @@ function CreateItemPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="item-lot-strategy" className="text-xs">Allocation</Label>
+                      <Label htmlFor="item-lot-strategy" className="text-xs">
+                        Allocation
+                      </Label>
                       <select
                         id="item-lot-strategy"
                         value={lotAllocationStrategy}
-                        onChange={(e) => setLotAllocationStrategy(e.target.value as 'FEFO' | 'FIFO')}
+                        onChange={(e) =>
+                          setLotAllocationStrategy(e.target.value as 'FEFO' | 'FIFO')
+                        }
                         className="w-full h-9 px-2.5 rounded-[4px] border border-border bg-surface-base text-xs"
                       >
                         <option value="FEFO">FEFO (First Expired)</option>
