@@ -108,6 +108,12 @@ function CreateItemPage() {
   const [glCogsAccount, setGlCogsAccount] = React.useState('5010 · Cost of Goods');
   const [billingModel, setBillingModel] = React.useState('Per Unit');
   const [reorderPoint, setReorderPoint] = React.useState('30');
+  const [targetStockQty, setTargetStockQty] = React.useState('');
+  const [trackExpiry, setTrackExpiry] = React.useState(false);
+  const [shelfLifeDays, setShelfLifeDays] = React.useState('');
+  const [expiryWarningDays, setExpiryWarningDays] = React.useState('');
+  const [expiryCriticalDays, setExpiryCriticalDays] = React.useState('');
+  const [lotAllocationStrategy, setLotAllocationStrategy] = React.useState<'FEFO' | 'FIFO'>('FEFO');
   const [leadTimeDays, setLeadTimeDays] = React.useState('10');
   const [supplierId, setSupplierId] = React.useState('');
   const [initialBranch, setInitialBranch] = React.useState('');
@@ -408,6 +414,24 @@ function CreateItemPage() {
         unitPrice: safePrice,
         wholesalePrice: wholesaleNum > 0 ? wholesaleNum : undefined,
         reorderPoint: effectiveType === 'service' ? 0 : Number.parseInt(reorderPoint, 10) || 20,
+        targetStockQty:
+          effectiveType === 'service' || !targetStockQty.trim()
+            ? null
+            : Math.max(0, Number.parseInt(targetStockQty, 10) || 0),
+        trackExpiry: effectiveType === 'service' ? false : trackExpiry,
+        shelfLifeDays:
+          trackExpiry && shelfLifeDays.trim()
+            ? Math.max(1, Number.parseInt(shelfLifeDays, 10) || 1)
+            : null,
+        expiryWarningDays:
+          trackExpiry && expiryWarningDays.trim()
+            ? Math.max(0, Number.parseInt(expiryWarningDays, 10) || 0)
+            : null,
+        expiryCriticalDays:
+          trackExpiry && expiryCriticalDays.trim()
+            ? Math.max(0, Number.parseInt(expiryCriticalDays, 10) || 0)
+            : null,
+        lotAllocationStrategy,
         leadTimeDays: Number.parseInt(leadTimeDays, 10) || 10,
         supplierId: supplierId || undefined,
         status,
@@ -1353,6 +1377,95 @@ function CreateItemPage() {
                     className="h-9 rounded-[4px] font-mono text-xs tabular-nums"
                   />
                 </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="item-target-stock" className="text-xs">
+                    Target Stock Qty
+                  </Label>
+                  <Input
+                    id="item-target-stock"
+                    type="number"
+                    min={0}
+                    placeholder="Optional par level"
+                    value={targetStockQty}
+                    onChange={(e) => setTargetStockQty(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
+
+            {effectiveType !== 'service' && (
+              <div className="pt-3 border-t border-border space-y-3">
+                <Label
+                  htmlFor="flag-track-expiry"
+                  className="flex items-center gap-2.5 p-2.5 rounded-[4px] bg-surface-subtle border border-border cursor-pointer"
+                >
+                  <Checkbox
+                    id="flag-track-expiry"
+                    checked={trackExpiry}
+                    onCheckedChange={(v) => setTrackExpiry(v === true)}
+                  />
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      Track Product Expiry &amp; Near-Expiry Alerts
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Works for raw materials, produced batches, and sellable items
+                    </p>
+                  </div>
+                </Label>
+                {trackExpiry && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="item-shelf-life" className="text-xs">Shelf Life (days)</Label>
+                      <Input
+                        id="item-shelf-life"
+                        type="number"
+                        min={1}
+                        placeholder="e.g. 14"
+                        value={shelfLifeDays}
+                        onChange={(e) => setShelfLifeDays(e.target.value)}
+                        className="h-9 rounded-[4px] font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="item-expiry-warn" className="text-xs">Warn (days before)</Label>
+                      <Input
+                        id="item-expiry-warn"
+                        type="number"
+                        min={0}
+                        placeholder="Org default"
+                        value={expiryWarningDays}
+                        onChange={(e) => setExpiryWarningDays(e.target.value)}
+                        className="h-9 rounded-[4px] font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="item-expiry-crit" className="text-xs">Critical (days before)</Label>
+                      <Input
+                        id="item-expiry-crit"
+                        type="number"
+                        min={0}
+                        placeholder="Org default"
+                        value={expiryCriticalDays}
+                        onChange={(e) => setExpiryCriticalDays(e.target.value)}
+                        className="h-9 rounded-[4px] font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="item-lot-strategy" className="text-xs">Allocation</Label>
+                      <select
+                        id="item-lot-strategy"
+                        value={lotAllocationStrategy}
+                        onChange={(e) => setLotAllocationStrategy(e.target.value as 'FEFO' | 'FIFO')}
+                        className="w-full h-9 px-2.5 rounded-[4px] border border-border bg-surface-base text-xs"
+                      >
+                        <option value="FEFO">FEFO (First Expired)</option>
+                        <option value="FIFO">FIFO (First In)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

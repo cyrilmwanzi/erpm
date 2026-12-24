@@ -137,6 +137,49 @@ export interface HealthProbeResult {
   error?: string;
 }
 
+export interface ExpiryPolicyState {
+  warningDays: number;
+  criticalDays: number;
+  enforcementMode: "BLOCK_EXPIRED" | "WARN_ONLY";
+  autoQuarantineExpired: boolean;
+  lastScannedAt?: string | null;
+}
+
+export interface ExpiryAlertSummary {
+  id: string;
+  stockLotId: string;
+  severity: "WARNING" | "CRITICAL" | "EXPIRED";
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "DISMISSED";
+  origin?: string;
+  expiresAt: string;
+  daysUntilExpiry: number;
+  quantityAtRisk: number;
+  item: { id: string; sku: string; name: string; type?: string; unitOfMeasure: string };
+  location: { id: string; code: string; name: string };
+  stockLot?: { id: string; lotNumber: string; onHandQty: number; quarantinedQty: number } | null;
+}
+
+export interface ExpiryLotSnapshot {
+  id: string;
+  lotNumber: string;
+  bucket: "EXPIRED" | "CRITICAL" | "WARNING" | "HEALTHY" | "NO_EXPIRY";
+  daysUntilExpiry: number | null;
+  expiresAt: string | null;
+  origin?: string;
+}
+
+export interface StaffNotificationItem {
+  id: string;
+  category: string;
+  severity: "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
+  title: string;
+  body: string;
+  targetType: string | null;
+  referenceId: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
 interface ScaceContextValue {
   // Core connection & auth
   connection: ConnectionConfig;
@@ -196,6 +239,17 @@ interface ScaceContextValue {
   saveFulfillmentPolicy: (patch: Partial<import("../types/scace").FulfillmentPolicySettings>) => Promise<void>;
   dispatchOrderToPickup: (orderId: string, notes?: string) => Promise<void>;
 
+  // Live expiry & in-app alerts
+  expiryPolicy: ExpiryPolicyState;
+  expiryAlerts: ExpiryAlertSummary[];
+  expiryLotBuckets: Record<string, ExpiryLotSnapshot>;
+  inAppNotifications: StaffNotificationItem[];
+  unreadNotificationsCount: number;
+  runExpiryScan: () => Promise<void>;
+  updateExpiryEnforcementMode: (mode: "BLOCK_EXPIRED" | "WARN_ONLY") => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+
   // Factory mutations
   updateFactoryOrderStatus: (id: string, status: FactoryOrder["status"]) => void;
   toggleFactoryOrderGate: (orderId: string, index: number) => void;
@@ -235,7 +289,7 @@ interface ScaceContextValue {
     batchId: string,
     patch: Partial<Pick<FactoryBatch, "laborMinutes" | "laborRatePerHour" | "overheadCost">>,
   ) => void;
-  unloadFactoryBatchToQa: (batchId: string) => void;
+  unloadFactoryBatchToQa: (batchId: string, expiresAt?: string) => void;
   toggleTaskInstruction: (taskId: string, instructionId: string) => void;
   updateTaskReading: (taskId: string, instructionId: string, reading: string) => void;
   updateTaskStatus: (taskId: string, status: OperatorTask["status"]) => void;
@@ -325,7 +379,7 @@ interface ScaceContextValue {
     batchId: string,
     patch: Partial<Pick<BakeryBatch, "laborMinutes" | "laborRatePerHour" | "overheadCost">>,
   ) => void;
-  unloadBatchToQa: (batchId: string) => void;
+  unloadBatchToQa: (batchId: string, expiresAt?: string) => void;
   setBakeryQaDisposition: (qaId: string, status: BakeryQaCheck["status"], notes: string, inspector?: string) => void;
   toggleBakeryQaCheck: (qaId: string, checkId: string) => void;
   createBakeryRecipe: (recipe: Omit<BakeryRecipe, "recentBatches" | "revision" | "updatedAt" | "updatedBy">) => void;
@@ -399,6 +453,18 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     preorderProductionRouting: "AUTO_ON_SUBMIT",
     requireFullPaymentForPickup: true,
   });
+
+  const [expiryPolicy, setExpiryPolicy] = useState<ExpiryPolicyState>({
+    warningDays: 30,
+    criticalDays: 7,
+    enforcementMode: "WARN_ONLY",
+    autoQuarantineExpired: false,
+    lastScannedAt: null,
+  });
+  const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlertSummary[]>([]);
+  const [expiryLotBuckets, setExpiryLotBuckets] = useState<Record<string, ExpiryLotSnapshot>>({});
+  const [inAppNotifications, setInAppNotifications] = useState<StaffNotificationItem[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
 
   const [nav, setNav] = useState<NavState>(() => {
     if (typeof window !== "undefined") {
@@ -534,6 +600,10 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       approvalsRes,
       workflowsRes,
       fulSettingsRes,
+      expiryPolicyRes,
+      expiryAlertsRes,
+      expiryLotsRes,
+      notificationsRes,
     ] = await Promise.allSettled([
       api.production.listBatches({ limit: 100 }, reqOpts),
       api.engineering.listBoms({ limit: 100 }, reqOpts),
@@ -545,6 +615,10 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       api.managerApprovals.listApprovals(undefined, reqOpts),
       api.workflows.listPolicies(reqOpts),
       api.fulfillments.getSettings(reqOpts),
+      api.expiry.getPolicy(reqOpts),
+      api.expiry.listAlerts({ status: "OPEN", limit: 50 }, reqOpts),
+      api.expiry.listLots({ limit: 100 }, reqOpts),
+      api.notifications.list({ limit: 25 }, reqOpts),
     ]);
 
     if (fulSettingsRes.status === "fulfilled") {
@@ -645,6 +719,45 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     } else {
       nextErrors.workflows = extractApiErrorMessage(workflowsRes.reason, "Failed to load workflow policies.");
       setWorkflows([]);
+    }
+
+    if (expiryPolicyRes.status === "fulfilled") {
+      const p = expiryPolicyRes.value as unknown as Partial<ExpiryPolicyState>;
+      setExpiryPolicy({
+        warningDays: typeof p.warningDays === "number" ? p.warningDays : 30,
+        criticalDays: typeof p.criticalDays === "number" ? p.criticalDays : 7,
+        enforcementMode: p.enforcementMode === "BLOCK_EXPIRED" ? "BLOCK_EXPIRED" : "WARN_ONLY",
+        autoQuarantineExpired: Boolean(p.autoQuarantineExpired),
+        lastScannedAt: p.lastScannedAt ?? null,
+      });
+    }
+
+    if (expiryAlertsRes.status === "fulfilled") {
+      setExpiryAlerts(extractList(expiryAlertsRes.value) as unknown as ExpiryAlertSummary[]);
+    }
+
+    if (expiryLotsRes.status === "fulfilled") {
+      const bucketMap: Record<string, ExpiryLotSnapshot> = {};
+      for (const raw of extractList(expiryLotsRes.value)) {
+        const rec = raw as unknown as ExpiryLotSnapshot;
+        if (rec.id) bucketMap[rec.id] = rec;
+        if (rec.lotNumber) bucketMap[rec.lotNumber] = rec;
+      }
+      setExpiryLotBuckets(bucketMap);
+    }
+
+    if (notificationsRes.status === "fulfilled") {
+      const nr = notificationsRes.value as unknown as {
+        items?: StaffNotificationItem[];
+        unreadCount?: number;
+      };
+      const items = Array.isArray(nr.items) ? nr.items : [];
+      setInAppNotifications(items);
+      setUnreadNotificationsCount(
+        typeof nr.unreadCount === "number"
+          ? nr.unreadCount
+          : items.filter((n) => !n.readAt).length,
+      );
     }
 
     setSectionErrors(nextErrors);
@@ -1342,14 +1455,74 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const unloadFactoryBatchToQa = useCallback(
-    (batchId: string) => {
+    (batchId: string, expiresAt?: string) => {
+      const isoExpiry = expiresAt ? new Date(`${expiresAt}T23:59:59.000Z`).toISOString() : undefined;
       void runMutation(
-        () => api.production.completeBatch(batchId, {}),
+        () => api.production.completeBatch(batchId, isoExpiry ? { expiresAt: isoExpiry } : {}),
         `Batch ${batchId} sent to QA gate`,
       );
     },
     [api, runMutation],
   );
+
+  const runExpiryScan = useCallback(async () => {
+    try {
+      const res = (await api.expiry.runScan()) as unknown as {
+        lotsScanned?: number;
+        alertsCreated?: number;
+      };
+      toast.success(
+        `Expiry scan complete (${res.lotsScanned ?? 0} lots checked, ${res.alertsCreated ?? 0} alert(s) created).`,
+      );
+      await refreshAll();
+    } catch (err) {
+      toast.error(extractApiErrorMessage(err, "Failed to run expiry scan."));
+    }
+  }, [api, refreshAll]);
+
+  const updateExpiryEnforcementMode = useCallback(
+    async (mode: "BLOCK_EXPIRED" | "WARN_ONLY") => {
+      try {
+        await api.expiry.updatePolicy({ enforcementMode: mode });
+        setExpiryPolicy((prev) => ({ ...prev, enforcementMode: mode }));
+        toast.success(
+          mode === "BLOCK_EXPIRED"
+            ? "Expired stock enforcement set to Block Expired."
+            : "Expired stock enforcement set to Warn Only.",
+        );
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to update expiry enforcement mode."));
+      }
+    },
+    [api],
+  );
+
+  const markNotificationRead = useCallback(
+    async (id: string) => {
+      try {
+        await api.notifications.markRead(id);
+        setInAppNotifications((prev) =>
+          prev.map((n) => (n.id === id ? { ...n, readAt: n.readAt ?? new Date().toISOString() } : n)),
+        );
+        setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to mark notification read."));
+      }
+    },
+    [api],
+  );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    try {
+      await api.notifications.markAllRead();
+      const now = new Date().toISOString();
+      setInAppNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? now })));
+      setUnreadNotificationsCount(0);
+      toast.success("All alerts marked as read.");
+    } catch (err) {
+      toast.error(extractApiErrorMessage(err, "Failed to mark alerts read."));
+    }
+  }, [api]);
 
   // Task mutations
   const toggleTaskInstruction = useCallback((taskId: string, instructionId: string) => {
@@ -1935,8 +2108,12 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const unloadBatchToQa = useCallback(
-    (batchId: string) => {
-      void runMutation(() => api.production.completeBatch(batchId, {}), `Batch ${batchId} sent to QA`);
+    (batchId: string, expiresAt?: string) => {
+      const isoExpiry = expiresAt ? new Date(`${expiresAt}T23:59:59.000Z`).toISOString() : undefined;
+      void runMutation(
+        () => api.production.completeBatch(batchId, isoExpiry ? { expiresAt: isoExpiry } : {}),
+        `Batch ${batchId} sent to QA`,
+      );
     },
     [api, runMutation],
   );
@@ -2110,6 +2287,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         fulfillmentPolicy,
         saveFulfillmentPolicy,
         dispatchOrderToPickup,
+        expiryPolicy,
+        expiryAlerts,
+        expiryLotBuckets,
+        inAppNotifications,
+        unreadNotificationsCount,
+        runExpiryScan,
+        updateExpiryEnforcementMode,
+        markNotificationRead,
+        markAllNotificationsRead,
         updateFactoryOrderStatus,
         toggleFactoryOrderGate,
         addFactoryOrderLineItem,

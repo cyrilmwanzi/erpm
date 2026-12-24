@@ -15,6 +15,7 @@ import {
   ExpiryAlertSeverity,
   ExpiryAlertStatus,
   ExpiryEnforcementMode,
+  ItemType,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -68,9 +69,21 @@ const summaryQuerySchema = z.object({
   itemId: z.string().trim().min(1).optional(),
 });
 
+const itemTypeEnum = z.enum([
+  ItemType.SELLABLE,
+  ItemType.MERCH,
+  ItemType.RAW_MATERIAL,
+  ItemType.SERVICE,
+  ItemType.CONSUMABLE,
+]);
+
+const lotOriginEnum = z.enum(["ALL", "PRODUCED", "PURCHASED", "MANUAL"]);
+
 const listLotsQuerySchema = z.object({
   locationId: z.string().trim().min(1).optional(),
   itemId: z.string().trim().min(1).optional(),
+  itemType: itemTypeEnum.optional(),
+  origin: lotOriginEnum.optional(),
   bucket: expiryBucketEnum.optional(),
   includeZeroQty: z
     .enum(["true", "false"])
@@ -85,6 +98,8 @@ const listAlertsQuerySchema = z.object({
   severity: alertSeverityEnum.optional(),
   locationId: z.string().trim().min(1).optional(),
   itemId: z.string().trim().min(1).optional(),
+  itemType: itemTypeEnum.optional(),
+  origin: lotOriginEnum.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   cursor: z.string().trim().min(1).optional(),
 });

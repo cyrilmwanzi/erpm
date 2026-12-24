@@ -10,6 +10,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@scace/ui/sheet';
+import { Switch } from '@scace/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@scace/ui/table';
 import { TabBadge, Tabs, TabsList, TabsTrigger } from '@scace/ui/tabs';
 import { createFileRoute, Link } from '@tanstack/react-router';
@@ -17,6 +18,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
+  BellRing,
   Building2,
   Download,
   Loader2,
@@ -25,11 +27,17 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   SlidersHorizontal,
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
+import {
+  fetchLowStockThresholds,
+  type ThresholdSource,
+  upsertLocationThresholdOverride,
+} from '@/lib/alerts-replenishment-api';
 import { useAuth } from '@/lib/auth-context';
 import { downloadCsv, formatCurrency, getItemStock, getStockHealth } from '@/lib/erp-logic';
 import {
@@ -72,6 +80,94 @@ export function InventoryOverviewPage() {
   const [adjustReason, setAdjustReason] = React.useState('Cycle count reconciliation');
   const [adjustError, setAdjustError] = React.useState<string | null>(null);
   const [adjustSubmitting, setAdjustSubmitting] = React.useState(false);
+
+  const [thresholdItem, setThresholdItem] = React.useState<CatalogItem | null>(null);
+  const [thresholdBranchId, setThresholdBranchId] = React.useState('');
+  const [thresholdLoading, setThresholdLoading] = React.useState(false);
+  const [thresholdSaving, setThresholdSaving] = React.useState(false);
+  const [thresholdEffective, setThresholdEffective] = React.useState<number | null>(null);
+  const [thresholdTargetEffective, setThresholdTargetEffective] = React.useState<number | null>(
+    null,
+  );
+  const [thresholdSource, setThresholdSource] = React.useState<ThresholdSource>('ORG_DEFAULT');
+  const [thresholdOverrideInput, setThresholdOverrideInput] = React.useState('');
+  const [thresholdTargetInput, setThresholdTargetInput] = React.useState('');
+  const [thresholdAlertsEnabled, setThresholdAlertsEnabled] = React.useState(true);
+  const [thresholdError, setThresholdError] = React.useState<string | null>(null);
+
+  const loadThresholdDetail = React.useCallback(
+    async (itemId: string, locationId: string) => {
+      if (!session || !locationId) return;
+      setThresholdLoading(true);
+      setThresholdError(null);
+      try {
+        const res = await fetchLowStockThresholds(session, { itemId, locationId });
+        const row = res.items[0];
+        if (row) {
+          setThresholdEffective(row.effectiveThreshold);
+          setThresholdTargetEffective(row.effectiveTargetQty);
+          setThresholdSource(row.thresholdSource);
+          setThresholdOverrideInput(
+            row.reorderPointOverride !== null && row.reorderPointOverride !== undefined
+              ? String(row.reorderPointOverride)
+              : '',
+          );
+          setThresholdTargetInput(
+            row.targetStockQtyOverride !== null && row.targetStockQtyOverride !== undefined
+              ? String(row.targetStockQtyOverride)
+              : '',
+          );
+          setThresholdAlertsEnabled(row.lowStockAlertsEnabled);
+        } else {
+          setThresholdEffective(res.policy.defaultReorderPoint);
+          setThresholdTargetEffective(res.policy.defaultTargetStockQty);
+          setThresholdSource('ORG_DEFAULT');
+          setThresholdOverrideInput('');
+          setThresholdTargetInput('');
+          setThresholdAlertsEnabled(true);
+        }
+      } catch (err) {
+        setThresholdError(getApiErrorMessage(err, 'Unable to load threshold overrides.'));
+      } finally {
+        setThresholdLoading(false);
+      }
+    },
+    [session],
+  );
+
+  const openThresholdSheet = (item: CatalogItem) => {
+    const targetBranch = branchFilter !== 'ALL' ? branchFilter : (branches[0]?.id ?? '');
+    setThresholdItem(item);
+    setThresholdBranchId(targetBranch);
+    if (targetBranch) {
+      void loadThresholdDetail(item.id, targetBranch);
+    }
+  };
+
+  const handleSaveThreshold = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !thresholdItem || !thresholdBranchId) return;
+    setThresholdSaving(true);
+    setThresholdError(null);
+    try {
+      const reorderRaw = thresholdOverrideInput.trim();
+      const targetRaw = thresholdTargetInput.trim();
+      await upsertLocationThresholdOverride(session, {
+        itemId: thresholdItem.id,
+        locationId: thresholdBranchId,
+        reorderPointOverride: reorderRaw === '' ? null : Math.max(0, Number.parseInt(reorderRaw, 10) || 0),
+        targetStockQtyOverride: targetRaw === '' ? null : Math.max(0, Number.parseInt(targetRaw, 10) || 0),
+        lowStockAlertsEnabled: thresholdAlertsEnabled,
+      });
+      toast.success(`Updated low-stock threshold for ${thresholdItem.sku}`);
+      await loadThresholdDetail(thresholdItem.id, thresholdBranchId);
+      setThresholdItem(null);
+    } catch (err) {
+      setThresholdError(getApiErrorMessage(err, 'Failed to save threshold override.'));
+    } finally {
+      setThresholdSaving(false);
+    }
+  };
 
   const loadInventory = React.useCallback(async () => {
     if (!session || !organization?.id) {
@@ -254,6 +350,15 @@ export function InventoryOverviewPage() {
           >
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            render={<Link to="/alerts" />}
+          >
+            <BellRing className="size-3.5" />
+            <span>Alerts &amp; Restock</span>
           </Button>
           <Button
             variant="outline"
@@ -549,25 +654,39 @@ export function InventoryOverviewPage() {
                     <StatusBadge label={health} />
                   </TableCell>
                   <TableCell className="text-right">
-                    {canAdjustInventory && (
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        disabled={frozen || branches.length === 0}
-                        className="rounded-[4px] gap-1 text-[11px]"
-                        onClick={() => {
-                          setAdjustItemId(item.id);
-                          setAdjustBranchId(
-                            branchFilter !== 'ALL' ? branchFilter : (branches[0]?.id ?? ''),
-                          );
-                          setAdjustDelta('10');
-                          setAdjustError(null);
-                        }}
-                      >
-                        <SlidersHorizontal className="size-3" />
-                        <span>Adjust</span>
-                      </Button>
-                    )}
+                    <div className="inline-flex items-center gap-1.5 justify-end">
+                      {canAdjustInventory && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          disabled={branches.length === 0}
+                          className="rounded-[4px] gap-1 text-[11px]"
+                          onClick={() => openThresholdSheet(item)}
+                        >
+                          <Settings2 className="size-3" />
+                          <span>Thresholds</span>
+                        </Button>
+                      )}
+                      {canAdjustInventory && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          disabled={frozen || branches.length === 0}
+                          className="rounded-[4px] gap-1 text-[11px]"
+                          onClick={() => {
+                            setAdjustItemId(item.id);
+                            setAdjustBranchId(
+                              branchFilter !== 'ALL' ? branchFilter : (branches[0]?.id ?? ''),
+                            );
+                            setAdjustDelta('10');
+                            setAdjustError(null);
+                          }}
+                        >
+                          <SlidersHorizontal className="size-3" />
+                          <span>Adjust</span>
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -643,6 +762,146 @@ export function InventoryOverviewPage() {
                   </>
                 ) : (
                   'Commit Adjustment'
+                )}
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet
+        open={Boolean(thresholdItem)}
+        onOpenChange={(open) => !open && setThresholdItem(null)}
+      >
+        <SheetContent className="sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle className="font-headline">Low-Stock Threshold Override</SheetTitle>
+            <SheetDescription>
+              {thresholdItem
+                ? `${thresholdItem.sku} · ${thresholdItem.name}`
+                : 'Configure branch-level reorder settings'}
+            </SheetDescription>
+          </SheetHeader>
+          <form onSubmit={handleSaveThreshold} className="flex flex-col gap-4 px-4 py-2">
+            {thresholdError ? (
+              <div className="px-3 py-2 rounded-[4px] bg-status-error-bg border border-status-error/30 text-status-error-fg text-xs">
+                {thresholdError}
+              </div>
+            ) : null}
+            <div className="space-y-1.5">
+              <Label className="text-xs">Branch Location</Label>
+              <Select
+                value={thresholdBranchId}
+                onValueChange={(v) => {
+                  if (!v) return;
+                  setThresholdBranchId(v);
+                  if (thresholdItem) void loadThresholdDetail(thresholdItem.id, v);
+                }}
+              >
+                <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
+                  <SelectValue placeholder="Select branch" />
+                </SelectTrigger>
+                <SelectContent>
+                  {branches.map((b) => (
+                    <SelectItem key={b.id} value={b.id}>
+                      {b.code ? `${b.code} — ${b.name}` : b.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {thresholdLoading ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                <span>Resolving effective threshold...</span>
+              </div>
+            ) : (
+              <>
+                <div className="rounded-[6px] border border-border bg-surface-subtle/60 p-3 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div className="text-muted-foreground text-[11px]">
+                      Active Reorder Point / Target
+                    </div>
+                    <div className="font-mono font-semibold text-sm tabular-nums mt-0.5">
+                      {thresholdEffective ?? '—'} / {thresholdTargetEffective ?? '—'}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-[4px] border border-border bg-card text-[10px] font-medium uppercase tracking-wide">
+                    {thresholdSource === 'LOCATION'
+                      ? 'Location Override'
+                      : thresholdSource === 'ITEM'
+                        ? 'Item Default'
+                        : 'Org Default'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="threshold-reorder-override" className="text-xs">
+                      Location Reorder Point
+                    </Label>
+                    <Input
+                      id="threshold-reorder-override"
+                      type="number"
+                      min="0"
+                      placeholder="Inherit"
+                      value={thresholdOverrideInput}
+                      onChange={(e) => setThresholdOverrideInput(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="threshold-target-override" className="text-xs">
+                      Location Target Stock
+                    </Label>
+                    <Input
+                      id="threshold-target-override"
+                      type="number"
+                      min="0"
+                      placeholder="Inherit"
+                      value={thresholdTargetInput}
+                      onChange={(e) => setThresholdTargetInput(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground -mt-2">
+                  Leave blank to inherit from the item default or organization policy.
+                </p>
+
+                <div className="flex items-center justify-between rounded-[6px] border border-border p-3 text-xs">
+                  <div>
+                    <p className="font-medium">Low-Stock Alerts Enabled</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Trigger in-app alerts when this branch falls below threshold
+                    </p>
+                  </div>
+                  <Switch
+                    checked={thresholdAlertsEnabled}
+                    onCheckedChange={setThresholdAlertsEnabled}
+                  />
+                </div>
+              </>
+            )}
+
+            <SheetFooter className="px-0 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={thresholdSaving}
+                onClick={() => setThresholdItem(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={thresholdSaving || thresholdLoading}>
+                {thresholdSaving ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save Override'
                 )}
               </Button>
             </SheetFooter>

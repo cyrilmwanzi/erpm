@@ -511,11 +511,22 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
 }
 
 export function FactoryInventoryPage() {
-  const { user, lots, receiveFactoryLot, adjustFactoryLotQty, updateFactoryLotStatus, navigate } = useScace();
+  const {
+    user,
+    lots,
+    expiryPolicy,
+    expiryLotBuckets,
+    runExpiryScan,
+    receiveFactoryLot,
+    adjustFactoryLotQty,
+    updateFactoryLotStatus,
+    navigate,
+  } = useScace();
   const perms = resolveUserPermissions(user);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [scanningExpiry, setScanningExpiry] = useState(false);
 
   const [newLotId, setNewLotId] = useState("LOT-9920");
   const [newMaterial, setNewMaterial] = useState("");
@@ -533,11 +544,18 @@ export function FactoryInventoryPage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return lots.filter((l) => {
-      if (statusFilter !== "ALL" && l.status !== statusFilter) return false;
+      const bucket = expiryLotBuckets[l.id]?.bucket;
+      if (statusFilter === "EXPIRING") {
+        if (bucket !== "EXPIRED" && bucket !== "CRITICAL" && bucket !== "WARNING" && l.status !== "EXPIRING") {
+          return false;
+        }
+      } else if (statusFilter !== "ALL" && l.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return `${l.id} ${l.material} ${l.sku} ${l.supplier} ${l.location}`.toLowerCase().includes(q);
     });
-  }, [lots, query, statusFilter]);
+  }, [lots, expiryLotBuckets, query, statusFilter]);
 
   const handleReceive = (e: React.FormEvent) => {
     e.preventDefault();
@@ -571,16 +589,44 @@ export function FactoryInventoryPage() {
         title="Raw Material Inventory & Lot Ledger"
         subtitle="Real-time on-hand balances, automated batch deduction ledger, FEFO windows, and recall controls."
         actions={
-          <Button
-            disabled={!perms.manageInventory}
-            title={!perms.manageInventory ? "Requires Supervisor, QA Manager, or Planner role" : "Receive new raw material lot"}
-            onClick={() => setReceiveOpen(true)}
-          >
-            <PackagePlus className="h-3.5 w-3.5" />
-            Receive New Lot
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={scanningExpiry}
+              onClick={async () => {
+                setScanningExpiry(true);
+                await runExpiryScan();
+                setScanningExpiry(false);
+              }}
+            >
+              {scanningExpiry ? "Scanning..." : "Scan Expiry"}
+            </Button>
+            <Button
+              disabled={!perms.manageInventory}
+              title={!perms.manageInventory ? "Requires Supervisor, QA Manager, or Planner role" : "Receive new raw material lot"}
+              onClick={() => setReceiveOpen(true)}
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              Receive New Lot
+            </Button>
+          </div>
         }
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border bg-surface-container/40 px-3 py-2 text-xs">
+        <span>
+          Expired stock policy:{" "}
+          <strong className="font-mono">
+            {expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "BLOCK EXPIRED" : "WARN ONLY"}
+          </strong>{" "}
+          (warn {expiryPolicy.warningDays}d · critical {expiryPolicy.criticalDays}d)
+        </span>
+        <span className="text-[11px] text-muted-foreground">
+          {expiryPolicy.enforcementMode === "BLOCK_EXPIRED"
+            ? "Expired lots are blocked from production allocation."
+            : "Expired lots show warnings and require explicit override."}
+        </span>
+      </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
@@ -628,6 +674,7 @@ export function FactoryInventoryPage() {
             <TabsTrigger value="ALL">All</TabsTrigger>
             <TabsTrigger value="AVAILABLE">Available</TabsTrigger>
             <TabsTrigger value="LOW_STOCK">Low Stock</TabsTrigger>
+            <TabsTrigger value="EXPIRING">Expiring</TabsTrigger>
             <TabsTrigger value="QUARANTINE">Quarantine</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -685,7 +732,27 @@ export function FactoryInventoryPage() {
                     </div>
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums whitespace-nowrap">{l.qtyReserved} {l.unit}</TableCell>
-                  <TableCell className="font-mono text-[11px] whitespace-nowrap">{l.expiresIn}</TableCell>
+                  <TableCell className="font-mono text-[11px] whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span>{l.expiresIn}</span>
+                      {(() => {
+                        const snap = expiryLotBuckets[l.id];
+                        if (!snap || snap.bucket === "NO_EXPIRY" || snap.bucket === "HEALTHY") return null;
+                        return (
+                          <StatusBadge
+                            status={snap.bucket}
+                            tone={
+                              snap.bucket === "EXPIRED"
+                                ? "destructive"
+                                : snap.bucket === "CRITICAL"
+                                  ? "warning"
+                                  : "info"
+                            }
+                          />
+                        );
+                      })()}
+                    </div>
+                  </TableCell>
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     <select
                       value={l.status}

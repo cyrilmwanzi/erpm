@@ -203,6 +203,10 @@ model Organization {
   stockExpiryPolicy         StockExpiryPolicy?
   stockExpiryAlerts         StockExpiryAlert[]
   stockExpiryWriteOffs      StockExpiryWriteOff[]
+  lowStockPolicy            LowStockPolicy?
+  lowStockAlerts            LowStockAlert[]
+  replenishmentDrafts       ReplenishmentDraft[]
+  replenishmentDraftLines   ReplenishmentDraftLine[]
   reportSchedules           ReportSchedule[]
   reportRuns                ReportRun[]
   alertRules                AlertRule[]
@@ -389,6 +393,7 @@ model Item {
   trackInventory        Boolean             @default(true)
   allowNegativeStock    Boolean             @default(false)
   reorderPoint          Int?
+  targetStockQty        Int?
   trackExpiry           Boolean             @default(false)
   shelfLifeDays         Int?
   expiryWarningDays     Int?
@@ -444,6 +449,8 @@ model Item {
   productionConsumptions      ProductionConsumption[]         @relation("ConsumptionItem")
   stockExpiryAlerts           StockExpiryAlert[]
   stockExpiryWriteOffs        StockExpiryWriteOff[]
+  lowStockAlerts              LowStockAlert[]
+  replenishmentDraftLines     ReplenishmentDraftLine[]
   addonGroupBindings             ItemAddonGroup[]          @relation("ItemAddonGroupBindings")
   addonOptionComponents          AddonOption[]             @relation("AddonOptionComponentItem")
   orderLineAddonComponents       OrderLineAddon[]          @relation("OrderLineAddonComponentItem")
@@ -597,6 +604,9 @@ model Location {
   productionConsumptions ProductionConsumption[]
   stockExpiryAlerts      StockExpiryAlert[]
   stockExpiryWriteOffs   StockExpiryWriteOff[]
+  lowStockAlerts         LowStockAlert[]
+  replenishmentDrafts    ReplenishmentDraft[]
+  replenishmentDraftLines ReplenishmentDraftLine[]
   deliveryVehicles       DeliveryVehicle[]
   deliveryRuns           DeliveryRun[]
   shiftTemplates         ShiftTemplate[]
@@ -622,9 +632,12 @@ model StockBalance {
   item           Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
   locationId     String
   location       Location     @relation(fields: [locationId], references: [id], onDelete: Cascade)
-  onHandQty      Int          @default(0)
-  reservedQty    Int          @default(0)
-  updatedAt      DateTime     @updatedAt
+  onHandQty              Int          @default(0)
+  reservedQty            Int          @default(0)
+  reorderPointOverride   Int?
+  targetStockQtyOverride Int?
+  lowStockAlertsEnabled  Boolean      @default(true)
+  updatedAt              DateTime     @updatedAt
 
   @@unique([organizationId, itemId, locationId])
   @@index([organizationId, locationId])
@@ -885,8 +898,9 @@ model Supplier {
   purchaseOrders   PurchaseOrder[]
   vendorBills      VendorBill[]
   priceBooks       PriceBook[]
-  supplierClaims   SupplierClaim[]
-  stockLots        StockLot[]
+  supplierClaims          SupplierClaim[]
+  stockLots               StockLot[]
+  replenishmentDraftLines ReplenishmentDraftLine[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status])
@@ -913,8 +927,9 @@ model SupplierItem {
   notes             String?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
-  goodsReceiptLines GoodsReceiptLine[]
-  stockLots         StockLot[]
+  goodsReceiptLines       GoodsReceiptLine[]
+  stockLots               StockLot[]
+  replenishmentDraftLines ReplenishmentDraftLine[]
 
   @@unique([organizationId, supplierId, itemId])
   @@index([organizationId, itemId])
@@ -947,8 +962,9 @@ model PurchaseOrder {
   updatedAt         DateTime            @updatedAt
   lines             PurchaseOrderLine[]
   goodsReceipts     GoodsReceipt[]
-  vendorBills       VendorBill[]
-  supplierClaims    SupplierClaim[]
+  vendorBills             VendorBill[]
+  supplierClaims          SupplierClaim[]
+  replenishmentDraftLines ReplenishmentDraftLine[]
 
   @@unique([organizationId, poNumber])
   @@index([organizationId, supplierId, status])
@@ -4736,6 +4752,143 @@ model StockExpiryWriteOff {
   @@map("stock_expiry_write_off")
 }
 
+enum LowStockAlertSeverity {
+  WARNING
+  CRITICAL
+}
+
+enum LowStockAlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  DISMISSED
+}
+
+enum ThresholdSource {
+  LOCATION
+  ITEM
+  ORG_DEFAULT
+}
+
+enum ReplenishmentDraftScope {
+  LOCATION
+  ORGANIZATION
+}
+
+enum ReplenishmentDraftStatus {
+  DRAFT
+  CONVERTED
+  ARCHIVED
+}
+
+model LowStockPolicy {
+  id                    String       @id @default(cuid())
+  organizationId        String       @unique
+  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  defaultReorderPoint   Int          @default(10)
+  defaultTargetStockQty Int?
+  scanIntervalMinutes   Int          @default(60)
+  isScannerActive       Boolean      @default(true)
+  lastScannedAt         DateTime?
+  lastScanSummary       Json?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@map("low_stock_policy")
+}
+
+model LowStockAlert {
+  id                   String                @id @default(cuid())
+  organizationId       String
+  organization         Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemId               String
+  item                 Item                  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  locationId           String
+  location             Location              @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  severity             LowStockAlertSeverity
+  status               LowStockAlertStatus   @default(OPEN)
+  dedupeKey            String
+  onHandQty            Int
+  reservedQty          Int
+  availableQty         Int
+  effectiveThreshold   Int
+  effectiveTargetQty   Int?
+  thresholdSource      ThresholdSource
+  suggestedOrderQty    Int                   @default(1)
+  preferredSupplierId  String?
+  acknowledgedAt       DateTime?
+  acknowledgedByUserId String?
+  resolvedAt           DateTime?
+  resolvedByUserId     String?
+  resolutionNotes      String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  draftLines           ReplenishmentDraftLine[]
+
+  @@unique([organizationId, dedupeKey])
+  @@index([organizationId, status, severity])
+  @@index([organizationId, itemId, locationId])
+  @@map("low_stock_alert")
+}
+
+model ReplenishmentDraft {
+  id                String                   @id @default(cuid())
+  organizationId    String
+  organization      Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  draftNumber       String
+  title             String
+  scope             ReplenishmentDraftScope  @default(ORGANIZATION)
+  locationId        String?
+  location          Location?                @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  status            ReplenishmentDraftStatus @default(DRAFT)
+  notes             String?
+  convertedAt       DateTime?
+  convertedByUserId String?
+  createdByUserId   String?
+  updatedByUserId   String?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  lines             ReplenishmentDraftLine[]
+
+  @@unique([organizationId, draftNumber])
+  @@index([organizationId, status, scope])
+  @@index([organizationId, locationId])
+  @@map("replenishment_draft")
+}
+
+model ReplenishmentDraftLine {
+  id                       String             @id @default(cuid())
+  organizationId           String
+  organization             Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  draftId                  String
+  draft                    ReplenishmentDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  itemId                   String
+  item                     Item               @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  locationId               String
+  location                 Location           @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  supplierId               String?
+  supplier                 Supplier?          @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  supplierItemId           String?
+  supplierItem             SupplierItem?      @relation(fields: [supplierItemId], references: [id], onDelete: SetNull)
+  currentAvailableQty      Int                @default(0)
+  effectiveThreshold       Int                @default(0)
+  orderQty                 Int
+  unitCostCents            Int                @default(0)
+  currency                 String             @default("USD")
+  sourceAlertId            String?
+  sourceAlert              LowStockAlert?     @relation(fields: [sourceAlertId], references: [id], onDelete: SetNull)
+  generatedPurchaseOrderId String?
+  generatedPurchaseOrder   PurchaseOrder?     @relation(fields: [generatedPurchaseOrderId], references: [id], onDelete: SetNull)
+  notes                    String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  @@unique([organizationId, draftId, itemId, locationId])
+  @@index([organizationId, draftId, supplierId])
+  @@index([organizationId, generatedPurchaseOrderId])
+  @@map("replenishment_draft_line")
+}
+
 model ReportSchedule {
   id              String                 @id @default(cuid())
   organizationId  String
@@ -6351,6 +6504,8 @@ enum StaffNotificationCategory {
   APPROVAL
   LEAVE
   HANDOVER
+  EXPIRY
+  LOW_STOCK
   SYSTEM
 }
 
@@ -6426,6 +6581,8 @@ model NotificationPreference {
   approvalsEnabled Boolean      @default(true)
   leaveEnabled     Boolean      @default(true)
   handoversEnabled Boolean      @default(true)
+  expiryEnabled    Boolean      @default(true)
+  lowStockEnabled  Boolean      @default(true)
   systemEnabled    Boolean      @default(true)
   pushEnabled      Boolean      @default(true)
   createdAt        DateTime     @default(now())

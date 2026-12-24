@@ -35,6 +35,7 @@ export interface CreateItemInput {
   trackInventory?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
+  targetStockQty?: number | null;
   trackExpiry?: boolean;
   shelfLifeDays?: number | null;
   expiryWarningDays?: number | null;
@@ -60,6 +61,7 @@ export interface UpdateItemInput {
   trackInventory?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
+  targetStockQty?: number | null;
   trackExpiry?: boolean;
   shelfLifeDays?: number | null;
   expiryWarningDays?: number | null;
@@ -266,6 +268,7 @@ export class ItemsService {
             trackInventory,
             allowNegativeStock,
             reorderPoint,
+            targetStockQty: trackInventory ? (input.targetStockQty ?? null) : null,
             trackExpiry,
             shelfLifeDays,
             expiryWarningDays,
@@ -583,6 +586,7 @@ export class ItemsService {
           trackInventory: boolean;
           allowNegativeStock: boolean;
           reorderPoint: number | null;
+          targetStockQty: number | null;
           trackExpiry: boolean;
           shelfLifeDays: number | null;
           expiryWarningDays: number | null;
@@ -625,6 +629,11 @@ export class ItemsService {
             : input.reorderPoint !== undefined
               ? input.reorderPoint
               : existing.reorderPoint,
+          targetStockQty: !nextTrackInventory
+            ? null
+            : input.targetStockQty !== undefined
+              ? input.targetStockQty
+              : existing.targetStockQty,
           trackExpiry: !nextTrackInventory
             ? false
             : input.trackExpiry !== undefined
@@ -666,6 +675,7 @@ export class ItemsService {
           "trackInventory",
           "allowNegativeStock",
           "reorderPoint",
+          "targetStockQty",
           "trackExpiry",
           "shelfLifeDays",
           "expiryWarningDays",

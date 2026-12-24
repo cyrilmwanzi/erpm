@@ -20,6 +20,13 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
+import {
+  type ExpiryEnforcementMode,
+  fetchExpiryPolicy,
+  fetchLowStockPolicy,
+  updateExpiryPolicy,
+  updateLowStockPolicy,
+} from '@/lib/alerts-replenishment-api';
 import { useAuth } from '@/lib/auth-context';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
@@ -85,6 +92,14 @@ export function WorkspaceSettingsPage() {
     Boolean(state.settings.stockMovementsFrozen),
   );
 
+  const [expiryWarningDays, setExpiryWarningDays] = React.useState('30');
+  const [expiryCriticalDays, setExpiryCriticalDays] = React.useState('7');
+  const [expiryEnforcementMode, setExpiryEnforcementMode] =
+    React.useState<ExpiryEnforcementMode>('WARN_ONLY');
+  const [autoQuarantineExpired, setAutoQuarantineExpired] = React.useState(false);
+  const [policyDefaultReorderPoint, setPolicyDefaultReorderPoint] = React.useState('10');
+  const [policyDefaultTargetStockQty, setPolicyDefaultTargetStockQty] = React.useState('');
+
   const [prefixOrder, setPrefixOrder] = React.useState(DEFAULT_ERP_PREFS.prefixes.order);
   const [prefixTransfer, setPrefixTransfer] = React.useState(DEFAULT_ERP_PREFS.prefixes.transfer);
   const [prefixGrn, setPrefixGrn] = React.useState(DEFAULT_ERP_PREFS.prefixes.grn);
@@ -135,6 +150,28 @@ export function WorkspaceSettingsPage() {
       setPosWebhook(data.prefs.integrations.posWebhook);
       setCarrierTrackingApi(data.prefs.integrations.carrierTrackingApi);
       setErpRestApi(data.prefs.integrations.erpRestApi);
+
+      if (session) {
+        const [expiryRes, lowStockRes] = await Promise.allSettled([
+          fetchExpiryPolicy(session),
+          fetchLowStockPolicy(session),
+        ]);
+        if (expiryRes.status === 'fulfilled') {
+          setExpiryWarningDays(String(expiryRes.value.warningDays));
+          setExpiryCriticalDays(String(expiryRes.value.criticalDays));
+          setExpiryEnforcementMode(expiryRes.value.enforcementMode);
+          setAutoQuarantineExpired(Boolean(expiryRes.value.autoQuarantineExpired));
+        }
+        if (lowStockRes.status === 'fulfilled') {
+          setPolicyDefaultReorderPoint(String(lowStockRes.value.defaultReorderPoint));
+          setPolicyDefaultTargetStockQty(
+            lowStockRes.value.defaultTargetStockQty !== null &&
+              lowStockRes.value.defaultTargetStockQty !== undefined
+              ? String(lowStockRes.value.defaultTargetStockQty)
+              : '',
+          );
+        }
+      }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to load organization settings.'));
     } finally {
@@ -194,6 +231,28 @@ export function WorkspaceSettingsPage() {
         },
         organization?.id,
       );
+
+      const warnDays = Math.max(1, Number.parseInt(expiryWarningDays, 10) || 30);
+      const critDays = Math.max(0, Math.min(warnDays, Number.parseInt(expiryCriticalDays, 10) || 7));
+      const defaultReorder = Math.max(0, Number.parseInt(policyDefaultReorderPoint, 10) || 0);
+      const targetRaw = policyDefaultTargetStockQty.trim();
+      const defaultTarget =
+        targetRaw === '' ? null : Math.max(0, Number.parseInt(targetRaw, 10) || 0);
+
+      if (session) {
+        await Promise.allSettled([
+          updateExpiryPolicy(session, {
+            warningDays: warnDays,
+            criticalDays: critDays,
+            enforcementMode: expiryEnforcementMode,
+            autoQuarantineExpired,
+          }),
+          updateLowStockPolicy(session, {
+            defaultReorderPoint: defaultReorder,
+            defaultTargetStockQty: defaultTarget,
+          }),
+        ]);
+      }
 
       dispatch({
         type: 'UPDATE_SETTINGS',
@@ -662,6 +721,115 @@ export function WorkspaceSettingsPage() {
                   <Switch
                     checked={strictDockVerification}
                     onCheckedChange={setStrictDockVerification}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-border space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold">Expiry &amp; Low-Stock Alert Policies</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Organization-wide defaults for near-expiry alerts, expired stock handling, and
+                    low-stock replenishment thresholds (delivered in-app only).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="settings-expiry-mode" className="text-xs">
+                      Expired Stock Enforcement
+                    </Label>
+                    <Select
+                      value={expiryEnforcementMode}
+                      onValueChange={(v) =>
+                        v && setExpiryEnforcementMode(v as ExpiryEnforcementMode)
+                      }
+                    >
+                      <SelectTrigger
+                        id="settings-expiry-mode"
+                        className="h-9 rounded-[4px] text-xs w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="WARN_ONLY">
+                          Warn Only (allow override in Production)
+                        </SelectItem>
+                        <SelectItem value="BLOCK_EXPIRED">
+                          Block Expired (prevent allocation/consumption)
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="settings-expiry-warn" className="text-xs">
+                      Near-Expiry Warning Window (Days)
+                    </Label>
+                    <Input
+                      id="settings-expiry-warn"
+                      type="number"
+                      min="1"
+                      value={expiryWarningDays}
+                      onChange={(e) => setExpiryWarningDays(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="settings-expiry-crit" className="text-xs">
+                      Critical Expiry Window (Days)
+                    </Label>
+                    <Input
+                      id="settings-expiry-crit"
+                      type="number"
+                      min="0"
+                      value={expiryCriticalDays}
+                      onChange={(e) => setExpiryCriticalDays(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="settings-policy-reorder" className="text-xs">
+                      Org Default Reorder Point
+                    </Label>
+                    <Input
+                      id="settings-policy-reorder"
+                      type="number"
+                      min="0"
+                      value={policyDefaultReorderPoint}
+                      onChange={(e) => setPolicyDefaultReorderPoint(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="settings-policy-target" className="text-xs">
+                      Org Default Target Stock Qty
+                    </Label>
+                    <Input
+                      id="settings-policy-target"
+                      type="number"
+                      min="0"
+                      placeholder="Optional"
+                      value={policyDefaultTargetStockQty}
+                      onChange={(e) => setPolicyDefaultTargetStockQty(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-medium">Auto-Quarantine Expired Lots</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Automatically move expired lot quantities into quarantine during expiry scans
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoQuarantineExpired}
+                    onCheckedChange={setAutoQuarantineExpired}
                   />
                 </div>
               </div>

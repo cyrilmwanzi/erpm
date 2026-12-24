@@ -42,6 +42,7 @@ import {
   ReceiptText,
   Search,
   Settings,
+  ShieldAlert,
   Store,
   Sun,
   Tag,
@@ -51,6 +52,12 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { CommandSearchDialog } from '@/components/erp/CommandSearchDialog';
+import {
+  type StaffNotificationDto,
+  fetchInAppNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '@/lib/alerts-replenishment-api';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { hasErpPermission, type OrgPermissionRequirement } from '@/lib/permissions';
@@ -163,10 +170,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [session, organization?.id, state.activeBranchId, state.branches.length, dispatch]);
 
+  const [inAppNotifications, setInAppNotifications] = React.useState<StaffNotificationDto[]>([]);
+  const [unreadNotificationCount, setUnreadNotificationCount] = React.useState(0);
+
+  const loadNotifications = React.useCallback(async () => {
+    if (!session || !isSessionAuthenticated(session)) return;
+    try {
+      const res = await fetchInAppNotifications(session, { limit: 15 });
+      setInAppNotifications(res.items);
+      setUnreadNotificationCount(res.unreadCount);
+    } catch {
+      // Non-fatal in shell chrome
+    }
+  }, [session]);
+
+  React.useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications, organization?.id, pathname]);
+
   const branches = metrics.branches.length > 0 ? metrics.branches : state.branches;
   const activeBranch = branches.find((b) => b.id === state.activeBranchId);
   const breadcrumb = getBreadcrumb(pathname);
   const alerts = metrics.alerts;
+  const totalBadgeCount = unreadNotificationCount > 0 ? unreadNotificationCount : alerts.length;
 
   const rawNavGroups: { title: string; items: NavEntry[] }[] = [
     {
@@ -180,6 +206,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           to: '/inventory',
           label: 'Inventory',
           icon: Package,
+          requiredPermission: { inventory: ['read'] },
+        },
+        {
+          to: '/alerts',
+          label: 'Alerts & Restock',
+          icon: ShieldAlert,
+          badge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
           requiredPermission: { inventory: ['read'] },
         },
         {
@@ -648,40 +681,106 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 }
               >
                 <Bell className="size-4" />
-                {alerts.length > 0 && (
-                  <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-status-error" />
+                {totalBadgeCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-status-error text-white text-[9px] font-mono font-semibold flex items-center justify-center">
+                    {totalBadgeCount > 99 ? '99+' : totalBadgeCount}
+                  </span>
                 )}
               </PopoverTrigger>
               <PopoverContent align="end" className="w-80 p-0">
-                <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
+                <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
-                    Operational Alerts ({alerts.length})
+                    Alerts &amp; Notifications ({totalBadgeCount})
                   </span>
-                  <span className="text-[11px] font-mono text-muted-foreground">Live</span>
+                  <div className="flex items-center gap-2">
+                    {unreadNotificationCount > 0 && session && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await markAllNotificationsRead(session);
+                          await loadNotifications();
+                        }}
+                        className="text-[10px] font-medium text-primary hover:underline"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    <Link
+                      to="/alerts"
+                      search={{ tab: 'expiry', draftId: undefined }}
+                      className="text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      Alert Center
+                    </Link>
+                  </div>
                 </div>
-                <div className="divide-y divide-border max-h-72 overflow-y-auto">
-                  {alerts.length === 0 ? (
+                <div className="divide-y divide-border max-h-80 overflow-y-auto">
+                  {inAppNotifications.length === 0 && alerts.length === 0 ? (
                     <div className="p-4 text-xs text-muted-foreground">
-                      All branch thresholds and SLA tasks are nominal.
+                      All expiry alerts, low-stock thresholds, and SLA tasks are nominal.
                     </div>
                   ) : (
-                    alerts.map((alert) => (
-                      <Link
-                        key={alert.id}
-                        to={alert.to}
-                        className="flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-foreground truncate">
-                            {alert.title}
-                          </p>
-                          <p className="text-[11px] text-muted-foreground">{alert.meta}</p>
-                        </div>
-                        <span className="shrink-0 px-1.5 py-0.5 rounded-[3px] bg-status-error-bg text-status-error-fg text-[10px] font-semibold">
-                          {alert.severity}
-                        </span>
-                      </Link>
-                    ))
+                    <>
+                      {inAppNotifications.map((notif) => (
+                        <Link
+                          key={notif.id}
+                          to="/alerts"
+                          search={{
+                            tab: notif.category === 'LOW_STOCK' ? 'low-stock' : 'expiry',
+                            draftId: undefined,
+                          }}
+                          onClick={() => {
+                            if (!notif.readAt && session) {
+                              void markNotificationRead(session, notif.id).then(() =>
+                                loadNotifications(),
+                              );
+                            }
+                          }}
+                          className={cn(
+                            'flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors',
+                            !notif.readAt && 'bg-secondary/20',
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-foreground truncate">
+                              {notif.title}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground line-clamp-2">
+                              {notif.body}
+                            </p>
+                          </div>
+                          <span
+                            className={cn(
+                              'shrink-0 px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold',
+                              notif.severity === 'CRITICAL'
+                                ? 'bg-status-error-bg text-status-error-fg'
+                                : notif.severity === 'WARNING'
+                                  ? 'bg-status-warning-bg text-status-warning-fg'
+                                  : 'bg-status-info-bg text-status-info-fg',
+                            )}
+                          >
+                            {notif.category === 'LOW_STOCK' ? 'LOW' : notif.category}
+                          </span>
+                        </Link>
+                      ))}
+                      {alerts.map((alert) => (
+                        <Link
+                          key={alert.id}
+                          to={alert.to}
+                          className="flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-foreground truncate">
+                              {alert.title}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">{alert.meta}</p>
+                          </div>
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-[3px] bg-status-error-bg text-status-error-fg text-[10px] font-semibold">
+                            {alert.severity}
+                          </span>
+                        </Link>
+                      ))}
+                    </>
                   )}
                 </div>
               </PopoverContent>

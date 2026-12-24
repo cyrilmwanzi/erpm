@@ -126,7 +126,13 @@ function ItemDetailPage() {
   const [editWholesale, setEditWholesale] = React.useState('');
   const [editSupplierId, setEditSupplierId] = React.useState(NO_SUPPLIER_VALUE);
   const [editReorder, setEditReorder] = React.useState('20');
+  const [editTargetStock, setEditTargetStock] = React.useState('');
   const [editLeadTime, setEditLeadTime] = React.useState('7');
+  const [editTrackExpiry, setEditTrackExpiry] = React.useState(false);
+  const [editShelfLifeDays, setEditShelfLifeDays] = React.useState('');
+  const [editExpiryWarningDays, setEditExpiryWarningDays] = React.useState('');
+  const [editExpiryCriticalDays, setEditExpiryCriticalDays] = React.useState('');
+  const [editLotStrategy, setEditLotStrategy] = React.useState<'FEFO' | 'FIFO'>('FEFO');
   const [editStatus, setEditStatus] = React.useState<ItemStatus>('Active');
   const [editTaxClass, setEditTaxClass] = React.useState('Standard Tax');
   const [editGlRevenue, setEditGlRevenue] = React.useState('4010 · Merchandise Sales');
@@ -168,7 +174,29 @@ function ItemDetailPage() {
     );
     setEditSupplierId(source.supplierId || NO_SUPPLIER_VALUE);
     setEditReorder(String(source.reorderPoint));
+    setEditTargetStock(
+      source.targetStockQty !== null && source.targetStockQty !== undefined
+        ? String(source.targetStockQty)
+        : '',
+    );
     setEditLeadTime(String(source.leadTimeDays ?? 7));
+    setEditTrackExpiry(Boolean(source.trackExpiry));
+    setEditShelfLifeDays(
+      source.shelfLifeDays !== null && source.shelfLifeDays !== undefined
+        ? String(source.shelfLifeDays)
+        : '',
+    );
+    setEditExpiryWarningDays(
+      source.expiryWarningDays !== null && source.expiryWarningDays !== undefined
+        ? String(source.expiryWarningDays)
+        : '',
+    );
+    setEditExpiryCriticalDays(
+      source.expiryCriticalDays !== null && source.expiryCriticalDays !== undefined
+        ? String(source.expiryCriticalDays)
+        : '',
+    );
+    setEditLotStrategy(source.lotAllocationStrategy === 'FIFO' ? 'FIFO' : 'FEFO');
     setEditStatus(source.status);
     setEditTaxClass(source.taxClass ?? 'Standard Tax');
     setEditGlRevenue(source.glRevenueAccount ?? '4010 · Merchandise Sales');
@@ -434,8 +462,18 @@ function ItemDetailPage() {
       (editSupplierId === NO_SUPPLIER_VALUE ? '' : editSupplierId) !== (item.supplierId ?? '') ||
       (Number.isFinite(parsedEditReorder) ? Math.max(0, parsedEditReorder) : 0) !==
         item.reorderPoint ||
+      (editTargetStock.trim() === '' ? null : Math.max(0, Number.parseInt(editTargetStock, 10) || 0)) !==
+        (item.targetStockQty ?? null) ||
       (Number.isFinite(parsedEditLeadTime) ? Math.max(0, parsedEditLeadTime) : 0) !==
         (item.leadTimeDays ?? 7) ||
+      editTrackExpiry !== Boolean(item.trackExpiry) ||
+      (editShelfLifeDays.trim() === '' ? null : Math.max(1, Number.parseInt(editShelfLifeDays, 10) || 1)) !==
+        (item.shelfLifeDays ?? null) ||
+      (editExpiryWarningDays.trim() === '' ? null : Math.max(1, Number.parseInt(editExpiryWarningDays, 10) || 1)) !==
+        (item.expiryWarningDays ?? null) ||
+      (editExpiryCriticalDays.trim() === '' ? null : Math.max(0, Number.parseInt(editExpiryCriticalDays, 10) || 0)) !==
+        (item.expiryCriticalDays ?? null) ||
+      editLotStrategy !== (item.lotAllocationStrategy === 'FIFO' ? 'FIFO' : 'FEFO') ||
       editTaxClass.trim() !== (item.taxClass ?? 'Standard Tax') ||
       editGlRevenue.trim() !== (item.glRevenueAccount ?? '4010 · Merchandise Sales') ||
       editGlCogs.trim() !== (item.glCogsAccount ?? '5010 · Cost of Goods') ||
@@ -462,7 +500,25 @@ function ItemDetailPage() {
           parsedEditWholesale !== null && parsedEditWholesale > 0 ? parsedEditWholesale : null,
         supplierId: editSupplierId === NO_SUPPLIER_VALUE ? null : editSupplierId,
         reorderPoint: Number.isFinite(parsedEditReorder) ? Math.max(0, parsedEditReorder) : 0,
+        targetStockQty:
+          editTargetStock.trim() === ''
+            ? null
+            : Math.max(0, Number.parseInt(editTargetStock, 10) || 0),
         leadTimeDays: Number.isFinite(parsedEditLeadTime) ? Math.max(0, parsedEditLeadTime) : 0,
+        trackExpiry: editTrackExpiry,
+        shelfLifeDays:
+          editTrackExpiry && editShelfLifeDays.trim() !== ''
+            ? Math.max(1, Number.parseInt(editShelfLifeDays, 10) || 1)
+            : null,
+        expiryWarningDays:
+          editTrackExpiry && editExpiryWarningDays.trim() !== ''
+            ? Math.max(1, Number.parseInt(editExpiryWarningDays, 10) || 1)
+            : null,
+        expiryCriticalDays:
+          editTrackExpiry && editExpiryCriticalDays.trim() !== ''
+            ? Math.max(0, Number.parseInt(editExpiryCriticalDays, 10) || 0)
+            : null,
+        lotAllocationStrategy: editLotStrategy,
         status: editStatus,
         taxClass: editTaxClass.trim() || 'Standard Tax',
         glRevenueAccount: editGlRevenue.trim() || '4010 · Merchandise Sales',
@@ -1453,7 +1509,7 @@ function ItemDetailPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="edit-item-reorder" className="text-xs">
                     Reorder Pt
@@ -1464,6 +1520,20 @@ function ItemDetailPage() {
                     min="0"
                     value={editReorder}
                     onChange={(e) => setEditReorder(e.target.value)}
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-item-target-stock" className="text-xs">
+                    Target Qty
+                  </Label>
+                  <Input
+                    id="edit-item-target-stock"
+                    type="number"
+                    min="0"
+                    placeholder="Auto"
+                    value={editTargetStock}
+                    onChange={(e) => setEditTargetStock(e.target.value)}
                     className="h-9 rounded-[4px] font-mono text-xs"
                   />
                 </div>
@@ -1481,6 +1551,85 @@ function ItemDetailPage() {
                   />
                 </div>
               </div>
+            </div>
+
+            <div className="border-t border-border pt-3 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <div>
+                  <p className="font-medium">Track Product Expiry &amp; Near-Expiry Alerts</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Enable shelf-life tracking, FEFO allocation, and in-app expiry alerts
+                  </p>
+                </div>
+                <Switch checked={editTrackExpiry} onCheckedChange={setEditTrackExpiry} />
+              </div>
+
+              {editTrackExpiry ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-item-shelf-life" className="text-xs">
+                      Shelf Life (d)
+                    </Label>
+                    <Input
+                      id="edit-item-shelf-life"
+                      type="number"
+                      min="1"
+                      placeholder="e.g. 90"
+                      value={editShelfLifeDays}
+                      onChange={(e) => setEditShelfLifeDays(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-item-warn-days" className="text-xs">
+                      Warn (d)
+                    </Label>
+                    <Input
+                      id="edit-item-warn-days"
+                      type="number"
+                      min="1"
+                      placeholder="Org def."
+                      value={editExpiryWarningDays}
+                      onChange={(e) => setEditExpiryWarningDays(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-item-crit-days" className="text-xs">
+                      Critical (d)
+                    </Label>
+                    <Input
+                      id="edit-item-crit-days"
+                      type="number"
+                      min="0"
+                      placeholder="Org def."
+                      value={editExpiryCriticalDays}
+                      onChange={(e) => setEditExpiryCriticalDays(e.target.value)}
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-item-lot-strategy" className="text-xs">
+                      Lot Order
+                    </Label>
+                    <Select
+                      value={editLotStrategy}
+                      onValueChange={(v) => v && setEditLotStrategy(v as 'FEFO' | 'FIFO')}
+                    >
+                      <SelectTrigger
+                        id="edit-item-lot-strategy"
+                        className="h-9 rounded-[4px] text-xs w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="FEFO">FEFO</SelectItem>
+                        <SelectItem value="FIFO">FIFO</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {item.type === 'bundle' ? (

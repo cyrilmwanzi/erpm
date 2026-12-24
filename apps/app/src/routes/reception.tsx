@@ -75,6 +75,7 @@ interface QcLineDraft {
   rejectionDisposition: ApiRejectionDisposition;
   defectReasonCode: string;
   lotNumber: string;
+  expiresAt: string;
   qcNotes: string;
 }
 
@@ -273,6 +274,7 @@ export function GoodsReceptionPage() {
         rejectionDisposition: line.rejectionDisposition ?? 'SUPPLIER_CLAIM',
         defectReasonCode: line.defectReasonCode ?? '',
         lotNumber: line.lotNumber ?? '',
+        expiresAt: line.expiresAt ? line.expiresAt.slice(0, 10) : '',
         qcNotes: line.qcNotes ?? '',
       })),
     );
@@ -312,6 +314,9 @@ export function GoodsReceptionPage() {
               ? { defectReasonCode: line.defectReasonCode.trim() }
               : {}),
             ...(line.lotNumber.trim() ? { lotNumber: line.lotNumber.trim() } : {}),
+            ...(line.expiresAt
+              ? { expiresAt: new Date(`${line.expiresAt}T23:59:59.000Z`).toISOString() }
+              : {}),
             ...(line.qcNotes.trim() ? { qcNotes: line.qcNotes.trim() } : {}),
           };
         }),
@@ -1140,7 +1145,7 @@ export function GoodsReceptionPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <Label className="text-[11px]">Lot Number (Optional)</Label>
                     <Input
@@ -1148,6 +1153,19 @@ export function GoodsReceptionPage() {
                       onChange={(e) =>
                         setQcLines((prev) =>
                           prev.map((l, i) => (i === idx ? { ...l, lotNumber: e.target.value } : l)),
+                        )
+                      }
+                      className="h-8 text-xs font-mono bg-card"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Expiry Date (Optional)</Label>
+                    <Input
+                      type="date"
+                      value={line.expiresAt}
+                      onChange={(e) =>
+                        setQcLines((prev) =>
+                          prev.map((l, i) => (i === idx ? { ...l, expiresAt: e.target.value } : l)),
                         )
                       }
                       className="h-8 text-xs font-mono bg-card"

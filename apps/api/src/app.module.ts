@@ -34,6 +34,7 @@ import { PricingModule } from "./pricing/pricing.module.js";
 import { ProcurementModule } from "./procurement/procurement.module.js";
 import { ProductionModule } from "./production/production.module.js";
 import { RedisModule } from "./redis/redis.module.js";
+import { ReplenishmentModule } from "./replenishment/replenishment.module.js";
 import { ReportsModule } from "./reports/reports.module.js";
 import { StaffModule } from "./staff/staff.module.js";
 import { StorageModule } from "./storage/storage.module.js";
@@ -111,6 +112,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     CommunicationsModule,
     NotificationsModule,
     ExpiryModule,
+    ReplenishmentModule,
     ReportsModule,
     TemporalModule,
     TemporalWorkerModule,

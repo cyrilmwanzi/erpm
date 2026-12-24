@@ -35,7 +35,7 @@ import { computeBakeryShortageBoard, computeFactoryShortageBoard } from "@/src/l
 import { Badge } from "@scace/ui/badge";
 import { Button } from "@scace/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@scace/ui/select";
-import { Sheet, SheetContent, SheetTitle } from "@scace/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@scace/ui/sheet";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,8 +80,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     bakeryRecipes,
     bakeryLots,
     bakeryQa,
+    expiryPolicy,
+    expiryAlerts,
+    inAppNotifications,
+    unreadNotificationsCount,
+    runExpiryScan,
+    updateExpiryEnforcementMode,
+    markNotificationRead,
+    markAllNotificationsRead,
+    quarantineLotCascade,
   } = useScace();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [scanningExpiry, setScanningExpiry] = useState(false);
 
   const isBakery = connection.facilityMode === "bakery";
   const pendingFactoryOrders = factoryOrders.filter((o) => o.status === "PENDING_REVIEW").length;
@@ -97,6 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ).length;
 
   const sectionErrorCount = Object.keys(sectionErrors).length;
+  const totalBellBadge = unreadNotificationsCount + pendingApprovals;
 
   const factoryNav: NavItem[] = [
     { route: "f-command", label: "Command Center", icon: LayoutDashboard, matches: ["f-command"] },
@@ -296,14 +308,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => navigate(isBakery ? "b-approvals" : "f-approvals")}
+              onClick={() => setAlertsOpen(true)}
               className="relative"
-              title="Approvals"
+              title="Alerts & Notifications"
             >
               <Bell className="h-4 w-4" />
-              {pendingApprovals > 0 && (
+              {totalBellBadge > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-destructive px-1 font-mono text-[9px] font-bold text-white tabular-nums">
-                  {pendingApprovals}
+                  {totalBellBadge}
                 </span>
               )}
             </Button>
@@ -391,6 +403,196 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto max-w-[1440px]">{children}</div>
         </main>
       </div>
+
+      <Sheet open={alertsOpen} onOpenChange={setAlertsOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-md flex flex-col gap-0 p-0">
+          <SheetHeader className="p-4 border-b border-border space-y-1">
+            <div className="flex items-center justify-between gap-2 pr-6">
+              <SheetTitle className="text-sm font-bold">Alerts &amp; Notification Center</SheetTitle>
+              <Badge variant={expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "destructive" : "warning"}>
+                {expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "BLOCK EXPIRED" : "WARN ONLY"}
+              </Badge>
+            </div>
+            <SheetDescription className="text-[11px]">
+              In-app expiry, low-stock, and operational alerts for this organization.
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="p-3 border-b border-border bg-surface-container/40 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={scanningExpiry}
+                onClick={async () => {
+                  setScanningExpiry(true);
+                  await runExpiryScan();
+                  setScanningExpiry(false);
+                }}
+              >
+                <RefreshCw className={cn("h-3 w-3", scanningExpiry && "animate-spin")} />
+                Scan Expiry
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void updateExpiryEnforcementMode(
+                    expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "WARN_ONLY" : "BLOCK_EXPIRED",
+                  )
+                }
+              >
+                {expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "Switch to Warn" : "Switch to Block"}
+              </Button>
+            </div>
+            {unreadNotificationsCount > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => void markAllNotificationsRead()}>
+                Mark All Read
+              </Button>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            {pendingApprovals > 0 && (
+              <div className="rounded-[4px] border border-border bg-card p-3 flex items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-semibold">{pendingApprovals} Pending Approval(s)</div>
+                  <div className="text-[11px] text-muted-foreground">Awaiting supervisor sign-off</div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setAlertsOpen(false);
+                    navigate(isBakery ? "b-approvals" : "f-approvals");
+                  }}
+                >
+                  Open Queue
+                </Button>
+              </div>
+            )}
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Open Expiry Alerts ({expiryAlerts.length})
+                </h3>
+              </div>
+              {expiryAlerts.length === 0 ? (
+                <div className="rounded-[4px] border border-dashed border-border p-3 text-[11px] text-muted-foreground">
+                  No open near-expiry or expired lot alerts.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {expiryAlerts.slice(0, 10).map((alert) => (
+                    <div
+                      key={alert.id}
+                      className="rounded-[4px] border border-border bg-card p-2.5 space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">
+                            {alert.item.sku} · {alert.item.name}
+                          </div>
+                          <div className="font-mono text-[10px] text-muted-foreground">
+                            Lot {alert.stockLot?.lotNumber ?? alert.stockLotId} · {alert.location.name}
+                          </div>
+                        </div>
+                        <Badge
+                          variant={
+                            alert.severity === "EXPIRED"
+                              ? "destructive"
+                              : alert.severity === "CRITICAL"
+                                ? "warning"
+                                : "info"
+                          }
+                        >
+                          {alert.daysUntilExpiry < 0
+                            ? `${Math.abs(alert.daysUntilExpiry)}d past`
+                            : `${alert.daysUntilExpiry}d left`}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          Qty at risk: {alert.quantityAtRisk} {alert.item.unitOfMeasure}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            quarantineLotCascade(
+                              isBakery ? "bakery" : "factory",
+                              alert.stockLotId,
+                              `Quarantined from ${alert.severity} expiry alert`,
+                            )
+                          }
+                        >
+                          Quarantine
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  In-App Notifications ({inAppNotifications.length})
+                </h3>
+              </div>
+              {inAppNotifications.length === 0 ? (
+                <div className="rounded-[4px] border border-dashed border-border p-3 text-[11px] text-muted-foreground">
+                  No in-app notifications yet.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {inAppNotifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={cn(
+                        "rounded-[4px] border p-2.5 text-xs space-y-1",
+                        n.readAt
+                          ? "border-border bg-card/60 text-muted-foreground"
+                          : "border-primary/40 bg-secondary-container/25 text-foreground",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold leading-snug">{n.title}</div>
+                        <Badge
+                          variant={
+                            n.category === "EXPIRY"
+                              ? "warning"
+                              : n.category === "LOW_STOCK"
+                                ? "info"
+                                : "secondary"
+                          }
+                        >
+                          {n.category}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] leading-relaxed">{n.body}</p>
+                      <div className="flex items-center justify-between pt-0.5 text-[10px] font-mono text-muted-foreground">
+                        <span>{n.createdAt.slice(0, 16).replace("T", " ")}</span>
+                        {!n.readAt && (
+                          <button
+                            type="button"
+                            onClick={() => void markNotificationRead(n.id)}
+                            className="text-primary hover:underline cursor-pointer font-semibold"
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <CommandPalette />
     </div>

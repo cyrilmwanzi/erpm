@@ -654,6 +654,8 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
   const perms = resolveUserPermissions(user);
   const batch = factoryBatches.find((b) => b.id === batchId) ?? factoryBatches[0];
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
+  const [completeOpen, setCompleteOpen] = useState(false);
+  const [completeExpiresAt, setCompleteExpiresAt] = useState("");
 
   if (!batch) return null;
 
@@ -720,7 +722,10 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
             ) : (
               <Button
                 disabled={!perms.executeStation || batch.status === "RELEASED"}
-                onClick={() => unloadFactoryBatchToQa(batch.id)}
+                onClick={() => {
+                  setCompleteExpiresAt("");
+                  setCompleteOpen(true);
+                }}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Unload to QA Gate
@@ -864,6 +869,42 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
         onUpdateCostParams={(patch) => updateFactoryBatchCostParams(batch.id, patch)}
         onLotClick={(lotId) => navigate("f-lot-detail", lotId)}
       />
+
+      <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Complete Batch to QA Gate</DialogTitle>
+            <DialogDescription>
+              Optionally override the output lot expiry date. Leave blank to compute automatically
+              from the item shelf life.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-1">
+            <Label htmlFor="factory-batch-expiry">Output Lot Expiry Date (Optional)</Label>
+            <Input
+              id="factory-batch-expiry"
+              type="date"
+              className="font-mono"
+              value={completeExpiresAt}
+              onChange={(e) => setCompleteExpiresAt(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setCompleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                unloadFactoryBatchToQa(batch.id, completeExpiresAt || undefined);
+                setCompleteOpen(false);
+              }}
+            >
+              Confirm &amp; Send to QA
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <PrintDocumentModal doc={printDoc} open={Boolean(printDoc)} onOpenChange={(o) => !o && setPrintDoc(null)} />
     </div>

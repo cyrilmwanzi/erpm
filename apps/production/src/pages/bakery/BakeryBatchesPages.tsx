@@ -494,7 +494,7 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
               </Button>
             ) : (
               !isLocked && (
-                <Button onClick={() => unloadBatchToQa(batch.id)}>
+                <Button onClick={() => unloadBatchToQa(batch.id, fcBestBefore || undefined)}>
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Send to QA
                 </Button>

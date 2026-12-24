@@ -1147,11 +1147,20 @@ export function BakeryCreateRecipeSheetPage() {
 }
 
 export function BakeryInventoryPage() {
-  const { bakeryLots, receiveBakeryLot, adjustBakeryLotQty, updateBakeryLotStatus } = useScace();
+  const {
+    bakeryLots,
+    expiryPolicy,
+    expiryLotBuckets,
+    runExpiryScan,
+    receiveBakeryLot,
+    adjustBakeryLotQty,
+    updateBakeryLotStatus,
+  } = useScace();
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [scanningExpiry, setScanningExpiry] = useState(false);
   const [recallLot, setRecallLot] = useState<BakeryIngredientLot | null>(null);
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 
@@ -1175,11 +1184,18 @@ export function BakeryInventoryPage() {
   const filtered = useMemo(() => {
     return bakeryLots.filter((l) => {
       if (categoryFilter !== "ALL" && l.category !== categoryFilter) return false;
-      if (statusFilter !== "ALL" && l.status !== statusFilter) return false;
+      const bucket = expiryLotBuckets[l.id]?.bucket;
+      if (statusFilter === "EXPIRING") {
+        if (bucket !== "EXPIRED" && bucket !== "CRITICAL" && bucket !== "WARNING" && l.status !== "EXPIRING") {
+          return false;
+        }
+      } else if (statusFilter !== "ALL" && l.status !== statusFilter) {
+        return false;
+      }
       const hay = `${l.id} ${l.ingredient} ${l.supplier} ${l.labSpec} ${l.storage}`.toLowerCase();
       return hay.includes(query.trim().toLowerCase());
     });
-  }, [bakeryLots, categoryFilter, statusFilter, query]);
+  }, [bakeryLots, expiryLotBuckets, categoryFilter, statusFilter, query]);
 
   const handleReceive = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1211,12 +1227,40 @@ export function BakeryInventoryPage() {
         title="Ingredient Lots & Cold Storage"
         subtitle="Flour silos, refrigerated dairy balances, lab COA specs, and allergen-segregated bins."
         actions={
-          <Button onClick={() => setReceiveOpen(true)}>
-            <PackagePlus className="h-3.5 w-3.5" />
-            Receive New Lot
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={scanningExpiry}
+              onClick={async () => {
+                setScanningExpiry(true);
+                await runExpiryScan();
+                setScanningExpiry(false);
+              }}
+            >
+              {scanningExpiry ? "Scanning..." : "Scan Expiry"}
+            </Button>
+            <Button onClick={() => setReceiveOpen(true)}>
+              <PackagePlus className="h-3.5 w-3.5" />
+              Receive New Lot
+            </Button>
+          </div>
         }
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-border bg-surface-container/40 px-3 py-2 text-xs">
+        <span>
+          Expired stock policy:{" "}
+          <strong className="font-mono">
+            {expiryPolicy.enforcementMode === "BLOCK_EXPIRED" ? "BLOCK EXPIRED" : "WARN ONLY"}
+          </strong>{" "}
+          (warn {expiryPolicy.warningDays}d · critical {expiryPolicy.criticalDays}d)
+        </span>
+        <span className="text-[11px] text-muted-foreground">
+          {expiryPolicy.enforcementMode === "BLOCK_EXPIRED"
+            ? "Expired lots are blocked from production batches."
+            : "Expired lots show warnings and require explicit override."}
+        </span>
+      </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
@@ -1279,6 +1323,7 @@ export function BakeryInventoryPage() {
             <TabsTrigger value="ALL">All</TabsTrigger>
             <TabsTrigger value="RELEASED">Released</TabsTrigger>
             <TabsTrigger value="USE_FIRST">Use First</TabsTrigger>
+            <TabsTrigger value="EXPIRING">Expiring</TabsTrigger>
             <TabsTrigger value="QUARANTINE">Quarantine</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -1337,7 +1382,27 @@ export function BakeryInventoryPage() {
                     </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground text-xs whitespace-nowrap">{l.storage}</TableCell>
-                  <TableCell className="font-mono text-[11px] whitespace-nowrap">{l.bestBefore}</TableCell>
+                  <TableCell className="font-mono text-[11px] whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span>{l.bestBefore}</span>
+                      {(() => {
+                        const snap = expiryLotBuckets[l.id];
+                        if (!snap || snap.bucket === "NO_EXPIRY" || snap.bucket === "HEALTHY") return null;
+                        return (
+                          <StatusBadge
+                            status={snap.bucket}
+                            tone={
+                              snap.bucket === "EXPIRED"
+                                ? "destructive"
+                                : snap.bucket === "CRITICAL"
+                                  ? "warning"
+                                  : "info"
+                            }
+                          />
+                        );
+                      })()}
+                    </div>
+                  </TableCell>
                   <TableCell>
                     <Badge variant={l.allergen === "None" ? "secondary" : "tertiary"} className="text-[9px]">
                       {l.allergen}

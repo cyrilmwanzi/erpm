@@ -155,6 +155,12 @@ export interface CatalogItem {
   unitPrice: number;
   wholesalePrice?: number;
   reorderPoint: number;
+  targetStockQty?: number | null;
+  trackExpiry?: boolean;
+  shelfLifeDays?: number | null;
+  expiryWarningDays?: number | null;
+  expiryCriticalDays?: number | null;
+  lotAllocationStrategy?: 'FEFO' | 'FIFO';
   leadTimeDays?: number;
   supplierId: string;
   status: ItemStatus;

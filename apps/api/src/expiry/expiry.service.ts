@@ -16,7 +16,10 @@ import {
   ExpiryAlertSeverity,
   ExpiryAlertStatus,
   ExpiryEnforcementMode,
+  ItemType,
+  NotificationSeverity,
   Prisma,
+  StaffNotificationCategory,
   StockMovementType,
   OrganizationContext,
 } from "@scace/db";
@@ -28,6 +31,7 @@ import {
   type LotExpiryBucket,
   resolveEffectiveExpiryPolicyTx,
 } from "../locations/lot-allocation.utils.js";
+import { StaffNotificationsService } from "../notifications/staff-notifications.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
@@ -46,6 +50,8 @@ export interface UpdateExpiryPolicyInput {
 export interface ListExpiryLotsQuery {
   locationId?: string;
   itemId?: string;
+  itemType?: ItemType;
+  origin?: "ALL" | "PRODUCED" | "PURCHASED" | "MANUAL";
   bucket?: LotExpiryBucket;
   includeZeroQty?: boolean;
   limit: number;
@@ -57,6 +63,8 @@ export interface ListExpiryAlertsQuery {
   severity?: ExpiryAlertSeverity;
   locationId?: string;
   itemId?: string;
+  itemType?: ItemType;
+  origin?: "ALL" | "PRODUCED" | "PURCHASED" | "MANUAL";
   limit: number;
   cursor?: string;
 }
@@ -125,6 +133,9 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(StaffNotificationsService)
+    private readonly staffNotificationsService?: StaffNotificationsService,
   ) {}
 
   onModuleInit(): void {
@@ -424,6 +435,7 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
         organizationId,
         ...(query.locationId ? { locationId: query.locationId } : {}),
         ...(query.itemId ? { itemId: query.itemId } : {}),
+        ...(query.itemType ? { item: { type: query.itemType } } : {}),
         ...(!query.includeZeroQty
           ? { OR: [{ onHandQty: { gt: 0 } }, { quarantinedQty: { gt: 0 } }] }
           : {}),
@@ -434,9 +446,11 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
             id: true,
             sku: true,
             name: true,
+            type: true,
             unitOfMeasure: true,
             costPriceCents: true,
             trackExpiry: true,
+            shelfLifeDays: true,
             expiryWarningDays: true,
             expiryCriticalDays: true,
             lotAllocationStrategy: true,
@@ -444,6 +458,10 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
         },
         location: {
           select: { id: true, code: true, name: true },
+        },
+        producedFromBatches: {
+          select: { id: true, batchNumber: true },
+          take: 1,
         },
       },
       orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
@@ -463,8 +481,15 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
           lot.unitCostCents || lot.item.costPriceCents || 0;
         const valueAtRiskCents =
           (lot.onHandQty + lot.quarantinedQty) * effectiveUnitCostCents;
+        const origin: "PRODUCED" | "PURCHASED" | "MANUAL" =
+          lot.producedFromBatches && lot.producedFromBatches.length > 0
+            ? "PRODUCED"
+            : lot.goodsReceiptLineId || lot.supplierId
+              ? "PURCHASED"
+              : "MANUAL";
         return {
           ...lot,
+          origin,
           bucket: classification.bucket,
           daysUntilExpiry: classification.daysUntilExpiry,
           effectiveWarningDays: warningDays,
@@ -473,7 +498,11 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
           valueAtRiskCents,
         };
       })
-      .filter((row) => !query.bucket || row.bucket === query.bucket);
+      .filter((row) => !query.bucket || row.bucket === query.bucket)
+      .filter(
+        (row) =>
+          !query.origin || query.origin === "ALL" || row.origin === query.origin,
+      );
 
     let startIdx = 0;
     if (query.cursor) {
@@ -601,6 +630,14 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
       let autoQuarantinedLotsCount = 0;
       let autoQuarantinedQty = 0;
       let outboxEventsEmitted = 0;
+      const pendingInAppNotifications: Array<{
+        dedupeKey: string;
+        severity: NotificationSeverity;
+        title: string;
+        body: string;
+        referenceId: string;
+        metadata: Record<string, unknown>;
+      }> = [];
 
       const valueAtRisk = {
         expired: 0,
@@ -830,6 +867,32 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
             },
           });
           alertsCreated += 1;
+
+          pendingInAppNotifications.push({
+            dedupeKey: `expiry:${dedupeKey}`,
+            severity:
+              bucket === "WARNING"
+                ? NotificationSeverity.WARNING
+                : NotificationSeverity.CRITICAL,
+            title:
+              bucket === "EXPIRED"
+                ? `Expired lot: ${lot.item.name} (${lot.lotNumber})`
+                : bucket === "CRITICAL"
+                  ? `Critical expiry: ${lot.item.name} (${lot.lotNumber})`
+                  : `Near expiry: ${lot.item.name} (${lot.lotNumber})`,
+            body: `${qtyAtRisk} ${lot.item.unitOfMeasure} at ${lot.location.name} ${bucket === "EXPIRED" ? "expired on" : "expires on"} ${lot.expiresAt.toISOString().slice(0, 10)}.`,
+            referenceId: lot.id,
+            metadata: {
+              stockLotId: lot.id,
+              lotNumber: lot.lotNumber,
+              itemId: lot.itemId,
+              sku: lot.item.sku,
+              locationId: lot.locationId,
+              severity,
+              daysUntilExpiry: daysUntilExpiry ?? 0,
+              expiresAt: lot.expiresAt.toISOString(),
+            },
+          });
         }
       }
 
@@ -883,8 +946,37 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      return scanSummary;
+      return { scanSummary, pendingInAppNotifications };
     });
+
+    if (
+      this.staffNotificationsService &&
+      summary.pendingInAppNotifications.length > 0
+    ) {
+      for (const notif of summary.pendingInAppNotifications) {
+        await this.staffNotificationsService
+          .notifyUsers({
+            organizationId,
+            roles: ["owner", "admin", "manager"],
+            category: StaffNotificationCategory.EXPIRY,
+            severity: notif.severity,
+            title: notif.title,
+            body: notif.body,
+            targetType: "StockLot",
+            referenceId: notif.referenceId,
+            dedupeKey: notif.dedupeKey,
+            metadata: notif.metadata,
+            skipPush: true,
+          })
+          .catch((err) => {
+            this.logger.warn(
+              `Failed to send in-app expiry notification: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      }
+    }
+
+    const scanResult = summary.scanSummary;
 
     this.analyticsService.captureDomainEvent({
       event: "inventory.expiry_scan_completed",
@@ -892,15 +984,15 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
       organizationId,
       properties: {
         trigger,
-        lots_scanned: summary.lotsScanned,
-        expired_lots: summary.expiredLotsCount,
-        critical_lots: summary.criticalLotsCount,
-        alerts_created: summary.alertsCreated,
-        auto_quarantined_qty: summary.autoQuarantinedQty,
+        lots_scanned: scanResult.lotsScanned,
+        expired_lots: scanResult.expiredLotsCount,
+        critical_lots: scanResult.criticalLotsCount,
+        alerts_created: scanResult.alertsCreated,
+        auto_quarantined_qty: scanResult.autoQuarantinedQty,
       },
     });
 
-    return summary;
+    return scanResult;
   }
 
   async runManualScan(
@@ -930,6 +1022,7 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
         ...(query.severity ? { severity: query.severity } : {}),
         ...(query.locationId ? { locationId: query.locationId } : {}),
         ...(query.itemId ? { itemId: query.itemId } : {}),
+        ...(query.itemType ? { item: { type: query.itemType } } : {}),
       },
       include: {
         stockLot: {
@@ -941,10 +1034,22 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
             quarantinedQty: true,
             expiresAt: true,
             unitCostCents: true,
+            goodsReceiptLineId: true,
+            supplierId: true,
+            producedFromBatches: {
+              select: { id: true, batchNumber: true },
+              take: 1,
+            },
           },
         },
         item: {
-          select: { id: true, sku: true, name: true, unitOfMeasure: true },
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            type: true,
+            unitOfMeasure: true,
+          },
         },
         location: {
           select: { id: true, code: true, name: true },
@@ -955,8 +1060,26 @@ export class ExpiryService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ expiresAt: "asc" }, { createdAt: "desc" }],
     });
 
-    const hasMore = records.length > take;
-    const items = hasMore ? records.slice(0, take) : records;
+    const enriched = records
+      .map((alert) => {
+        const origin: "PRODUCED" | "PURCHASED" | "MANUAL" =
+          alert.stockLot?.producedFromBatches &&
+          alert.stockLot.producedFromBatches.length > 0
+            ? "PRODUCED"
+            : alert.stockLot?.goodsReceiptLineId || alert.stockLot?.supplierId
+              ? "PURCHASED"
+              : "MANUAL";
+        return { ...alert, origin };
+      })
+      .filter(
+        (alert) =>
+          !query.origin ||
+          query.origin === "ALL" ||
+          alert.origin === query.origin,
+      );
+
+    const hasMore = enriched.length > take;
+    const items = hasMore ? enriched.slice(0, take) : enriched;
     const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
 
     return {

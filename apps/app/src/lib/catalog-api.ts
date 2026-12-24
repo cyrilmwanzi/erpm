@@ -78,6 +78,12 @@ export interface CreateCatalogEntryInput {
   unitPrice: number;
   wholesalePrice?: number;
   reorderPoint: number;
+  targetStockQty?: number | null;
+  trackExpiry?: boolean;
+  shelfLifeDays?: number | null;
+  expiryWarningDays?: number | null;
+  expiryCriticalDays?: number | null;
+  lotAllocationStrategy?: 'FEFO' | 'FIFO';
   leadTimeDays?: number;
   supplierId?: string;
   status: 'Active' | 'Draft';
@@ -114,6 +120,12 @@ export interface UpdateCatalogEntryPatch {
   costBasis?: number;
   wholesalePrice?: number | null;
   reorderPoint?: number;
+  targetStockQty?: number | null;
+  trackExpiry?: boolean;
+  shelfLifeDays?: number | null;
+  expiryWarningDays?: number | null;
+  expiryCriticalDays?: number | null;
+  lotAllocationStrategy?: 'FEFO' | 'FIFO';
   leadTimeDays?: number;
   status?: ItemStatus;
   taxClass?: string;
@@ -607,6 +619,13 @@ function mapApiItemToCatalogItem(
     unitPrice: centsToDollars(saleCents),
     wholesalePrice: erpMeta.wholesalePrice ?? wholesaleFromTier,
     reorderPoint: apiItem.reorderPoint ?? 0,
+    targetStockQty: (apiItem as { targetStockQty?: number | null }).targetStockQty ?? null,
+    trackExpiry: Boolean((apiItem as { trackExpiry?: boolean }).trackExpiry),
+    shelfLifeDays: (apiItem as { shelfLifeDays?: number | null }).shelfLifeDays ?? null,
+    expiryWarningDays: (apiItem as { expiryWarningDays?: number | null }).expiryWarningDays ?? null,
+    expiryCriticalDays: (apiItem as { expiryCriticalDays?: number | null }).expiryCriticalDays ?? null,
+    lotAllocationStrategy:
+      (apiItem as { lotAllocationStrategy?: 'FEFO' | 'FIFO' }).lotAllocationStrategy ?? 'FEFO',
     leadTimeDays: erpMeta.leadTimeDays ?? 10,
     supplierId: erpMeta.supplierId ?? context?.fallbackSupplierId ?? '',
     status: mapApiStatusToErp(apiItem.status),
@@ -952,6 +971,24 @@ export async function createCatalogEntry(
       ? Boolean(input.channelFlags?.allowBackorder)
       : false,
     reorderPoint: apiShape.trackInventory ? Math.max(0, Math.round(input.reorderPoint)) : null,
+    ...(apiShape.trackInventory && input.targetStockQty !== undefined
+      ? { targetStockQty: input.targetStockQty }
+      : {}),
+    ...(apiShape.trackInventory && input.trackExpiry !== undefined
+      ? { trackExpiry: input.trackExpiry }
+      : {}),
+    ...(apiShape.trackInventory && input.shelfLifeDays !== undefined
+      ? { shelfLifeDays: input.shelfLifeDays }
+      : {}),
+    ...(apiShape.trackInventory && input.expiryWarningDays !== undefined
+      ? { expiryWarningDays: input.expiryWarningDays }
+      : {}),
+    ...(apiShape.trackInventory && input.expiryCriticalDays !== undefined
+      ? { expiryCriticalDays: input.expiryCriticalDays }
+      : {}),
+    ...(apiShape.trackInventory && input.lotAllocationStrategy !== undefined
+      ? { lotAllocationStrategy: input.lotAllocationStrategy }
+      : {}),
     isBundle: apiShape.isBundle,
     variantKind: 'STANDARD',
     metadata,
@@ -1215,6 +1252,26 @@ export async function updateCatalogEntry(
             ? Math.max(0, Math.round(patch.reorderPoint))
             : null
           : undefined,
+      targetStockQty:
+        patch.targetStockQty !== undefined
+          ? trackInventory
+            ? patch.targetStockQty
+            : null
+          : undefined,
+      trackExpiry:
+        patch.trackExpiry !== undefined
+          ? trackInventory
+            ? patch.trackExpiry
+            : false
+          : undefined,
+      shelfLifeDays:
+        patch.shelfLifeDays !== undefined ? patch.shelfLifeDays : undefined,
+      expiryWarningDays:
+        patch.expiryWarningDays !== undefined ? patch.expiryWarningDays : undefined,
+      expiryCriticalDays:
+        patch.expiryCriticalDays !== undefined ? patch.expiryCriticalDays : undefined,
+      lotAllocationStrategy:
+        patch.lotAllocationStrategy !== undefined ? patch.lotAllocationStrategy : undefined,
       allowNegativeStock:
         patch.channelFlags !== undefined
           ? trackInventory

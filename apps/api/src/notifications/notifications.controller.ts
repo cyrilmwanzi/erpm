@@ -25,6 +25,8 @@ const categoryEnum = z.enum([
   StaffNotificationCategory.APPROVAL,
   StaffNotificationCategory.LEAVE,
   StaffNotificationCategory.HANDOVER,
+  StaffNotificationCategory.EXPIRY,
+  StaffNotificationCategory.LOW_STOCK,
   StaffNotificationCategory.SYSTEM,
 ]);
 
@@ -50,6 +52,8 @@ const updatePreferencesSchema = z.object({
   approvalsEnabled: z.boolean().optional(),
   leaveEnabled: z.boolean().optional(),
   handoversEnabled: z.boolean().optional(),
+  expiryEnabled: z.boolean().optional(),
+  lowStockEnabled: z.boolean().optional(),
   systemEnabled: z.boolean().optional(),
   pushEnabled: z.boolean().optional(),
 });

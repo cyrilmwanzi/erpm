@@ -27,6 +27,8 @@ export interface UpdatePreferencesInput {
   approvalsEnabled?: boolean;
   leaveEnabled?: boolean;
   handoversEnabled?: boolean;
+  expiryEnabled?: boolean;
+  lowStockEnabled?: boolean;
   systemEnabled?: boolean;
   pushEnabled?: boolean;
 }
@@ -52,6 +54,7 @@ export interface NotifyUsersInput {
   referenceId?: string | null;
   metadata?: Record<string, unknown> | null;
   dedupeKey?: string | null;
+  skipPush?: boolean;
 }
 
 export interface NotifyUsersResult {
@@ -86,6 +89,8 @@ interface PreferenceFlags {
   approvalsEnabled: boolean;
   leaveEnabled: boolean;
   handoversEnabled: boolean;
+  expiryEnabled: boolean;
+  lowStockEnabled: boolean;
   systemEnabled: boolean;
   pushEnabled: boolean;
 }
@@ -96,6 +101,8 @@ const DEFAULT_PREFERENCES: PreferenceFlags = {
   approvalsEnabled: true,
   leaveEnabled: true,
   handoversEnabled: true,
+  expiryEnabled: true,
+  lowStockEnabled: true,
   systemEnabled: true,
   pushEnabled: true,
 };
@@ -115,6 +122,10 @@ function isCategoryEnabled(
       return prefs.leaveEnabled;
     case StaffNotificationCategory.HANDOVER:
       return prefs.handoversEnabled;
+    case StaffNotificationCategory.EXPIRY:
+      return prefs.expiryEnabled;
+    case StaffNotificationCategory.LOW_STOCK:
+      return prefs.lowStockEnabled;
     case StaffNotificationCategory.SYSTEM:
     default:
       return prefs.systemEnabled;
@@ -269,6 +280,10 @@ export class StaffNotificationsService {
       leaveEnabled: existing?.leaveEnabled ?? DEFAULT_PREFERENCES.leaveEnabled,
       handoversEnabled:
         existing?.handoversEnabled ?? DEFAULT_PREFERENCES.handoversEnabled,
+      expiryEnabled:
+        existing?.expiryEnabled ?? DEFAULT_PREFERENCES.expiryEnabled,
+      lowStockEnabled:
+        existing?.lowStockEnabled ?? DEFAULT_PREFERENCES.lowStockEnabled,
       systemEnabled: existing?.systemEnabled ?? DEFAULT_PREFERENCES.systemEnabled,
       pushEnabled: existing?.pushEnabled ?? DEFAULT_PREFERENCES.pushEnabled,
       fcmConfigured: this.fcmPushService.isConfigured(),
@@ -295,6 +310,8 @@ export class StaffNotificationsService {
         approvalsEnabled: input.approvalsEnabled ?? true,
         leaveEnabled: input.leaveEnabled ?? true,
         handoversEnabled: input.handoversEnabled ?? true,
+        expiryEnabled: input.expiryEnabled ?? true,
+        lowStockEnabled: input.lowStockEnabled ?? true,
         systemEnabled: input.systemEnabled ?? true,
         pushEnabled: input.pushEnabled ?? true,
       },
@@ -307,6 +324,12 @@ export class StaffNotificationsService {
           : {}),
         ...(input.approvalsEnabled !== undefined
           ? { approvalsEnabled: input.approvalsEnabled }
+          : {}),
+        ...(input.expiryEnabled !== undefined
+          ? { expiryEnabled: input.expiryEnabled }
+          : {}),
+        ...(input.lowStockEnabled !== undefined
+          ? { lowStockEnabled: input.lowStockEnabled }
           : {}),
         ...(input.leaveEnabled !== undefined
           ? { leaveEnabled: input.leaveEnabled }
@@ -551,9 +574,11 @@ export class StaffNotificationsService {
       };
     }
 
-    const pushEligibleUserIds = createdNotifications
-      .filter((n) => (prefsByUser.get(n.userId) ?? DEFAULT_PREFERENCES).pushEnabled)
-      .map((n) => n.userId);
+    const pushEligibleUserIds = input.skipPush
+      ? []
+      : createdNotifications
+          .filter((n) => (prefsByUser.get(n.userId) ?? DEFAULT_PREFERENCES).pushEnabled)
+          .map((n) => n.userId);
 
     let pushSentCount = 0;
     let pushFailedCount = 0;
