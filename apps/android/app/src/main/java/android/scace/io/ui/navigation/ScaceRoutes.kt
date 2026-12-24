@@ -78,3 +78,10 @@ data object NotificationPreferencesRoute : ScaceRoute
 
 @Serializable
 data object TeamWorkloadRoute : ScaceRoute
+
+@Serializable
+data object PreordersRoute : ScaceRoute
+
+@Serializable
+data class PreorderDetailRoute(val orderId: String) : ScaceRoute
+

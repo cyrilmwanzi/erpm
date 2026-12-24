@@ -29,6 +29,7 @@ import {
   OrderStatus,
   PaymentMethod,
   PreorderDepositStatus,
+  PreorderProductionRouting,
   PriceBookDirection,
   Prisma,
   StaffJobStatus,
@@ -62,6 +63,8 @@ import { StaffJobsService } from "./staff-jobs.service.js";
 
 export interface UpdateFulfillmentSettingsInput {
   autoConvertPreordersToJobs?: boolean;
+  preorderProductionRouting?: PreorderProductionRouting;
+  requireFullPaymentForPickup?: boolean;
   defaultJobLeadMinutes?: number;
   defaultJobAssigneeStaffId?: string | null;
   defaultJobAssigneeRole?: string | null;
@@ -261,6 +264,13 @@ function computeDepositStatus(
 
 @Injectable()
 export class FulfillmentsService {
+  private orderPaymentSettledHandler?: (event: {
+    organizationId: string;
+    orderId: string;
+    actorUserId?: string | null;
+    ipAddress?: string;
+  }) => Promise<unknown>;
+
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(PricingEngineService)
@@ -275,6 +285,17 @@ export class FulfillmentsService {
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
   ) {}
+
+  registerOrderPaymentSettledHandler(
+    handler: (event: {
+      organizationId: string;
+      orderId: string;
+      actorUserId?: string | null;
+      ipAddress?: string;
+    }) => Promise<unknown>,
+  ) {
+    this.orderPaymentSettledHandler = handler;
+  }
 
   async getOrCreateSettings(tenant: AuthenticatedOrganization) {
     const organizationId = this.resolveVerifiedOrganizationId(tenant);
@@ -326,6 +347,11 @@ export class FulfillmentsService {
         create: {
           organizationId,
           autoConvertPreordersToJobs: input.autoConvertPreordersToJobs ?? false,
+          preorderProductionRouting:
+            input.preorderProductionRouting ??
+            PreorderProductionRouting.AUTO_ON_SUBMIT,
+          requireFullPaymentForPickup:
+            input.requireFullPaymentForPickup ?? true,
           defaultJobLeadMinutes: input.defaultJobLeadMinutes ?? 120,
           defaultJobAssigneeStaffId: input.defaultJobAssigneeStaffId ?? null,
           defaultJobAssigneeRole: input.defaultJobAssigneeRole ?? null,
@@ -350,6 +376,15 @@ export class FulfillmentsService {
         update: {
           ...(input.autoConvertPreordersToJobs !== undefined
             ? { autoConvertPreordersToJobs: input.autoConvertPreordersToJobs }
+            : {}),
+          ...(input.preorderProductionRouting !== undefined
+            ? { preorderProductionRouting: input.preorderProductionRouting }
+            : {}),
+          ...(input.requireFullPaymentForPickup !== undefined
+            ? {
+                requireFullPaymentForPickup:
+                  input.requireFullPaymentForPickup,
+              }
             : {}),
           ...(input.defaultJobLeadMinutes !== undefined
             ? { defaultJobLeadMinutes: input.defaultJobLeadMinutes }
@@ -1443,6 +1478,20 @@ export class FulfillmentsService {
         payment,
         receipt,
       };
+    }).then(async (result) => {
+      if (this.orderPaymentSettledHandler) {
+        try {
+          await this.orderPaymentSettledHandler({
+            organizationId,
+            orderId: result.fulfillment.orderId,
+            actorUserId: tenant.userId,
+            ipAddress,
+          });
+        } catch {
+          // Non-blocking: payment is already committed; routing issues are tracked on the order.
+        }
+      }
+      return result;
     });
   }
 
@@ -1692,6 +1741,24 @@ export class FulfillmentsService {
       ) {
         throw new BadRequestException(
           `Cannot confirm handoff for a ${existing.status} fulfillment.`,
+        );
+      }
+
+      const fulSettings = tx.fulfillmentSettings
+        ? await tx.fulfillmentSettings.findUnique({
+            where: { organizationId },
+            select: { requireFullPaymentForPickup: true },
+          })
+        : null;
+      const requireFullPayment =
+        fulSettings?.requireFullPaymentForPickup ?? true;
+      const remainingCents = Math.max(
+        0,
+        existing.order.totalCents - existing.order.paidAmountCents,
+      );
+      if (requireFullPayment && remainingCents > 0) {
+        throw new BadRequestException(
+          `Full payment is required before pickup handoff. Remaining balance: ${(remainingCents / 100).toFixed(2)} ${existing.order.currency}.`,
         );
       }
 

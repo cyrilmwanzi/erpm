@@ -559,14 +559,50 @@ export type PreorderStatus =
   | 'Completed'
   | 'Cancelled';
 
+export type PreorderProductionRouting =
+  | 'AUTO_ON_SUBMIT'
+  | 'AUTO_AFTER_DEPOSIT'
+  | 'MANUAL_PUSH';
+
+export interface FulfillmentPolicySettings {
+  preorderProductionRouting: PreorderProductionRouting;
+  requireFullPaymentForPickup: boolean;
+}
+
+export interface PreorderItemAddon {
+  id?: string;
+  addonGroupId?: string;
+  addonOptionId?: string;
+  groupName?: string;
+  optionName: string;
+  quantity: number;
+  unitPriceDelta: number;
+  totalPriceDelta: number;
+  productionInstructions?: string | null;
+}
+
+export interface PreorderBatchSummary {
+  id: string;
+  batchNumber: string;
+  orderLineId?: string | null;
+  status: string;
+  plannedOutputQty: number;
+  actualOutputQty?: number | null;
+  completedAt?: string | null;
+}
+
 export interface PreorderItem {
   id: string;
   productId?: string | null;
+  variantId?: string | null;
+  variantName?: string | null;
   sku: string;
   name: string;
   quantity: number;
   unitPrice: number;
   customDetails: string;
+  addons?: PreorderItemAddon[];
+  addonsTotal?: number;
   lineTotal: number;
 }
 
@@ -588,7 +624,11 @@ export interface Preorder {
   customerName: string;
   customerPhone: string;
   status: PreorderStatus | string;
+  planningStatus?: string | null;
   workflowStatus?: string | null;
+  depositStatus?: string | null;
+  depositRequired?: number;
+  readyAt?: string | null;
   fulfillmentId?: string | null;
   invoiceId?: string | null;
   slotAt?: string | null;
@@ -597,6 +637,7 @@ export interface Preorder {
   specifications: string;
   notes: string;
   items: PreorderItem[];
+  batches?: PreorderBatchSummary[];
   totalAmount: number;
   depositPaid: number;
   balanceDue: number;
@@ -608,11 +649,15 @@ export interface Preorder {
 
 export interface NewPreorderItemInput {
   productId?: string | null;
+  variantId?: string | null;
+  variantName?: string | null;
   sku: string;
   name: string;
   quantity: number;
   unitPrice: number;
   customDetails: string;
+  addonSelections?: ScaceAddonSelection[];
+  addons?: PreorderItemAddon[];
 }
 
 export interface NewPreorderRequest {

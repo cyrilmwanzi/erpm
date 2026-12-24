@@ -25,6 +25,7 @@ import {
   NotificationEventType,
   OrderChannel,
   PreorderDepositStatus,
+  PreorderProductionRouting,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -126,8 +127,16 @@ const orderLineSchema = z.object({
   description: z.string().trim().max(300).nullable().optional(),
 });
 
+const preorderProductionRoutingEnum = z.enum([
+  PreorderProductionRouting.AUTO_ON_SUBMIT,
+  PreorderProductionRouting.AUTO_AFTER_DEPOSIT,
+  PreorderProductionRouting.MANUAL_PUSH,
+]);
+
 const updateSettingsSchema = z.object({
   autoConvertPreordersToJobs: z.boolean().optional(),
+  preorderProductionRouting: preorderProductionRoutingEnum.optional(),
+  requireFullPaymentForPickup: z.boolean().optional(),
   defaultJobLeadMinutes: z.number().int().min(0).max(43_200).optional(),
   defaultJobAssigneeStaffId: z.string().trim().min(1).nullable().optional(),
   defaultJobAssigneeRole: z.string().trim().min(1).max(64).nullable().optional(),

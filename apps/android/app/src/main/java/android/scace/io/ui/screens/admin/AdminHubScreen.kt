@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.Approval
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,7 +82,8 @@ fun AdminHubScreen(
     onOpenSchedule: () -> Unit,
     onOpenBranches: () -> Unit,
     onOpenBranchSales: () -> Unit,
-    onOpenBranchSalesForBranch: (String) -> Unit = { _ -> onOpenBranchSales() }
+    onOpenBranchSalesForBranch: (String) -> Unit = { _ -> onOpenBranchSales() },
+    onOpenPreorders: () -> Unit = {}
 ) {
     val ext = LocalScaceExtended.current
     val pendingApprovals = approvals.count { it.status == "Pending" }
@@ -665,6 +667,22 @@ fun AdminHubScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            AdminMenuRow(
+                                icon = Icons.Default.Inventory2,
+                                title = "Preorders & Custom Orders",
+                                subtitle = "Read-only queue, specs & status timeline",
+                                badgeText = null,
+                                badgeTone = StatusTone.INFO,
+                                onClick = onOpenPreorders,
+                                testTag = "admin_preorders_row"
+                            )
                         }
                     }
                 }

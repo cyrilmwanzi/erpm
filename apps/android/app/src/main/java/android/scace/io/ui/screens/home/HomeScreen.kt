@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PointOfSale
@@ -125,7 +126,8 @@ fun HomeScreen(
     onOpenApprovals: () -> Unit = {},
     onOpenAdminHub: () -> Unit = {},
     onOpenBranches: () -> Unit = {},
-    onOpenBranchSales: () -> Unit = {}
+    onOpenBranchSales: () -> Unit = {},
+    onOpenPreorders: () -> Unit = {}
 ) {
     val ext = LocalScaceExtended.current
     val cs = MaterialTheme.colorScheme
@@ -291,6 +293,16 @@ fun HomeScreen(
                     )
                 )
             }
+            add(
+                HomeShortcutItem(
+                    id = "preorders",
+                    title = "Preorders",
+                    subtitle = "Track custom & preorder status",
+                    icon = Icons.Default.Inventory2,
+                    testTag = "shortcut_preorders",
+                    onClick = onOpenPreorders
+                )
+            )
             add(
                 HomeShortcutItem(
                     id = "schedule",

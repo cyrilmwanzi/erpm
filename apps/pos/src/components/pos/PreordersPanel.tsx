@@ -16,7 +16,9 @@ import type {
   NewPreorderRequest,
   Preorder,
   Product,
+  ProductAddon,
   RecordPreorderPaymentRequest,
+  ScaceAddonGroup,
   UpdatePreorderRequest,
 } from '@/src/types/pos';
 import { PreorderCreateSheet } from './PreorderCreateSheet';
@@ -27,9 +29,15 @@ interface PreordersPanelProps {
   customers: Customer[];
   products: Product[];
   searchQuery: string;
+  requireFullPaymentForPickup?: boolean;
+  onLoadItemAddons?: (
+    itemId: string,
+  ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
   onCreatePreorder: (req: NewPreorderRequest) => Promise<void>;
   onUpdatePreorder: (req: UpdatePreorderRequest) => Promise<void>;
   onRecordPayment: (req: RecordPreorderPaymentRequest) => Promise<void>;
+  onSendToProduction?: (preorder: Preorder) => Promise<void>;
+  onCompletePickup?: (preorder: Preorder) => Promise<void>;
 }
 
 type StatusFilter = 'All' | 'Pending' | 'In Production' | 'Ready for Pickup' | 'Completed';
@@ -39,9 +47,13 @@ export function PreordersPanel({
   customers,
   products,
   searchQuery,
+  requireFullPaymentForPickup = true,
+  onLoadItemAddons,
   onCreatePreorder,
   onUpdatePreorder,
   onRecordPayment,
+  onSendToProduction,
+  onCompletePickup,
 }: PreordersPanelProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [createOpen, setCreateOpen] = useState(false);
@@ -201,11 +213,22 @@ export function PreordersPanel({
                       <span className="text-xs text-foreground truncate">
                         {order.specifications || order.items[0]?.name || 'Standard order'}
                       </span>
-                      {order.dimensions && (
-                        <span className="font-mono-tabular text-[11px] text-muted-foreground truncate">
-                          {order.dimensions}
-                        </span>
-                      )}
+                      <span className="font-mono-tabular text-[11px] text-muted-foreground truncate">
+                        {[
+                          order.dimensions,
+                          (() => {
+                            const addonCount = order.items.reduce(
+                              (sum, i) => sum + (i.addons?.length ?? 0),
+                              0,
+                            );
+                            return addonCount > 0
+                              ? `${addonCount} ${addonCount === 1 ? 'add-on' : 'add-ons'}`
+                              : '';
+                          })(),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
                     </div>
                   </TableCell>
                   <TableCell>
@@ -269,6 +292,7 @@ export function PreordersPanel({
         onOpenChange={setCreateOpen}
         customers={customers}
         products={products}
+        onLoadItemAddons={onLoadItemAddons}
         onSubmit={onCreatePreorder}
       />
 
@@ -278,8 +302,11 @@ export function PreordersPanel({
           if (!open) setSelectedPreorderId(null);
         }}
         products={products}
+        requireFullPaymentForPickup={requireFullPaymentForPickup}
         onSaveChanges={onUpdatePreorder}
         onRecordPayment={onRecordPayment}
+        onSendToProduction={onSendToProduction}
+        onCompletePickup={onCompletePickup}
       />
     </>
   );

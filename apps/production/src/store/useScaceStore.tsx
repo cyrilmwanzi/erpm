@@ -192,6 +192,9 @@ interface ScaceContextValue {
   bakeryLots: BakeryIngredientLot[];
   bakeryRoutes: BakeryRoute[];
   bakerySettings: BakerySettingsState;
+  fulfillmentPolicy: import("../types/scace").FulfillmentPolicySettings;
+  saveFulfillmentPolicy: (patch: Partial<import("../types/scace").FulfillmentPolicySettings>) => Promise<void>;
+  dispatchOrderToPickup: (orderId: string, notes?: string) => Promise<void>;
 
   // Factory mutations
   updateFactoryOrderStatus: (id: string, status: FactoryOrder["status"]) => void;
@@ -392,6 +395,10 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const [bakeryOvens, setBakeryOvens] = useState<BakeryOvenSlot[]>([]);
   const [bakeryLots, setBakeryLots] = useState<BakeryIngredientLot[]>([]);
   const [bakeryRoutes, setBakeryRoutes] = useState<BakeryRoute[]>([]);
+  const [fulfillmentPolicy, setFulfillmentPolicy] = useState<import("../types/scace").FulfillmentPolicySettings>({
+    preorderProductionRouting: "AUTO_ON_SUBMIT",
+    requireFullPaymentForPickup: true,
+  });
 
   const [nav, setNav] = useState<NavState>(() => {
     if (typeof window !== "undefined") {
@@ -526,6 +533,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       runsRes,
       approvalsRes,
       workflowsRes,
+      fulSettingsRes,
     ] = await Promise.allSettled([
       api.production.listBatches({ limit: 100 }, reqOpts),
       api.engineering.listBoms({ limit: 100 }, reqOpts),
@@ -536,7 +544,23 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       api.deliveryRuns.listRuns({ limit: 50 }, reqOpts),
       api.managerApprovals.listApprovals(undefined, reqOpts),
       api.workflows.listPolicies(reqOpts),
+      api.fulfillments.getSettings(reqOpts),
     ]);
+
+    if (fulSettingsRes.status === "fulfilled") {
+      const rec = fulSettingsRes.value as unknown as Record<string, unknown>;
+      const routing = String(rec.preorderProductionRouting ?? "AUTO_ON_SUBMIT");
+      setFulfillmentPolicy({
+        preorderProductionRouting:
+          routing === "AUTO_AFTER_DEPOSIT" || routing === "MANUAL_PUSH"
+            ? routing
+            : "AUTO_ON_SUBMIT",
+        requireFullPaymentForPickup:
+          typeof rec.requireFullPaymentForPickup === "boolean"
+            ? rec.requireFullPaymentForPickup
+            : true,
+      });
+    }
 
     const facility = connectionRef.current.facilityMode;
 
@@ -1132,16 +1156,39 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   // Order mutations
   const updateFactoryOrderStatus = useCallback(
     (id: string, status: FactoryOrder["status"]) => {
+      const order = factoryOrders.find((o) => o.id === id);
       if (status === "SCHEDULED") {
-        void runMutation(() => api.orders.confirmB2bOrder(id, {}), `Order ${id} confirmed`);
-      } else if (status === "DISPATCHED") {
-        void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
+        if (order?.orderType === "PREORDER" || order?.orderType === "CUSTOM") {
+          void runMutation(
+            () =>
+              api.orderPlanning.schedulePreorderProduction(id, {
+                autoAssignOperators: true,
+              }),
+            `Scheduled ${order.orderNumber ?? id} for production`,
+          );
+        } else {
+          void runMutation(() => api.orders.confirmB2bOrder(id, {}), `Order ${id} confirmed`);
+        }
+      } else if (status === "READY_TO_SHIP" || status === "DISPATCHED") {
+        if (order?.orderType === "PREORDER" || order?.orderType === "CUSTOM") {
+          void runMutation(
+            () =>
+              api.orderPlanning.completePreorderProduction(id, {
+                notes: "Factory production complete & dispatched to pickup",
+              }),
+            `Order dispatched — Ready for Pickup in POS`,
+          );
+        } else if (status === "DISPATCHED") {
+          void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
+        } else {
+          setFactoryOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+        }
       } else {
         setFactoryOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
         toast.info(`Updated view status for ${id} to ${status.replace(/_/g, " ")}`);
       }
     },
-    [api, runMutation],
+    [api, factoryOrders, runMutation],
   );
 
   const toggleFactoryOrderGate = useCallback((orderId: string, index: number) => {
@@ -1553,18 +1600,73 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     toast.success("Production numbering preferences saved");
   }, []);
 
+  const saveFulfillmentPolicy = useCallback(
+    async (patch: Partial<import("../types/scace").FulfillmentPolicySettings>) => {
+      try {
+        const res = (await api.fulfillments.updateSettings(patch as never)) as unknown as Record<
+          string,
+          unknown
+        >;
+        const routing = String(res.preorderProductionRouting ?? "AUTO_ON_SUBMIT");
+        setFulfillmentPolicy({
+          preorderProductionRouting:
+            routing === "AUTO_AFTER_DEPOSIT" || routing === "MANUAL_PUSH"
+              ? routing
+              : "AUTO_ON_SUBMIT",
+          requireFullPaymentForPickup:
+            typeof res.requireFullPaymentForPickup === "boolean"
+              ? res.requireFullPaymentForPickup
+              : true,
+        });
+        toast.success("Updated preorder & pickup policy");
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to update preorder & pickup policy."));
+      }
+    },
+    [api],
+  );
+
+  const dispatchOrderToPickup = useCallback(
+    async (orderId: string, notes?: string) => {
+      if (!requirePerm("launchBatch", "dispatching orders to pickup")) return;
+      await runMutation(
+        () =>
+          api.orderPlanning.completePreorderProduction(orderId, {
+            notes: notes || "Production complete & dispatched to pickup",
+          }),
+        `Order dispatched — Ready for Pickup in POS`,
+      );
+    },
+    [api, requirePerm, runMutation],
+  );
+
   // Bakery mutations mapped to unified /api/v1/production + orders + inventory + delivery runs
   const updateBakeryOrderStatus = useCallback(
     (id: string, status: BakeryOrder["status"]) => {
-      if (status === "DISPATCHED") {
-        void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
+      const order = bakeryOrders.find((o) => o.id === id);
+      if (status === "DISPATCHED" || status === "READY_TO_LOAD") {
+        if (order?.orderType === "PREORDER" || order?.orderType === "CUSTOM") {
+          void dispatchOrderToPickup(id, "Bakery production complete");
+        } else {
+          void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
+        }
       } else if (status === "QUEUED") {
-        void runMutation(() => api.orders.confirmB2bOrder(id, {}), `Order ${id} confirmed`);
+        if (order?.orderType === "PREORDER" || order?.orderType === "CUSTOM") {
+          void runMutation(
+            () =>
+              api.orderPlanning.schedulePreorderProduction(id, {
+                autoAssignOperators: true,
+              }),
+            `Preorder ${order.orderNumber ?? id} queued for baking`,
+          );
+        } else {
+          void runMutation(() => api.orders.confirmB2bOrder(id, {}), `Order ${id} confirmed`);
+        }
       } else {
         setBakeryOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
       }
     },
-    [api, runMutation],
+    [api, bakeryOrders, dispatchOrderToPickup, runMutation],
   );
 
   const addBakeryOrderLineItem = useCallback(
@@ -1596,6 +1698,17 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       const order = bakeryOrders.find((o) => o.id === orderId);
       const line = order?.lineItems.find((li) => li.id === lineItemId);
       if (!order || !line) return null;
+      if (order.orderType === "PREORDER" || order.orderType === "CUSTOM") {
+        void runMutation(
+          () =>
+            api.orderPlanning.schedulePreorderProduction(orderId, {
+              autoAssignOperators: true,
+              notes: `Queued from Bakery (${priority}): ${line.name}`,
+            }),
+          `Scheduled ${order.orderNumber ?? line.name} with custom add-ons`,
+        );
+        return null;
+      }
       void runMutation(
         () =>
           api.production.createBatch({
@@ -1616,12 +1729,23 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     (orderId: string, priority: "STANDARD" | "RUSH") => {
       const order = bakeryOrders.find((o) => o.id === orderId);
       if (!order) return 0;
+      if (order.orderType === "PREORDER" || order.orderType === "CUSTOM") {
+        void runMutation(
+          () =>
+            api.orderPlanning.schedulePreorderProduction(orderId, {
+              autoAssignOperators: true,
+              notes: `Queued all lines from Bakery (${priority})`,
+            }),
+          `Scheduled all items for ${order.orderNumber ?? order.id}`,
+        );
+        return order.lineItems.length;
+      }
       order.lineItems.forEach((li) => {
         void queueOrderLineItem(orderId, li.id, priority);
       });
       return order.lineItems.length;
     },
-    [bakeryOrders, queueOrderLineItem],
+    [api, bakeryOrders, queueOrderLineItem, runMutation],
   );
 
   const createBakeryBatch = useCallback(
@@ -1983,6 +2107,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         bakeryLots,
         bakeryRoutes,
         bakerySettings,
+        fulfillmentPolicy,
+        saveFulfillmentPolicy,
+        dispatchOrderToPickup,
         updateFactoryOrderStatus,
         toggleFactoryOrderGate,
         addFactoryOrderLineItem,

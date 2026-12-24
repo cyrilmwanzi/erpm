@@ -70,6 +70,7 @@ import type {
   ScaceShiftWorkspace,
   ScaceStockTransfer,
   ScaceUserSignInInput,
+  FulfillmentPolicySettings,
   SerialPortInfoDto,
   ShiftSession,
   StockRequest,
@@ -210,6 +211,10 @@ export default function App() {
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [preorders, setPreorders] = useState<Preorder[]>([]);
+  const [fulfillmentPolicy, setFulfillmentPolicy] = useState<FulfillmentPolicySettings>({
+    preorderProductionRouting: 'AUTO_ON_SUBMIT',
+    requireFullPaymentForPickup: true,
+  });
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([]);
   const [serialPorts, setSerialPorts] = useState<SerialPortInfoDto[]>([]);
 
@@ -311,6 +316,7 @@ export default function App() {
           cloudTransfers,
           cloudPreorders,
           workspace,
+          loadedPolicy,
         ] = await Promise.all([
           locationId ? scaceBridge.fetchCatalogAndStock(locationId) : Promise.resolve([]),
           knownLocations && knownLocations.length > 0
@@ -326,6 +332,7 @@ export default function App() {
             .catch(() => [] as ScaceStockTransfer[]),
           scaceBridge.listPreorders(locationId || undefined).catch(() => [] as Preorder[]),
           scaceBridge.getShiftWorkspace(deviceId, locationId || undefined).catch(() => null),
+          scaceBridge.getFulfillmentPolicySettings().catch(() => null),
         ]);
 
         if (fetchedLocations.length > 0) {
@@ -353,6 +360,9 @@ export default function App() {
         setIncomingTransfers(cloudTransfers);
         setPreorders(cloudPreorders);
         setShiftWorkspace(workspace);
+        if (loadedPolicy) {
+          setFulfillmentPolicy(loadedPolicy);
+        }
         setCloudOnline(true);
         setCart((prev) =>
           prev.items.length > 0
@@ -1961,6 +1971,46 @@ export default function App() {
     }
   };
 
+  const handleSendPreorderToProduction = async (preorder: Preorder) => {
+    try {
+      const updatedOrder = await scaceBridge.sendPreorderToProduction(preorder.id);
+      const updated = await scaceBridge.listPreorders(activeLocationId || undefined);
+      setPreorders(updated);
+      toast.success(`Sent ${updatedOrder.orderNumber} to Production`);
+    } catch (err) {
+      capturePosException(err, { area: 'preorder-send-production', screen: 'receipts' });
+      throw err;
+    }
+  };
+
+  const handleCompletePreorderPickup = async (preorder: Preorder) => {
+    if (!preorder.fulfillmentId) {
+      throw new Error('Order has no pickup fulfillment record.');
+    }
+    try {
+      const updatedOrder = await scaceBridge.completePreorderPickup(
+        preorder.id,
+        preorder.fulfillmentId,
+      );
+      const updated = await scaceBridge.listPreorders(activeLocationId || undefined);
+      setPreorders(updated);
+      toast.success(`Completed pickup for ${updatedOrder.orderNumber}`);
+    } catch (err) {
+      capturePosException(err, { area: 'preorder-pickup', screen: 'receipts' });
+      throw err;
+    }
+  };
+
+  const handleSaveFulfillmentPolicy = async (patch: Partial<FulfillmentPolicySettings>) => {
+    try {
+      const saved = await scaceBridge.updateFulfillmentPolicySettings(patch);
+      setFulfillmentPolicy(saved);
+      toast.success('Updated preorder & pickup policy');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save preorder policy');
+    }
+  };
+
   const handleChargeClick = () => {
     if (cart.items.length === 0) return;
     if (!cart.orderNumber.startsWith('POS-')) {
@@ -2407,6 +2457,10 @@ export default function App() {
               onCreatePreorder={handleCreatePreorder}
               onUpdatePreorder={handleUpdatePreorder}
               onRecordPreorderPayment={handleRecordPreorderPayment}
+              onSendPreorderToProduction={handleSendPreorderToProduction}
+              onCompletePreorderPickup={handleCompletePreorderPickup}
+              onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
+              requireFullPaymentForPickup={fulfillmentPolicy.requireFullPaymentForPickup}
               onRetryPrintJob={handleRetryPrintJob}
               onOpenSlipForJob={(job) => void handleOpenSlipForJob(job)}
               onDismissPrintJob={handleDismissPrintJob}
@@ -2527,6 +2581,8 @@ export default function App() {
               }}
               onUnpairTerminal={inTauri && isPaired ? handleUnpairTerminal : undefined}
               onSaveSettings={handleSaveSettings}
+              fulfillmentPolicy={fulfillmentPolicy}
+              onSaveFulfillmentPolicy={handleSaveFulfillmentPolicy}
               onLockTerminal={handleLockTerminal}
               onOpenDrawerTest={handleOpenDrawer}
               onPrintZReport={handlePrintZReport}

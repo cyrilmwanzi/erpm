@@ -1111,17 +1111,32 @@ function mapApiOrderStatusToPreorderStatus(
   orderStatusRaw: string,
   fulfillmentStatusRaw?: string,
   productionStatusRaw?: string,
+  planningStatusRaw?: string,
 ): Preorder['status'] {
   const os = orderStatusRaw.toUpperCase();
   const fs = (fulfillmentStatusRaw ?? '').toUpperCase();
   const ps = (productionStatusRaw ?? '').toUpperCase();
+  const pls = (planningStatusRaw ?? '').toUpperCase();
 
-  if (os === 'CANCELLED' || fs === 'CANCELLED') return 'Cancelled';
+  if (os === 'CANCELLED' || fs === 'CANCELLED' || pls === 'CANCELLED') return 'Cancelled';
   if (os === 'COMPLETED' || os === 'FULFILLED' || fs === 'COMPLETED') return 'Completed';
-  if (fs === 'READY' || fs === 'READY_FOR_PICKUP' || ps === 'COMPLETED') {
+  if (fs === 'READY' || fs === 'READY_FOR_PICKUP' || pls === 'READY' || ps === 'COMPLETED') {
     return 'Ready for Pickup';
   }
-  if (fs === 'IN_PROGRESS' || ps === 'IN_PROGRESS' || ps === 'SCHEDULED') {
+  if (
+    pls === 'UNPLANNED' ||
+    pls === 'PENDING_REVIEW' ||
+    pls === 'AWAITING_RESTOCK'
+  ) {
+    return 'Pending';
+  }
+  if (
+    pls === 'IN_PRODUCTION' ||
+    pls === 'SCHEDULED' ||
+    ps === 'IN_PROGRESS' ||
+    ps === 'SCHEDULED' ||
+    fs === 'IN_PROGRESS'
+  ) {
     return 'In Production';
   }
   return 'Pending';
@@ -1131,7 +1146,10 @@ export function mapScaceOrderToPreorder(raw: Record<string, unknown>): Preorder 
   const id = String(raw.id ?? '');
   const customerObj = raw.customer as Record<string, unknown> | undefined;
   const fulfillment = raw.fulfillment as Record<string, unknown> | undefined;
-  const prodOrders = asArray<Record<string, unknown>>(raw.productionOrders ?? [], ['productionOrders']);
+  const prodOrders = asArray<Record<string, unknown>>(
+    raw.productionBatches ?? raw.productionOrders ?? [],
+    ['productionBatches', 'productionOrders'],
+  );
   const invoices = asArray<Record<string, unknown>>(raw.invoices ?? [], ['invoices']);
   const firstInvoice = invoices[0];
 
@@ -1146,16 +1164,35 @@ export function mapScaceOrderToPreorder(raw: Record<string, unknown>): Preorder 
     if (!firstSpecs && typeof specs?.specifications === 'string') {
       firstSpecs = specs.specifications;
     }
+    const rawAddons = asArray<Record<string, unknown>>(line.addons ?? [], ['addons']);
+    const mappedAddons = rawAddons.map((addon) => ({
+      id: typeof addon.id === 'string' ? addon.id : undefined,
+      addonGroupId: typeof addon.addonGroupId === 'string' ? addon.addonGroupId : undefined,
+      addonOptionId: typeof addon.addonOptionId === 'string' ? addon.addonOptionId : undefined,
+      groupName: typeof addon.groupName === 'string' ? addon.groupName : undefined,
+      optionName: String(addon.optionName ?? addon.name ?? 'Add-on'),
+      quantity: Number(addon.quantity ?? 1),
+      unitPriceDelta: centsToCurrency(addon.unitPriceDeltaCents ?? 0),
+      totalPriceDelta: centsToCurrency(addon.totalPriceDeltaCents ?? 0),
+      productionInstructions:
+        typeof addon.productionInstructions === 'string'
+          ? addon.productionInstructions
+          : null,
+    }));
     const qty = Number(line.quantity ?? 1);
     const unitPrice = centsToCurrency(line.unitPriceCents ?? line.overrideUnitPriceCents ?? 0);
     return {
       id: String(line.id ?? `${id}-line-${index}`),
       productId: typeof line.itemId === 'string' ? line.itemId : itemObj?.id ? String(itemObj.id) : null,
+      variantId: typeof specs?.variantId === 'string' ? specs.variantId : null,
+      variantName: typeof specs?.variantName === 'string' ? specs.variantName : null,
       sku: String(line.sku ?? itemObj?.sku ?? 'CUSTOM'),
-      name: String(line.description ?? itemObj?.name ?? 'Custom Item'),
+      name: String(line.name ?? line.description ?? itemObj?.name ?? 'Custom Item'),
       quantity: qty,
       unitPrice,
       customDetails: String(line.customNotes ?? ''),
+      addons: mappedAddons,
+      addonsTotal: centsToCurrency(line.addonsTotalCents ?? 0),
       lineTotal: centsToCurrency(line.lineTotalCents ?? currencyToCents(unitPrice * qty)),
     };
   });
@@ -1208,8 +1245,15 @@ export function mapScaceOrderToPreorder(raw: Record<string, unknown>): Preorder 
       String(raw.status ?? 'CONFIRMED'),
       typeof fulfillment?.status === 'string' ? fulfillment.status : undefined,
       typeof prodOrders[0]?.status === 'string' ? prodOrders[0].status : undefined,
+      typeof raw.planningStatus === 'string' ? raw.planningStatus : undefined,
     ),
+    planningStatus: typeof raw.planningStatus === 'string' ? raw.planningStatus : null,
     workflowStatus: typeof fulfillment?.status === 'string' ? fulfillment.status : null,
+    depositStatus: typeof fulfillment?.depositStatus === 'string' ? fulfillment.depositStatus : null,
+    depositRequired: centsToCurrency(
+      fulfillment?.depositRequiredCents ?? raw.depositRequiredCents ?? 0,
+    ),
+    readyAt: typeof fulfillment?.readyAt === 'string' ? fulfillment.readyAt : null,
     fulfillmentId: typeof fulfillment?.id === 'string' ? fulfillment.id : null,
     invoiceId: typeof firstInvoice?.id === 'string' ? firstInvoice.id : null,
     slotAt:
@@ -1219,6 +1263,16 @@ export function mapScaceOrderToPreorder(raw: Record<string, unknown>): Preorder 
     specifications: firstSpecs,
     notes: String(raw.notes ?? ''),
     items,
+    batches: prodOrders.map((b) => ({
+      id: String(b.id ?? ''),
+      batchNumber: String(b.batchNumber ?? b.id ?? ''),
+      orderLineId: typeof b.orderLineId === 'string' ? b.orderLineId : null,
+      status: String(b.status ?? 'PLANNED'),
+      plannedOutputQty: Number(b.plannedOutputQty ?? 0),
+      actualOutputQty:
+        typeof b.actualOutputQty === 'number' ? b.actualOutputQty : null,
+      completedAt: typeof b.completedAt === 'string' ? b.completedAt : null,
+    })),
     totalAmount,
     depositPaid: roundCurrency(depositPaid),
     balanceDue,
@@ -2836,28 +2890,32 @@ export const scaceBridge = {
 
     const plannedLines = req.items.map((item) => {
       const resolvedItemId =
+        item.variantId ||
         item.productId ||
         fallbackProducts.find((p) => p.sku === item.sku)?.id ||
         validFallbackItemId;
       if (!resolvedItemId) {
         throw new Error('Select at least one catalog item for a preorder or custom order.');
       }
+      const specsPayload: Record<string, unknown> = {};
+      if (req.dimensions) specsPayload.dimensions = req.dimensions;
+      if (req.specifications) specsPayload.specifications = req.specifications;
+      if (item.name) specsPayload.itemTitle = item.name;
+      if (item.variantId) specsPayload.variantId = item.variantId;
+      if (item.variantName) specsPayload.variantName = item.variantName;
+      const hasSpecs = Object.keys(specsPayload).length > 0;
       return {
         itemId: resolvedItemId,
         quantity: Math.max(1, Math.round(item.quantity)),
         isCustom,
-        customizationSpecs:
-          req.dimensions || req.specifications
-            ? {
-                dimensions: req.dimensions || undefined,
-                specifications: req.specifications || undefined,
-                itemTitle: item.name,
-              }
-            : null,
+        addonSelections: item.addonSelections?.length ? item.addonSelections : undefined,
+        customizationSpecs: hasSpecs ? specsPayload : null,
         customNotes: item.customDetails || item.name || null,
         requestedDueAt: dueDateIso,
         overrideUnitPriceCents:
-          item.unitPrice > 0 ? currencyToCents(item.unitPrice) : null,
+          !item.addonSelections?.length && item.unitPrice > 0
+            ? currencyToCents(item.unitPrice)
+            : null,
       };
     });
 
@@ -2872,7 +2930,6 @@ export const scaceBridge = {
       preparationNotes: req.specifications || null,
       scheduledTargetAt: dueDateIso,
       fulfillmentType: isCustom ? ('PICKUP' as const) : ('PREORDER' as const),
-      autoPlanProduction: isCustom,
       ...(initialDepositCents > 0
         ? {
             depositRequiredCents: initialDepositCents,
@@ -3036,6 +3093,88 @@ export const scaceBridge = {
       (refreshedObj.order as Record<string, unknown> | undefined) ??
       refreshedObj;
     return mapScaceOrderToPreorder(raw);
+  },
+
+  sendPreorderToProduction: async (orderId: string, notes?: string): Promise<Preorder> => {
+    const body = { autoAssignOperators: true, notes: notes || null };
+    if (isTauriRuntime()) {
+      await tauriBackend.posScheduleOrderProduction(orderId, body);
+    } else {
+      await scaceSdk.orderPlanning.schedulePreorderProduction(orderId, body as never);
+    }
+    const refreshed = isTauriRuntime()
+      ? await tauriBackend.posGetOrder(orderId)
+      : await scaceSdk.orders.getOrder(orderId);
+    const refreshedObj = refreshed as Record<string, unknown>;
+    const raw =
+      (refreshedObj.order as Record<string, unknown> | undefined) ?? refreshedObj;
+    return mapScaceOrderToPreorder(raw);
+  },
+
+  completePreorderPickup: async (
+    orderId: string,
+    fulfillmentId: string,
+    notes?: string,
+  ): Promise<Preorder> => {
+    const body = notes ? { notes } : {};
+    if (isTauriRuntime()) {
+      await tauriBackend.posConfirmPickupHandoff(fulfillmentId, body);
+    } else {
+      await scaceSdk.fulfillments.confirmPickupHandoff(fulfillmentId, body as never);
+    }
+    const refreshed = isTauriRuntime()
+      ? await tauriBackend.posGetOrder(orderId)
+      : await scaceSdk.orders.getOrder(orderId);
+    const refreshedObj = refreshed as Record<string, unknown>;
+    const raw =
+      (refreshedObj.order as Record<string, unknown> | undefined) ?? refreshedObj;
+    return mapScaceOrderToPreorder(raw);
+  },
+
+  getFulfillmentPolicySettings: async (): Promise<{
+    preorderProductionRouting: 'AUTO_ON_SUBMIT' | 'AUTO_AFTER_DEPOSIT' | 'MANUAL_PUSH';
+    requireFullPaymentForPickup: boolean;
+  }> => {
+    const payload = isTauriRuntime()
+      ? await tauriBackend.posGetFulfillmentSettings()
+      : ((await scaceSdk.fulfillments.getSettings()) as Record<string, unknown>);
+    const routing = String(payload.preorderProductionRouting ?? 'AUTO_ON_SUBMIT');
+    return {
+      preorderProductionRouting:
+        routing === 'AUTO_AFTER_DEPOSIT' || routing === 'MANUAL_PUSH'
+          ? routing
+          : 'AUTO_ON_SUBMIT',
+      requireFullPaymentForPickup:
+        typeof payload.requireFullPaymentForPickup === 'boolean'
+          ? payload.requireFullPaymentForPickup
+          : true,
+    };
+  },
+
+  updateFulfillmentPolicySettings: async (patch: {
+    preorderProductionRouting?: 'AUTO_ON_SUBMIT' | 'AUTO_AFTER_DEPOSIT' | 'MANUAL_PUSH';
+    requireFullPaymentForPickup?: boolean;
+  }): Promise<{
+    preorderProductionRouting: 'AUTO_ON_SUBMIT' | 'AUTO_AFTER_DEPOSIT' | 'MANUAL_PUSH';
+    requireFullPaymentForPickup: boolean;
+  }> => {
+    const payload = isTauriRuntime()
+      ? await tauriBackend.posUpdateFulfillmentSettings(patch)
+      : ((await scaceSdk.fulfillments.updateSettings(patch as never)) as Record<
+          string,
+          unknown
+        >);
+    const routing = String(payload.preorderProductionRouting ?? 'AUTO_ON_SUBMIT');
+    return {
+      preorderProductionRouting:
+        routing === 'AUTO_AFTER_DEPOSIT' || routing === 'MANUAL_PUSH'
+          ? routing
+          : 'AUTO_ON_SUBMIT',
+      requireFullPaymentForPickup:
+        typeof payload.requireFullPaymentForPickup === 'boolean'
+          ? payload.requireFullPaymentForPickup
+          : true,
+    };
   },
 
   // --- Receipts & Refunds ---

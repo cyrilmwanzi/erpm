@@ -2841,7 +2841,26 @@ export class OrdersService {
             type: true,
             status: true,
             scheduledFulfillmentAt: true,
+            depositRequiredCents: true,
+            depositStatus: true,
+            readyAt: true,
+            handoffConfirmedAt: true,
+            pickupInstructions: true,
+            preparationNotes: true,
           },
+        },
+        productionBatches: {
+          where: { status: { not: "CANCELLED" } },
+          select: {
+            id: true,
+            batchNumber: true,
+            orderLineId: true,
+            status: true,
+            plannedOutputQty: true,
+            actualOutputQty: true,
+            completedAt: true,
+          },
+          orderBy: { createdAt: "asc" },
         },
         payments: {
           where: { status: CustomerPaymentStatus.COMPLETED },
@@ -3232,7 +3251,15 @@ export class OrdersService {
       include: {
         location: { select: { id: true, code: true, name: true, type: true } },
         customer: true,
-        lines: { include: { addons: true } },
+        lines: { include: { addons: { orderBy: { createdAt: "asc" } } } },
+        fulfillment: true,
+        productionBatches: {
+          where: { status: { not: "CANCELLED" } },
+          include: {
+            addons: { orderBy: { createdAt: "asc" } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
         invoices: {
           orderBy: { createdAt: "desc" },
         },

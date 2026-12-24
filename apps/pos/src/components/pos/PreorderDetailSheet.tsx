@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Banknote, Plus, Save, Trash2 } from 'lucide-react';
+import { Banknote, CheckCircle2, Factory, Plus, Save, Trash2 } from 'lucide-react';
 import { Button } from '@scace/ui/button';
 import { Input } from '@scace/ui/input';
 import { Label } from '@scace/ui/label';
@@ -41,8 +41,11 @@ interface PreorderDetailSheetProps {
   preorder: Preorder | null;
   onOpenChange: (open: boolean) => void;
   products: Product[];
+  requireFullPaymentForPickup?: boolean;
   onSaveChanges: (req: UpdatePreorderRequest) => Promise<void>;
   onRecordPayment: (req: RecordPreorderPaymentRequest) => Promise<void>;
+  onSendToProduction?: (preorder: Preorder) => Promise<void>;
+  onCompletePickup?: (preorder: Preorder) => Promise<void>;
 }
 
 const STATUS_OPTIONS: PreorderStatus[] = [
@@ -57,8 +60,11 @@ export function PreorderDetailSheet({
   preorder,
   onOpenChange,
   products,
+  requireFullPaymentForPickup = true,
   onSaveChanges,
   onRecordPayment,
+  onSendToProduction,
+  onCompletePickup,
 }: PreorderDetailSheetProps) {
   const [orderType, setOrderType] = useState<PreorderType>('Custom Order');
   const [status, setStatus] = useState<PreorderStatus>('Pending');
@@ -76,6 +82,8 @@ export function PreorderDetailSheet({
   const [paymentNote, setPaymentNote] = useState('');
   const [paying, setPaying] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [actionBusy, setActionBusy] = useState<'production' | 'pickup' | null>(null);
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     if (preorder) {
@@ -88,11 +96,14 @@ export function PreorderDetailSheet({
       setItems(
         preorder.items.map((item) => ({
           productId: item.productId ?? null,
+          variantId: item.variantId ?? null,
+          variantName: item.variantName ?? null,
           sku: item.sku,
           name: item.name,
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           customDetails: item.customDetails,
+          addons: item.addons,
         })),
       );
       setPaymentAmount(preorder.balanceDue > 0 ? preorder.balanceDue.toFixed(2) : '');
@@ -100,6 +111,8 @@ export function PreorderDetailSheet({
       setPaymentNote('');
       setEditError('');
       setPaymentError('');
+      setActionError('');
+      setActionBusy(null);
     }
   }, [preorder]);
 
@@ -232,6 +245,135 @@ export function PreorderDetailSheet({
                 </p>
               </div>
             </div>
+
+            {/* Production Routing & Pickup Handoff */}
+            {preorder.status !== 'Cancelled' && preorder.status !== 'Completed' && (
+              <div className="rounded border border-border bg-card p-3.5 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground">
+                      Production &amp; Pickup Status
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {preorder.status}
+                      {preorder.planningStatus
+                        ? ` · ${preorder.planningStatus.replace(/_/g, ' ')}`
+                        : ''}
+                      {preorder.batches && preorder.batches.length > 0
+                        ? ` · ${preorder.batches.length} ${preorder.batches.length === 1 ? 'batch' : 'batches'}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {onSendToProduction &&
+                      preorder.status === 'Pending' &&
+                      (!preorder.batches || preorder.batches.length === 0) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={actionBusy !== null}
+                          onClick={async () => {
+                            setActionError('');
+                            setActionBusy('production');
+                            try {
+                              await onSendToProduction(preorder);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to send order to production.',
+                              );
+                            } finally {
+                              setActionBusy(null);
+                            }
+                          }}
+                          className="h-8 text-xs"
+                        >
+                          <Factory className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {actionBusy === 'production'
+                              ? 'Queueing…'
+                              : 'Send to Production'}
+                          </span>
+                        </Button>
+                      )}
+
+                    {onCompletePickup &&
+                      preorder.fulfillmentId &&
+                      preorder.status === 'Ready for Pickup' && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            actionBusy !== null ||
+                            (requireFullPaymentForPickup && preorder.balanceDue > 0)
+                          }
+                          onClick={async () => {
+                            setActionError('');
+                            setActionBusy('pickup');
+                            try {
+                              await onCompletePickup(preorder);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to complete customer pickup.',
+                              );
+                            } finally {
+                              setActionBusy(null);
+                            }
+                          }}
+                          className="h-8 text-xs"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {actionBusy === 'pickup'
+                              ? 'Completing…'
+                              : 'Complete Pickup'}
+                          </span>
+                        </Button>
+                      )}
+                  </div>
+                </div>
+
+                {preorder.status === 'Ready for Pickup' &&
+                  requireFullPaymentForPickup &&
+                  preorder.balanceDue > 0 && (
+                    <div className="flex items-center justify-between gap-2 rounded bg-warning-container/60 px-3 py-2 text-[11px] text-on-warning-container">
+                      <span className="tabular-nums">
+                        Full payment required before pickup ({formatKsh(preorder.balanceDue)} remaining).
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentAmount(preorder.balanceDue.toFixed(2));
+                          document.getElementById('record-payment-amount')?.focus();
+                        }}
+                        className="font-semibold underline shrink-0 cursor-pointer"
+                      >
+                        Pay balance
+                      </button>
+                    </div>
+                  )}
+
+                {preorder.batches && preorder.batches.length > 0 && (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground font-mono-tabular">
+                    {preorder.batches.map((b) => (
+                      <span key={b.id}>
+                        {b.batchNumber}: {b.status.replace(/_/g, ' ')}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {actionError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                    {actionError}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Record Deposit / Balance Payment */}
             <form
@@ -577,10 +719,30 @@ export function PreorderDetailSheet({
                       </div>
                     </div>
 
+                    {(item.variantName || (item.addons && item.addons.length > 0)) && (
+                      <div className="text-[11px] text-muted-foreground space-y-0.5 px-1">
+                        {item.variantName && (
+                          <p>Variant: {item.variantName}</p>
+                        )}
+                        {item.addons && item.addons.length > 0 && (
+                          <p>
+                            Add-ons:{' '}
+                            {item.addons
+                              .map((a) =>
+                                a.groupName
+                                  ? `${a.groupName}: ${a.optionName}${a.totalPriceDelta > 0 ? ` (+${formatKsh(a.totalPriceDelta)})` : ''}`
+                                  : a.optionName,
+                              )
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <Input
                       value={item.customDetails}
                       onChange={(e) => handleUpdateLine(idx, { customDetails: e.target.value })}
-                      placeholder="Custom item notes (finish, sizing, firmware...)"
+                      placeholder="Custom item notes (finish, message, sizing...)"
                       className="h-7 text-[11px] bg-card"
                     />
                   </div>

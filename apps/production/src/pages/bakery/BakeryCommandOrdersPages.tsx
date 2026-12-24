@@ -440,6 +440,7 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
     removeBakeryOrderLineItem,
     queueOrderLineItem,
     queueAllOrderLineItems,
+    dispatchOrderToPickup,
     navigate,
   } = useScace();
   const order = bakeryOrders.find((o) => o.id === orderId) ?? bakeryOrders[0];
@@ -530,7 +531,13 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
     <div className="space-y-4">
       <PageHeader
         title={`${order.customer} — Order Production`}
-        subtitle={`${order.id} · ${order.routeId} · ${order.channel} · Drop ${order.deliveryWindow}`}
+        subtitle={`${order.orderNumber ?? order.id} · ${order.orderType ?? "STANDARD"} · ${order.routeId} · Drop ${order.deliveryWindow}${
+          order.paymentStanding ? ` · Payment: ${order.paymentStanding.replace(/_/g, " ")}` : ""
+        }${
+          order.balanceDue && order.balanceDue > 0
+            ? ` (Balance ${order.balanceDue.toFixed(2)})`
+            : ""
+        }`}
         meta={
           <>
             {unqueuedCount > 0 && <Badge variant="tertiary">{unqueuedCount} ITEMS UNQUEUED</Badge>}
@@ -552,6 +559,18 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
               <Utensils className="h-3.5 w-3.5" />
               Open Baker Station
             </Button>
+            {(order.orderType === "PREORDER" || order.orderType === "CUSTOM") &&
+              order.status !== "DISPATCHED" &&
+              order.status !== "READY_TO_LOAD" && (
+                <Button
+                  variant="outline"
+                  disabled={!perms.launchBatch}
+                  onClick={() => void dispatchOrderToPickup(order.id)}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Dispatch to Pickup
+                </Button>
+              )}
             {unqueuedCount > 0 && (
               <Button
                 disabled={!perms.launchBatch}
@@ -696,7 +715,25 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
                               {li.recipeId}
                             </button>
                             <span className="text-[10px] text-muted-foreground">· {li.targetStation}</span>
+                            {li.variantName && (
+                              <span className="text-[10px] text-muted-foreground">· {li.variantName}</span>
+                            )}
                           </div>
+                          {li.addons && li.addons.length > 0 && (
+                            <div className="text-[10px] text-foreground/80 mt-1">
+                              Add-ons:{" "}
+                              {li.addons
+                                .map((a) =>
+                                  a.groupName ? `${a.groupName}: ${a.optionName}` : a.optionName,
+                                )
+                                .join(" · ")}
+                            </div>
+                          )}
+                          {li.customNotes && (
+                            <div className="text-[10px] text-muted-foreground mt-0.5">
+                              Specs: {li.customNotes}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-right whitespace-nowrap">
                           {canEdit ? (

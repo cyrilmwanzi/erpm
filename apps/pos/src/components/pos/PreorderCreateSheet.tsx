@@ -25,12 +25,17 @@ import {
   normalizePaymentCode,
   roundCurrency,
 } from '@/src/lib/utils';
+import { Checkbox } from '@scace/ui/checkbox';
 import type {
   Customer,
   NewPreorderItemInput,
   NewPreorderRequest,
+  PreorderItemAddon,
   PreorderType,
   Product,
+  ProductAddon,
+  ScaceAddonGroup,
+  ScaceAddonSelection,
   TenderMethod,
 } from '@/src/types/pos';
 import { PreorderItemCombobox } from './PreorderItemCombobox';
@@ -40,6 +45,9 @@ interface PreorderCreateSheetProps {
   onOpenChange: (open: boolean) => void;
   customers: Customer[];
   products: Product[];
+  onLoadItemAddons?: (
+    itemId: string,
+  ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
   onSubmit: (req: NewPreorderRequest) => Promise<void>;
 }
 
@@ -53,6 +61,7 @@ export function PreorderCreateSheet({
   onOpenChange,
   customers,
   products,
+  onLoadItemAddons,
   onSubmit,
 }: PreorderCreateSheetProps) {
   const defaultCustomer = useMemo(
@@ -76,6 +85,9 @@ export function PreorderCreateSheet({
       customDetails: '',
     },
   ]);
+  const [lineAddonGroups, setLineAddonGroups] = useState<Record<number, ScaceAddonGroup[]>>({});
+  const [lineBasePrices, setLineBasePrices] = useState<Record<number, number>>({});
+  const [loadingAddonLines, setLoadingAddonLines] = useState<Record<number, boolean>>({});
   const [initialDeposit, setInitialDeposit] = useState('0');
   const [depositTenderMethod, setDepositTenderMethod] = useState<TenderMethod>('M-Pesa STK');
   const [depositPaymentCode, setDepositPaymentCode] = useState('');
@@ -126,6 +138,145 @@ export function PreorderCreateSheet({
 
   const handleRemoveLine = (index: number) => {
     setItems((prev) => prev.filter((_, idx) => idx !== index));
+    setLineAddonGroups((prev) => {
+      const next: Record<number, ScaceAddonGroup[]> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const ki = Number(k);
+        if (ki < index) next[ki] = v;
+        else if (ki > index) next[ki - 1] = v;
+      });
+      return next;
+    });
+    setLineBasePrices((prev) => {
+      const next: Record<number, number> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const ki = Number(k);
+        if (ki < index) next[ki] = v;
+        else if (ki > index) next[ki - 1] = v;
+      });
+      return next;
+    });
+  };
+
+  const loadAddonsForLine = (index: number, itemId: string, templateId?: string | null) => {
+    if (!onLoadItemAddons || !itemId) return;
+    setLoadingAddonLines((prev) => ({ ...prev, [index]: true }));
+    onLoadItemAddons(itemId)
+      .then(async (res) => {
+        if (res.addonGroups.length === 0 && templateId && templateId !== itemId) {
+          return onLoadItemAddons(templateId);
+        }
+        return res;
+      })
+      .then((res) => {
+        setLineAddonGroups((prev) => ({ ...prev, [index]: res.addonGroups }));
+      })
+      .catch(() => {
+        setLineAddonGroups((prev) => ({ ...prev, [index]: [] }));
+      })
+      .finally(() => {
+        setLoadingAddonLines((prev) => ({ ...prev, [index]: false }));
+      });
+  };
+
+  const handleSelectCatalogProduct = (index: number, prod: Product) => {
+    const preferredVariant =
+      prod.variants?.find((v) => prod.isService || v.stockCount > 0) ??
+      prod.variants?.[0] ??
+      null;
+    const basePrice = preferredVariant ? preferredVariant.unitPrice : prod.unitPrice;
+    setLineBasePrices((prev) => ({ ...prev, [index]: basePrice }));
+    handleUpdateLine(index, {
+      productId: prod.id,
+      variantId: preferredVariant?.id ?? null,
+      variantName: preferredVariant?.label ?? null,
+      sku: preferredVariant?.sku ?? prod.sku,
+      name: prod.name,
+      unitPrice: basePrice,
+      addonSelections: [],
+      addons: [],
+    });
+    if (prod.addonGroups?.length) {
+      setLineAddonGroups((prev) => ({ ...prev, [index]: prod.addonGroups! }));
+    } else {
+      loadAddonsForLine(index, preferredVariant?.id ?? prod.id, prod.scaceTemplateId);
+    }
+  };
+
+  const handleSelectLineVariant = (index: number, prod: Product, variantId: string) => {
+    const variant = prod.variants?.find((v) => v.id === variantId);
+    if (!variant) return;
+    const currentAddonsDelta = (items[index]?.addons ?? []).reduce(
+      (sum, a) => sum + a.totalPriceDelta,
+      0,
+    );
+    setLineBasePrices((prev) => ({ ...prev, [index]: variant.unitPrice }));
+    handleUpdateLine(index, {
+      variantId: variant.id,
+      variantName: variant.label,
+      sku: variant.sku || prod.sku,
+      unitPrice: roundCurrency(variant.unitPrice + currentAddonsDelta),
+    });
+    if (!prod.addonGroups?.length) {
+      loadAddonsForLine(index, variant.id, prod.scaceTemplateId);
+    }
+  };
+
+  const handleToggleLineAddon = (
+    index: number,
+    group: ScaceAddonGroup,
+    optionId: string,
+    checked: boolean,
+  ) => {
+    const currentLine = items[index];
+    if (!currentLine) return;
+    const groups = lineAddonGroups[index] ?? [];
+    const existingIds = new Set(
+      (currentLine.addonSelections ?? []).map((s) => s.addonOptionId),
+    );
+    if (!checked) {
+      existingIds.delete(optionId);
+    } else if (group.maxSelections === 1) {
+      for (const opt of group.options) existingIds.delete(opt.addonOptionId);
+      existingIds.add(optionId);
+    } else {
+      const selectedInGroup = group.options.filter((o) =>
+        existingIds.has(o.addonOptionId),
+      ).length;
+      if (group.maxSelections > 0 && selectedInGroup >= group.maxSelections) return;
+      existingIds.add(optionId);
+    }
+
+    const nextSelections: ScaceAddonSelection[] = [];
+    const nextAddons: PreorderItemAddon[] = [];
+    let addonsDelta = 0;
+    for (const grp of groups) {
+      for (const opt of grp.options) {
+        if (existingIds.has(opt.addonOptionId)) {
+          nextSelections.push({
+            addonGroupId: grp.addonGroupId,
+            addonOptionId: opt.addonOptionId,
+            quantity: 1,
+          });
+          nextAddons.push({
+            addonGroupId: grp.addonGroupId,
+            addonOptionId: opt.addonOptionId,
+            groupName: grp.name,
+            optionName: opt.name,
+            quantity: 1,
+            unitPriceDelta: opt.price,
+            totalPriceDelta: opt.price,
+          });
+          addonsDelta += opt.price;
+        }
+      }
+    }
+    const basePrice = lineBasePrices[index] ?? currentLine.unitPrice;
+    handleUpdateLine(index, {
+      addonSelections: nextSelections,
+      addons: nextAddons,
+      unitPrice: roundCurrency(basePrice + addonsDelta),
+    });
   };
 
   const resetForm = () => {
@@ -145,6 +296,9 @@ export function PreorderCreateSheet({
         customDetails: '',
       },
     ]);
+    setLineAddonGroups({});
+    setLineBasePrices({});
+    setLoadingAddonLines({});
     setInitialDeposit('0');
     setDepositTenderMethod('M-Pesa STK');
     setDepositPaymentCode('');
@@ -175,6 +329,20 @@ export function PreorderCreateSheet({
       if (!Number.isFinite(items[i].unitPrice) || items[i].unitPrice < 0) {
         setError(`Unit price for "${items[i].name}" cannot be negative.`);
         return;
+      }
+      const groups = lineAddonGroups[i] ?? [];
+      const selectedIds = new Set(
+        (items[i].addonSelections ?? []).map((s) => s.addonOptionId),
+      );
+      for (const grp of groups) {
+        const count = grp.options.filter((o) => selectedIds.has(o.addonOptionId)).length;
+        const minReq = grp.required ? Math.max(1, grp.minSelections) : grp.minSelections;
+        if (count < minReq) {
+          setError(
+            `Select at least ${minReq} option${minReq === 1 ? '' : 's'} for "${grp.name}" on ${items[i].name}.`,
+          );
+          return;
+        }
       }
     }
     if (parsedDeposit < 0 || parsedDeposit > orderTotal + 0.001) {
@@ -382,20 +550,18 @@ export function PreorderCreateSheet({
                           value={item.name}
                           selectedProductId={item.productId}
                           products={products}
-                          onChangeName={(name) =>
+                          onChangeName={(name) => {
                             handleUpdateLine(idx, {
                               name,
                               productId: null,
-                            })
-                          }
-                          onSelectProduct={(prod) =>
-                            handleUpdateLine(idx, {
-                              productId: prod.id,
-                              sku: prod.sku,
-                              name: prod.name,
-                              unitPrice: prod.unitPrice,
-                            })
-                          }
+                              variantId: null,
+                              variantName: null,
+                              addonSelections: [],
+                              addons: [],
+                            });
+                            setLineAddonGroups((prev) => ({ ...prev, [idx]: [] }));
+                          }}
+                          onSelectProduct={(prod) => handleSelectCatalogProduct(idx, prod)}
                           placeholder="Search catalog item or type custom..."
                           required
                         />
@@ -444,6 +610,97 @@ export function PreorderCreateSheet({
                       </div>
                     </div>
 
+                    {(() => {
+                      const prod = item.productId
+                        ? products.find((p) => p.id === item.productId)
+                        : undefined;
+                      const variants = prod?.variants ?? [];
+                      const addonGroups = lineAddonGroups[idx] ?? [];
+                      const isLoadingAddons = Boolean(loadingAddonLines[idx]);
+                      const selectedIds = new Set(
+                        (item.addonSelections ?? []).map((s) => s.addonOptionId),
+                      );
+                      return (
+                        <>
+                          {prod && variants.length > 0 && (
+                            <div className="space-y-1 pt-1">
+                              <Label className="text-[11px] text-muted-foreground">
+                                Variant
+                              </Label>
+                              <Select
+                                value={item.variantId ?? variants[0]?.id ?? ''}
+                                onValueChange={(v) =>
+                                  v && handleSelectLineVariant(idx, prod, v)
+                                }
+                              >
+                                <SelectTrigger className="h-7 text-[11px] bg-card">
+                                  <SelectValue placeholder="Choose variant..." />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {variants.map((v) => (
+                                    <SelectItem key={v.id} value={v.id}>
+                                      {v.label} · {formatKsh(v.unitPrice)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
+
+                          {isLoadingAddons && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Loading add-on options…
+                            </p>
+                          )}
+
+                          {!isLoadingAddons && addonGroups.length > 0 && (
+                            <div className="border-t border-border/70 pt-2 flex flex-col gap-2">
+                              {addonGroups.map((grp) => (
+                                <div key={grp.addonGroupId} className="space-y-1">
+                                  <p className="text-[11px] font-medium text-foreground">
+                                    {grp.name}
+                                    {grp.required ? ' (Required)' : ' (Optional)'}
+                                    {grp.maxSelections === 1 ? ' · Choose 1' : ''}
+                                  </p>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {grp.options.map((opt) => {
+                                      const checked = selectedIds.has(opt.addonOptionId);
+                                      return (
+                                        <label
+                                          key={opt.addonOptionId}
+                                          className="flex items-center gap-2 rounded border border-border bg-card px-2 py-1.5 text-[11px] cursor-pointer"
+                                        >
+                                          <Checkbox
+                                            checked={checked}
+                                            onCheckedChange={(c) =>
+                                              handleToggleLineAddon(
+                                                idx,
+                                                grp,
+                                                opt.addonOptionId,
+                                                Boolean(c),
+                                              )
+                                            }
+                                          />
+                                          <span className="truncate flex-1 text-foreground">
+                                            {opt.name}
+                                          </span>
+                                          <span className="font-mono-tabular text-muted-foreground shrink-0">
+                                            {opt.price > 0
+                                              ? `+${formatKsh(opt.price)}`
+                                              : 'Incl.'}
+                                          </span>
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+
                     <div className="grid grid-cols-12 gap-2 items-center">
                       <div className="col-span-4">
                         <Input
@@ -457,7 +714,7 @@ export function PreorderCreateSheet({
                         <Input
                           value={item.customDetails}
                           onChange={(e) => handleUpdateLine(idx, { customDetails: e.target.value })}
-                          placeholder="Item customization (engraving, cable length, finish...)"
+                          placeholder="Item customization (engraving, message on cake, finish...)"
                           className="h-7 text-[11px] bg-card"
                         />
                       </div>

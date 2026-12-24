@@ -3916,5 +3916,275 @@ class ScaceAuthApi(
         if (code in 200..299) ApiCallResult.Success(Unit)
         else extractErrorResult(code, body, "Failed to balance workload (HTTP $code).")
     }.getOrElse { ApiCallResult.Error(it.message ?: "Network error balancing workload.") }
+
+    suspend fun listPreorders(
+        bearerToken: String,
+        organizationId: String?,
+        limit: Int = 50,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<List<PreorderSummaryDto>> = runCatching {
+        val preorderReq = Request.Builder()
+            .url(apiUrl("/api/v1/orders?orderType=PREORDER&limit=$limit"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val customReq = Request.Builder()
+            .url(apiUrl("/api/v1/orders?orderType=CUSTOM&limit=$limit"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (preCode, preBody) = executeRaw(preorderReq)
+        if (preCode !in 200..299) {
+            return@runCatching extractErrorResult(preCode, preBody, "Failed to load preorders (HTTP $preCode).")
+        }
+        val (customCode, customBody) = executeRaw(customReq)
+        if (customCode !in 200..299) {
+            return@runCatching extractErrorResult(customCode, customBody, "Failed to load custom orders (HTTP $customCode).")
+        }
+        val merged = linkedMapOf<String, PreorderSummaryDto>()
+        val preArr = extractArray(preBody, "items", "orders", "data")
+        for (i in 0 until preArr.length()) {
+            preArr.optJSONObject(i)?.let { obj ->
+                val dto = parsePreorderSummary(obj)
+                if (dto.id.isNotBlank()) merged[dto.id] = dto
+            }
+        }
+        val customArr = extractArray(customBody, "items", "orders", "data")
+        for (i in 0 until customArr.length()) {
+            customArr.optJSONObject(i)?.let { obj ->
+                val dto = parsePreorderSummary(obj)
+                if (dto.id.isNotBlank()) merged[dto.id] = dto
+            }
+        }
+        val sorted = merged.values.sortedByDescending { it.createdAt }
+        ApiCallResult.Success(sorted)
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading preorders.") }
+
+    suspend fun getOrderTrackingTimeline(
+        bearerToken: String,
+        organizationId: String?,
+        orderId: String,
+        deviceCheckInToken: String? = null
+    ): ApiCallResult<PreorderTrackingResponseDto> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl("/api/v1/order-planning/orders/${enc(orderId)}/tracking"))
+            .withAuthHeaders(bearerToken, organizationId, deviceCheckInToken)
+            .get()
+            .build()
+        val (code, body) = executeRaw(req)
+        if (code in 200..299) {
+            ApiCallResult.Success(parsePreorderTracking(JSONObject(body)))
+        } else {
+            extractErrorResult(code, body, "Failed to load preorder tracking (HTTP $code).")
+        }
+    }.getOrElse { ApiCallResult.Error(it.message ?: "Network error loading preorder tracking.") }
+
+    private fun parsePreorderAddon(obj: JSONObject): PreorderAddonDto = PreorderAddonDto(
+        id = obj.optString("id"),
+        groupCode = obj.optString("groupCode"),
+        groupName = obj.optString("groupName").ifBlank { obj.optString("groupCode") },
+        optionCode = obj.optString("optionCode"),
+        optionName = obj.optString("optionName").ifBlank { obj.optString("optionCode") },
+        quantity = obj.optInt("quantity", 1),
+        unitPriceDeltaCents = obj.optInt("unitPriceDeltaCents", 0),
+        totalPriceDeltaCents = obj.optInt("totalPriceDeltaCents", 0),
+        productionInstructions = optStringOrNull(obj, "productionInstructions")
+    )
+
+    private fun parsePreorderSummary(obj: JSONObject): PreorderSummaryDto {
+        val loc = obj.optJSONObject("location")
+        val customer = obj.optJSONObject("customer")
+        val fulfillment = obj.optJSONObject("fulfillment")
+        val linesArr = obj.optJSONArray("lines") ?: JSONArray()
+        var addonCount = 0
+        for (i in 0 until linesArr.length()) {
+            val l = linesArr.optJSONObject(i) ?: continue
+            addonCount += l.optJSONArray("addons")?.length() ?: 0
+        }
+        val batchesArr = obj.optJSONArray("productionBatches") ?: JSONArray()
+        val batches = buildList {
+            for (i in 0 until batchesArr.length()) {
+                val b = batchesArr.optJSONObject(i) ?: continue
+                add(
+                    PreorderBatchSummaryDto(
+                        id = b.optString("id"),
+                        batchNumber = b.optString("batchNumber"),
+                        orderLineId = optStringOrNull(b, "orderLineId"),
+                        status = b.optString("status").ifBlank { "PLANNED" },
+                        plannedOutputQty = b.optInt("plannedOutputQty", 0),
+                        actualOutputQty = b.optInt("actualOutputQty", 0),
+                        completedAt = optStringOrNull(b, "completedAt")
+                    )
+                )
+            }
+        }
+        return PreorderSummaryDto(
+            id = obj.optString("id"),
+            orderNumber = obj.optString("orderNumber").ifBlank { obj.optString("id") },
+            orderType = obj.optString("orderType").ifBlank { "PREORDER" },
+            status = obj.optString("status").ifBlank { "CONFIRMED" },
+            planningStatus = obj.optString("planningStatus").ifBlank { "UNPLANNED" },
+            fulfillmentStatus = optStringOrNull(fulfillment, "status"),
+            depositStatus = optStringOrNull(fulfillment, "depositStatus"),
+            locationId = optStringOrNull(obj, "locationId") ?: optStringOrNull(loc, "id"),
+            locationName = optStringOrNull(loc, "name"),
+            customerName = customer?.optString("name")?.ifBlank { customer.optString("companyName") }
+                .orEmpty().ifBlank { "Walk-In Customer" },
+            currency = obj.optString("currency").ifBlank { "KES" },
+            totalCents = obj.optInt("totalCents", 0),
+            paidAmountCents = obj.optInt("paidAmountCents", 0),
+            depositRequiredCents = obj.optInt(
+                "depositRequiredCents",
+                fulfillment?.optInt("depositRequiredCents", 0) ?: 0
+            ),
+            itemCount = linesArr.length(),
+            addonCount = addonCount,
+            scheduledTargetAt = optStringOrNull(obj, "scheduledTargetAt")
+                ?: optStringOrNull(fulfillment, "scheduledFulfillmentAt"),
+            createdAt = obj.optString("createdAt"),
+            batches = batches
+        )
+    }
+
+    private fun formatCustomizationSpecs(raw: Any?): String? {
+        if (raw == null || raw == JSONObject.NULL) return null
+        return when (raw) {
+            is String -> raw.trim().takeIf { it.isNotEmpty() && it != "null" && it != "{}" }
+            is JSONObject -> {
+                val keys = raw.keys()
+                val parts = mutableListOf<String>()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = raw.opt(k)
+                    if (v != null && v != JSONObject.NULL && v.toString().isNotBlank()) {
+                        val label = k.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        parts.add("$label: $v")
+                    }
+                }
+                parts.joinToString(" · ").takeIf { it.isNotBlank() }
+            }
+            else -> raw.toString().trim().takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private fun parsePreorderTracking(root: JSONObject): PreorderTrackingResponseDto {
+        val order = root.optJSONObject("order") ?: root
+        val loc = order.optJSONObject("location")
+        val customer = order.optJSONObject("customer")
+        val linesArr = root.optJSONArray("lines") ?: JSONArray()
+        val lines = buildList {
+            for (i in 0 until linesArr.length()) {
+                val l = linesArr.optJSONObject(i) ?: continue
+                val addonsArr = l.optJSONArray("addons") ?: JSONArray()
+                val addons = buildList {
+                    for (j in 0 until addonsArr.length()) {
+                        addonsArr.optJSONObject(j)?.let { add(parsePreorderAddon(it)) }
+                    }
+                }
+                add(
+                    PreorderTrackingLineDto(
+                        id = l.optString("id"),
+                        sku = l.optString("sku"),
+                        name = l.optString("name").ifBlank { "Item" },
+                        isCustom = l.optBoolean("isCustom", false),
+                        customizationSpecs = formatCustomizationSpecs(l.opt("customizationSpecs")),
+                        customNotes = optStringOrNull(l, "customNotes"),
+                        quantity = l.optInt("quantity", 1),
+                        orderedBaseQty = l.optDouble("orderedBaseQty", l.optInt("quantity", 1).toDouble()),
+                        estimatedProductionMinutes = if (l.has("estimatedProductionMinutes") && !l.isNull("estimatedProductionMinutes")) {
+                            l.optInt("estimatedProductionMinutes")
+                        } else null,
+                        requestedDueAt = optStringOrNull(l, "requestedDueAt"),
+                        addonsTotalCents = l.optInt("addonsTotalCents", 0),
+                        addons = addons
+                    )
+                )
+            }
+        }
+        val prod = root.optJSONObject("production")
+        val batchesArr = prod?.optJSONArray("batches") ?: JSONArray()
+        val batches = buildList {
+            for (i in 0 until batchesArr.length()) {
+                val b = batchesArr.optJSONObject(i) ?: continue
+                add(
+                    PreorderTrackingBatchDto(
+                        id = b.optString("id"),
+                        batchNumber = b.optString("batchNumber"),
+                        status = b.optString("status").ifBlank { "PLANNED" },
+                        qcStatus = b.optString("qcStatus").ifBlank { "NOT_REQUIRED" },
+                        plannedOutputQty = b.optInt("plannedOutputQty", 0),
+                        actualOutputQty = b.optInt("actualOutputQty", 0),
+                        scheduledStartAt = optStringOrNull(b, "scheduledStartAt"),
+                        scheduledEndAt = optStringOrNull(b, "scheduledEndAt"),
+                        completedAt = optStringOrNull(b, "completedAt"),
+                        qcReleasedAt = optStringOrNull(b, "qcReleasedAt"),
+                        progressPct = b.optInt("progressPct", 0),
+                        operationsCount = b.optInt("operationsCount", 0),
+                        completedOperationsCount = b.optInt("completedOperationsCount", 0)
+                    )
+                )
+            }
+        }
+        val fulObj = root.optJSONObject("fulfillment")
+        val fulfillment = fulObj?.let { f ->
+            val jobsArr = f.optJSONArray("staffJobs") ?: JSONArray()
+            val jobs = buildList {
+                for (i in 0 until jobsArr.length()) {
+                    val j = jobsArr.optJSONObject(i) ?: continue
+                    add(
+                        PreorderTrackingStaffJobDto(
+                            id = j.optString("id"),
+                            jobNumber = j.optString("jobNumber"),
+                            title = j.optString("title"),
+                            status = j.optString("status").ifBlank { "OPEN" },
+                            targetDueAt = optStringOrNull(j, "targetDueAt"),
+                            assignedStaffName = optStringOrNull(j, "assignedStaffName")
+                        )
+                    )
+                }
+            }
+            PreorderTrackingFulfillmentDto(
+                id = f.optString("id"),
+                fulfillmentNumber = f.optString("fulfillmentNumber"),
+                type = f.optString("type").ifBlank { "PICKUP" },
+                status = f.optString("status").ifBlank { "PENDING" },
+                deliveryStage = optStringOrNull(f, "deliveryStage"),
+                trackingCode = optStringOrNull(f, "trackingCode"),
+                depositRequiredCents = f.optInt("depositRequiredCents", 0),
+                depositStatus = optStringOrNull(f, "depositStatus"),
+                scheduledFulfillmentAt = optStringOrNull(f, "scheduledFulfillmentAt"),
+                readyAt = optStringOrNull(f, "readyAt"),
+                deliveredAt = optStringOrNull(f, "deliveredAt"),
+                completedAt = optStringOrNull(f, "completedAt"),
+                staffJobs = jobs
+            )
+        }
+        return PreorderTrackingResponseDto(
+            orderId = order.optString("id"),
+            orderNumber = order.optString("orderNumber").ifBlank { order.optString("id") },
+            channel = order.optString("channel").ifBlank { "POS" },
+            orderType = order.optString("orderType").ifBlank { "PREORDER" },
+            planningStatus = order.optString("planningStatus").ifBlank { "UNPLANNED" },
+            status = order.optString("status").ifBlank { "CONFIRMED" },
+            currency = order.optString("currency").ifBlank { "KES" },
+            totalCents = order.optInt("totalCents", 0),
+            paidAmountCents = order.optInt("paidAmountCents", 0),
+            depositRequiredCents = order.optInt("depositRequiredCents", 0),
+            scheduledTargetAt = optStringOrNull(order, "scheduledTargetAt"),
+            slotWindowStart = optStringOrNull(order, "slotWindowStart"),
+            slotWindowEnd = optStringOrNull(order, "slotWindowEnd"),
+            locationName = optStringOrNull(loc, "name"),
+            customerName = customer?.optString("name")?.ifBlank { customer.optString("companyName") }
+                .orEmpty().ifBlank { "Walk-In Customer" },
+            lines = lines,
+            totalBatches = prod?.optInt("totalBatches", batches.size) ?: batches.size,
+            completedBatches = prod?.optInt("completedBatches", 0) ?: 0,
+            qcHoldBatches = prod?.optInt("qcHoldBatches", 0) ?: 0,
+            overallProgressPct = prod?.optInt("overallProgressPct", 0) ?: 0,
+            batches = batches,
+            fulfillment = fulfillment
+        )
+    }
 }
+
 

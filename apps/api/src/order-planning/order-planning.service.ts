@@ -27,6 +27,7 @@ import {
   OrderStatus,
   OrderType,
   PreorderDepositStatus,
+  PreorderProductionRouting,
   PriceBookDirection,
   Prisma,
   ProductionBatchStatus,
@@ -53,7 +54,9 @@ import { PrismaService } from "../database/prisma.service.js";
 import { EmailService } from "../email/email.service.js";
 import { generateTrackingCode } from "../fulfillments/delivery-security.utils.js";
 import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
+import { FulfillmentsService } from "../fulfillments/fulfillments.service.js";
 import { StaffJobsService } from "../fulfillments/staff-jobs.service.js";
+import { MpesaSettlementService } from "../payments/mpesa-settlement.service.js";
 import { computeReservableAvailableQtyInTx } from "../locations/lot-allocation.utils.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import {
@@ -210,11 +213,23 @@ export class OrderPlanningService implements OnModuleInit {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(FulfillmentsService)
+    private readonly fulfillmentsService?: FulfillmentsService,
+    @Optional()
+    @Inject(MpesaSettlementService)
+    private readonly mpesaSettlementService?: MpesaSettlementService,
   ) {}
 
   onModuleInit() {
     this.temporalService?.registerPreorderRestockHandler?.((event) =>
       this.handleInventoryRestockedForPreorders(event),
+    );
+    this.fulfillmentsService?.registerOrderPaymentSettledHandler?.((event) =>
+      this.handlePreorderDepositSatisfied(event),
+    );
+    this.mpesaSettlementService?.registerOrderPaymentSettledHandler?.((event) =>
+      this.handlePreorderDepositSatisfied(event),
     );
   }
 
@@ -2216,7 +2231,21 @@ export class OrderPlanningService implements OnModuleInit {
       generateDocNumber(
         input.orderType === OrderType.CUSTOM ? "CST" : "PRE",
       );
-    const autoPlanProduction = input.autoPlanProduction ?? true;
+    const routingPolicy: PreorderProductionRouting =
+      fulSettings?.preorderProductionRouting ??
+      PreorderProductionRouting.AUTO_ON_SUBMIT;
+    const depositSatisfied =
+      depositRequiredCents > 0
+        ? cashPaymentCents >= depositRequiredCents
+        : cashPaymentCents > 0;
+    const autoPlanProduction =
+      input.autoPlanProduction === false
+        ? false
+        : routingPolicy === PreorderProductionRouting.MANUAL_PUSH
+          ? false
+          : routingPolicy === PreorderProductionRouting.AUTO_AFTER_DEPOSIT
+            ? depositSatisfied
+            : true;
 
     const created = await this.prismaService.raw.$transaction(async (tx) => {
       const order = await tx.order.create({
@@ -2511,7 +2540,9 @@ export class OrderPlanningService implements OnModuleInit {
           ? OrderPlanningStatus.IN_PRODUCTION
           : stockAlloc.fullyReserved
             ? OrderPlanningStatus.READY
-            : OrderPlanningStatus.PENDING_REVIEW;
+            : !autoPlanProduction
+              ? OrderPlanningStatus.UNPLANNED
+              : OrderPlanningStatus.PENDING_REVIEW;
 
       const isPreorderFlow =
         input.orderType === OrderType.PREORDER ||
@@ -2525,7 +2556,12 @@ export class OrderPlanningService implements OnModuleInit {
                 ? "IN_PRODUCTION"
                 : stockAlloc.fullyReserved
                   ? "READY"
-                  : "INITIALIZING",
+                  : !autoPlanProduction
+                    ? routingPolicy ===
+                      PreorderProductionRouting.AUTO_AFTER_DEPOSIT
+                      ? "AWAITING_DEPOSIT"
+                      : "MANUAL_QUEUE"
+                    : "INITIALIZING",
             materialsReady: !shouldPauseForRestock,
             shortfalls: pausedShortfalls,
             batchIds: createdBatches.map((b) => b.id),
@@ -4384,7 +4420,11 @@ export class OrderPlanningService implements OnModuleInit {
       const order = await tx.order.findFirst({
         where: { id: orderId, organizationId },
         include: {
-          lines: true,
+          lines: {
+            include: {
+              addons: { orderBy: { createdAt: "asc" } },
+            },
+          },
           fulfillment: true,
           productionBatches: {
             where: { status: { not: ProductionBatchStatus.CANCELLED } },
@@ -5994,5 +6034,101 @@ export class OrderPlanningService implements OnModuleInit {
       fulfillmentStatus: timeline.fulfillment?.status ?? "READY",
       readyNotified: !prevMeta.readyNotifiedAt,
     };
+  }
+
+  async handlePreorderDepositSatisfied(event: {
+    organizationId: string;
+    orderId: string;
+    actorUserId?: string | null;
+    ipAddress?: string | null;
+  }) {
+    const { organizationId, orderId } = event;
+    const [settings, order] = await Promise.all([
+      this.prismaService.raw.fulfillmentSettings?.findUnique({
+        where: { organizationId },
+        select: { preorderProductionRouting: true },
+      }),
+      this.prismaService.raw.order.findFirst({
+        where: { id: orderId, organizationId },
+        include: {
+          fulfillment: {
+            select: {
+              id: true,
+              depositRequiredCents: true,
+              status: true,
+            },
+          },
+          productionBatches: {
+            where: { status: { not: ProductionBatchStatus.CANCELLED } },
+            select: { id: true },
+          },
+        },
+      }),
+    ]);
+
+    if (
+      !settings ||
+      settings.preorderProductionRouting !==
+        PreorderProductionRouting.AUTO_AFTER_DEPOSIT
+    ) {
+      return { triggered: false, reason: "ROUTING_NOT_DEPOSIT_GATED" };
+    }
+    if (
+      !order ||
+      (order.orderType !== OrderType.PREORDER &&
+        order.orderType !== OrderType.CUSTOM)
+    ) {
+      return { triggered: false, reason: "NOT_PREORDER" };
+    }
+    if (order.status === OrderStatus.CANCELLED) {
+      return { triggered: false, reason: "CANCELLED" };
+    }
+    if (order.productionBatches.length > 0) {
+      return { triggered: false, reason: "ALREADY_BATCHED" };
+    }
+    if (
+      order.planningStatus !== OrderPlanningStatus.UNPLANNED &&
+      order.planningStatus !== OrderPlanningStatus.PENDING_REVIEW
+    ) {
+      return { triggered: false, reason: "ALREADY_PLANNED" };
+    }
+
+    const depositRequired =
+      order.fulfillment?.depositRequiredCents ??
+      order.depositRequiredCents ??
+      0;
+    const depositMet =
+      depositRequired > 0
+        ? order.paidAmountCents >= depositRequired
+        : order.paidAmountCents > 0;
+    if (!depositMet) {
+      return { triggered: false, reason: "DEPOSIT_NOT_MET" };
+    }
+
+    await this.prismaService.raw.order.update({
+      where: { id: order.id },
+      data: { autoPlanProduction: true },
+    });
+
+    const systemTenant = this.buildSystemTenant(organizationId);
+    const actorTenant: AuthenticatedOrganization = event.actorUserId
+      ? { ...systemTenant, userId: event.actorUserId }
+      : systemTenant;
+
+    try {
+      await this.schedulePreorderProductionAndShifts(
+        actorTenant,
+        order.id,
+        {
+          autoAssignOperators: true,
+          autoCreateShifts: true,
+          createPrepJob: false,
+        },
+        event.ipAddress ?? undefined,
+      );
+      return { triggered: true, reason: "SCHEDULED" };
+    } catch {
+      return { triggered: false, reason: "SCHEDULE_DEFERRED" };
+    }
   }
 }

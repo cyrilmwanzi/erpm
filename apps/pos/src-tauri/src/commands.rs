@@ -1324,6 +1324,41 @@ pub async fn pos_record_fulfillment_payment(
 }
 
 #[tauri::command]
+pub async fn pos_confirm_pickup_handoff(
+    state: State<'_, PosState>,
+    fulfillment_id: String,
+    body: Option<Value>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    let path = format!(
+        "/api/v1/fulfillments/{}/pickup/handoff",
+        urlencoding::encode(&fulfillment_id)
+    );
+    let payload = body.unwrap_or_else(|| json!({}));
+    state
+        .request_json(Method::POST, &path, Some(&payload), true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_get_fulfillment_settings(
+    state: State<'_, PosState>,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json::<Value, Value>(Method::GET, "/api/v1/fulfillments/settings", None, true)
+        .await
+}
+
+#[tauri::command]
+pub async fn pos_update_fulfillment_settings(
+    state: State<'_, PosState>,
+    body: Value,
+) -> Result<Value, ScaceApiErrorPayload> {
+    state
+        .request_json(Method::PUT, "/api/v1/fulfillments/settings", Some(&body), true)
+        .await
+}
+
+#[tauri::command]
 pub async fn pos_initiate_fulfillment_mpesa_stk(
     state: State<'_, PosState>,
     fulfillment_id: String,

@@ -579,48 +579,112 @@ export function mapLotsToBakery(rawLots: unknown[]): BakeryIngredientLot[] {
   });
 }
 
+function mapOrderAddons(raw: unknown) {
+  return asArr(raw).map((a) => {
+    const rec = asRec(a);
+    return {
+      groupName: str(rec.groupName) || undefined,
+      optionName: str(rec.optionName, str(rec.name, "Add-on")),
+      quantity: num(rec.quantity, 1),
+      unitPriceDelta: num(rec.unitPriceDeltaCents, 0) / 100,
+      totalPriceDelta: num(rec.totalPriceDeltaCents, 0) / 100,
+      productionInstructions: str(rec.productionInstructions) || null,
+    };
+  });
+}
+
+function mapPaymentStanding(
+  totalCents: number,
+  paidCents: number,
+): "PAID" | "DEPOSIT_PAID" | "UNPAID" {
+  if (totalCents > 0 && paidCents >= totalCents) return "PAID";
+  if (paidCents > 0) return "DEPOSIT_PAID";
+  return "UNPAID";
+}
+
+function mapOrderTypeValue(raw: unknown): "STANDARD" | "PREORDER" | "CUSTOM" {
+  const t = str(raw).toUpperCase();
+  if (t === "PREORDER") return "PREORDER";
+  if (t === "CUSTOM") return "CUSTOM";
+  return "STANDARD";
+}
+
 export function mapOrdersToFactory(rawOrders: unknown[]): FactoryOrder[] {
   return rawOrders.map((raw) => {
     const o = asRec(raw);
     const customer = asRec(o.customer);
+    const fulfillment = asRec(o.fulfillment);
+    const batches = asArr(o.productionBatches ?? o.productionOrders).map(asRec);
     const lines = asArr(o.lines ?? o.items);
     const firstLine = asRec(lines[0]);
     const st = str(o.status).toUpperCase();
+    const pls = str(o.planningStatus).toUpperCase();
+    const fs = str(fulfillment.status).toUpperCase();
+    const totalCents = num(o.totalCents, 0);
+    const paidCents = num(o.paidAmountCents, 0);
     return {
       id: str(o.id),
+      orderNumber: str(o.orderNumber) || undefined,
+      orderType: mapOrderTypeValue(o.orderType),
+      planningStatus: str(o.planningStatus) || null,
+      fulfillmentId: str(fulfillment.id) || null,
+      fulfillmentStatus: str(fulfillment.status) || null,
+      paymentStanding: mapPaymentStanding(totalCents, paidCents),
+      totalAmount: totalCents / 100,
+      paidAmount: paidCents / 100,
+      balanceDue: Math.max(0, totalCents - paidCents) / 100,
       customer: str(customer.name, str(o.customerName, "Customer")),
-      product: str(asRec(firstLine.item).name, str(firstLine.description, str(o.orderNumber, "Order"))),
-      specId: str(asRec(firstLine.item).sku, str(firstLine.itemId, "—")),
+      product: str(asRec(firstLine.item).name, str(firstLine.name, str(firstLine.description, str(o.orderNumber, "Order")))),
+      specId: str(asRec(firstLine.item).sku, str(firstLine.sku, str(firstLine.itemId, "—"))),
       qty: lines.reduce((sum, li) => sum + num(asRec(li).quantity ?? asRec(li).qty, 1), 0) || 1,
-      unit: str(asRec(firstLine.item).unitOfMeasure, "pcs"),
-      dueDate: shortDate(o.dueDate ?? o.expectedAt ?? o.createdAt),
+      unit: str(asRec(firstLine.item).unitOfMeasure, str(firstLine.unitOfMeasure, "pcs")),
+      dueDate: shortDate(fulfillment.scheduledFulfillmentAt ?? o.scheduledTargetAt ?? o.dueDate ?? o.expectedAt ?? o.createdAt),
       priority: mapPriority(o.priority),
       status:
-        st === "FULFILLED" || st === "COMPLETED"
+        st === "FULFILLED" || st === "COMPLETED" || fs === "COMPLETED"
           ? "DISPATCHED"
-          : st === "CONFIRMED" || st === "SCHEDULED"
-            ? "SCHEDULED"
-            : st === "IN_PRODUCTION"
+          : fs === "READY" || fs === "READY_FOR_PICKUP" || pls === "READY"
+            ? "READY_TO_SHIP"
+            : pls === "IN_PRODUCTION" || st === "IN_PRODUCTION"
               ? "IN_PRODUCTION"
-              : "PENDING_REVIEW",
+              : pls === "SCHEDULED" || st === "SCHEDULED"
+                ? "SCHEDULED"
+                : "PENDING_REVIEW",
       branch: str(asRec(o.location).code, str(o.locationId, "—")),
       reservedLots: [],
       lineItems: lines.map((li) => {
         const line = asRec(li);
         const item = asRec(line.item);
+        const specs = asRec(line.customizationSpecs);
+        const linkedBatch = batches.find((b) => str(b.orderLineId) === str(line.id));
+        const bStatus = str(linkedBatch?.status).toUpperCase();
         return {
           id: str(line.id),
-          specId: str(item.sku, str(line.itemId, "—")),
-          name: str(item.name, str(line.description, "Line Item")),
-          subtitle: str(line.notes, ""),
+          specId: str(item.sku, str(line.sku, str(line.itemId, "—"))),
+          name: str(line.name, str(item.name, str(line.description, "Line Item"))),
+          subtitle: str(line.customNotes, str(line.notes, "")),
           qty: num(line.quantity ?? line.qty, 1),
-          unit: str(item.unitOfMeasure, "pcs"),
+          unit: str(item.unitOfMeasure, str(line.unitOfMeasure, "pcs")),
           targetStation: "Production",
-          status: "NOT_QUEUED",
+          batchId: linkedBatch ? str(linkedBatch.batchNumber, str(linkedBatch.id)) : undefined,
+          variantName: str(specs.variantName) || null,
+          addons: mapOrderAddons(line.addons),
+          customSpecs: Object.keys(specs).length > 0 ? specs : null,
+          customNotes: str(line.customNotes) || null,
+          status:
+            bStatus === "COMPLETED"
+              ? "RELEASED"
+              : bStatus === "IN_PROGRESS"
+                ? "IN_PRODUCTION"
+                : bStatus === "SCHEDULED" || bStatus === "PLANNED"
+                  ? "SCHEDULED"
+                  : bStatus === "QC_HOLD"
+                    ? "QC_HOLD"
+                    : "NOT_QUEUED",
         };
       }),
       gates: [],
-      notes: str(o.notes, ""),
+      notes: str(o.notes, str(fulfillment.preparationNotes, "")),
     };
   });
 }
@@ -629,44 +693,88 @@ export function mapOrdersToBakery(rawOrders: unknown[]): BakeryOrder[] {
   return rawOrders.map((raw) => {
     const o = asRec(raw);
     const customer = asRec(o.customer);
+    const fulfillment = asRec(o.fulfillment);
+    const batches = asArr(o.productionBatches ?? o.productionOrders).map(asRec);
     const lines = asArr(o.lines ?? o.items);
     const totalUnits = lines.reduce((sum, li) => sum + num(asRec(li).quantity ?? asRec(li).qty, 1), 0);
     const st = str(o.status).toUpperCase();
+    const pls = str(o.planningStatus).toUpperCase();
+    const fs = str(fulfillment.status).toUpperCase();
+    const totalCents = num(o.totalCents, 0);
+    const paidCents = num(o.paidAmountCents, 0);
     return {
       id: str(o.id),
+      orderNumber: str(o.orderNumber) || undefined,
+      orderType: mapOrderTypeValue(o.orderType),
+      planningStatus: str(o.planningStatus) || null,
+      fulfillmentId: str(fulfillment.id) || null,
+      fulfillmentStatus: str(fulfillment.status) || null,
+      paymentStanding: mapPaymentStanding(totalCents, paidCents),
+      totalAmount: totalCents / 100,
+      paidAmount: paidCents / 100,
+      balanceDue: Math.max(0, totalCents - paidCents) / 100,
       customer: str(customer.name, str(o.customerName, "Customer")),
-      routeId: str(o.deliveryRunId, "UNASSIGNED"),
+      routeId: str(o.deliveryRunId, str(fulfillment.fulfillmentNumber, "UNASSIGNED")),
       channel: str(o.channel).toUpperCase() === "WHOLESALE" ? "WHOLESALE" : "CAFE",
-      deliveryWindow: shortDate(o.dueDate ?? o.expectedAt ?? o.createdAt),
+      deliveryWindow: shortDate(fulfillment.scheduledFulfillmentAt ?? o.scheduledTargetAt ?? o.dueDate ?? o.expectedAt ?? o.createdAt),
       dropPeriod: "MORNING",
       itemCount: lines.length,
       totalUnits,
-      summaryItems: lines.map((li) => `${num(asRec(li).quantity ?? asRec(li).qty, 1)}× ${str(asRec(asRec(li).item).name, "Item")}`).join(", ") || "—",
+      summaryItems:
+        lines
+          .map((li) => {
+            const line = asRec(li);
+            const addonsCount = asArr(line.addons).length;
+            const name = str(line.name, str(asRec(line.item).name, "Item"));
+            return `${num(line.quantity ?? line.qty, 1)}× ${name}${addonsCount > 0 ? ` (+${addonsCount} add-ons)` : ""}`;
+          })
+          .join(", ") || "—",
       allergens: [],
       primaryStation: "Deck Oven",
       leadBaker: "Unassigned",
       status:
-        st === "FULFILLED" || st === "COMPLETED"
+        st === "FULFILLED" || st === "COMPLETED" || fs === "COMPLETED"
           ? "DISPATCHED"
-          : st === "CONFIRMED"
-            ? "QUEUED"
-            : "NEEDS_PRODUCTION",
+          : fs === "READY" || fs === "READY_FOR_PICKUP" || pls === "READY"
+            ? "READY_TO_LOAD"
+            : pls === "IN_PRODUCTION" || st === "IN_PRODUCTION"
+              ? "IN_PRODUCTION"
+              : pls === "SCHEDULED" || batches.length > 0
+                ? "QUEUED"
+                : "NEEDS_PRODUCTION",
       lineItems: lines.map((li) => {
         const line = asRec(li);
         const item = asRec(line.item);
+        const specs = asRec(line.customizationSpecs);
+        const linkedBatch = batches.find((b) => str(b.orderLineId) === str(line.id));
+        const bStatus = str(linkedBatch?.status).toUpperCase();
         return {
           id: str(line.id),
-          recipeId: str(item.sku, str(line.itemId, "—")),
-          name: str(item.name, str(line.description, "Item")),
-          subtitle: str(line.notes, ""),
+          recipeId: str(item.sku, str(line.sku, str(line.itemId, "—"))),
+          name: str(line.name, str(item.name, str(line.description, "Item"))),
+          subtitle: str(line.customNotes, str(line.notes, "")),
           qty: num(line.quantity ?? line.qty, 1),
-          unit: str(item.unitOfMeasure, "pcs"),
+          unit: str(item.unitOfMeasure, str(line.unitOfMeasure, "pcs")),
           targetStation: "Deck Oven",
           allergens: [],
-          status: "NOT_QUEUED",
+          batchId: linkedBatch ? str(linkedBatch.batchNumber, str(linkedBatch.id)) : undefined,
+          variantName: str(specs.variantName) || null,
+          addons: mapOrderAddons(line.addons),
+          customSpecs: Object.keys(specs).length > 0 ? specs : null,
+          customNotes: str(line.customNotes) || null,
+          status:
+            bStatus === "COMPLETED"
+              ? "READY"
+              : bStatus === "IN_PROGRESS"
+                ? "IN_OVEN"
+                : bStatus === "SCHEDULED" || bStatus === "PLANNED"
+                  ? "QUEUED"
+                  : bStatus === "QC_HOLD"
+                    ? "QA_HOLD"
+                    : "NOT_QUEUED",
         };
       }),
-      prepNotes: str(o.notes, ""),
+      prepNotes: str(o.notes, str(fulfillment.preparationNotes, "")),
     };
   });
 }

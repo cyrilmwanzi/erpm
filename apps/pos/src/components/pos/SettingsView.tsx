@@ -37,6 +37,8 @@ import {
   reconnectWebSerialPrinter,
 } from '@/src/services/webHardware';
 import type {
+  FulfillmentPolicySettings,
+  PreorderProductionRouting,
   PrintJob,
   ScaceAuthUser,
   ScaceBranchInfo,
@@ -82,6 +84,8 @@ interface SettingsViewProps {
   onDismissPrintJob?: (jobId: string) => Promise<void>;
   onClearCompletedPrintJobs?: () => Promise<void>;
   onRunPrinterDiagnostics?: (draftSettings: TerminalSettings) => Promise<void>;
+  fulfillmentPolicy?: FulfillmentPolicySettings;
+  onSaveFulfillmentPolicy?: (patch: Partial<FulfillmentPolicySettings>) => Promise<void>;
 }
 
 export function SettingsView({
@@ -118,6 +122,8 @@ export function SettingsView({
   onDismissPrintJob,
   onClearCompletedPrintJobs,
   onRunPrinterDiagnostics,
+  fulfillmentPolicy,
+  onSaveFulfillmentPolicy,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<TerminalSettings>(settings);
   const [saving, setSaving] = useState(false);
@@ -748,6 +754,75 @@ export function SettingsView({
               </Button>
             </div>
           </article>
+
+          {fulfillmentPolicy && onSaveFulfillmentPolicy && (
+            <article className="bg-card border border-border rounded-md p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-border pb-2.5">
+                <div>
+                  <h2 className="font-display text-[15px] font-semibold text-foreground">
+                    Preorder &amp; Pickup Policy
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Organization-wide rules shared across POS and Production
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="preorder-routing-select"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    When should preorders enter Production?
+                  </Label>
+                  <Select
+                    value={fulfillmentPolicy.preorderProductionRouting}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      void onSaveFulfillmentPolicy({
+                        preorderProductionRouting: v as PreorderProductionRouting,
+                      });
+                    }}
+                  >
+                    <SelectTrigger id="preorder-routing-select" className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="AUTO_ON_SUBMIT">
+                        Automatically on submit
+                      </SelectItem>
+                      <SelectItem value="AUTO_AFTER_DEPOSIT">
+                        Automatically after deposit is paid
+                      </SelectItem>
+                      <SelectItem value="MANUAL_PUSH">
+                        Manual push to Production
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">
+                      Require Full Payment Before Pickup
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Block customer pickup handoff until remaining balance reaches zero
+                    </p>
+                  </div>
+                  <Switch
+                    checked={fulfillmentPolicy.requireFullPaymentForPickup}
+                    onCheckedChange={(v) =>
+                      void onSaveFulfillmentPolicy({
+                        requireFullPaymentForPickup: v,
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            </article>
+          )}
 
           <article className="bg-card border border-border rounded-md p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-border pb-2.5 gap-2">

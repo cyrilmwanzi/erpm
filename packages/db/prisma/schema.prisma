@@ -2762,30 +2762,38 @@ enum NotificationDeliveryStatus {
   FAILED
 }
 
+enum PreorderProductionRouting {
+  AUTO_ON_SUBMIT
+  AUTO_AFTER_DEPOSIT
+  MANUAL_PUSH
+}
+
 model FulfillmentSettings {
-  id                                String               @id @default(cuid())
-  organizationId                    String               @unique
-  organization                      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  autoConvertPreordersToJobs        Boolean              @default(false)
-  defaultJobLeadMinutes             Int                  @default(120)
+  id                                String                    @id @default(cuid())
+  organizationId                    String                    @unique
+  organization                      Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  autoConvertPreordersToJobs        Boolean                   @default(false)
+  preorderProductionRouting         PreorderProductionRouting @default(AUTO_ON_SUBMIT)
+  requireFullPaymentForPickup       Boolean                   @default(true)
+  defaultJobLeadMinutes             Int                       @default(120)
   defaultJobAssigneeStaffId         String?
   defaultJobAssigneeRole            String?
-  syncJobsToCrm                     Boolean              @default(false)
-  defaultChannel                    CommunicationChannel @default(SMS)
-  autoNotifyOnPreorderReady         Boolean              @default(true)
-  autoNotifyOnJobCompleted          Boolean              @default(true)
-  autoNotifyOnDeliveryUpdates       Boolean              @default(true)
-  defaultDeliveryMode               DeliveryMode         @default(IN_HOUSE)
-  requirePodForInHouse              Boolean              @default(true)
-  requirePodForThirdParty           Boolean              @default(false)
-  defaultPodMethod                  DeliveryPodMethod    @default(SIGNATURE)
-  otpExpiryMinutes                  Int                  @default(120)
-  maxDeliveryAttempts               Int                  @default(3)
-  autoRescheduleFailedDeliveries    Boolean              @default(false)
-  defaultRetryDelayMinutes          Int                  @default(1440)
-  publicTrackingRequirePhoneLast4   Boolean              @default(false)
-  createdAt                         DateTime             @default(now())
-  updatedAt                         DateTime             @updatedAt
+  syncJobsToCrm                     Boolean                   @default(false)
+  defaultChannel                    CommunicationChannel      @default(SMS)
+  autoNotifyOnPreorderReady         Boolean                   @default(true)
+  autoNotifyOnJobCompleted          Boolean                   @default(true)
+  autoNotifyOnDeliveryUpdates       Boolean                   @default(true)
+  defaultDeliveryMode               DeliveryMode              @default(IN_HOUSE)
+  requirePodForInHouse              Boolean                   @default(true)
+  requirePodForThirdParty           Boolean                   @default(false)
+  defaultPodMethod                  DeliveryPodMethod         @default(SIGNATURE)
+  otpExpiryMinutes                  Int                       @default(120)
+  maxDeliveryAttempts               Int                       @default(3)
+  autoRescheduleFailedDeliveries    Boolean                   @default(false)
+  defaultRetryDelayMinutes          Int                       @default(1440)
+  publicTrackingRequirePhoneLast4   Boolean                   @default(false)
+  createdAt                         DateTime                  @default(now())
+  updatedAt                         DateTime                  @updatedAt
 
   @@map("fulfillment_settings")
 }

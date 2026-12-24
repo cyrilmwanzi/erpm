@@ -21,6 +21,8 @@ import android.scace.io.auth.MeProfileResult
 import android.scace.io.auth.OAuthCallbackBus
 import android.scace.io.auth.OAuthPkceHelper
 import android.scace.io.auth.OtpActionResult
+import android.scace.io.auth.PreorderSummaryDto
+import android.scace.io.auth.PreorderTrackingResponseDto
 import android.scace.io.auth.RemoteApprovalDto
 import android.scace.io.auth.SalesSummaryResponseDto
 import android.scace.io.auth.ScaceAuthApi
@@ -180,6 +182,24 @@ class ScaceViewModel(
 
     private val _isSalesSummaryLoading = MutableStateFlow(false)
     val isSalesSummaryLoading: StateFlow<Boolean> = _isSalesSummaryLoading.asStateFlow()
+
+    private val _preorders = MutableStateFlow<List<PreorderSummaryDto>>(emptyList())
+    val preorders: StateFlow<List<PreorderSummaryDto>> = _preorders.asStateFlow()
+
+    private val _isPreordersLoading = MutableStateFlow(false)
+    val isPreordersLoading: StateFlow<Boolean> = _isPreordersLoading.asStateFlow()
+
+    private val _preordersError = MutableStateFlow<String?>(null)
+    val preordersError: StateFlow<String?> = _preordersError.asStateFlow()
+
+    private val _preorderTracking = MutableStateFlow<PreorderTrackingResponseDto?>(null)
+    val preorderTracking: StateFlow<PreorderTrackingResponseDto?> = _preorderTracking.asStateFlow()
+
+    private val _isPreorderTrackingLoading = MutableStateFlow(false)
+    val isPreorderTrackingLoading: StateFlow<Boolean> = _isPreorderTrackingLoading.asStateFlow()
+
+    private val _preorderTrackingError = MutableStateFlow<String?>(null)
+    val preorderTrackingError: StateFlow<String?> = _preorderTrackingError.asStateFlow()
 
     private val _attendancePolicy = MutableStateFlow<ShiftAttendancePolicyDto?>(null)
     val attendancePolicy: StateFlow<ShiftAttendancePolicyDto?> = _attendancePolicy.asStateFlow()
@@ -485,6 +505,10 @@ class ScaceViewModel(
             _geofenceStatus.value = null
             _salesSummary.value = null
             _selectedSalesPeriod.value = "today"
+            _preorders.value = emptyList()
+            _preordersError.value = null
+            _preorderTracking.value = null
+            _preorderTrackingError.value = null
             _attendancePolicy.value = null
             _shiftTemplates.value = emptyList()
             _holidays.value = emptyList()
@@ -515,6 +539,10 @@ class ScaceViewModel(
                 _availableDevices.value = emptyList()
                 _salesSummary.value = null
                 _selectedSalesPeriod.value = "today"
+                _preorders.value = emptyList()
+                _preordersError.value = null
+                _preorderTracking.value = null
+                _preorderTrackingError.value = null
                 _attendancePolicy.value = null
                 _geofenceStatus.value = null
                 val activeOrg = me.organizations.firstOrNull { it.id == (me.activeOrganizationId ?: organizationId) }
@@ -1703,6 +1731,50 @@ class ScaceViewModel(
             when (val res = authCoordinator.getOrder(orderId)) {
                 is ApiCallResult.Success -> repository.upsertOrderDetail(res.data)
                 else -> Unit
+            }
+        }
+    }
+
+    fun loadPreorders(limit: Int = 50) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (authCoordinator.getValidBearerSession() == null) {
+                _preordersError.value = "Sign in to view preorders."
+                return@launch
+            }
+            _isPreordersLoading.value = true
+            _preordersError.value = null
+            try {
+                when (val res = authCoordinator.listPreorders(limit = limit)) {
+                    is ApiCallResult.Success -> _preorders.value = res.data
+                    is ApiCallResult.Error -> _preordersError.value = res.message
+                    is ApiCallResult.Unauthorized -> _preordersError.value = res.message
+                }
+            } finally {
+                _isPreordersLoading.value = false
+            }
+        }
+    }
+
+    fun loadPreorderTracking(orderId: String) {
+        viewModelScope.launch(telemetryExceptionHandler) {
+            if (orderId.isBlank()) return@launch
+            if (authCoordinator.getValidBearerSession() == null) {
+                _preorderTrackingError.value = "Sign in to view preorder tracking."
+                return@launch
+            }
+            if (_preorderTracking.value?.orderId != orderId) {
+                _preorderTracking.value = null
+            }
+            _isPreorderTrackingLoading.value = true
+            _preorderTrackingError.value = null
+            try {
+                when (val res = authCoordinator.getOrderTrackingTimeline(orderId)) {
+                    is ApiCallResult.Success -> _preorderTracking.value = res.data
+                    is ApiCallResult.Error -> _preorderTrackingError.value = res.message
+                    is ApiCallResult.Unauthorized -> _preorderTrackingError.value = res.message
+                }
+            } finally {
+                _isPreorderTrackingLoading.value = false
             }
         }
     }

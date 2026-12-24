@@ -523,7 +523,16 @@ export function FactoryWorkflowDetailPage({ workflowId }: { workflowId?: string 
 }
 
 export function FactorySettingsPage() {
-  const { user, factorySettings, saveFactorySettings, formatFactoryBatchPreview, refreshAll, navigate } = useScace();
+  const {
+    user,
+    factorySettings,
+    saveFactorySettings,
+    formatFactoryBatchPreview,
+    fulfillmentPolicy,
+    saveFulfillmentPolicy,
+    refreshAll,
+    navigate,
+  } = useScace();
   const perms = resolveUserPermissions(user);
   const [draft, setDraft] = useState<FactorySettingsState>(factorySettings);
 
@@ -699,6 +708,53 @@ export function FactorySettingsPage() {
           </Card>
         </div>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Preorder &amp; Pickup Policy</CardTitle>
+          <CardDescription>
+            Organization-wide rules shared across POS and Production for custom orders and preorders.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="factory-preorder-routing">When should preorders enter Production?</Label>
+            <select
+              id="factory-preorder-routing"
+              disabled={!perms.editSettings}
+              value={fulfillmentPolicy.preorderProductionRouting}
+              onChange={(e) =>
+                void saveFulfillmentPolicy({
+                  preorderProductionRouting: e.target.value as
+                    | "AUTO_ON_SUBMIT"
+                    | "AUTO_AFTER_DEPOSIT"
+                    | "MANUAL_PUSH",
+                })
+              }
+              className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
+            >
+              <option value="AUTO_ON_SUBMIT">Automatically on submit</option>
+              <option value="AUTO_AFTER_DEPOSIT">Automatically after deposit is paid</option>
+              <option value="MANUAL_PUSH">Manual push to Production</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-[4px] border border-border px-3 py-2">
+            <div>
+              <div className="text-xs font-medium">Require Full Payment Before Pickup</div>
+              <div className="text-[11px] text-muted-foreground">
+                Block POS pickup handoff until remaining balance reaches zero.
+              </div>
+            </div>
+            <Switch
+              disabled={!perms.editSettings}
+              checked={fulfillmentPolicy.requireFullPaymentForPickup}
+              onCheckedChange={(v) =>
+                void saveFulfillmentPolicy({ requireFullPaymentForPickup: v })
+              }
+            />
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

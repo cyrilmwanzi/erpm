@@ -1135,6 +1135,16 @@ class ScaceAuthCoordinator(
         api.getOrder(token, orgId, orderId, checkIn)
     }
 
+    suspend fun listPreorders(limit: Int = 50): ApiCallResult<List<PreorderSummaryDto>> =
+        withValidToken { token, orgId, checkIn ->
+            api.listPreorders(token, orgId, limit, checkIn)
+        }
+
+    suspend fun getOrderTrackingTimeline(orderId: String): ApiCallResult<PreorderTrackingResponseDto> =
+        withValidToken { token, orgId, checkIn ->
+            api.getOrderTrackingTimeline(token, orgId, orderId, checkIn)
+        }
+
     suspend fun cancelOrder(orderId: String, reason: String? = "Cancelled from Scace Mobile"): ApiCallResult<OrderDto> =
         withValidToken { token, orgId, checkIn ->
             api.cancelOrder(token, orgId, orderId, reason, checkIn)

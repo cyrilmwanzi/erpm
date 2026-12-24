@@ -194,6 +194,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
     updateFactoryOrderLineItem,
     removeFactoryOrderLineItem,
     createFactoryBatch,
+    dispatchOrderToPickup,
     navigate,
   } = useScace();
   const order = factoryOrders.find((o) => o.id === orderId) ?? factoryOrders[0];
@@ -424,6 +425,18 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
               <Flame className="h-3.5 w-3.5" />
               Launch Batch
             </Button>
+            {(order.orderType === "PREORDER" || order.orderType === "CUSTOM") &&
+              order.status !== "DISPATCHED" &&
+              order.status !== "READY_TO_SHIP" && (
+                <Button
+                  variant="outline"
+                  disabled={!perms.launchBatch}
+                  onClick={() => void dispatchOrderToPickup(order.id)}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Dispatch to Pickup
+                </Button>
+              )}
             {order.status !== "DISPATCHED" && (
               <Button
                 disabled={!perms.launchBatch}
@@ -490,7 +503,25 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
                                 {li.specId}
                               </button>
                               <span className="text-[10px] text-muted-foreground">· {li.targetStation}</span>
+                              {li.variantName && (
+                                <span className="text-[10px] text-muted-foreground">· {li.variantName}</span>
+                              )}
                             </div>
+                            {li.addons && li.addons.length > 0 && (
+                              <div className="text-[10px] text-foreground/80 mt-1">
+                                Add-ons:{" "}
+                                {li.addons
+                                  .map((a) =>
+                                    a.groupName ? `${a.groupName}: ${a.optionName}` : a.optionName,
+                                  )
+                                  .join(" · ")}
+                              </div>
+                            )}
+                            {li.customNotes && (
+                              <div className="text-[10px] text-muted-foreground mt-0.5">
+                                Specs: {li.customNotes}
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell className="text-right whitespace-nowrap">
                             {canEdit ? (

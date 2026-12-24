@@ -70,11 +70,29 @@ export interface SettleMpesaTransactionInput {
 
 @Injectable()
 export class MpesaSettlementService {
+  private orderPaymentSettledHandler?: (event: {
+    organizationId: string;
+    orderId: string;
+    actorUserId?: string | null;
+    ipAddress?: string | null;
+  }) => Promise<unknown>;
+
   constructor(
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
   ) {}
+
+  registerOrderPaymentSettledHandler(
+    handler: (event: {
+      organizationId: string;
+      orderId: string;
+      actorUserId?: string | null;
+      ipAddress?: string | null;
+    }) => Promise<unknown>,
+  ) {
+    this.orderPaymentSettledHandler = handler;
+  }
 
   async settleSuccessfulTransaction(input: SettleMpesaTransactionInput) {
     const { organizationId } = input;
@@ -900,6 +918,22 @@ export class MpesaSettlementService {
           amount_cents: settled.transaction.amountCents,
         },
       });
+      if (
+        settled.transaction.orderId &&
+        this.orderPaymentSettledHandler
+      ) {
+        try {
+          await this.orderPaymentSettledHandler({
+            organizationId,
+            orderId: settled.transaction.orderId,
+            actorUserId:
+              input.actorUserId ?? settled.transaction.initiatedByUserId ?? null,
+            ipAddress: input.ipAddress ?? null,
+          });
+        } catch {
+          // Non-blocking: M-Pesa settlement is already committed.
+        }
+      }
     }
 
     return settled;

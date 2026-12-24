@@ -57,6 +57,8 @@ import android.scace.io.ui.navigation.NotificationDetailRoute
 import android.scace.io.ui.navigation.NotificationPreferencesRoute
 import android.scace.io.ui.navigation.NotificationsRoute
 import android.scace.io.ui.navigation.PasskeysRoute
+import android.scace.io.ui.navigation.PreorderDetailRoute
+import android.scace.io.ui.navigation.PreordersRoute
 import android.scace.io.ui.navigation.ProfileRoute
 import android.scace.io.ui.navigation.SaleDetailRoute
 import android.scace.io.ui.navigation.ScaceRoute
@@ -73,6 +75,8 @@ import android.scace.io.ui.screens.admin.AdminHubScreen
 import android.scace.io.ui.screens.admin.ApprovalsScreen
 import android.scace.io.ui.screens.admin.BranchSalesScreen
 import android.scace.io.ui.screens.admin.BranchesScreen
+import android.scace.io.ui.screens.admin.PreorderDetailScreen
+import android.scace.io.ui.screens.admin.PreordersScreen
 import android.scace.io.ui.screens.admin.SaleDetailScreen
 import android.scace.io.ui.screens.auth.SignInScreen
 import android.scace.io.ui.screens.home.HomeScreen
@@ -175,6 +179,12 @@ fun ScaceApp(viewModel: ScaceViewModel) {
     val workloadBoard by viewModel.workloadBoard.collectAsStateWithLifecycle()
     val taskDependencies by viewModel.taskDependencies.collectAsStateWithLifecycle()
     val taskComments by viewModel.taskComments.collectAsStateWithLifecycle()
+    val preorders by viewModel.preorders.collectAsStateWithLifecycle()
+    val isPreordersLoading by viewModel.isPreordersLoading.collectAsStateWithLifecycle()
+    val preordersError by viewModel.preordersError.collectAsStateWithLifecycle()
+    val preorderTracking by viewModel.preorderTracking.collectAsStateWithLifecycle()
+    val isPreorderTrackingLoading by viewModel.isPreorderTrackingLoading.collectAsStateWithLifecycle()
+    val preorderTrackingError by viewModel.preorderTrackingError.collectAsStateWithLifecycle()
     val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
     val pendingNotificationTarget by NotificationDeepLinkBus.pendingTarget.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -238,6 +248,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
             destination?.hasRoute<BranchesRoute>() == true -> "branches"
             destination?.hasRoute<BranchSalesRoute>() == true -> "branch_sales"
             destination?.hasRoute<SaleDetailRoute>() == true -> "sale_detail"
+            destination?.hasRoute<PreordersRoute>() == true -> "preorders"
+            destination?.hasRoute<PreorderDetailRoute>() == true -> "preorder_detail"
             destination?.hasRoute<AccountSettingsRoute>() == true -> "account_settings"
             destination?.hasRoute<PasskeysRoute>() == true -> "passkeys"
             destination?.hasRoute<DefaultBranchRoute>() == true -> "default_branch"
@@ -505,7 +517,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenApprovals = { navController.navigate(ApprovalsRoute) },
                                 onOpenAdminHub = { navController.navigate(AdminHubRoute) },
                                 onOpenBranches = { navController.navigate(BranchesRoute) },
-                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) }
+                                onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) },
+                                onOpenPreorders = { navController.navigate(PreordersRoute) }
                             )
                         }
 
@@ -799,7 +812,8 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 onOpenSchedule = { navigateTab(ScheduleRoute) },
                                 onOpenBranches = { navController.navigate(BranchesRoute) },
                                 onOpenBranchSales = { navController.navigate(BranchSalesRoute("ALL")) },
-                                onOpenBranchSalesForBranch = { code -> navController.navigate(BranchSalesRoute(code)) }
+                                onOpenBranchSalesForBranch = { code -> navController.navigate(BranchSalesRoute(code)) },
+                                onOpenPreorders = { navController.navigate(PreordersRoute) }
                             )
                         }
 
@@ -866,6 +880,38 @@ fun ScaceApp(viewModel: ScaceViewModel) {
                                 lineItems = lineItems,
                                 onBack = { navController.popBackStack() },
                                 onIssueRefund = viewModel::issueRefund
+                            )
+                        }
+
+                        composable<PreordersRoute> {
+                            LaunchedEffect(Unit) {
+                                viewModel.loadPreorders()
+                            }
+                            PreordersScreen(
+                                preorders = preorders,
+                                isLoading = isPreordersLoading,
+                                errorMessage = preordersError,
+                                defaultCurrency = preferences.defaultCurrency,
+                                onRefresh = { viewModel.loadPreorders() },
+                                onBack = { navController.popBackStack() },
+                                onOpenPreorderDetail = { orderId ->
+                                    navController.navigate(PreorderDetailRoute(orderId))
+                                }
+                            )
+                        }
+
+                        composable<PreorderDetailRoute> { entry ->
+                            val route = entry.toRoute<PreorderDetailRoute>()
+                            LaunchedEffect(route.orderId) {
+                                viewModel.loadPreorderTracking(route.orderId)
+                            }
+                            PreorderDetailScreen(
+                                tracking = preorderTracking?.takeIf { it.orderId == route.orderId },
+                                isLoading = isPreorderTrackingLoading,
+                                errorMessage = preorderTrackingError,
+                                defaultCurrency = preferences.defaultCurrency,
+                                onRefresh = { viewModel.loadPreorderTracking(route.orderId) },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 

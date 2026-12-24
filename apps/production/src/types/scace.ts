@@ -123,6 +123,26 @@ export interface ShortageOverrideLog {
   timestamp: string;
 }
 
+// ---------- Shared Preorder & Fulfillment Policy ----------
+export type PreorderProductionRouting =
+  | "AUTO_ON_SUBMIT"
+  | "AUTO_AFTER_DEPOSIT"
+  | "MANUAL_PUSH";
+
+export interface FulfillmentPolicySettings {
+  preorderProductionRouting: PreorderProductionRouting;
+  requireFullPaymentForPickup: boolean;
+}
+
+export interface OrderAddonSelection {
+  groupName?: string;
+  optionName: string;
+  quantity: number;
+  unitPriceDelta?: number;
+  totalPriceDelta?: number;
+  productionInstructions?: string | null;
+}
+
 // ---------- Factory Entities ----------
 export interface FactoryOrderLineItem {
   id: string;
@@ -133,11 +153,24 @@ export interface FactoryOrderLineItem {
   unit: string;
   targetStation: string;
   batchId?: string;
+  variantName?: string | null;
+  addons?: OrderAddonSelection[];
+  customSpecs?: Record<string, unknown> | null;
+  customNotes?: string | null;
   status: "NOT_QUEUED" | "SCHEDULED" | "IN_PRODUCTION" | "QC_HOLD" | "RELEASED";
 }
 
 export interface FactoryOrder {
   id: string;
+  orderNumber?: string;
+  orderType?: "STANDARD" | "PREORDER" | "CUSTOM";
+  planningStatus?: string | null;
+  fulfillmentId?: string | null;
+  fulfillmentStatus?: string | null;
+  paymentStanding?: "PAID" | "DEPOSIT_PAID" | "UNPAID";
+  totalAmount?: number;
+  paidAmount?: number;
+  balanceDue?: number;
   customer: string;
   product: string;
   specId: string;
@@ -305,11 +338,24 @@ export interface BakeryOrderLineItem {
   targetStation: string;
   allergens: string[];
   batchId?: string;
+  variantName?: string | null;
+  addons?: OrderAddonSelection[];
+  customSpecs?: Record<string, unknown> | null;
+  customNotes?: string | null;
   status: "NOT_QUEUED" | "QUEUED" | "IN_OVEN" | "PROOFING" | "MIXING" | "QA_HOLD" | "RELEASED" | "READY";
 }
 
 export interface BakeryOrder {
   id: string;
+  orderNumber?: string;
+  orderType?: "STANDARD" | "PREORDER" | "CUSTOM";
+  planningStatus?: string | null;
+  fulfillmentId?: string | null;
+  fulfillmentStatus?: string | null;
+  paymentStanding?: "PAID" | "DEPOSIT_PAID" | "UNPAID";
+  totalAmount?: number;
+  paidAmount?: number;
+  balanceDue?: number;
   customer: string;
   routeId: string;
   channel: "WHOLESALE" | "CAFE" | "EVENT" | "GROCER" | "STANDING";

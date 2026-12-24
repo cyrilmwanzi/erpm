@@ -66,6 +66,12 @@ interface ReceiptsViewProps {
   onCreatePreorder?: (req: NewPreorderRequest) => Promise<void>;
   onUpdatePreorder?: (req: UpdatePreorderRequest) => Promise<void>;
   onRecordPreorderPayment?: (req: RecordPreorderPaymentRequest) => Promise<void>;
+  onSendPreorderToProduction?: (preorder: Preorder) => Promise<void>;
+  onCompletePreorderPickup?: (preorder: Preorder) => Promise<void>;
+  onLoadItemAddons?: (
+    itemId: string,
+  ) => Promise<{ addonGroups: import('@/src/types/pos').ScaceAddonGroup[]; addons: import('@/src/types/pos').ProductAddon[] }>;
+  requireFullPaymentForPickup?: boolean;
   onRetryPrintJob?: (jobId: string) => Promise<void>;
   onOpenSlipForJob?: (job: PrintJob) => void;
   onDismissPrintJob?: (jobId: string) => Promise<void>;
@@ -90,6 +96,10 @@ export function ReceiptsView({
   onCreatePreorder,
   onUpdatePreorder,
   onRecordPreorderPayment,
+  onSendPreorderToProduction,
+  onCompletePreorderPickup,
+  onLoadItemAddons,
+  requireFullPaymentForPickup = true,
   onRetryPrintJob,
   onOpenSlipForJob,
   onDismissPrintJob,
@@ -320,9 +330,13 @@ export function ReceiptsView({
             customers={customers}
             products={products}
             searchQuery={searchQuery}
+            requireFullPaymentForPickup={requireFullPaymentForPickup}
+            onLoadItemAddons={onLoadItemAddons}
             onCreatePreorder={onCreatePreorder ?? (async () => undefined)}
             onUpdatePreorder={onUpdatePreorder ?? (async () => undefined)}
             onRecordPayment={onRecordPreorderPayment ?? (async () => undefined)}
+            onSendToProduction={onSendPreorderToProduction}
+            onCompletePickup={onCompletePreorderPickup}
           />
         ) : (
           <>

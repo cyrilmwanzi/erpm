@@ -381,6 +381,17 @@ export const tauriBackend = {
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown>> =>
     invoke('pos_record_fulfillment_payment', { fulfillmentId, body }),
+  posConfirmPickupHandoff: (
+    fulfillmentId: string,
+    body?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_confirm_pickup_handoff', { fulfillmentId, body: body ?? null }),
+  posGetFulfillmentSettings: (): Promise<Record<string, unknown>> =>
+    invoke('pos_get_fulfillment_settings'),
+  posUpdateFulfillmentSettings: (
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    invoke('pos_update_fulfillment_settings', { body }),
   posInitiateFulfillmentMpesaStk: (
     fulfillmentId: string,
     body: Record<string, unknown>,

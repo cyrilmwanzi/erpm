@@ -706,3 +706,137 @@ data class WorkloadBoardDto(
     val windowDays: Int = 7
 )
 
+// ==========================================
+// Read-Only Preorder & Custom Order Tracking DTOs
+// ==========================================
+
+data class PreorderAddonDto(
+    val id: String = "",
+    val groupCode: String = "",
+    val groupName: String = "",
+    val optionCode: String = "",
+    val optionName: String = "",
+    val quantity: Int = 1,
+    val unitPriceDeltaCents: Int = 0,
+    val totalPriceDeltaCents: Int = 0,
+    val productionInstructions: String? = null
+)
+
+data class PreorderBatchSummaryDto(
+    val id: String,
+    val batchNumber: String = "",
+    val orderLineId: String? = null,
+    val status: String = "PLANNED",
+    val plannedOutputQty: Int = 0,
+    val actualOutputQty: Int = 0,
+    val completedAt: String? = null
+)
+
+data class PreorderSummaryDto(
+    val id: String,
+    val orderNumber: String,
+    val orderType: String = "PREORDER",
+    val status: String = "CONFIRMED",
+    val planningStatus: String = "UNPLANNED",
+    val fulfillmentStatus: String? = null,
+    val depositStatus: String? = null,
+    val locationId: String? = null,
+    val locationName: String? = null,
+    val customerName: String = "Customer",
+    val currency: String = "KES",
+    val totalCents: Int = 0,
+    val paidAmountCents: Int = 0,
+    val depositRequiredCents: Int = 0,
+    val itemCount: Int = 0,
+    val addonCount: Int = 0,
+    val scheduledTargetAt: String? = null,
+    val createdAt: String = "",
+    val batches: List<PreorderBatchSummaryDto> = emptyList()
+) {
+    val balanceDueCents: Int get() = (totalCents - paidAmountCents).coerceAtLeast(0)
+}
+
+data class PreorderTrackingLineDto(
+    val id: String,
+    val sku: String = "",
+    val name: String = "Item",
+    val isCustom: Boolean = false,
+    val customizationSpecs: String? = null,
+    val customNotes: String? = null,
+    val quantity: Int = 1,
+    val orderedBaseQty: Double = 1.0,
+    val estimatedProductionMinutes: Int? = null,
+    val requestedDueAt: String? = null,
+    val addonsTotalCents: Int = 0,
+    val addons: List<PreorderAddonDto> = emptyList()
+)
+
+data class PreorderTrackingBatchDto(
+    val id: String,
+    val batchNumber: String = "",
+    val status: String = "PLANNED",
+    val qcStatus: String = "NOT_REQUIRED",
+    val plannedOutputQty: Int = 0,
+    val actualOutputQty: Int = 0,
+    val scheduledStartAt: String? = null,
+    val scheduledEndAt: String? = null,
+    val completedAt: String? = null,
+    val qcReleasedAt: String? = null,
+    val progressPct: Int = 0,
+    val operationsCount: Int = 0,
+    val completedOperationsCount: Int = 0
+)
+
+data class PreorderTrackingStaffJobDto(
+    val id: String,
+    val jobNumber: String = "",
+    val title: String = "",
+    val status: String = "OPEN",
+    val targetDueAt: String? = null,
+    val assignedStaffName: String? = null
+)
+
+data class PreorderTrackingFulfillmentDto(
+    val id: String,
+    val fulfillmentNumber: String = "",
+    val type: String = "PICKUP",
+    val status: String = "PENDING",
+    val deliveryStage: String? = null,
+    val trackingCode: String? = null,
+    val depositRequiredCents: Int = 0,
+    val depositStatus: String? = null,
+    val scheduledFulfillmentAt: String? = null,
+    val readyAt: String? = null,
+    val deliveredAt: String? = null,
+    val completedAt: String? = null,
+    val staffJobs: List<PreorderTrackingStaffJobDto> = emptyList()
+)
+
+data class PreorderTrackingResponseDto(
+    val orderId: String,
+    val orderNumber: String,
+    val channel: String = "POS",
+    val orderType: String = "PREORDER",
+    val planningStatus: String = "UNPLANNED",
+    val status: String = "CONFIRMED",
+    val currency: String = "KES",
+    val totalCents: Int = 0,
+    val paidAmountCents: Int = 0,
+    val depositRequiredCents: Int = 0,
+    val scheduledTargetAt: String? = null,
+    val slotWindowStart: String? = null,
+    val slotWindowEnd: String? = null,
+    val locationName: String? = null,
+    val customerName: String = "Customer",
+    val lines: List<PreorderTrackingLineDto> = emptyList(),
+    val totalBatches: Int = 0,
+    val completedBatches: Int = 0,
+    val qcHoldBatches: Int = 0,
+    val overallProgressPct: Int = 0,
+    val batches: List<PreorderTrackingBatchDto> = emptyList(),
+    val fulfillment: PreorderTrackingFulfillmentDto? = null
+) {
+    val balanceDueCents: Int get() = (totalCents - paidAmountCents).coerceAtLeast(0)
+}
+
+
