@@ -515,7 +515,11 @@ async fn device_initialize(
     }
     payload.insert(
         "osVersion".to_string(),
-        serde_json::Value::String(format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH)),
+        serde_json::Value::String(format!(
+            "{} ({})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )),
     );
     payload.insert(
         "appVersion".to_string(),
@@ -565,7 +569,9 @@ async fn device_initialize(
     let context = build_redacted_device_context(&parsed);
     let context_str = serde_json::to_string(&context).map_err(|e| e.to_string())?;
     let entry = Entry::new(KEYRING_SERVICE, DEVICE_CONTEXT_KEY).map_err(|e| e.to_string())?;
-    entry.set_password(&context_str).map_err(|e| e.to_string())?;
+    entry
+        .set_password(&context_str)
+        .map_err(|e| e.to_string())?;
 
     Ok(context_str)
 }
