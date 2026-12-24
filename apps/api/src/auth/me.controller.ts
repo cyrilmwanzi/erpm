@@ -214,7 +214,9 @@ export class MeController {
 
     const requestedSlug = authContext?.requestedOrganizationSlug ?? null;
     const requestedMembership = requestedSlug
-      ? memberships.find((m) => m.organization.slug === requestedSlug) ?? null
+      ? (memberships.find(
+          (m) => m.organization.slug.toLowerCase() === requestedSlug.toLowerCase(),
+        ) ?? null)
       : null;
     const requestedOrganization = requestedSlug
       ? requestedMembership
@@ -234,13 +236,20 @@ export class MeController {
           }
       : null;
 
-    const effectiveActiveOrganizationId = requestedSlug
-      ? requestedMembership?.organization.id ??
-        userSession.session?.activeOrganizationId ??
-        null
+    const candidateActiveOrgId = requestedSlug
+      ? (requestedMembership?.organization.id ??
+          userSession.session?.activeOrganizationId ??
+          null)
       : (authContext?.organizationId ??
           userSession.session?.activeOrganizationId ??
           null);
+
+    const effectiveActiveOrganizationId = requestedSlug
+      ? candidateActiveOrgId
+      : (candidateActiveOrgId &&
+          memberships.some((m) => m.organization.id === candidateActiveOrgId)
+          ? candidateActiveOrgId
+          : (memberships[0]?.organization.id ?? null));
 
     const orderedMemberships = effectiveActiveOrganizationId
       ? [

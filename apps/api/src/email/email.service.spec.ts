@@ -281,4 +281,56 @@ describe("EmailService & Production Resend Delivery", () => {
         err.code === "RESEND_DELIVERY_FAILED",
     );
   });
+
+  it("trims recipient addresses and delivers organization invitation emails to the exact provided email", async () => {
+    process.env.NODE_ENV = "production";
+    process.env.RESEND_API_KEY = "re_live_mock_key";
+    process.env.RESEND_FROM_EMAIL = "Scace Auth <no-reply@mail.scace.example>";
+    resetEnvCacheForTesting();
+
+    const sent: Array<{ to: string | string[]; subject: string; text?: string; html: string }> = [];
+    const service = new EmailService({
+      emails: {
+        async send(payload) {
+          sent.push(payload);
+          return { data: { id: `msg_${sent.length}` }, error: null };
+        },
+      },
+    });
+
+    await service.sendVerificationEmail({
+      to: "  verified.user@company.example  ",
+      userName: "Verified User",
+      verificationUrl: "https://auth.scace.example/verify-email?token=abc",
+      otp: "112233",
+      otpExpiresInMinutes: 10,
+    });
+
+    await service.sendEmailOtp({
+      to: "  otp.user@company.example  ",
+      otp: "445566",
+      type: "sign-in",
+      expiresInMinutes: 10,
+    });
+
+    await service.sendOrganizationInvitationEmail({
+      to: "  invitee@company.example  ",
+      organizationName: "Nairobi Roasters",
+      inviterName: "Dana Reyes",
+      inviterEmail: "dana@company.example",
+      role: "admin",
+      invitationId: "inv_123",
+      acceptUrl: "https://auth.scace.example/accept-invite/inv_123",
+      expiresAt: new Date("2026-12-31T00:00:00.000Z"),
+    });
+
+    assert.equal(sent.length, 3);
+    assert.equal(sent[0]?.to, "verified.user@company.example");
+    assert.ok(sent[0]?.text?.includes("112233"));
+    assert.ok(sent[0]?.text?.includes("https://auth.scace.example/verify-email?token=abc"));
+    assert.equal(sent[1]?.to, "otp.user@company.example");
+    assert.ok(sent[1]?.html.includes("445566"));
+    assert.equal(sent[2]?.to, "invitee@company.example");
+    assert.ok(sent[2]?.text?.includes("https://auth.scace.example/accept-invite/inv_123"));
+  });
 });

@@ -378,8 +378,7 @@ export function formatAuthError(error: unknown): FormattedAuthError {
       apiError.statusCode === 403 &&
       (upperCode === "EMAIL_NOT_VERIFIED" ||
         lower.includes("verify") ||
-        lower.includes("verified") ||
-        apiError.code === "FORBIDDEN");
+        lower.includes("verified"));
 
     const issues = (apiError.issues || []) as ValidationIssue[];
     const issueSummary =

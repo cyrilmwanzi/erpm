@@ -89,6 +89,7 @@ export function isApiCorsOriginAllowed(
     origin === env.POS_APP_URL ||
     origin === "https://app.scace.io" ||
     origin === "https://pos.scace.io" ||
+    origin === "https://production.scace.io" ||
     origin === "https://auth.scace.io" ||
     origin === "https://api.scace.io" ||
     origin === `https://${env.TENANT_APP_DOMAIN}` ||

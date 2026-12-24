@@ -85,11 +85,40 @@ export class OrganizationGuard implements CanActivate {
       );
     }
 
-    const organizationId =
+    let organizationId =
       authContext?.organizationId ??
       (authContext?.requestedOrganizationSlug
         ? null
         : userSession.session?.activeOrganizationId);
+    let fallbackMembership: (CachedMembership & { organizationId: string }) | null = null;
+    if (
+      !organizationId &&
+      !authContext?.isServicePrincipal &&
+      !authContext?.requestedOrganizationSlug
+    ) {
+      const memberRepo = this.prismaService.raw.member as {
+        findFirst?: (args: {
+          where: { userId: string };
+          orderBy: { createdAt: "asc" };
+          select: { id: true; role: true; organizationId: true };
+        }) => Promise<{ id: string; role: string; organizationId: string } | null>;
+      };
+      if (typeof memberRepo?.findFirst === "function") {
+        const firstMember = await memberRepo.findFirst({
+          where: { userId: userSession.user.id },
+          orderBy: { createdAt: "asc" },
+          select: { id: true, role: true, organizationId: true },
+        });
+        if (firstMember?.organizationId) {
+          organizationId = firstMember.organizationId;
+          fallbackMembership = {
+            organizationId: firstMember.organizationId,
+            memberId: firstMember.id,
+            role: firstMember.role,
+          };
+        }
+      }
+    }
     if (!organizationId) {
       throw new ForbiddenException(
         "No active organization selected. Call /api/auth/organization/set-active before accessing organization resources.",
@@ -135,6 +164,11 @@ export class OrganizationGuard implements CanActivate {
       membership = {
         memberId: `service:${authContext.oauthClientId ?? authContext.deviceId ?? authContext.clientId ?? "client"}`,
         role: authContext.serviceRole ?? "member",
+      };
+    } else if (fallbackMembership) {
+      membership = {
+        memberId: fallbackMembership.memberId,
+        role: fallbackMembership.role,
       };
     } else {
       const cacheKey = `membership:${organizationId}:${userId}`;

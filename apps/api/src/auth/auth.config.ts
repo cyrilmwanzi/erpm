@@ -581,6 +581,7 @@ const EMAIL_DELIVERY_CRITICAL_PATHS = new Set([
   "/api/auth/request-password-reset",
   "/api/auth/forget-password",
   "/api/auth/email-otp/request-password-reset",
+  "/api/auth/organization/invite-member",
 ]);
 
 export async function issueEmailVerificationOtpSafe(

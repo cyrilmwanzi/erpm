@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { BadRequestException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
 import { hashPassword } from "better-auth/crypto";
 import { emailDelivery, type ResendLikeClient } from "../email/email.service.js";
+import { OrganizationGuard } from "../organizations/organization.guard.js";
 import {
   auth,
   closeAuthConnections,
   createVerificationSafeSecondaryStorage,
   resolveSessionActiveOrganizationId,
+  wrapAuthWithEmailDeliveryErrors,
 } from "./auth.config.js";
 import { ErpAuthController } from "./erp-auth.controller.js";
 import { ErpAuthService } from "./erp-auth.service.js";
+import { MeController } from "./me.controller.js";
 
 function createErpAuthHarness(params?: {
   user?: {
@@ -555,5 +559,221 @@ describe("ErpAuth Password + OTP Flow", () => {
       ),
       "org_first",
     );
+  });
+
+  it("recovers active organization and permissions in MeController when session activeOrganizationId is missing or stale and matches slug case-insensitively", async () => {
+    const memberships = [
+      {
+        id: "mem_1",
+        role: "owner",
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        organization: {
+          id: "org_primary",
+          name: "Primary Roasters",
+          slug: "Primary-Roasters",
+          logo: null,
+        },
+      },
+    ];
+    const meController = new MeController({
+      raw: {
+        user: {
+          findUnique: async () => ({
+            platformRole: "USER",
+            email: "owner@scace.test",
+            emailVerified: true,
+          }),
+        },
+        member: {
+          findMany: async () => memberships,
+        },
+      },
+    } as never);
+
+    const missingOrgProfile = await meController.getProfile({
+      session: {
+        user: {
+          id: "usr_1",
+          email: "owner@scace.test",
+          name: "Owner",
+          emailVerified: true,
+        },
+        session: { id: "ses_1", activeOrganizationId: null },
+      },
+      authContext: {
+        authMethod: "COOKIE_SESSION",
+        organizationId: null,
+        isServicePrincipal: false,
+      },
+    } as never);
+    assert.equal(missingOrgProfile.activeOrganizationId, "org_primary");
+    assert.ok(missingOrgProfile.activePermissions);
+
+    const staleOrgProfile = await meController.getProfile({
+      session: {
+        user: {
+          id: "usr_1",
+          email: "owner@scace.test",
+          name: "Owner",
+          emailVerified: true,
+        },
+        session: { id: "ses_1", activeOrganizationId: "org_removed" },
+      },
+      authContext: {
+        authMethod: "COOKIE_SESSION",
+        organizationId: "org_removed",
+        isServicePrincipal: false,
+      },
+    } as never);
+    assert.equal(staleOrgProfile.activeOrganizationId, "org_primary");
+    assert.ok(staleOrgProfile.activePermissions);
+
+    const slugProfile = await meController.getProfile({
+      session: {
+        user: {
+          id: "usr_1",
+          email: "owner@scace.test",
+          name: "Owner",
+          emailVerified: true,
+        },
+        session: { id: "ses_1", activeOrganizationId: null },
+      },
+      authContext: {
+        authMethod: "COOKIE_SESSION",
+        organizationId: "org_primary",
+        requestedOrganizationSlug: "primary-roasters",
+        slugResolutionStatus: "resolved",
+        isServicePrincipal: false,
+      },
+    } as never);
+    assert.equal(slugProfile.requestedOrganization?.status, "authorized");
+    assert.equal(slugProfile.activeOrganizationId, "org_primary");
+  });
+
+  it("falls back to the user's earliest membership in OrganizationGuard when activeOrganizationId is missing and still rejects users with no memberships", async () => {
+    const reqWithMembership = {
+      headers: {},
+      session: {
+        user: {
+          id: "usr_has_org",
+          email: "member@scace.test",
+          name: "Member",
+          emailVerified: true,
+        },
+        session: { id: "ses_1", activeOrganizationId: null },
+      },
+      authContext: {
+        authMethod: "COOKIE_SESSION",
+        organizationId: null,
+        isServicePrincipal: false,
+      },
+    } as Record<string, unknown>;
+
+    const guard = new OrganizationGuard(
+      new Reflector(),
+      {
+        raw: {
+          member: {
+            findFirst: async ({ where }: { where: { userId: string } }) =>
+              where.userId === "usr_has_org"
+                ? { id: "mem_fallback", role: "owner", organizationId: "org_fallback" }
+                : null,
+            findUnique: async () => null,
+          },
+        },
+      } as never,
+      { getJson: async () => null, setJson: async () => undefined } as never,
+    );
+
+    const ctx = {
+      getHandler: () => () => undefined,
+      getClass: () => class Dummy {},
+      switchToHttp: () => ({
+        getRequest: () => reqWithMembership,
+        getResponse: () => ({ header: () => undefined }),
+      }),
+    };
+
+    assert.equal(await guard.canActivate(ctx as never), true);
+    assert.equal(
+      (reqWithMembership.organization as { organizationId: string }).organizationId,
+      "org_fallback",
+    );
+
+    const reqWithoutOrg = {
+      headers: {},
+      session: {
+        user: {
+          id: "usr_no_org",
+          email: "new@scace.test",
+          name: "New User",
+          emailVerified: true,
+        },
+        session: { id: "ses_2", activeOrganizationId: null },
+      },
+      authContext: {
+        authMethod: "COOKIE_SESSION",
+        organizationId: null,
+        isServicePrincipal: false,
+      },
+    };
+    const noOrgCtx = {
+      getHandler: () => () => undefined,
+      getClass: () => class Dummy {},
+      switchToHttp: () => ({
+        getRequest: () => reqWithoutOrg,
+        getResponse: () => ({ header: () => undefined }),
+      }),
+    };
+    await assert.rejects(
+      () => guard.canActivate(noOrgCtx as never),
+      (err: unknown) => err instanceof ForbiddenException,
+    );
+  });
+
+  it("surfaces Resend delivery failures on /api/auth/organization/invite-member", async () => {
+    const wrapped = wrapAuthWithEmailDeliveryErrors({
+      async handler() {
+        const prevEnv = process.env.NODE_ENV;
+        const prevKey = process.env.RESEND_API_KEY;
+        process.env.NODE_ENV = "production";
+        delete process.env.RESEND_API_KEY;
+        const { resetEnvCacheForTesting } = await import("../config/env.js");
+        resetEnvCacheForTesting();
+        try {
+          await emailDelivery
+            .sendOrganizationInvitationEmail({
+              to: "invitee@scace.test",
+              organizationName: "Scace Test",
+              inviterName: "Admin",
+              inviterEmail: "admin@scace.test",
+              role: "member",
+              invitationId: "inv_fail_1",
+              acceptUrl: "https://auth.scace.io/accept-invite/inv_fail_1",
+              expiresAt: new Date(Date.now() + 3600_000),
+            })
+            .catch(() => undefined);
+        } finally {
+          if (prevEnv === undefined) delete process.env.NODE_ENV;
+          else process.env.NODE_ENV = prevEnv;
+          if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+          else process.env.RESEND_API_KEY = prevKey;
+          resetEnvCacheForTesting();
+        }
+        return new Response(JSON.stringify({ id: "inv_fail_1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    const res = await wrapped.handler(
+      new Request("https://api.scace.io/api/auth/organization/invite-member", {
+        method: "POST",
+      }),
+    );
+    assert.equal(res.status, 503);
+    const body = (await res.json()) as { code?: string };
+    assert.equal(body.code, "RESEND_NOT_CONFIGURED");
   });
 });

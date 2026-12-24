@@ -486,11 +486,10 @@ export class ErpAuthService {
       false,
     );
 
-    const effectiveActiveOrgId =
-      (createdSession as { activeOrganizationId?: string | null }).activeOrganizationId ??
-      activeOrganizationId;
+    const createdActiveOrgId =
+      (createdSession as { activeOrganizationId?: string | null }).activeOrganizationId ?? null;
 
-    if (effectiveActiveOrgId !== activeOrganizationId && activeOrganizationId) {
+    if (createdActiveOrgId !== activeOrganizationId && activeOrganizationId) {
       try {
         if (typeof authContext.internalAdapter.updateSession === "function") {
           await authContext.internalAdapter.updateSession(createdSession.token, {
@@ -571,7 +570,7 @@ export class ErpAuthService {
         emailVerified: Boolean(user.emailVerified),
         image: user.image ?? null,
       },
-      activeOrganizationId: activeOrganizationId ?? effectiveActiveOrgId ?? null,
+      activeOrganizationId: activeOrganizationId ?? createdActiveOrgId ?? null,
       setCookieHeaders,
     };
   }

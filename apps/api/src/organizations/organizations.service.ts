@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -22,6 +24,7 @@ import {
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { getEnv } from "../config/env.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { EmailDeliveryError } from "../email/email.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { deriveOrganizationBucketName } from "../storage/storage.utils.js";
@@ -466,7 +469,7 @@ export class OrganizationsService {
       const invitation = await auth.api.createInvitation({
         headers: fromNodeHeaders(rawHeaders),
         body: {
-          email: input.email.toLowerCase(),
+          email: input.email.trim().toLowerCase(),
           role: input.role,
           organizationId: organizationCtx.organizationId,
           resend: input.resend ?? false,
@@ -812,6 +815,20 @@ export class OrganizationsService {
   }
 
   private mapBetterAuthError(error: unknown): Error {
+    if (error instanceof EmailDeliveryError) {
+      const status =
+        error.code === "RESEND_NOT_CONFIGURED"
+          ? HttpStatus.SERVICE_UNAVAILABLE
+          : HttpStatus.BAD_GATEWAY;
+      return new HttpException(
+        {
+          code: error.code,
+          message: error.message,
+        },
+        status,
+      );
+    }
+
     if (error instanceof APIError) {
       const status = error.statusCode;
       if (status === 400) {

@@ -101,6 +101,7 @@ function VerifyOtpPage() {
   const [deviceLabel, setDeviceLabel] = useState("Web Browser");
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const submitInFlightRef = useRef(false);
 
   useEffect(() => {
     setDeviceLabel(detectClientDeviceLabel());
@@ -141,17 +142,26 @@ function VerifyOtpPage() {
     }
 
     if (cleaned.length > 1) {
-      const chars = cleaned.slice(0, 6).split("");
-      setDigits((prev) => {
-        const next = [...prev];
-        for (let i = 0; i < 6; i++) {
-          if (chars[i]) {
-            next[i] = chars[i]!;
-          }
+      const existing = digits[index] ?? "";
+      // Replacing a filled single slot by typing a new digit yields length 2 (old + new or new + old)
+      if (cleaned.length === 2 && existing.length === 1) {
+        const replacement = cleaned[0] === existing ? cleaned[1]! : cleaned[0]!;
+        setDigits((prev) => {
+          const next = [...prev];
+          next[index] = replacement;
+          return next;
+        });
+        if (index < 5) {
+          inputRefs.current[index + 1]?.focus();
         }
-        return next;
-      });
-      const focusIdx = Math.min(5, chars.length - 1);
+        return;
+      }
+
+      const chars = cleaned.slice(0, 6).split("");
+      setDigits(() =>
+        Array.from({ length: 6 }, (_, i) => chars[i] ?? ""),
+      );
+      const focusIdx = Math.min(5, Math.max(0, chars.length - 1));
       inputRefs.current[focusIdx]?.focus();
       return;
     }
@@ -265,6 +275,9 @@ function VerifyOtpPage() {
 
   async function handleVerify(e: FormEvent) {
     e.preventDefault();
+    if (submitInFlightRef.current) {
+      return;
+    }
     setError(null);
     setStatusMessage(null);
 
@@ -284,6 +297,7 @@ function VerifyOtpPage() {
       return;
     }
 
+    submitInFlightRef.current = true;
     setSubmitting(true);
     try {
       const sdk = getBrowserSdk();
@@ -372,6 +386,7 @@ function VerifyOtpPage() {
     } catch (err) {
       setError(formatAuthError(err));
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -501,7 +516,7 @@ function VerifyOtpPage() {
               type="text"
               inputMode="numeric"
               autoComplete={index === 0 ? "one-time-code" : "off"}
-              maxLength={1}
+              maxLength={6}
               value={digit}
               onChange={(e) => handleDigitChange(index, e.target.value)}
               onKeyDown={(e) => handleKeyDown(index, e)}

@@ -26,6 +26,7 @@ describe("API & Better Auth CORS", () => {
 
     assert.equal(isApiCorsOriginAllowed("https://app.scace.io", env), true);
     assert.equal(isApiCorsOriginAllowed("https://pos.scace.io", env), true);
+    assert.equal(isApiCorsOriginAllowed("https://production.scace.io", env), true);
     assert.equal(isApiCorsOriginAllowed("https://auth.scace.io", env), true);
     assert.equal(isApiCorsOriginAllowed("https://api.scace.io", env), true);
     assert.equal(

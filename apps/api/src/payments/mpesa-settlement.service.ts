@@ -166,7 +166,7 @@ export class MpesaSettlementService {
         totalCents: number;
         paidAmountCents: number;
         notes: string | null;
-        metadata: Prisma.JsonValue | null;
+        metadata?: Prisma.JsonValue | null;
         location: { id: string; code: string; name: string };
         customer: {
           id: string;

@@ -64,6 +64,7 @@ const SCACE_SERVICE_SUBDOMAIN_PREFIXES = [
   "app.",
   "erp.",
   "pos.",
+  "production.",
   "docs.",
 ] as const;
 
@@ -308,6 +309,7 @@ export function deriveSiblingScacePortalOrigins(
     derived.add(`${proto}//api.${baseDomain}${portSuffix}`);
     derived.add(`${proto}//erp.${baseDomain}${portSuffix}`);
     derived.add(`${proto}//pos.${baseDomain}${portSuffix}`);
+    derived.add(`${proto}//production.${baseDomain}${portSuffix}`);
     derived.add(`${proto}//docs.${baseDomain}${portSuffix}`);
     derived.add(`${proto}//customers.auth.${baseDomain}${portSuffix}`);
     derived.add(`${proto}//*.customers.auth.${baseDomain}${portSuffix}`);
@@ -529,6 +531,8 @@ export function resolveBetterAuthTrustedOrigins(
     "https://*.erp.scace.io",
     "https://pos.scace.io",
     "https://*.pos.scace.io",
+    "https://production.scace.io",
+    "https://*.production.scace.io",
     "https://docs.scace.io",
     "https://*.docs.scace.io",
     "https://customers.auth.scace.io",

@@ -223,6 +223,7 @@ export class EmailService {
   }
 
   async deliverEmail(payload: SendEmailPayload): Promise<SendEmailResult> {
+    const recipient = payload.to.trim();
     const { client, fromEmail, isProduction } = this.resolveTransport();
 
     if (!client) {
@@ -234,13 +235,13 @@ export class EmailService {
           ),
         );
         this.logger.error(
-          `Cannot send email to ${payload.to}: ${err.message}`,
+          `Cannot send email to ${recipient}: ${err.message}`,
         );
         throw err;
       }
 
       this.logger.log(
-        `[DEV EMAIL FALLBACK] To=${payload.to} | Subject="${payload.subject}"${
+        `[DEV EMAIL FALLBACK] To=${recipient} | Subject="${payload.subject}"${
           payload.devPreviewOtp ? ` | OTP=${payload.devPreviewOtp}` : ""
         }${payload.devPreviewUrl ? ` | ActionURL=${payload.devPreviewUrl}` : ""}`,
       );
@@ -250,7 +251,7 @@ export class EmailService {
     try {
       const response = await client.emails.send({
         from: fromEmail,
-        to: payload.to,
+        to: recipient,
         subject: payload.subject,
         html: payload.html,
         text: payload.text,
@@ -428,6 +429,7 @@ export class EmailService {
   }
 
   async sendEmailOtp(input: EmailOtpInput): Promise<void> {
+    const recipient = input.to.trim();
     const ttlMinutes = input.expiresInMinutes ?? 10;
     const purposeLabel =
       input.type === "sign-in"
@@ -442,13 +444,13 @@ export class EmailService {
     const { client, isProduction } = this.resolveTransport();
     if (!client && !isProduction) {
       this.logger.log(
-        `[DEV OTP FALLBACK] To=${input.to} | Type=${input.type} | Code=${input.otp} | Expires=${ttlMinutes}m`,
+        `[DEV OTP FALLBACK] To=${recipient} | Type=${input.type} | Code=${input.otp} | Expires=${ttlMinutes}m`,
       );
       return;
     }
 
     await this.deliverEmail({
-      to: input.to,
+      to: recipient,
       subject: `${input.otp} — ${purposeLabel}`,
       text: `${purposeLabel}\n\nYour 6-digit Scace verification code is: ${input.otp}\n\nThis code expires in ${ttlMinutes} minutes. If you did not request this code, you can ignore this email.`,
       html: `
