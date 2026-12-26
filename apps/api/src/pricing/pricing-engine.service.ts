@@ -19,6 +19,11 @@ import type {
   ResolvedSelectedAddon,
 } from "../addons/addons.types.js";
 import { PrismaService } from "../database/prisma.service.js";
+import {
+  buildTemplateDeltaLookup,
+  computeDeltaAdjustedPriceCents,
+  resolveEffectiveVariantDeltas,
+} from "../variants/variant-pricing.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import {
   applyCustomRuleAdjustment,
@@ -207,7 +212,17 @@ export class PricingEngineService {
             include: {
               option: { select: { id: true, code: true, name: true } },
               optionValue: {
-                select: { id: true, code: true, label: true, swatchHex: true },
+                select: {
+                  id: true,
+                  code: true,
+                  label: true,
+                  swatchHex: true,
+                  priceDeltaCents: true,
+                  priceDeltaBps: true,
+                  costDeltaCents: true,
+                  costDeltaBps: true,
+                  weightDeltaGrams: true,
+                },
               },
             },
           },
@@ -255,6 +270,11 @@ export class PricingEngineService {
       parentIds.length > 0
         ? this.prismaService.raw.item.findMany({
             where: { organizationId, id: { in: parentIds } },
+            include: {
+              templateOptions: {
+                include: { allowedValues: true },
+              },
+            },
           })
         : Promise.resolve([]),
       this.prismaService.raw.itemBundleComponent.findMany({
@@ -401,13 +421,44 @@ export class PricingEngineService {
           item.costPriceOverrideCents === undefined) &&
         Boolean(parentItem);
 
+      const parentTemplateDeltaMap = parentItem?.templateOptions
+        ? buildTemplateDeltaLookup(parentItem.templateOptions)
+        : new Map();
+      const variantDeltaTotals = isVariant
+        ? resolveEffectiveVariantDeltas(
+            item.variantAttributes.map((attr) => {
+              const tplOv = parentTemplateDeltaMap.get(
+                `${attr.optionId}:${attr.optionValueId}`,
+              );
+              return {
+                optionId: attr.optionId,
+                optionValueId: attr.optionValueId,
+                orgPriceDeltaCents: attr.optionValue.priceDeltaCents ?? 0,
+                orgPriceDeltaBps: attr.optionValue.priceDeltaBps ?? 0,
+                orgCostDeltaCents: attr.optionValue.costDeltaCents ?? 0,
+                orgCostDeltaBps: attr.optionValue.costDeltaBps ?? 0,
+                orgWeightDeltaGrams: attr.optionValue.weightDeltaGrams ?? 0,
+                templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+                templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+                templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+                templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+                templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+              };
+            }),
+          )
+        : null;
+
       const resolvedSaleUnitPriceCents =
         isVariant &&
         item.salePriceOverrideCents !== null &&
         item.salePriceOverrideCents !== undefined
           ? item.salePriceOverrideCents
           : canInheritSalePrice && parentItem
-            ? parentItem.salePriceCents
+            ? computeDeltaAdjustedPriceCents(
+                parentItem.salePriceCents,
+                variantDeltaTotals?.saleFlatDeltaCents ?? 0,
+                variantDeltaTotals?.saleBpsDelta ?? 0,
+              )
             : item.salePriceCents;
 
       const resolvedCostUnitPriceCents =
@@ -416,7 +467,11 @@ export class PricingEngineService {
         item.costPriceOverrideCents !== undefined
           ? item.costPriceOverrideCents
           : canInheritCostPrice && parentItem
-            ? parentItem.costPriceCents
+            ? computeDeltaAdjustedPriceCents(
+                parentItem.costPriceCents,
+                variantDeltaTotals?.costFlatDeltaCents ?? 0,
+                variantDeltaTotals?.costBpsDelta ?? 0,
+              )
             : item.costPriceCents;
 
       const pack = lineReq.packId ? packMap.get(lineReq.packId) : undefined;
@@ -606,8 +661,23 @@ export class PricingEngineService {
       }
 
       const pricingModel = matchedRule?.pricingModel ?? PricingModel.FLAT;
+      const ruleAppliesToParentTemplate = Boolean(
+        matchedRule && parentItem && matchedRule.itemId === parentItem.id && pricingInheritedFromParent,
+      );
       const listUnitPriceCents = matchedRule
-        ? matchedRule.baseUnitPriceCents
+        ? ruleAppliesToParentTemplate && variantDeltaTotals
+          ? direction === PriceBookDirection.PURCHASE
+            ? computeDeltaAdjustedPriceCents(
+                matchedRule.baseUnitPriceCents,
+                variantDeltaTotals.costFlatDeltaCents,
+                variantDeltaTotals.costBpsDelta,
+              )
+            : computeDeltaAdjustedPriceCents(
+                matchedRule.baseUnitPriceCents,
+                variantDeltaTotals.saleFlatDeltaCents,
+                variantDeltaTotals.saleBpsDelta,
+              )
+          : matchedRule.baseUnitPriceCents
         : fallbackUnitPriceCents;
 
       const baseSubtotalCents = lineReq.quantity * fallbackUnitPriceCents;

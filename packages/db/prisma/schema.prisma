@@ -408,6 +408,16 @@ model Item {
   inheritParentPricing Boolean           @default(true)
   salePriceOverrideCents Int?
   costPriceOverrideCents Int?
+  barcode            String?
+  imageUrl           String?
+  weightGrams        Int?
+  lengthMm           Int?
+  widthMm            Int?
+  heightMm           Int?
+  shippingClass      String?
+  visibleInPos       Boolean             @default(true)
+  visibleInB2b       Boolean             @default(true)
+  visibleOnline      Boolean             @default(true)
   tags               String[]            @default([])
   metadata           Json?
   version            Int                 @default(1)
@@ -462,6 +472,7 @@ model Item {
   @@index([organizationId, status, type])
   @@index([organizationId, variantKind, status])
   @@index([organizationId, parentItemId])
+  @@index([organizationId, barcode])
   @@index([organizationId, updatedAt])
   @@map("item")
 }
@@ -4531,6 +4542,11 @@ model VariantOptionValue {
   code                 String
   label                String
   swatchHex            String?
+  priceDeltaCents      Int                       @default(0)
+  priceDeltaBps        Int                       @default(0)
+  costDeltaCents       Int                       @default(0)
+  costDeltaBps         Int                       @default(0)
+  weightDeltaGrams     Int                       @default(0)
   sortOrder            Int                       @default(0)
   isActive             Boolean                   @default(true)
   metadata             Json?
@@ -4570,6 +4586,11 @@ model ItemTemplateOptionValue {
   templateOption   ItemTemplateOption @relation(fields: [templateOptionId], references: [id], onDelete: Cascade)
   optionValueId    String
   optionValue      VariantOptionValue @relation(fields: [optionValueId], references: [id], onDelete: Restrict)
+  priceDeltaCents  Int?
+  priceDeltaBps    Int?
+  costDeltaCents   Int?
+  costDeltaBps     Int?
+  weightDeltaGrams Int?
   sortOrder        Int                @default(0)
   createdAt        DateTime           @default(now())
 

@@ -23,6 +23,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TransfersRouteImport } from './routes/transfers'
 import { Route as ValuationRouteImport } from './routes/valuation'
+import { Route as VariantsRouteImport } from './routes/variants'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as BranchesIndexRouteImport } from './routes/branches/index'
 import { Route as BranchesBranchIdRouteImport } from './routes/branches/$branchId'
@@ -112,6 +113,11 @@ const TransfersRoute = TransfersRouteImport.update({
 const ValuationRoute = ValuationRouteImport.update({
   id: '/valuation',
   path: '/valuation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VariantsRoute = VariantsRouteImport.update({
+  id: '/variants',
+  path: '/variants',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkflowsRoute = WorkflowsRouteImport.update({
@@ -230,6 +236,7 @@ export interface FileRoutesByFullPath {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
@@ -266,6 +273,7 @@ export interface FileRoutesByTo {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
@@ -303,6 +311,7 @@ export interface FileRoutesById {
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
   '/valuation': typeof ValuationRoute
+  '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
   '/branches/$branchId': typeof BranchesBranchIdRoute
   '/invoices/$invoiceId': typeof InvoicesInvoiceIdRoute
@@ -341,6 +350,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/variants'
     | '/workflows'
     | '/branches/$branchId'
     | '/invoices/$invoiceId'
@@ -377,6 +387,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/variants'
     | '/workflows'
     | '/branches/$branchId'
     | '/invoices/$invoiceId'
@@ -413,6 +424,7 @@ export interface FileRouteTypes {
     | '/tasks'
     | '/transfers'
     | '/valuation'
+    | '/variants'
     | '/workflows'
     | '/branches/$branchId'
     | '/invoices/$invoiceId'
@@ -450,6 +462,7 @@ export interface RootRouteChildren {
   TasksRoute: typeof TasksRoute
   TransfersRoute: typeof TransfersRoute
   ValuationRoute: typeof ValuationRoute
+  VariantsRoute: typeof VariantsRoute
   WorkflowsRoute: typeof WorkflowsRoute
   BranchesBranchIdRoute: typeof BranchesBranchIdRoute
   InvoicesInvoiceIdRoute: typeof InvoicesInvoiceIdRoute
@@ -570,6 +583,13 @@ declare module '@tanstack/react-router' {
       path: '/valuation'
       fullPath: '/valuation'
       preLoaderRoute: typeof ValuationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/variants': {
+      id: '/variants'
+      path: '/variants'
+      fullPath: '/variants'
+      preLoaderRoute: typeof VariantsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workflows': {
@@ -730,6 +750,7 @@ const rootRouteChildren: RootRouteChildren = {
   TasksRoute: TasksRoute,
   TransfersRoute: TransfersRoute,
   ValuationRoute: ValuationRoute,
+  VariantsRoute: VariantsRoute,
   WorkflowsRoute: WorkflowsRoute,
   BranchesBranchIdRoute: BranchesBranchIdRoute,
   InvoicesInvoiceIdRoute: InvoicesInvoiceIdRoute,

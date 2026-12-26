@@ -79,10 +79,23 @@ const currencySchema = z
 const metadataSchema = z.record(z.string(), z.unknown()).nullable();
 const tagsSchema = z.array(z.string().trim().min(1).max(40)).max(25);
 
+const deltaCentsSchema = z.number().int().min(-500_000_000).max(500_000_000);
+const deltaBpsSchema = z.number().int().min(-10_000).max(100_000);
+const weightDeltaGramsSchema = z.number().int().min(-1_000_000).max(1_000_000);
+const nonNegIntSchema = z.number().int().min(0).max(10_000_000);
+const barcodeSchema = z.string().trim().max(128).nullable();
+const imageUrlSchema = z.string().trim().max(1024).nullable();
+const shippingClassSchema = z.string().trim().max(64).nullable();
+
 const optionValueInputSchema = z.object({
   code: codeSchema,
   label: z.string().trim().min(1).max(120),
   swatchHex: swatchHexSchema.nullable().optional(),
+  priceDeltaCents: deltaCentsSchema.optional(),
+  priceDeltaBps: deltaBpsSchema.optional(),
+  costDeltaCents: deltaCentsSchema.optional(),
+  costDeltaBps: deltaBpsSchema.optional(),
+  weightDeltaGrams: weightDeltaGramsSchema.optional(),
   sortOrder: z.number().int().min(0).max(10_000).optional(),
   isActive: z.boolean().optional(),
   metadata: metadataSchema.optional(),
@@ -110,9 +123,18 @@ const addOptionValuesSchema = z.object({
   values: z.array(optionValueInputSchema).min(1).max(200),
 });
 
+const reorderOptionValuesSchema = z.object({
+  orderedValueIds: z.array(z.string().trim().min(1)).min(1).max(500),
+});
+
 const updateOptionValueSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
   swatchHex: swatchHexSchema.nullable().optional(),
+  priceDeltaCents: deltaCentsSchema.optional(),
+  priceDeltaBps: deltaBpsSchema.optional(),
+  costDeltaCents: deltaCentsSchema.optional(),
+  costDeltaBps: deltaBpsSchema.optional(),
+  weightDeltaGrams: weightDeltaGramsSchema.optional(),
   sortOrder: z.number().int().min(0).max(10_000).optional(),
   isActive: z.boolean().optional(),
   metadata: metadataSchema.optional(),
@@ -127,9 +149,20 @@ const listOptionsQuerySchema = z.object({
   search: z.string().trim().min(1).max(100).optional(),
 });
 
+const templateOptionValueOverrideSchema = z.object({
+  optionValueId: z.string().trim().min(1),
+  priceDeltaCents: deltaCentsSchema.nullable().optional(),
+  priceDeltaBps: deltaBpsSchema.nullable().optional(),
+  costDeltaCents: deltaCentsSchema.nullable().optional(),
+  costDeltaBps: deltaBpsSchema.nullable().optional(),
+  weightDeltaGrams: weightDeltaGramsSchema.nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+});
+
 const templateOptionConfigSchema = z.object({
   optionId: z.string().trim().min(1),
   valueIds: z.array(z.string().trim().min(1)).max(200).optional(),
+  valueOverrides: z.array(templateOptionValueOverrideSchema).max(200).optional(),
   sortOrder: z.number().int().min(0).max(1000).optional(),
 });
 
@@ -203,6 +236,16 @@ const matrixOverrideSchema = z.object({
     .max(2_000_000_000)
     .nullable()
     .optional(),
+  barcode: barcodeSchema.optional(),
+  imageUrl: imageUrlSchema.optional(),
+  weightGrams: nonNegIntSchema.nullable().optional(),
+  lengthMm: nonNegIntSchema.nullable().optional(),
+  widthMm: nonNegIntSchema.nullable().optional(),
+  heightMm: nonNegIntSchema.nullable().optional(),
+  shippingClass: shippingClassSchema.optional(),
+  visibleInPos: z.boolean().optional(),
+  visibleInB2b: z.boolean().optional(),
+  visibleOnline: z.boolean().optional(),
   trackInventory: z.boolean().optional(),
   allowNegativeStock: z.boolean().optional(),
   reorderPoint: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
@@ -220,6 +263,9 @@ const generateMatrixSchema = previewMatrixSchema.extend({
     .max(1_000_000_000)
     .nullable()
     .optional(),
+  defaultVisibleInPos: z.boolean().optional(),
+  defaultVisibleInB2b: z.boolean().optional(),
+  defaultVisibleOnline: z.boolean().optional(),
   overridesByVariantKey: z.record(z.string(), matrixOverrideSchema).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
@@ -251,6 +297,16 @@ const createVariantSchema = z.object({
     .max(2_000_000_000)
     .nullable()
     .optional(),
+  barcode: barcodeSchema.optional(),
+  imageUrl: imageUrlSchema.optional(),
+  weightGrams: nonNegIntSchema.nullable().optional(),
+  lengthMm: nonNegIntSchema.nullable().optional(),
+  widthMm: nonNegIntSchema.nullable().optional(),
+  heightMm: nonNegIntSchema.nullable().optional(),
+  shippingClass: shippingClassSchema.optional(),
+  visibleInPos: z.boolean().optional(),
+  visibleInB2b: z.boolean().optional(),
+  visibleOnline: z.boolean().optional(),
   trackInventory: z.boolean().optional(),
   allowNegativeStock: z.boolean().optional(),
   reorderPoint: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
@@ -280,6 +336,16 @@ const updateVariantSchema = z.object({
     .max(2_000_000_000)
     .nullable()
     .optional(),
+  barcode: barcodeSchema.optional(),
+  imageUrl: imageUrlSchema.optional(),
+  weightGrams: nonNegIntSchema.nullable().optional(),
+  lengthMm: nonNegIntSchema.nullable().optional(),
+  widthMm: nonNegIntSchema.nullable().optional(),
+  heightMm: nonNegIntSchema.nullable().optional(),
+  shippingClass: shippingClassSchema.optional(),
+  visibleInPos: z.boolean().optional(),
+  visibleInB2b: z.boolean().optional(),
+  visibleOnline: z.boolean().optional(),
   trackInventory: z.boolean().optional(),
   allowNegativeStock: z.boolean().optional(),
   reorderPoint: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
@@ -288,6 +354,13 @@ const updateVariantSchema = z.object({
   expectedVersion: z.number().int().min(1).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
+
+const bulkPriceAdjustmentModeEnum = z.enum([
+  "SET_FIXED",
+  "FLAT_DELTA",
+  "PERCENT_DELTA",
+  "RESET_TO_DELTA_CALC",
+]);
 
 const bulkUpdateVariantsSchema = z.object({
   variantIds: z.array(z.string().trim().min(1)).min(1).max(250),
@@ -307,8 +380,23 @@ const bulkUpdateVariantsSchema = z.object({
     .max(2_000_000_000)
     .nullable()
     .optional(),
+  salePriceAdjustmentMode: bulkPriceAdjustmentModeEnum.optional(),
+  salePriceAdjustmentValue: z.number().int().min(-500_000_000).max(500_000_000).optional(),
+  costPriceAdjustmentMode: bulkPriceAdjustmentModeEnum.optional(),
+  costPriceAdjustmentValue: z.number().int().min(-500_000_000).max(500_000_000).optional(),
+  shippingClass: shippingClassSchema.optional(),
+  weightGrams: nonNegIntSchema.nullable().optional(),
+  visibleInPos: z.boolean().optional(),
+  visibleInB2b: z.boolean().optional(),
+  visibleOnline: z.boolean().optional(),
   allowNegativeStock: z.boolean().optional(),
   reorderPoint: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+
+const recalculateTemplatePricingSchema = z.object({
+  dryRun: z.boolean().optional(),
+  includeOverrides: z.boolean().optional(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
 
@@ -415,6 +503,30 @@ export class VariantsController {
       tenant,
       optionId,
       parsed.data.values,
+      req.ip,
+    );
+  }
+
+  @Post("options/:optionId/values/reorder")
+  @RequiredOrgPermissions({ item: ["update"] })
+  async reorderOptionValues(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("optionId") optionId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = reorderOptionValuesSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid option value reorder payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.variantsService.reorderOptionValues(
+      tenant,
+      optionId,
+      parsed.data.orderedValueIds,
       req.ip,
     );
   }
@@ -624,6 +736,30 @@ export class VariantsController {
     }
 
     return this.variantsService.bulkUpdateVariants(
+      tenant,
+      templateId,
+      parsed.data,
+      req.ip,
+    );
+  }
+
+  @Post("templates/:templateId/recalculate-pricing")
+  @RequiredOrgPermissions({ item: ["update"] })
+  async recalculateTemplatePricing(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("templateId") templateId: string,
+    @Body() body: unknown,
+    @Req() req: FastifyRequest,
+  ) {
+    const parsed = recalculateTemplatePricingSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: "Invalid pricing recalculation payload.",
+        issues: parsed.error.issues,
+      });
+    }
+
+    return this.variantsService.recalculateTemplatePricing(
       tenant,
       templateId,
       parsed.data,

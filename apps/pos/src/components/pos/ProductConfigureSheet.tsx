@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Minus, Plus, ShoppingCart } from 'lucide-react';
+import { ImageOff, Minus, Plus, ShoppingCart } from 'lucide-react';
 import { Button } from '@scace/ui/button';
 import { Checkbox } from '@scace/ui/checkbox';
 import { Label } from '@scace/ui/label';
@@ -16,6 +16,7 @@ import type {
   AddToCartSelection,
   Product,
   ProductAddon,
+  ProductVariant,
   ScaceAddonGroup,
   ScaceAddonSelection,
 } from '@/src/types/pos';
@@ -29,6 +30,31 @@ interface ProductConfigureSheetProps {
     itemId: string,
   ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
   onConfirm: (productId: string, selection: AddToCartSelection) => Promise<void>;
+}
+
+interface AttributeAxis {
+  optionId: string;
+  optionName: string;
+  displayType: 'SELECT' | 'COLOR' | 'SIZE' | 'TEXT';
+  values: Array<{
+    optionValueId: string;
+    valueCode: string;
+    valueLabel: string;
+    swatchHex: string | null;
+  }>;
+}
+
+function getSafeImageUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export function ProductConfigureSheet({
@@ -46,20 +72,26 @@ export function ProductConfigureSheet({
   const [loadingAddons, setLoadingAddons] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  const visibleVariants = useMemo(
+    () => (product?.variants ?? []).filter((v) => v.visibleInPos !== false),
+    [product],
+  );
 
   useEffect(() => {
     if (!open || !product) return;
-    const variants = product.variants ?? [];
     const preferred =
-      (initialVariantId && variants.find((v) => v.id === initialVariantId)) ||
-      variants.find((v) => product.isService || v.stockCount > 0) ||
-      variants[0];
+      (initialVariantId && visibleVariants.find((v) => v.id === initialVariantId)) ||
+      visibleVariants.find((v) => product.isService || v.stockCount > 0) ||
+      visibleVariants[0];
     setSelectedVariantId(preferred?.id);
     setSelectedAddonIds([]);
     setRemoteAddonGroups(null);
     setRemoteAddons(null);
     setQuantity(1);
     setSubmitting(false);
+    setImageFailed(false);
 
     if (onLoadItemAddons && !product.addonGroups?.length) {
       const targetItemId = preferred?.id || product.id;
@@ -85,9 +117,8 @@ export function ProductConfigureSheet({
         })
         .finally(() => setLoadingAddons(false));
     }
-  }, [open, product, initialVariantId, onLoadItemAddons]);
+  }, [open, product, initialVariantId, onLoadItemAddons, visibleVariants]);
 
-  const variants = product?.variants ?? [];
   const addonGroups = useMemo(
     () => remoteAddonGroups ?? product?.addonGroups ?? [],
     [remoteAddonGroups, product],
@@ -107,9 +138,77 @@ export function ProductConfigureSheet({
   }, [remoteAddons, product, addonGroups]);
 
   const activeVariant = useMemo(
-    () => variants.find((v) => v.id === selectedVariantId) ?? variants[0] ?? null,
-    [variants, selectedVariantId],
+    () => visibleVariants.find((v) => v.id === selectedVariantId) ?? visibleVariants[0] ?? null,
+    [visibleVariants, selectedVariantId],
   );
+
+  // Build grouped attribute axes when variants carry structured attribute definitions
+  const attributeAxes = useMemo<AttributeAxis[]>(() => {
+    if (visibleVariants.length === 0) return [];
+    const hasStructured = visibleVariants.every((v) => v.attributes && v.attributes.length > 0);
+    if (!hasStructured) return [];
+
+    const axesMap = new Map<string, AttributeAxis>();
+    for (const variant of visibleVariants) {
+      for (const attr of variant.attributes ?? []) {
+        let axis = axesMap.get(attr.optionId);
+        if (!axis) {
+          axis = {
+            optionId: attr.optionId,
+            optionName: attr.optionName,
+            displayType: attr.displayType,
+            values: [],
+          };
+          axesMap.set(attr.optionId, axis);
+        }
+        if (!axis.values.some((val) => val.optionValueId === attr.optionValueId)) {
+          axis.values.push({
+            optionValueId: attr.optionValueId,
+            valueCode: attr.valueCode,
+            valueLabel: attr.valueLabel,
+            swatchHex: attr.swatchHex,
+          });
+        }
+      }
+    }
+    return [...axesMap.values()];
+  }, [visibleVariants]);
+
+  const activeAttrSelections = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const attr of activeVariant?.attributes ?? []) {
+      map.set(attr.optionId, attr.optionValueId);
+    }
+    return map;
+  }, [activeVariant]);
+
+  const findMatchingVariant = (optionId: string, optionValueId: string): ProductVariant | null => {
+    const desired = new Map(activeAttrSelections);
+    desired.set(optionId, optionValueId);
+
+    const exactMatch = visibleVariants.find((v) =>
+      [...desired.entries()].every(([optId, valId]) =>
+        v.attributes?.some((a) => a.optionId === optId && a.optionValueId === valId),
+      ),
+    );
+    if (exactMatch) return exactMatch;
+
+    // Fall back to first in-stock (or any) variant with the clicked value
+    const candidates = visibleVariants.filter((v) =>
+      v.attributes?.some((a) => a.optionId === optionId && a.optionValueId === optionValueId),
+    );
+    return (
+      candidates.find((v) => product?.isService || v.stockCount > 0) ??
+      candidates[0] ??
+      null
+    );
+  };
+
+  const activeImageUrl = getSafeImageUrl(activeVariant?.imageUrl ?? product?.imageUrl);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [activeImageUrl]);
 
   const maxStock = useMemo(() => {
     if (!product) return 0;
@@ -170,7 +269,7 @@ export function ProductConfigureSheet({
 
   const handleSelectVariant = (variantId: string) => {
     setSelectedVariantId(variantId);
-    const nextVar = variants.find((v) => v.id === variantId);
+    const nextVar = visibleVariants.find((v) => v.id === variantId);
     const nextMax = product?.isService ? 99 : Math.max(1, nextVar?.stockCount ?? 1);
     setQuantity((prev) => Math.min(prev, nextMax));
   };
@@ -214,54 +313,198 @@ export function ProductConfigureSheet({
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5">
-          {variants.length > 0 && (
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Select Variant
-                </h3>
-                <span className="font-mono-tabular text-[11px] text-muted-foreground">
-                  {variants.length} options
-                </span>
+          {/* Dynamic selected variant summary header */}
+          {product && (
+            <section className="flex items-center gap-3.5 pb-4 border-b border-border">
+              <div className="w-16 h-16 rounded-md border border-border bg-surface-low flex items-center justify-center overflow-hidden shrink-0">
+                {activeImageUrl && !imageFailed ? (
+                  <img
+                    src={activeImageUrl}
+                    alt={activeVariant?.label ?? product.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => setImageFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <ImageOff className="w-5 h-5 text-muted-foreground" />
+                )}
               </div>
-              <div className="flex flex-col gap-2" role="radiogroup" aria-label="Product Variants">
-                {variants.map((variant) => {
-                  const selected = activeVariant?.id === variant.id;
-                  const unavailable = Boolean(product && !product.isService && variant.stockCount <= 0);
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={unavailable}
-                      onClick={() => handleSelectVariant(variant.id)}
-                      className={cn(
-                        'w-full text-left rounded-md border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
-                        selected
-                          ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                          : 'border-border bg-card hover:bg-surface-low',
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-foreground truncate">{variant.label}</p>
-                        <p className="font-mono-tabular text-[11px] text-muted-foreground">
-                          {variant.sku} ·{' '}
-                          {product?.isService
-                            ? 'Service'
-                            : unavailable
-                              ? 'Out of stock'
-                              : `${variant.stockCount} in stock`}
-                        </p>
-                      </div>
-                      <span className="font-mono-tabular text-xs font-semibold text-foreground whitespace-nowrap">
-                        {formatKsh(variant.unitPrice)}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-foreground truncate">
+                  {activeVariant ? activeVariant.label : product.name}
+                </p>
+                <p className="font-mono-tabular text-[11px] text-muted-foreground truncate">
+                  {activeVariant?.sku ?? product.sku}
+                  {(activeVariant?.barcode ?? product.barcode)
+                    ? ` · ${activeVariant?.barcode ?? product.barcode}`
+                    : ''}
+                </p>
+                <div className="flex items-center gap-2 mt-1 text-xs">
+                  <span className="font-mono-tabular font-semibold text-foreground">
+                    {formatKsh(baseUnitPrice)}
+                  </span>
+                  {activeVariant?.priceDeltaLabel && (
+                    <span className="text-[11px] text-muted-foreground">
+                      · {activeVariant.priceDeltaLabel}
+                    </span>
+                  )}
+                  <span
+                    className={cn(
+                      'text-[11px]',
+                      isOutOfStock ? 'text-destructive font-medium' : 'text-muted-foreground',
+                    )}
+                  >
+                    ·{' '}
+                    {product.isService
+                      ? 'Service'
+                      : isOutOfStock
+                        ? 'Out of stock'
+                        : `${maxStock} in stock`}
+                  </span>
+                </div>
               </div>
             </section>
+          )}
+
+          {/* Structured attribute-axis picker */}
+          {attributeAxes.length > 0 ? (
+            <div className="flex flex-col gap-4">
+              {attributeAxes.map((axis) => {
+                const selectedValId = activeAttrSelections.get(axis.optionId);
+                return (
+                  <section key={axis.optionId} className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        {axis.optionName}
+                      </h3>
+                      <span className="text-[11px] text-foreground font-medium">
+                        {axis.values.find((val) => val.optionValueId === selectedValId)?.valueLabel ?? ''}
+                      </span>
+                    </div>
+                    <div
+                      className="flex flex-wrap gap-2"
+                      role="radiogroup"
+                      aria-label={axis.optionName}
+                    >
+                      {axis.values.map((val) => {
+                        const isSelected = selectedValId === val.optionValueId;
+                        const match = findMatchingVariant(axis.optionId, val.optionValueId);
+                        const matchOutOfStock = Boolean(
+                          match && product && !product.isService && match.stockCount <= 0,
+                        );
+                        const unavailable = !match || matchOutOfStock;
+
+                        if (axis.displayType === 'COLOR') {
+                          return (
+                            <button
+                              key={val.optionValueId}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              disabled={!match}
+                              onClick={() => match && handleSelectVariant(match.id)}
+                              className={cn(
+                                'inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                                isSelected
+                                  ? 'border-primary bg-primary/5 ring-1 ring-primary font-medium'
+                                  : 'border-border bg-card hover:bg-surface-low',
+                                matchOutOfStock && 'opacity-65',
+                              )}
+                            >
+                              <span
+                                className="w-4 h-4 rounded-full border border-border shrink-0"
+                                style={{ backgroundColor: val.swatchHex || '#D1D5DB' }}
+                                aria-hidden="true"
+                              />
+                              <span className="text-foreground">{val.valueLabel}</span>
+                              {matchOutOfStock && (
+                                <span className="text-[10px] text-destructive">Out</span>
+                              )}
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <button
+                            key={val.optionValueId}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            disabled={!match}
+                            onClick={() => match && handleSelectVariant(match.id)}
+                            className={cn(
+                              'rounded-md border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                              axis.displayType === 'SIZE' && 'min-w-[44px] font-mono-tabular text-center',
+                              isSelected
+                                ? 'border-primary bg-primary/5 ring-1 ring-primary text-foreground'
+                                : 'border-border bg-card text-foreground hover:bg-surface-low',
+                              unavailable && 'opacity-60',
+                            )}
+                          >
+                            <span>{val.valueLabel}</span>
+                            {matchOutOfStock && (
+                              <span className="ml-1.5 text-[10px] text-destructive font-normal">
+                                (Out)
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            visibleVariants.length > 0 && (
+              <section className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Select Variant
+                  </h3>
+                  <span className="font-mono-tabular text-[11px] text-muted-foreground">
+                    {visibleVariants.length} options
+                  </span>
+                </div>
+                <div className="flex flex-col gap-2" role="radiogroup" aria-label="Product Variants">
+                  {visibleVariants.map((variant) => {
+                    const selected = activeVariant?.id === variant.id;
+                    const unavailable = Boolean(product && !product.isService && variant.stockCount <= 0);
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={unavailable}
+                        onClick={() => handleSelectVariant(variant.id)}
+                        className={cn(
+                          'w-full text-left rounded-md border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+                          selected
+                            ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                            : 'border-border bg-card hover:bg-surface-low',
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground truncate">{variant.label}</p>
+                          <p className="font-mono-tabular text-[11px] text-muted-foreground">
+                            {variant.sku} ·{' '}
+                            {product?.isService
+                              ? 'Service'
+                              : unavailable
+                                ? 'Out of stock'
+                                : `${variant.stockCount} in stock`}
+                          </p>
+                        </div>
+                        <span className="font-mono-tabular text-xs font-semibold text-foreground whitespace-nowrap">
+                          {formatKsh(variant.unitPrice)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )
           )}
 
           {loadingAddons ? (

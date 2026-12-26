@@ -213,6 +213,72 @@ export function mapScaceAddonGroups(payload: unknown): {
   return { addonGroups, addons: flatAddons };
 }
 
+function toSafePosImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDisplayType(raw: unknown): 'SELECT' | 'COLOR' | 'SIZE' | 'TEXT' {
+  const upper = String(raw ?? 'SELECT').toUpperCase();
+  if (upper === 'COLOR' || upper === 'SIZE' || upper === 'TEXT') return upper;
+  return 'SELECT';
+}
+
+function extractVariantAttributes(raw: Record<string, unknown>) {
+  const source = Array.isArray(raw.variantAttributes)
+    ? (raw.variantAttributes as Array<Record<string, unknown>>)
+    : Array.isArray(raw.attributes)
+      ? (raw.attributes as Array<Record<string, unknown>>)
+      : [];
+
+  return source
+    .map((entry) => {
+      const opt =
+        entry.option && typeof entry.option === 'object'
+          ? (entry.option as Record<string, unknown>)
+          : null;
+      const val =
+        entry.optionValue && typeof entry.optionValue === 'object'
+          ? (entry.optionValue as Record<string, unknown>)
+          : null;
+      const optionId = String(entry.optionId ?? opt?.id ?? '');
+      const optionValueId = String(entry.optionValueId ?? val?.id ?? '');
+      const optionCode = String(entry.optionCode ?? opt?.code ?? optionId);
+      const optionName = String(entry.optionName ?? opt?.name ?? optionCode);
+      const displayType = normalizeDisplayType(entry.displayType ?? opt?.displayType);
+      const valueCode = String(entry.valueCode ?? val?.code ?? '');
+      const valueLabel = String(
+        entry.valueLabel ?? entry.valueName ?? val?.label ?? entry.value ?? valueCode,
+      );
+      const rawHex = entry.swatchHex ?? val?.swatchHex;
+      const swatchHex =
+        typeof rawHex === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawHex.trim())
+          ? rawHex.trim()
+          : null;
+
+      if (!optionId || !optionValueId || !valueLabel) return null;
+      return {
+        optionId,
+        optionCode,
+        optionName,
+        displayType,
+        optionValueId,
+        valueCode: valueCode || valueLabel.toUpperCase(),
+        valueLabel,
+        swatchHex,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+}
+
 export function mapScaceItemsAndBalancesToProducts(
   itemsPayload: unknown,
   balancesPayload: unknown,
@@ -254,15 +320,44 @@ export function mapScaceItemsAndBalancesToProducts(
     const parentId =
       typeof raw.parentItemId === 'string' && raw.parentItemId ? raw.parentItemId : null;
     if (variantKind === 'VARIANT' && parentId) {
+      if (raw.parentItem && typeof raw.parentItem === 'object') {
+        parentMetadata.set(parentId, raw.parentItem as Record<string, unknown>);
+      }
+      if (raw.visibleInPos === false) {
+        continue;
+      }
+
       const stockCount = stockByItemId.get(id) ?? 0;
       const unitPrice = centsToCurrency(extractItemPriceCents(raw));
-      const attrs = Array.isArray(raw.attributes)
-        ? (raw.attributes as Array<Record<string, unknown>>)
-            .map((a) => String(a.valueLabel ?? a.valueName ?? a.valueCode ?? a.value ?? ''))
-            .filter(Boolean)
-            .join(' · ')
-        : '';
+      const structuredAttrs = extractVariantAttributes(raw);
+      const attrs = structuredAttrs.length
+        ? structuredAttrs.map((a) => a.valueLabel).join(' · ')
+        : Array.isArray(raw.attributes)
+          ? (raw.attributes as Array<Record<string, unknown>>)
+              .map((a) => String(a.valueLabel ?? a.valueName ?? a.valueCode ?? a.value ?? ''))
+              .filter(Boolean)
+              .join(' · ')
+          : '';
       const variantLabel = String(raw.variantName ?? (attrs || raw.name || raw.sku || 'Variant'));
+
+      const effectivePricing =
+        raw.effectivePricing && typeof raw.effectivePricing === 'object'
+          ? (raw.effectivePricing as Record<string, unknown>)
+          : null;
+      const rawPriceSource =
+        typeof effectivePricing?.salePriceSource === 'string'
+          ? effectivePricing.salePriceSource
+          : typeof raw.priceSource === 'string'
+            ? raw.priceSource
+            : undefined;
+      const priceDeltaLabel =
+        raw.salePriceOverrideCents !== null && raw.salePriceOverrideCents !== undefined
+          ? 'Custom price'
+          : rawPriceSource === 'DELTA_CALC'
+            ? 'Adjusted price'
+            : rawPriceSource === 'PRICE_BOOK'
+              ? 'Price book'
+              : null;
 
       const existing = variantsByParent.get(parentId) ?? [];
       existing.push({
@@ -274,14 +369,19 @@ export function mapScaceItemsAndBalancesToProducts(
         stockCount,
         hqStock: stockCount,
         whStock: 0,
+        ...(structuredAttrs.length > 0 ? { attributes: structuredAttrs } : {}),
+        imageUrl: toSafePosImageUrl(raw.imageUrl),
+        visibleInPos: raw.visibleInPos !== false,
+        priceSource: rawPriceSource,
+        priceDeltaLabel,
       });
       variantsByParent.set(parentId, existing);
-      if (raw.parentItem && typeof raw.parentItem === 'object') {
-        parentMetadata.set(parentId, raw.parentItem as Record<string, unknown>);
-      }
       continue;
     }
 
+    if (raw.visibleInPos === false) {
+      continue;
+    }
     standaloneItems.push(raw);
   }
 
@@ -302,7 +402,7 @@ export function mapScaceItemsAndBalancesToProducts(
 
     const hasAddons =
       Number((raw._count as Record<string, unknown> | undefined)?.addonGroupBindings ?? 0) > 0;
-    const imageUrl = typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl : null;
+    const imageUrl = toSafePosImageUrl(raw.imageUrl);
 
     products.push({
       id,
@@ -322,6 +422,7 @@ export function mapScaceItemsAndBalancesToProducts(
   }
 
   for (const [parentId, variants] of variantsByParent.entries()) {
+    if (variants.length === 0) continue;
     const meta = parentMetadata.get(parentId);
     const firstVar = variants[0];
     const totalStock = variants.reduce((sum, v) => sum + v.stockCount, 0);
@@ -333,8 +434,7 @@ export function mapScaceItemsAndBalancesToProducts(
         : String((meta?.category as Record<string, unknown> | undefined)?.name ?? 'Hardware');
     const hasAddons =
       Number((meta?._count as Record<string, unknown> | undefined)?.addonGroupBindings ?? 0) > 0;
-    const imageUrl =
-      typeof meta?.imageUrl === 'string' && meta.imageUrl.trim() ? meta.imageUrl : null;
+    const imageUrl = toSafePosImageUrl(meta?.imageUrl) ?? firstVar.imageUrl ?? null;
 
     products.push({
       id: firstVar.id,

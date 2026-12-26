@@ -1475,7 +1475,7 @@ async function ensureVariantOptionWithValue(
     };
   }
 
-  let value = option.values.find(
+  let value: { id: string; code: string } | undefined = option.values.find(
     (v) =>
       v.code.toUpperCase() === normalizedValCode || v.label.toLowerCase() === label.toLowerCase(),
   );

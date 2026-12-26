@@ -79,6 +79,17 @@ export interface ReceiptRefundRecord {
   }>;
 }
 
+export interface ProductVariantAttribute {
+  optionId: string;
+  optionCode: string;
+  optionName: string;
+  displayType: 'SELECT' | 'COLOR' | 'SIZE' | 'TEXT';
+  optionValueId: string;
+  valueCode: string;
+  valueLabel: string;
+  swatchHex: string | null;
+}
+
 export interface ProductVariant {
   id: string;
   label: string;
@@ -88,6 +99,11 @@ export interface ProductVariant {
   stockCount: number;
   hqStock: number;
   whStock: number;
+  attributes?: ProductVariantAttribute[];
+  imageUrl?: string | null;
+  visibleInPos?: boolean;
+  priceSource?: string;
+  priceDeltaLabel?: string | null;
 }
 
 export interface ProductAddon {

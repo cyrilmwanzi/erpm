@@ -19,11 +19,26 @@ import { PrismaService } from "../database/prisma.service.js";
 import { resolveEffectiveEngineeringSummaryInTx } from "../production/variant-engineering.utils.js";
 import { RedisService } from "../redis/redis.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import {
+  buildTemplateDeltaLookup,
+  computeDeltaAdjustedPriceCents,
+  computeDeltaAdjustedWeightGrams,
+  computeVariantPricingBreakdown,
+  normalizeBarcode,
+  resolveEffectiveVariantDeltas,
+  validateSafeImageUrl,
+  type VariantDeltaTotals,
+} from "./variant-pricing.utils.js";
 
 export interface OptionValueInput {
   code: string;
   label: string;
   swatchHex?: string | null;
+  priceDeltaCents?: number;
+  priceDeltaBps?: number;
+  costDeltaCents?: number;
+  costDeltaBps?: number;
+  weightDeltaGrams?: number;
   sortOrder?: number;
   isActive?: boolean;
   metadata?: Record<string, unknown> | null;
@@ -50,6 +65,11 @@ export interface UpdateVariantOptionInput {
 export interface UpdateOptionValueInput {
   label?: string;
   swatchHex?: string | null;
+  priceDeltaCents?: number;
+  priceDeltaBps?: number;
+  costDeltaCents?: number;
+  costDeltaBps?: number;
+  weightDeltaGrams?: number;
   sortOrder?: number;
   isActive?: boolean;
   metadata?: Record<string, unknown> | null;
@@ -61,9 +81,20 @@ export interface ListVariantOptionsQuery {
   search?: string;
 }
 
+export interface TemplateOptionValueOverrideInput {
+  optionValueId: string;
+  priceDeltaCents?: number | null;
+  priceDeltaBps?: number | null;
+  costDeltaCents?: number | null;
+  costDeltaBps?: number | null;
+  weightDeltaGrams?: number | null;
+  sortOrder?: number;
+}
+
 export interface TemplateOptionConfigInput {
   optionId: string;
   valueIds?: string[];
+  valueOverrides?: TemplateOptionValueOverrideInput[];
   sortOrder?: number;
 }
 
@@ -121,6 +152,16 @@ export interface MatrixVariantOverrideInput {
   inheritParentPricing?: boolean;
   salePriceOverrideCents?: number | null;
   costPriceOverrideCents?: number | null;
+  barcode?: string | null;
+  imageUrl?: string | null;
+  weightGrams?: number | null;
+  lengthMm?: number | null;
+  widthMm?: number | null;
+  heightMm?: number | null;
+  shippingClass?: string | null;
+  visibleInPos?: boolean;
+  visibleInB2b?: boolean;
+  visibleOnline?: boolean;
   trackInventory?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
@@ -132,6 +173,9 @@ export interface GenerateMatrixInput extends PreviewMatrixInput {
   defaultTrackInventory?: boolean;
   defaultAllowNegativeStock?: boolean;
   defaultReorderPoint?: number | null;
+  defaultVisibleInPos?: boolean;
+  defaultVisibleInB2b?: boolean;
+  defaultVisibleOnline?: boolean;
   overridesByVariantKey?: Record<string, MatrixVariantOverrideInput>;
   reason?: string;
 }
@@ -151,6 +195,16 @@ export interface CreateVariantInput {
   inheritParentPricing?: boolean;
   salePriceOverrideCents?: number | null;
   costPriceOverrideCents?: number | null;
+  barcode?: string | null;
+  imageUrl?: string | null;
+  weightGrams?: number | null;
+  lengthMm?: number | null;
+  widthMm?: number | null;
+  heightMm?: number | null;
+  shippingClass?: string | null;
+  visibleInPos?: boolean;
+  visibleInB2b?: boolean;
+  visibleOnline?: boolean;
   trackInventory?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
@@ -168,6 +222,16 @@ export interface UpdateVariantInput {
   inheritParentPricing?: boolean;
   salePriceOverrideCents?: number | null;
   costPriceOverrideCents?: number | null;
+  barcode?: string | null;
+  imageUrl?: string | null;
+  weightGrams?: number | null;
+  lengthMm?: number | null;
+  widthMm?: number | null;
+  heightMm?: number | null;
+  shippingClass?: string | null;
+  visibleInPos?: boolean;
+  visibleInB2b?: boolean;
+  visibleOnline?: boolean;
   trackInventory?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
@@ -177,14 +241,35 @@ export interface UpdateVariantInput {
   reason?: string;
 }
 
+export type BulkPriceAdjustmentMode =
+  | "SET_FIXED"
+  | "FLAT_DELTA"
+  | "PERCENT_DELTA"
+  | "RESET_TO_DELTA_CALC";
+
 export interface BulkUpdateVariantsInput {
   variantIds: string[];
   status?: "DRAFT" | "ACTIVE";
   inheritParentPricing?: boolean;
   salePriceOverrideCents?: number | null;
   costPriceOverrideCents?: number | null;
+  salePriceAdjustmentMode?: BulkPriceAdjustmentMode;
+  salePriceAdjustmentValue?: number;
+  costPriceAdjustmentMode?: BulkPriceAdjustmentMode;
+  costPriceAdjustmentValue?: number;
+  shippingClass?: string | null;
+  weightGrams?: number | null;
+  visibleInPos?: boolean;
+  visibleInB2b?: boolean;
+  visibleOnline?: boolean;
   allowNegativeStock?: boolean;
   reorderPoint?: number | null;
+  reason?: string;
+}
+
+export interface RecalculateTemplatePricingInput {
+  dryRun?: boolean;
+  includeOverrides?: boolean;
   reason?: string;
 }
 
@@ -200,6 +285,16 @@ export interface MatrixAttributeDescriptor {
   valueCode: string;
   valueLabel: string;
   swatchHex: string | null;
+  orgPriceDeltaCents?: number;
+  orgPriceDeltaBps?: number;
+  orgCostDeltaCents?: number;
+  orgCostDeltaBps?: number;
+  orgWeightDeltaGrams?: number;
+  templatePriceDeltaCents?: number | null;
+  templatePriceDeltaBps?: number | null;
+  templateCostDeltaCents?: number | null;
+  templateCostDeltaBps?: number | null;
+  templateWeightDeltaGrams?: number | null;
 }
 
 export interface MatrixPreviewEntry {
@@ -207,6 +302,14 @@ export interface MatrixPreviewEntry {
   attributes: MatrixAttributeDescriptor[];
   suggestedSku: string;
   suggestedName: string;
+  suggestedSalePriceCents: number;
+  suggestedCostPriceCents: number;
+  suggestedWeightGrams: number | null;
+  saleFlatDeltaCents: number;
+  saleBpsDelta: number;
+  costFlatDeltaCents: number;
+  costBpsDelta: number;
+  weightDeltaGrams: number;
   status: "CREATE" | "EXISTING" | "CONFLICT";
   existingItemId?: string;
   existingSku?: string;
@@ -421,6 +524,11 @@ export class VariantsService {
         code: valCode,
         label: v.label.trim(),
         swatchHex: v.swatchHex?.trim() || null,
+        priceDeltaCents: v.priceDeltaCents ?? 0,
+        priceDeltaBps: v.priceDeltaBps ?? 0,
+        costDeltaCents: v.costDeltaCents ?? 0,
+        costDeltaBps: v.costDeltaBps ?? 0,
+        weightDeltaGrams: v.weightDeltaGrams ?? 0,
         sortOrder: v.sortOrder ?? idx,
         isActive: v.isActive ?? true,
         metadata: toNullableJsonInput(v.metadata),
@@ -505,6 +613,11 @@ export class VariantsService {
       include: {
         values: {
           orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+          include: {
+            _count: {
+              select: { templateOptionValues: true, variantAttributes: true },
+            },
+          },
         },
         _count: {
           select: { templateOptions: true, variantAttributes: true },
@@ -523,6 +636,11 @@ export class VariantsService {
       include: {
         values: {
           orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+          include: {
+            _count: {
+              select: { templateOptionValues: true, variantAttributes: true },
+            },
+          },
         },
         _count: {
           select: { templateOptions: true, variantAttributes: true },
@@ -615,6 +733,11 @@ export class VariantsService {
         code,
         label: v.label.trim(),
         swatchHex: v.swatchHex?.trim() || null,
+        priceDeltaCents: v.priceDeltaCents ?? 0,
+        priceDeltaBps: v.priceDeltaBps ?? 0,
+        costDeltaCents: v.costDeltaCents ?? 0,
+        costDeltaBps: v.costDeltaBps ?? 0,
+        weightDeltaGrams: v.weightDeltaGrams ?? 0,
         sortOrder: v.sortOrder ?? idx,
         isActive: v.isActive ?? true,
         metadata: toNullableJsonInput(v.metadata),
@@ -692,11 +815,31 @@ export class VariantsService {
           ...(input.swatchHex !== undefined
             ? { swatchHex: input.swatchHex?.trim() || null }
             : {}),
+          ...(input.priceDeltaCents !== undefined
+            ? { priceDeltaCents: input.priceDeltaCents }
+            : {}),
+          ...(input.priceDeltaBps !== undefined
+            ? { priceDeltaBps: input.priceDeltaBps }
+            : {}),
+          ...(input.costDeltaCents !== undefined
+            ? { costDeltaCents: input.costDeltaCents }
+            : {}),
+          ...(input.costDeltaBps !== undefined
+            ? { costDeltaBps: input.costDeltaBps }
+            : {}),
+          ...(input.weightDeltaGrams !== undefined
+            ? { weightDeltaGrams: input.weightDeltaGrams }
+            : {}),
           ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
           ...(input.metadata !== undefined
             ? { metadata: toNullableJsonInput(input.metadata) }
             : {}),
+        },
+        include: {
+          _count: {
+            select: { templateOptionValues: true, variantAttributes: true },
+          },
         },
       });
 
@@ -710,7 +853,79 @@ export class VariantsService {
           metadata: {
             optionId,
             code: updated.code,
+            priceDeltaCents: updated.priceDeltaCents,
+            priceDeltaBps: updated.priceDeltaBps,
           } as Prisma.InputJsonValue,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async reorderOptionValues(
+    tenant: AuthenticatedOrganization,
+    optionId: string,
+    orderedValueIds: string[],
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const uniqueIds = Array.from(new Set(orderedValueIds));
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException("At least one valueId is required.");
+    }
+
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const option = await tx.variantOption.findFirst({
+        where: { id: optionId, organizationId },
+        include: { values: { select: { id: true } } },
+      });
+      if (!option) {
+        throw new NotFoundException("Variant option was not found.");
+      }
+
+      const validIds = new Set(option.values.map((v) => v.id));
+      for (const vid of uniqueIds) {
+        if (!validIds.has(vid)) {
+          throw new BadRequestException(
+            `Option value (${vid}) does not belong to option "${option.code}".`,
+          );
+        }
+      }
+
+      for (let idx = 0; idx < uniqueIds.length; idx++) {
+        await tx.variantOptionValue.update({
+          where: { id: uniqueIds[idx]! },
+          data: { sortOrder: idx },
+        });
+      }
+
+      const updated = await tx.variantOption.findFirstOrThrow({
+        where: { id: optionId, organizationId },
+        include: {
+          values: {
+            orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+            include: {
+              _count: {
+                select: { templateOptionValues: true, variantAttributes: true },
+              },
+            },
+          },
+          _count: {
+            select: { templateOptions: true, variantAttributes: true },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorUserId: tenant.userId,
+          action: "variant_option.values_reordered",
+          resourceType: "VariantOption",
+          resourceId: optionId,
+          metadata: { valueCount: uniqueIds.length } as Prisma.InputJsonValue,
           ipAddress: ipAddress ?? null,
         },
       });
@@ -802,6 +1017,10 @@ export class VariantsService {
           ? Array.from(new Set(cfg.valueIds))
           : opt.values.map((v) => v.id);
 
+      const overrideMap = new Map(
+        (cfg.valueOverrides ?? []).map((ov) => [ov.optionValueId, ov]),
+      );
+
       const tplOption = await tx.itemTemplateOption.create({
         data: {
           organizationId,
@@ -811,11 +1030,19 @@ export class VariantsService {
           ...(chosenValueIds.length > 0
             ? {
                 allowedValues: {
-                  create: chosenValueIds.map((vid, vIdx) => ({
-                    organizationId,
-                    optionValueId: vid,
-                    sortOrder: vIdx,
-                  })),
+                  create: chosenValueIds.map((vid, vIdx) => {
+                    const ov = overrideMap.get(vid);
+                    return {
+                      organizationId,
+                      optionValueId: vid,
+                      priceDeltaCents: ov?.priceDeltaCents ?? null,
+                      priceDeltaBps: ov?.priceDeltaBps ?? null,
+                      costDeltaCents: ov?.costDeltaCents ?? null,
+                      costDeltaBps: ov?.costDeltaBps ?? null,
+                      weightDeltaGrams: ov?.weightDeltaGrams ?? null,
+                      sortOrder: ov?.sortOrder ?? vIdx,
+                    };
+                  }),
                 },
               }
             : {}),
@@ -1284,6 +1511,11 @@ export class VariantsService {
                     code: true,
                     label: true,
                     swatchHex: true,
+                    priceDeltaCents: true,
+                    priceDeltaBps: true,
+                    costDeltaCents: true,
+                    costDeltaBps: true,
+                    weightDeltaGrams: true,
                     sortOrder: true,
                   },
                 },
@@ -1309,17 +1541,89 @@ export class VariantsService {
       throw new NotFoundException("Product template was not found.");
     }
 
+    const templateDeltaMap = buildTemplateDeltaLookup(template.templateOptions);
+    const allItemIds = [template.id, ...template.variants.map((v) => v.id)];
+
+    const activePriceRules = await this.prismaService.raw.priceRule.findMany({
+      where: {
+        organizationId,
+        isActive: true,
+        itemId: { in: allItemIds },
+      },
+      include: {
+        priceBook: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            direction: true,
+            currency: true,
+            priority: true,
+            isDefault: true,
+            isActive: true,
+            customerSegment: true,
+          },
+        },
+      },
+      orderBy: [{ priority: "asc" }, { createdAt: "desc" }],
+    });
+
+    const priceRulesByItemId = new Map<string, typeof activePriceRules>();
+    for (const rule of activePriceRules) {
+      const list = priceRulesByItemId.get(rule.itemId) ?? [];
+      list.push(rule);
+      priceRulesByItemId.set(rule.itemId, list);
+    }
+
     let aggregateOnHandQty = 0;
     let aggregateReservedQty = 0;
+    let outOfSyncDeltaCount = 0;
 
     const enrichedVariants = template.variants.map((v) => {
-      const effectiveSalePriceCents =
-        v.salePriceOverrideCents ??
-        (v.inheritParentPricing ? template.salePriceCents : v.salePriceCents);
-      const effectiveCostPriceCents =
-        v.costPriceOverrideCents ??
-        (v.inheritParentPricing ? template.costPriceCents : v.costPriceCents);
+      const deltaTotals = resolveEffectiveVariantDeltas(
+        v.variantAttributes.map((attr) => {
+          const tplOv = templateDeltaMap.get(
+            `${attr.optionId}:${attr.optionValueId}`,
+          );
+          return {
+            optionId: attr.optionId,
+            optionValueId: attr.optionValueId,
+            optionCode: attr.option.code,
+            optionName: attr.option.name,
+            valueCode: attr.optionValue.code,
+            valueLabel: attr.optionValue.label,
+            swatchHex: attr.optionValue.swatchHex,
+            orgPriceDeltaCents: attr.optionValue.priceDeltaCents,
+            orgPriceDeltaBps: attr.optionValue.priceDeltaBps,
+            orgCostDeltaCents: attr.optionValue.costDeltaCents,
+            orgCostDeltaBps: attr.optionValue.costDeltaBps,
+            orgWeightDeltaGrams: attr.optionValue.weightDeltaGrams,
+            templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+            templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+            templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+            templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+            templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+          };
+        }),
+      );
 
+      const pricingBreakdown = computeVariantPricingBreakdown({
+        templateBaseSaleCents: template.salePriceCents,
+        templateBaseCostCents: template.costPriceCents,
+        templateBaseWeightGrams: template.weightGrams,
+        variantSalePriceCents: v.salePriceCents,
+        variantCostPriceCents: v.costPriceCents,
+        inheritParentPricing: v.inheritParentPricing,
+        salePriceOverrideCents: v.salePriceOverrideCents,
+        costPriceOverrideCents: v.costPriceOverrideCents,
+        deltaTotals,
+      });
+
+      if (pricingBreakdown.isOutOfSyncWithDeltas) {
+        outOfSyncDeltaCount += 1;
+      }
+
+      const directRules = priceRulesByItemId.get(v.id) ?? [];
       const onHandQty = v.stockBalances.reduce((s, b) => s + b.onHandQty, 0);
       const reservedQty = v.stockBalances.reduce((s, b) => s + b.reservedQty, 0);
       aggregateOnHandQty += onHandQty;
@@ -1327,15 +1631,24 @@ export class VariantsService {
 
       return {
         ...v,
-        effectivePricing: {
-          inheritParentPricing: v.inheritParentPricing,
-          salePriceCents: effectiveSalePriceCents,
-          costPriceCents: effectiveCostPriceCents,
-          salePriceInherited:
-            v.inheritParentPricing && v.salePriceOverrideCents === null,
-          costPriceInherited:
-            v.inheritParentPricing && v.costPriceOverrideCents === null,
-        },
+        effectivePricing: pricingBreakdown,
+        priceBookRuleCount: directRules.length,
+        priceBookRules: directRules.map((r) => ({
+          id: r.id,
+          priceBookId: r.priceBookId,
+          priceBookCode: r.priceBook.code,
+          priceBookName: r.priceBook.name,
+          direction: r.priceBook.direction,
+          currency: r.priceBook.currency,
+          customerSegment: r.priceBook.customerSegment,
+          name: r.name,
+          pricingModel: r.pricingModel,
+          baseUnitPriceCents: r.baseUnitPriceCents,
+          minQuantity: r.minQuantity,
+          maxQuantity: r.maxQuantity,
+          priority: r.priority,
+          isActive: r.isActive,
+        })),
         stockSummary: {
           onHandQty,
           reservedQty,
@@ -1365,6 +1678,24 @@ export class VariantsService {
         ...template,
         addonGroups: templateAddonGroups,
         effectiveEngineering: templateEngineering,
+        templatePriceBookRules: (priceRulesByItemId.get(template.id) ?? []).map(
+          (r) => ({
+            id: r.id,
+            priceBookId: r.priceBookId,
+            priceBookCode: r.priceBook.code,
+            priceBookName: r.priceBook.name,
+            direction: r.priceBook.direction,
+            currency: r.priceBook.currency,
+            name: r.name,
+            pricingModel: r.pricingModel,
+            baseUnitPriceCents: r.baseUnitPriceCents,
+            minQuantity: r.minQuantity,
+            maxQuantity: r.maxQuantity,
+            priority: r.priority,
+            isActive: r.isActive,
+          }),
+        ),
+        outOfSyncDeltaCount,
         variants: enrichedVariants,
         stockSummary: {
           totalOnHandQty: aggregateOnHandQty,
@@ -1474,16 +1805,32 @@ export class VariantsService {
           );
         }
 
+        const templateDeltaMap = buildTemplateDeltaLookup(
+          template.templateOptions,
+        );
         dimensionLists.push(
-          selectedVals.map((val) => ({
-            optionId: opt.id,
-            optionCode: opt.code,
-            optionName: opt.name,
-            optionValueId: val.id,
-            valueCode: val.code,
-            valueLabel: val.label,
-            swatchHex: val.swatchHex,
-          })),
+          selectedVals.map((val) => {
+            const tplOv = templateDeltaMap.get(`${opt.id}:${val.id}`);
+            return {
+              optionId: opt.id,
+              optionCode: opt.code,
+              optionName: opt.name,
+              optionValueId: val.id,
+              valueCode: val.code,
+              valueLabel: val.label,
+              swatchHex: val.swatchHex,
+              orgPriceDeltaCents: val.priceDeltaCents,
+              orgPriceDeltaBps: val.priceDeltaBps,
+              orgCostDeltaCents: val.costDeltaCents,
+              orgCostDeltaBps: val.costDeltaBps,
+              orgWeightDeltaGrams: val.weightDeltaGrams,
+              templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+              templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+              templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+            };
+          }),
         );
       }
     } else {
@@ -1493,6 +1840,9 @@ export class VariantsService {
         );
       }
       for (const tplOpt of template.templateOptions) {
+        const avByValId = new Map(
+          tplOpt.allowedValues.map((av) => [av.optionValueId, av]),
+        );
         const vals =
           tplOpt.allowedValues.length > 0
             ? tplOpt.allowedValues
@@ -1507,15 +1857,28 @@ export class VariantsService {
         }
 
         dimensionLists.push(
-          vals.map((val) => ({
-            optionId: tplOpt.option.id,
-            optionCode: tplOpt.option.code,
-            optionName: tplOpt.option.name,
-            optionValueId: val.id,
-            valueCode: val.code,
-            valueLabel: val.label,
-            swatchHex: val.swatchHex,
-          })),
+          vals.map((val) => {
+            const av = avByValId.get(val.id);
+            return {
+              optionId: tplOpt.option.id,
+              optionCode: tplOpt.option.code,
+              optionName: tplOpt.option.name,
+              optionValueId: val.id,
+              valueCode: val.code,
+              valueLabel: val.label,
+              swatchHex: val.swatchHex,
+              orgPriceDeltaCents: val.priceDeltaCents,
+              orgPriceDeltaBps: val.priceDeltaBps,
+              orgCostDeltaCents: val.costDeltaCents,
+              orgCostDeltaBps: val.costDeltaBps,
+              orgWeightDeltaGrams: val.weightDeltaGrams,
+              templatePriceDeltaCents: av?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: av?.priceDeltaBps ?? null,
+              templateCostDeltaCents: av?.costDeltaCents ?? null,
+              templateCostDeltaBps: av?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: av?.weightDeltaGrams ?? null,
+            };
+          }),
         );
       }
     }
@@ -1552,6 +1915,33 @@ export class VariantsService {
         input.namePattern,
       );
 
+      const deltaTotals = resolveEffectiveVariantDeltas(attrs);
+      const suggestedSalePriceCents = computeDeltaAdjustedPriceCents(
+        template.salePriceCents,
+        deltaTotals.saleFlatDeltaCents,
+        deltaTotals.saleBpsDelta,
+      );
+      const suggestedCostPriceCents = computeDeltaAdjustedPriceCents(
+        template.costPriceCents,
+        deltaTotals.costFlatDeltaCents,
+        deltaTotals.costBpsDelta,
+      );
+      const suggestedWeightGrams = computeDeltaAdjustedWeightGrams(
+        template.weightGrams,
+        deltaTotals.weightDeltaGrams,
+      );
+
+      const pricingMeta = {
+        suggestedSalePriceCents,
+        suggestedCostPriceCents,
+        suggestedWeightGrams,
+        saleFlatDeltaCents: deltaTotals.saleFlatDeltaCents,
+        saleBpsDelta: deltaTotals.saleBpsDelta,
+        costFlatDeltaCents: deltaTotals.costFlatDeltaCents,
+        costBpsDelta: deltaTotals.costBpsDelta,
+        weightDeltaGrams: deltaTotals.weightDeltaGrams,
+      };
+
       const existingVariant = existingByKey.get(variantKey);
       if (existingVariant) {
         return {
@@ -1559,6 +1949,7 @@ export class VariantsService {
           attributes: attrs,
           suggestedSku,
           suggestedName,
+          ...pricingMeta,
           status: "EXISTING",
           existingItemId: existingVariant.id,
           existingSku: existingVariant.sku,
@@ -1572,6 +1963,7 @@ export class VariantsService {
           attributes: attrs,
           suggestedSku,
           suggestedName,
+          ...pricingMeta,
           status: "CONFLICT",
           conflictReason: `SKU "${suggestedSku}" already belongs to item (${skuOwner.id}).`,
         };
@@ -1583,6 +1975,7 @@ export class VariantsService {
           attributes: attrs,
           suggestedSku,
           suggestedName,
+          ...pricingMeta,
           status: "CONFLICT",
           conflictReason: `Duplicate generated SKU "${suggestedSku}" within matrix batch.`,
         };
@@ -1594,6 +1987,7 @@ export class VariantsService {
         attributes: attrs,
         suggestedSku,
         suggestedName,
+        ...pricingMeta,
         status: "CREATE",
       };
     });
@@ -1682,10 +2076,38 @@ export class VariantsService {
       const costPriceOverrideCents = ov?.costPriceOverrideCents ?? null;
       const effectiveSalePrice =
         salePriceOverrideCents ??
-        (inheritParentPricing ? template.salePriceCents : 0);
+        (inheritParentPricing ? entry.suggestedSalePriceCents : 0);
       const effectiveCostPrice =
         costPriceOverrideCents ??
-        (inheritParentPricing ? template.costPriceCents : 0);
+        (inheritParentPricing ? entry.suggestedCostPriceCents : 0);
+      const barcode = normalizeBarcode(ov?.barcode);
+      const imageUrl = validateSafeImageUrl(ov?.imageUrl ?? template.imageUrl);
+      const weightGrams =
+        ov?.weightGrams !== undefined
+          ? ov.weightGrams
+          : entry.suggestedWeightGrams;
+      const lengthMm =
+        ov?.lengthMm !== undefined ? ov.lengthMm : template.lengthMm;
+      const widthMm =
+        ov?.widthMm !== undefined ? ov.widthMm : template.widthMm;
+      const heightMm =
+        ov?.heightMm !== undefined ? ov.heightMm : template.heightMm;
+      const shippingClass =
+        ov?.shippingClass !== undefined
+          ? ov.shippingClass?.trim() || null
+          : template.shippingClass;
+      const visibleInPos =
+        ov?.visibleInPos ??
+        input.defaultVisibleInPos ??
+        template.visibleInPos;
+      const visibleInB2b =
+        ov?.visibleInB2b ??
+        input.defaultVisibleInB2b ??
+        template.visibleInB2b;
+      const visibleOnline =
+        ov?.visibleOnline ??
+        input.defaultVisibleOnline ??
+        template.visibleOnline;
 
       const trackInventory =
         ov?.trackInventory ??
@@ -1713,6 +2135,16 @@ export class VariantsService {
           currency: template.currency,
           salePriceCents: effectiveSalePrice,
           costPriceCents: effectiveCostPrice,
+          barcode,
+          imageUrl,
+          weightGrams,
+          lengthMm,
+          widthMm,
+          heightMm,
+          shippingClass,
+          visibleInPos,
+          visibleInB2b,
+          visibleOnline,
           trackInventory,
           allowNegativeStock,
           reorderPoint,
@@ -1966,15 +2398,92 @@ export class VariantsService {
         const name =
           input.name?.trim() || buildSuggestedName(template.name, resolvedAttrs);
 
+        const tplOptsWithValues = await tx.itemTemplateOption.findMany({
+          where: { organizationId, templateItemId: template.id },
+          include: { allowedValues: true },
+        });
+        const optValueRows = await tx.variantOptionValue.findMany({
+          where: {
+            organizationId,
+            id: { in: resolvedAttrs.map((a) => a.optionValueId) },
+          },
+        });
+        const optValueMap = new Map(optValueRows.map((v) => [v.id, v]));
+        const tplDeltaMap = buildTemplateDeltaLookup(tplOptsWithValues);
+        const deltaTotals = resolveEffectiveVariantDeltas(
+          resolvedAttrs.map((attr) => {
+            const ovRow = optValueMap.get(attr.optionValueId);
+            const tplOv = tplDeltaMap.get(
+              `${attr.optionId}:${attr.optionValueId}`,
+            );
+            return {
+              optionId: attr.optionId,
+              optionValueId: attr.optionValueId,
+              optionCode: attr.optionCode,
+              optionName: attr.optionName,
+              valueCode: attr.valueCode,
+              valueLabel: attr.valueLabel,
+              swatchHex: attr.swatchHex,
+              orgPriceDeltaCents: ovRow?.priceDeltaCents ?? 0,
+              orgPriceDeltaBps: ovRow?.priceDeltaBps ?? 0,
+              orgCostDeltaCents: ovRow?.costDeltaCents ?? 0,
+              orgCostDeltaBps: ovRow?.costDeltaBps ?? 0,
+              orgWeightDeltaGrams: ovRow?.weightDeltaGrams ?? 0,
+              templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+              templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+              templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+            };
+          }),
+        );
+
         const inheritParentPricing = input.inheritParentPricing ?? true;
         const salePriceOverrideCents = input.salePriceOverrideCents ?? null;
         const costPriceOverrideCents = input.costPriceOverrideCents ?? null;
         const effectiveSalePrice =
           salePriceOverrideCents ??
-          (inheritParentPricing ? template.salePriceCents : 0);
+          (inheritParentPricing
+            ? computeDeltaAdjustedPriceCents(
+                template.salePriceCents,
+                deltaTotals.saleFlatDeltaCents,
+                deltaTotals.saleBpsDelta,
+              )
+            : 0);
         const effectiveCostPrice =
           costPriceOverrideCents ??
-          (inheritParentPricing ? template.costPriceCents : 0);
+          (inheritParentPricing
+            ? computeDeltaAdjustedPriceCents(
+                template.costPriceCents,
+                deltaTotals.costFlatDeltaCents,
+                deltaTotals.costBpsDelta,
+              )
+            : 0);
+
+        const barcode = normalizeBarcode(input.barcode);
+        const imageUrl = validateSafeImageUrl(
+          input.imageUrl !== undefined ? input.imageUrl : template.imageUrl,
+        );
+        const weightGrams =
+          input.weightGrams !== undefined
+            ? input.weightGrams
+            : computeDeltaAdjustedWeightGrams(
+                template.weightGrams,
+                deltaTotals.weightDeltaGrams,
+              );
+        const lengthMm =
+          input.lengthMm !== undefined ? input.lengthMm : template.lengthMm;
+        const widthMm =
+          input.widthMm !== undefined ? input.widthMm : template.widthMm;
+        const heightMm =
+          input.heightMm !== undefined ? input.heightMm : template.heightMm;
+        const shippingClass =
+          input.shippingClass !== undefined
+            ? input.shippingClass?.trim() || null
+            : template.shippingClass;
+        const visibleInPos = input.visibleInPos ?? template.visibleInPos;
+        const visibleInB2b = input.visibleInB2b ?? template.visibleInB2b;
+        const visibleOnline = input.visibleOnline ?? template.visibleOnline;
 
         const trackInventory =
           input.trackInventory ?? template.type !== ItemType.SERVICE;
@@ -2006,6 +2515,16 @@ export class VariantsService {
             currency: template.currency,
             salePriceCents: effectiveSalePrice,
             costPriceCents: effectiveCostPrice,
+            barcode,
+            imageUrl,
+            weightGrams,
+            lengthMm,
+            widthMm,
+            heightMm,
+            shippingClass,
+            visibleInPos,
+            visibleInB2b,
+            visibleOnline,
             trackInventory,
             allowNegativeStock: trackInventory
               ? (input.allowNegativeStock ?? false)
@@ -2154,16 +2673,57 @@ export class VariantsService {
       );
     }
 
-    const effectiveSalePriceCents =
-      variant.salePriceOverrideCents ??
-      (variant.inheritParentPricing
-        ? template.salePriceCents
-        : variant.salePriceCents);
-    const effectiveCostPriceCents =
-      variant.costPriceOverrideCents ??
-      (variant.inheritParentPricing
-        ? template.costPriceCents
-        : variant.costPriceCents);
+    const templateOptions = await this.prismaService.raw.itemTemplateOption.findMany({
+      where: { organizationId, templateItemId: templateId },
+      include: { allowedValues: true },
+    });
+    const templateDeltaMap = buildTemplateDeltaLookup(templateOptions);
+    const optValueRows = await this.prismaService.raw.variantOptionValue.findMany({
+      where: {
+        organizationId,
+        id: { in: variant.variantAttributes.map((a) => a.optionValueId) },
+      },
+    });
+    const optValueMap = new Map(optValueRows.map((v) => [v.id, v]));
+    const deltaTotals = resolveEffectiveVariantDeltas(
+      variant.variantAttributes.map((attr) => {
+        const ovRow = optValueMap.get(attr.optionValueId);
+        const tplOv = templateDeltaMap.get(
+          `${attr.optionId}:${attr.optionValueId}`,
+        );
+        return {
+          optionId: attr.optionId,
+          optionValueId: attr.optionValueId,
+          optionCode: attr.option.code,
+          optionName: attr.option.name,
+          valueCode: attr.optionValue.code,
+          valueLabel: attr.optionValue.label,
+          swatchHex: attr.optionValue.swatchHex,
+          orgPriceDeltaCents: ovRow?.priceDeltaCents ?? 0,
+          orgPriceDeltaBps: ovRow?.priceDeltaBps ?? 0,
+          orgCostDeltaCents: ovRow?.costDeltaCents ?? 0,
+          orgCostDeltaBps: ovRow?.costDeltaBps ?? 0,
+          orgWeightDeltaGrams: ovRow?.weightDeltaGrams ?? 0,
+          templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+          templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+          templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+          templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+          templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+        };
+      }),
+    );
+
+    const effectivePricing = computeVariantPricingBreakdown({
+      templateBaseSaleCents: template.salePriceCents,
+      templateBaseCostCents: template.costPriceCents,
+      templateBaseWeightGrams: template.weightGrams,
+      variantSalePriceCents: variant.salePriceCents,
+      variantCostPriceCents: variant.costPriceCents,
+      inheritParentPricing: variant.inheritParentPricing,
+      salePriceOverrideCents: variant.salePriceOverrideCents,
+      costPriceOverrideCents: variant.costPriceOverrideCents,
+      deltaTotals,
+    });
 
     const [addonGroups, effectiveEngineering] = await Promise.all([
       this.addonsService
@@ -2187,15 +2747,7 @@ export class VariantsService {
         ...variant,
         addonGroups,
         effectiveEngineering,
-        effectivePricing: {
-          inheritParentPricing: variant.inheritParentPricing,
-          salePriceCents: effectiveSalePriceCents,
-          costPriceCents: effectiveCostPriceCents,
-          salePriceInherited:
-            variant.inheritParentPricing && variant.salePriceOverrideCents === null,
-          costPriceInherited:
-            variant.inheritParentPricing && variant.costPriceOverrideCents === null,
-        },
+        effectivePricing,
       },
     };
   }
@@ -2239,22 +2791,68 @@ export class VariantsService {
     }
 
     const parent = variant.parentItem;
-    const effectiveSalePriceCents =
-      variant.salePriceOverrideCents ??
-      (variant.inheritParentPricing && parent
-        ? parent.salePriceCents
-        : variant.salePriceCents);
-    const effectiveCostPriceCents =
-      variant.costPriceOverrideCents ??
-      (variant.inheritParentPricing && parent
-        ? parent.costPriceCents
-        : variant.costPriceCents);
+    const templateOptions = parent
+      ? await this.prismaService.raw.itemTemplateOption.findMany({
+          where: { organizationId, templateItemId: parent.id },
+          include: { allowedValues: true },
+        })
+      : [];
+    const templateDeltaMap = buildTemplateDeltaLookup(templateOptions);
+    const optValueRows =
+      variant.variantAttributes.length > 0
+        ? await this.prismaService.raw.variantOptionValue.findMany({
+            where: {
+              organizationId,
+              id: { in: variant.variantAttributes.map((a) => a.optionValueId) },
+            },
+          })
+        : [];
+    const optValueMap = new Map(optValueRows.map((v) => [v.id, v]));
+    const deltaTotals = resolveEffectiveVariantDeltas(
+      variant.variantAttributes.map((attr) => {
+        const ovRow = optValueMap.get(attr.optionValueId);
+        const tplOv = templateDeltaMap.get(
+          `${attr.optionId}:${attr.optionValueId}`,
+        );
+        return {
+          optionId: attr.optionId,
+          optionValueId: attr.optionValueId,
+          optionCode: attr.option.code,
+          optionName: attr.option.name,
+          valueCode: attr.optionValue.code,
+          valueLabel: attr.optionValue.label,
+          swatchHex: attr.optionValue.swatchHex,
+          orgPriceDeltaCents: ovRow?.priceDeltaCents ?? 0,
+          orgPriceDeltaBps: ovRow?.priceDeltaBps ?? 0,
+          orgCostDeltaCents: ovRow?.costDeltaCents ?? 0,
+          orgCostDeltaBps: ovRow?.costDeltaBps ?? 0,
+          orgWeightDeltaGrams: ovRow?.weightDeltaGrams ?? 0,
+          templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+          templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+          templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+          templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+          templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+        };
+      }),
+    );
+
+    const effectivePricing = computeVariantPricingBreakdown({
+      templateBaseSaleCents: parent?.salePriceCents ?? variant.salePriceCents,
+      templateBaseCostCents: parent?.costPriceCents ?? variant.costPriceCents,
+      templateBaseWeightGrams: parent?.weightGrams ?? variant.weightGrams,
+      variantSalePriceCents: variant.salePriceCents,
+      variantCostPriceCents: variant.costPriceCents,
+      inheritParentPricing: variant.inheritParentPricing,
+      salePriceOverrideCents: variant.salePriceOverrideCents,
+      costPriceOverrideCents: variant.costPriceOverrideCents,
+      deltaTotals,
+    });
 
     const ownPackCodes = new Set(variant.packs.map((p) => p.code));
     const inheritedPacks =
       parent?.packs.filter((p) => !ownPackCodes.has(p.code)) ?? [];
 
-    const [addonGroups, effectiveEngineering] = await Promise.all([
+    const [addonGroups, effectiveEngineering, priceRules] = await Promise.all([
       this.addonsService
         ? this.addonsService.resolveEffectiveAddonsForItemInTx(
             this.prismaService.raw,
@@ -2267,6 +2865,26 @@ export class VariantsService {
         organizationId,
         variant.id,
       ),
+      this.prismaService.raw.priceRule.findMany({
+        where: {
+          organizationId,
+          isActive: true,
+          itemId: variant.id,
+        },
+        include: {
+          priceBook: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              direction: true,
+              currency: true,
+              customerSegment: true,
+            },
+          },
+        },
+        orderBy: [{ priority: "asc" }],
+      }),
     ]);
 
     return {
@@ -2274,19 +2892,8 @@ export class VariantsService {
       variant,
       addonGroups,
       effectiveEngineering,
-      effectivePricing: {
-        inheritParentPricing: variant.inheritParentPricing,
-        salePriceCents: effectiveSalePriceCents,
-        costPriceCents: effectiveCostPriceCents,
-        salePriceInherited:
-          Boolean(parent) &&
-          variant.inheritParentPricing &&
-          variant.salePriceOverrideCents === null,
-        costPriceInherited:
-          Boolean(parent) &&
-          variant.inheritParentPricing &&
-          variant.costPriceOverrideCents === null,
-      },
+      effectivePricing,
+      priceBookRules: priceRules,
       inheritedPacks,
     };
   }
@@ -2307,7 +2914,18 @@ export class VariantsService {
             organizationId,
             variantKind: ItemVariantKind.VARIANT,
           },
-          include: { parentItem: true },
+          include: {
+            parentItem: {
+              include: {
+                templateOptions: { include: { allowedValues: true } },
+              },
+            },
+            variantAttributes: {
+              include: {
+                optionValue: true,
+              },
+            },
+          },
         });
         if (!existing) {
           throw new NotFoundException("Product variant was not found.");
@@ -2326,6 +2944,31 @@ export class VariantsService {
           );
         }
 
+        const tplDeltaMap = buildTemplateDeltaLookup(
+          existing.parentItem?.templateOptions ?? [],
+        );
+        const deltaTotals = resolveEffectiveVariantDeltas(
+          existing.variantAttributes.map((attr) => {
+            const tplOv = tplDeltaMap.get(
+              `${attr.optionId}:${attr.optionValueId}`,
+            );
+            return {
+              optionId: attr.optionId,
+              optionValueId: attr.optionValueId,
+              orgPriceDeltaCents: attr.optionValue.priceDeltaCents,
+              orgPriceDeltaBps: attr.optionValue.priceDeltaBps,
+              orgCostDeltaCents: attr.optionValue.costDeltaCents,
+              orgCostDeltaBps: attr.optionValue.costDeltaBps,
+              orgWeightDeltaGrams: attr.optionValue.weightDeltaGrams,
+              templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+              templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+              templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+            };
+          }),
+        );
+
         const nextInherit =
           input.inheritParentPricing !== undefined
             ? input.inheritParentPricing
@@ -2342,13 +2985,30 @@ export class VariantsService {
         const nextEffectiveSale =
           nextSaleOverride ??
           (nextInherit && existing.parentItem
-            ? existing.parentItem.salePriceCents
+            ? computeDeltaAdjustedPriceCents(
+                existing.parentItem.salePriceCents,
+                deltaTotals.saleFlatDeltaCents,
+                deltaTotals.saleBpsDelta,
+              )
             : existing.salePriceCents);
         const nextEffectiveCost =
           nextCostOverride ??
           (nextInherit && existing.parentItem
-            ? existing.parentItem.costPriceCents
+            ? computeDeltaAdjustedPriceCents(
+                existing.parentItem.costPriceCents,
+                deltaTotals.costFlatDeltaCents,
+                deltaTotals.costBpsDelta,
+              )
             : existing.costPriceCents);
+
+        const nextBarcode =
+          input.barcode !== undefined
+            ? normalizeBarcode(input.barcode)
+            : undefined;
+        const nextImageUrl =
+          input.imageUrl !== undefined
+            ? validateSafeImageUrl(input.imageUrl)
+            : undefined;
 
         const nextTrackInventory =
           input.trackInventory !== undefined
@@ -2381,6 +3041,26 @@ export class VariantsService {
               ? { description: input.description }
               : {}),
             ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(nextBarcode !== undefined ? { barcode: nextBarcode } : {}),
+            ...(nextImageUrl !== undefined ? { imageUrl: nextImageUrl } : {}),
+            ...(input.weightGrams !== undefined
+              ? { weightGrams: input.weightGrams }
+              : {}),
+            ...(input.lengthMm !== undefined ? { lengthMm: input.lengthMm } : {}),
+            ...(input.widthMm !== undefined ? { widthMm: input.widthMm } : {}),
+            ...(input.heightMm !== undefined ? { heightMm: input.heightMm } : {}),
+            ...(input.shippingClass !== undefined
+              ? { shippingClass: input.shippingClass?.trim() || null }
+              : {}),
+            ...(input.visibleInPos !== undefined
+              ? { visibleInPos: input.visibleInPos }
+              : {}),
+            ...(input.visibleInB2b !== undefined
+              ? { visibleInB2b: input.visibleInB2b }
+              : {}),
+            ...(input.visibleOnline !== undefined
+              ? { visibleOnline: input.visibleOnline }
+              : {}),
             ...(input.tags !== undefined
               ? { tags: normalizeTags(input.tags) }
               : {}),
@@ -2421,7 +3101,17 @@ export class VariantsService {
                   select: { id: true, code: true, name: true, displayType: true },
                 },
                 optionValue: {
-                  select: { id: true, code: true, label: true, swatchHex: true },
+                  select: {
+                    id: true,
+                    code: true,
+                    label: true,
+                    swatchHex: true,
+                    priceDeltaCents: true,
+                    priceDeltaBps: true,
+                    costDeltaCents: true,
+                    costDeltaBps: true,
+                    weightDeltaGrams: true,
+                  },
                 },
               },
             },
@@ -2451,6 +3141,18 @@ export class VariantsService {
                 from: existing.salePriceCents,
                 to: nextEffectiveSale,
               },
+              costPriceCents: {
+                from: existing.costPriceCents,
+                to: nextEffectiveCost,
+              },
+              barcode: {
+                from: existing.barcode,
+                to: item.barcode,
+              },
+              visibleInPos: {
+                from: existing.visibleInPos,
+                to: item.visibleInPos,
+              },
             } as unknown as Prisma.InputJsonValue,
             reason: input.reason ?? null,
             actorUserId: tenant.userId,
@@ -2479,6 +3181,12 @@ export class VariantsService {
       return updated;
     } catch (error) {
       if (isUniqueConstraintError(error)) {
+        const msg = String((error as { message?: unknown }).message ?? "");
+        if (msg.includes("barcode")) {
+          throw new ConflictException(
+            `Barcode "${input.barcode?.trim()}" is already assigned to another item in this organization.`,
+          );
+        }
         throw new ConflictException(
           `An item with SKU "${input.sku?.trim()}" already exists in this organization.`,
         );
@@ -2506,10 +3214,14 @@ export class VariantsService {
           organizationId,
           variantKind: ItemVariantKind.TEMPLATE,
         },
+        include: {
+          templateOptions: { include: { allowedValues: true } },
+        },
       });
       if (!template) {
         throw new NotFoundException("Product template was not found.");
       }
+      const templateDeltaMap = buildTemplateDeltaLookup(template.templateOptions);
 
       const variants = await tx.item.findMany({
         where: {
@@ -2518,12 +3230,38 @@ export class VariantsService {
           variantKind: ItemVariantKind.VARIANT,
           id: { in: uniqueIds },
         },
+        include: {
+          variantAttributes: { include: { optionValue: true } },
+        },
       });
       if (variants.length !== uniqueIds.length) {
         throw new BadRequestException(
           "One or more variantIds do not belong to the specified template.",
         );
       }
+
+      const resolveDeltaTotals = (v: (typeof variants)[number]): VariantDeltaTotals =>
+        resolveEffectiveVariantDeltas(
+          v.variantAttributes.map((attr) => {
+            const tplOv = templateDeltaMap.get(
+              `${attr.optionId}:${attr.optionValueId}`,
+            );
+            return {
+              optionId: attr.optionId,
+              optionValueId: attr.optionValueId,
+              orgPriceDeltaCents: attr.optionValue.priceDeltaCents,
+              orgPriceDeltaBps: attr.optionValue.priceDeltaBps,
+              orgCostDeltaCents: attr.optionValue.costDeltaCents,
+              orgCostDeltaBps: attr.optionValue.costDeltaBps,
+              orgWeightDeltaGrams: attr.optionValue.weightDeltaGrams,
+              templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+              templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+              templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+            };
+          }),
+        );
 
       const results = [];
       for (const existing of variants) {
@@ -2533,30 +3271,118 @@ export class VariantsService {
           );
         }
 
-        const nextInherit =
+        const deltaTotals = resolveDeltaTotals(existing);
+        const calcSale = computeDeltaAdjustedPriceCents(
+          template.salePriceCents,
+          deltaTotals.saleFlatDeltaCents,
+          deltaTotals.saleBpsDelta,
+        );
+        const calcCost = computeDeltaAdjustedPriceCents(
+          template.costPriceCents,
+          deltaTotals.costFlatDeltaCents,
+          deltaTotals.costBpsDelta,
+        );
+
+        let nextInherit =
           input.inheritParentPricing !== undefined
             ? input.inheritParentPricing
             : existing.inheritParentPricing;
-        const nextSaleOverride =
+        let nextSaleOverride =
           input.salePriceOverrideCents !== undefined
             ? input.salePriceOverrideCents
             : existing.salePriceOverrideCents;
-        const nextCostOverride =
+        let nextCostOverride =
           input.costPriceOverrideCents !== undefined
             ? input.costPriceOverrideCents
             : existing.costPriceOverrideCents;
+
+        const baseCurrentSale =
+          existing.salePriceOverrideCents ?? existing.salePriceCents;
+        if (input.salePriceAdjustmentMode === "RESET_TO_DELTA_CALC") {
+          nextInherit = true;
+          nextSaleOverride = null;
+        } else if (
+          input.salePriceAdjustmentMode === "SET_FIXED" &&
+          input.salePriceAdjustmentValue !== undefined
+        ) {
+          nextSaleOverride = Math.max(0, Math.round(input.salePriceAdjustmentValue));
+        } else if (
+          input.salePriceAdjustmentMode === "FLAT_DELTA" &&
+          input.salePriceAdjustmentValue !== undefined
+        ) {
+          nextSaleOverride = Math.max(
+            0,
+            Math.round(baseCurrentSale + input.salePriceAdjustmentValue),
+          );
+        } else if (
+          input.salePriceAdjustmentMode === "PERCENT_DELTA" &&
+          input.salePriceAdjustmentValue !== undefined
+        ) {
+          nextSaleOverride = Math.max(
+            0,
+            Math.round(
+              baseCurrentSale +
+                (baseCurrentSale * input.salePriceAdjustmentValue) / 10_000,
+            ),
+          );
+        }
+
+        const baseCurrentCost =
+          existing.costPriceOverrideCents ?? existing.costPriceCents;
+        if (input.costPriceAdjustmentMode === "RESET_TO_DELTA_CALC") {
+          nextInherit = true;
+          nextCostOverride = null;
+        } else if (
+          input.costPriceAdjustmentMode === "SET_FIXED" &&
+          input.costPriceAdjustmentValue !== undefined
+        ) {
+          nextCostOverride = Math.max(0, Math.round(input.costPriceAdjustmentValue));
+        } else if (
+          input.costPriceAdjustmentMode === "FLAT_DELTA" &&
+          input.costPriceAdjustmentValue !== undefined
+        ) {
+          nextCostOverride = Math.max(
+            0,
+            Math.round(baseCurrentCost + input.costPriceAdjustmentValue),
+          );
+        } else if (
+          input.costPriceAdjustmentMode === "PERCENT_DELTA" &&
+          input.costPriceAdjustmentValue !== undefined
+        ) {
+          nextCostOverride = Math.max(
+            0,
+            Math.round(
+              baseCurrentCost +
+                (baseCurrentCost * input.costPriceAdjustmentValue) / 10_000,
+            ),
+          );
+        }
+
         const nextEffectiveSale =
-          nextSaleOverride ??
-          (nextInherit ? template.salePriceCents : existing.salePriceCents);
+          nextSaleOverride ?? (nextInherit ? calcSale : existing.salePriceCents);
         const nextEffectiveCost =
-          nextCostOverride ??
-          (nextInherit ? template.costPriceCents : existing.costPriceCents);
+          nextCostOverride ?? (nextInherit ? calcCost : existing.costPriceCents);
 
         const nextVersion = existing.version + 1;
         const item = await tx.item.update({
           where: { id: existing.id },
           data: {
             ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.shippingClass !== undefined
+              ? { shippingClass: input.shippingClass?.trim() || null }
+              : {}),
+            ...(input.weightGrams !== undefined
+              ? { weightGrams: input.weightGrams }
+              : {}),
+            ...(input.visibleInPos !== undefined
+              ? { visibleInPos: input.visibleInPos }
+              : {}),
+            ...(input.visibleInB2b !== undefined
+              ? { visibleInB2b: input.visibleInB2b }
+              : {}),
+            ...(input.visibleOnline !== undefined
+              ? { visibleOnline: input.visibleOnline }
+              : {}),
             ...(existing.trackInventory && input.allowNegativeStock !== undefined
               ? { allowNegativeStock: input.allowNegativeStock }
               : {}),
@@ -2587,6 +3413,18 @@ export class VariantsService {
               costPriceOverrideCents: {
                 from: existing.costPriceOverrideCents,
                 to: nextCostOverride,
+              },
+              salePriceCents: {
+                from: existing.salePriceCents,
+                to: nextEffectiveSale,
+              },
+              costPriceCents: {
+                from: existing.costPriceCents,
+                to: nextEffectiveCost,
+              },
+              visibleInPos: {
+                from: existing.visibleInPos,
+                to: item.visibleInPos,
               },
             } as unknown as Prisma.InputJsonValue,
             reason: input.reason ?? "Bulk variant update",
@@ -2625,5 +3463,215 @@ export class VariantsService {
       updatedCount: updated.length,
       variants: updated,
     };
+  }
+
+  async recalculateTemplatePricing(
+    tenant: AuthenticatedOrganization,
+    templateId: string,
+    input: RecalculateTemplatePricingInput,
+    ipAddress?: string,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    const dryRun = input.dryRun ?? true;
+    const includeOverrides = input.includeOverrides ?? false;
+
+    const result = await this.prismaService.raw.$transaction(async (tx) => {
+      const template = await tx.item.findFirst({
+        where: {
+          id: templateId,
+          organizationId,
+          variantKind: ItemVariantKind.TEMPLATE,
+        },
+        include: {
+          templateOptions: { include: { allowedValues: true } },
+          variants: {
+            where: { status: { not: ItemStatus.ARCHIVED } },
+            orderBy: { sku: "asc" },
+            include: {
+              variantAttributes: { include: { optionValue: true } },
+            },
+          },
+        },
+      });
+      if (!template) {
+        throw new NotFoundException("Product template was not found.");
+      }
+
+      const templateDeltaMap = buildTemplateDeltaLookup(template.templateOptions);
+      const changes: Array<{
+        variantId: string;
+        sku: string;
+        name: string;
+        hadOverride: boolean;
+        previousSalePriceCents: number;
+        nextSalePriceCents: number;
+        previousCostPriceCents: number;
+        nextCostPriceCents: number;
+        previousWeightGrams: number | null;
+        nextWeightGrams: number | null;
+        saleFlatDeltaCents: number;
+        saleBpsDelta: number;
+        changed: boolean;
+      }> = [];
+
+      let appliedCount = 0;
+
+      for (const variant of template.variants) {
+        const hasOverride =
+          variant.salePriceOverrideCents !== null ||
+          variant.costPriceOverrideCents !== null ||
+          !variant.inheritParentPricing;
+
+        const deltaTotals = resolveEffectiveVariantDeltas(
+          variant.variantAttributes.map((attr) => {
+            const tplOv = templateDeltaMap.get(
+              `${attr.optionId}:${attr.optionValueId}`,
+            );
+            return {
+              optionId: attr.optionId,
+              optionValueId: attr.optionValueId,
+              orgPriceDeltaCents: attr.optionValue.priceDeltaCents,
+              orgPriceDeltaBps: attr.optionValue.priceDeltaBps,
+              orgCostDeltaCents: attr.optionValue.costDeltaCents,
+              orgCostDeltaBps: attr.optionValue.costDeltaBps,
+              orgWeightDeltaGrams: attr.optionValue.weightDeltaGrams,
+              templatePriceDeltaCents: tplOv?.priceDeltaCents ?? null,
+              templatePriceDeltaBps: tplOv?.priceDeltaBps ?? null,
+              templateCostDeltaCents: tplOv?.costDeltaCents ?? null,
+              templateCostDeltaBps: tplOv?.costDeltaBps ?? null,
+              templateWeightDeltaGrams: tplOv?.weightDeltaGrams ?? null,
+            };
+          }),
+        );
+
+        const nextSale = computeDeltaAdjustedPriceCents(
+          template.salePriceCents,
+          deltaTotals.saleFlatDeltaCents,
+          deltaTotals.saleBpsDelta,
+        );
+        const nextCost = computeDeltaAdjustedPriceCents(
+          template.costPriceCents,
+          deltaTotals.costFlatDeltaCents,
+          deltaTotals.costBpsDelta,
+        );
+        const nextWeight = computeDeltaAdjustedWeightGrams(
+          template.weightGrams,
+          deltaTotals.weightDeltaGrams,
+        );
+
+        const eligible = includeOverrides || !hasOverride;
+        const saleChanged =
+          (includeOverrides || variant.salePriceOverrideCents === null) &&
+          variant.salePriceCents !== nextSale;
+        const costChanged =
+          (includeOverrides || variant.costPriceOverrideCents === null) &&
+          variant.costPriceCents !== nextCost;
+        const weightChanged = variant.weightGrams !== nextWeight;
+        const overrideCleared = includeOverrides && hasOverride;
+        const changed =
+          eligible && (saleChanged || costChanged || weightChanged || overrideCleared);
+
+        changes.push({
+          variantId: variant.id,
+          sku: variant.sku,
+          name: variant.name,
+          hadOverride: hasOverride,
+          previousSalePriceCents: variant.salePriceCents,
+          nextSalePriceCents: eligible ? nextSale : variant.salePriceCents,
+          previousCostPriceCents: variant.costPriceCents,
+          nextCostPriceCents: eligible ? nextCost : variant.costPriceCents,
+          previousWeightGrams: variant.weightGrams,
+          nextWeightGrams: eligible ? nextWeight : variant.weightGrams,
+          saleFlatDeltaCents: deltaTotals.saleFlatDeltaCents,
+          saleBpsDelta: deltaTotals.saleBpsDelta,
+          changed,
+        });
+
+        if (!dryRun && changed) {
+          const nextVersion = variant.version + 1;
+          await tx.item.update({
+            where: { id: variant.id },
+            data: {
+              inheritParentPricing: true,
+              salePriceOverrideCents: includeOverrides
+                ? null
+                : variant.salePriceOverrideCents,
+              costPriceOverrideCents: includeOverrides
+                ? null
+                : variant.costPriceOverrideCents,
+              salePriceCents:
+                includeOverrides || variant.salePriceOverrideCents === null
+                  ? nextSale
+                  : variant.salePriceCents,
+              costPriceCents:
+                includeOverrides || variant.costPriceOverrideCents === null
+                  ? nextCost
+                  : variant.costPriceCents,
+              weightGrams: nextWeight,
+              version: nextVersion,
+              updatedByUserId: tenant.userId,
+            },
+          });
+
+          await tx.itemRevision.create({
+            data: {
+              organizationId,
+              itemId: variant.id,
+              version: nextVersion,
+              action: "UPDATED",
+              changes: {
+                salePriceCents: { from: variant.salePriceCents, to: nextSale },
+                costPriceCents: { from: variant.costPriceCents, to: nextCost },
+                weightGrams: { from: variant.weightGrams, to: nextWeight },
+              } as unknown as Prisma.InputJsonValue,
+              reason:
+                input.reason ??
+                "Recalculated variant pricing from attribute option deltas",
+              actorUserId: tenant.userId,
+            },
+          });
+          appliedCount += 1;
+        }
+      }
+
+      if (!dryRun && appliedCount > 0) {
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorUserId: tenant.userId,
+            action: "variant_template.pricing_recalculated",
+            resourceType: "Item",
+            resourceId: templateId,
+            metadata: {
+              appliedCount,
+              includeOverrides,
+            } as Prisma.InputJsonValue,
+            ipAddress: ipAddress ?? null,
+          },
+        });
+      }
+
+      return {
+        organizationId,
+        templateId,
+        dryRun,
+        includeOverrides,
+        totalVariants: changes.length,
+        affectedCount: changes.filter((c) => c.changed).length,
+        appliedCount,
+        changes,
+      };
+    });
+
+    if (!dryRun && result.appliedCount > 0) {
+      await this.invalidateItemCacheSafe(organizationId, templateId);
+      for (const ch of result.changes) {
+        if (ch.changed) {
+          await this.invalidateItemCacheSafe(organizationId, ch.variantId);
+        }
+      }
+    }
+
+    return result;
   }
 }

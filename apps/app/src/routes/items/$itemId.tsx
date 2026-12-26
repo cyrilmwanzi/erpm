@@ -35,6 +35,7 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
+import { VariantMatrixStudio } from '@/components/erp/variants/VariantMatrixStudio';
 import { useAuth } from '@/lib/auth-context';
 import {
   addCatalogPricingTier,
@@ -1028,64 +1029,16 @@ function ItemDetailPage() {
         </TabsContent>
 
         <TabsContent value="variants">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-8 bg-card border border-border rounded-[6px] overflow-hidden">
-              <div className="p-3.5 border-b border-border flex items-center justify-between">
-                <h3 className="text-sm font-semibold">Variant Matrix</h3>
-                {canEdit ? (
-                  <Button
-                    size="xs"
-                    className="rounded-[4px] gap-1"
-                    disabled={mutating}
-                    onClick={() => {
-                      resetVariantForm();
-                      setVariantOpen(true);
-                    }}
-                  >
-                    <Plus className="size-3" /> Add Variant
-                  </Button>
-                ) : null}
-              </div>
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-surface-subtle">
-                    <TableHead className="text-[11px] uppercase">Variant SKU</TableHead>
-                    <TableHead className="text-[11px] uppercase">Configuration</TableHead>
-                    <TableHead className="text-[11px] uppercase">Size</TableHead>
-                    <TableHead className="text-[11px] uppercase">Color</TableHead>
-                    <TableHead className="text-[11px] uppercase text-right">Qty</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {item.variants.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="py-8 text-center text-xs text-muted-foreground"
-                      >
-                        Single standard configuration without size/color matrix.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    item.variants.map((v) => (
-                      <TableRow key={v.id}>
-                        <TableCell className="font-mono text-xs">
-                          {item.sku}-{v.skuSuffix}
-                        </TableCell>
-                        <TableCell className="text-xs font-medium">{v.name}</TableCell>
-                        <TableCell className="text-xs">{v.size}</TableCell>
-                        <TableCell className="text-xs">{v.color}</TableCell>
-                        <TableCell className="text-right font-mono text-xs tabular-nums">
-                          {v.stockQty}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+          <div className="flex flex-col gap-5">
+            <VariantMatrixStudio
+              item={item}
+              session={session}
+              canEdit={canEdit}
+              currency={currency}
+              onItemChanged={loadDetail}
+            />
 
-            <div className="lg:col-span-4 flex flex-col gap-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="bg-card border border-border rounded-[6px] p-5 space-y-3 text-xs">
                 <h3 className="text-sm font-semibold">Operational Rules</h3>
                 <div className="flex items-center justify-between">
