@@ -133,13 +133,16 @@ export function mapBatchesToFactory(rawBatches: unknown[]): FactoryBatch[] {
     const wc = asRec(firstOp.workCenter);
     const shift: "Shift A" | "Shift B" = str(b.scheduledStartAt).includes("T1") ? "Shift B" : "Shift A";
 
+    const meta = asRec(b.metadata);
+    const resolvedOrderId = str(b.orderId ?? meta.orderId, "STOCK");
+
     return {
       id: str(b.id),
-      orderId: str(b.orderId, "STOCK"),
+      orderId: resolvedOrderId,
       product: str(outItem.name, str(b.name, str(b.batchNumber, "Production Batch"))),
       specId: str(b.bomId, str(b.routingId, str(outItem.sku, "—"))),
-      station: str(wc.name, str(wc.code, str(asRec(b.location).name, "Unassigned"))),
-      operator: str(firstOp.assignedStaffId, "Unassigned"),
+      station: str(wc.name, str(wc.code, str(meta.station, str(asRec(b.location).name, "Unassigned")))),
+      operator: str(firstOp.assignedStaffId ?? meta.operator, "Unassigned"),
       shift,
       window: b.scheduledStartAt ? `${shortTime(b.scheduledStartAt)} – ${shortTime(b.scheduledEndAt)}` : "Unscheduled",
       outputDone: done,
@@ -193,14 +196,15 @@ export function mapBatchesToBakery(rawBatches: unknown[]): BakeryBatch[] {
     const wc = asRec(firstOp.workCenter);
     const meta = asRec(b.metadata);
 
+    const resolvedOrderId = b.orderId ? str(b.orderId) : meta.orderId ? str(meta.orderId) : undefined;
     return {
       id: str(b.id),
       recipeId: str(b.bomId, str(outItem.sku, "—")),
-      orderId: b.orderId ? str(b.orderId) : undefined,
-      source: b.orderId ? str(b.orderId) : "STANDING",
+      orderId: resolvedOrderId,
+      source: resolvedOrderId ?? "STANDING",
       product: str(outItem.name, str(b.name, str(b.batchNumber, "Bake Batch"))),
-      station: str(wc.name, str(wc.code, str(asRec(b.location).name, "Deck Oven"))),
-      baker: str(firstOp.assignedStaffId, "Unassigned"),
+      station: str(wc.name, str(wc.code, str(meta.station, str(asRec(b.location).name, "Deck Oven")))),
+      baker: str(firstOp.assignedStaffId ?? meta.baker, "Unassigned"),
       wave: (str(meta.wave) as BakeryBatch["wave"]) || "Morning (07:30)",
       window: b.scheduledStartAt ? `${shortTime(b.scheduledStartAt)} – ${shortTime(b.scheduledEndAt)}` : "Unscheduled",
       priority: mapPriority(b.priority) === "RUSH" ? "RUSH" : "STANDARD",
@@ -314,7 +318,7 @@ export function mapQcToFactory(rawBatches: unknown[]): QaInspection[] {
         items.push({
           id: str(cp.id),
           batchId: str(b.id),
-          orderId: str(b.orderId, "STOCK"),
+          orderId: str(b.orderId ?? asRec(b.metadata).orderId, "STOCK"),
           product: str(outItem.name, str(b.batchNumber, "Batch")),
           inspector: str(cp.inspectorUserId, "Unassigned"),
           aged: shortDate(cp.createdAt),
@@ -343,7 +347,7 @@ export function mapQcToFactory(rawBatches: unknown[]): QaInspection[] {
       items.push({
         id: str(b.id),
         batchId: str(b.id),
-        orderId: str(b.orderId, "STOCK"),
+        orderId: str(b.orderId ?? asRec(b.metadata).orderId, "STOCK"),
         product: str(outItem.name, str(b.batchNumber, "Batch")),
         inspector: str(b.qcReleasedByUserId, "Unassigned"),
         aged: shortDate(b.updatedAt ?? b.createdAt),
@@ -544,6 +548,8 @@ export function mapLotsToFactory(rawLots: unknown[]): InventoryLot[] {
       status,
       allocations: [],
       coaRef: str(l.batchCode, str(l.lotNumber, "—")),
+      itemId: str(item.id, str(l.itemId)) || undefined,
+      locationId: str(loc.id, str(l.locationId)) || undefined,
       unitCost: num(l.unitCostCents, 0) / 100,
       notes: str(l.notes, ""),
     };
@@ -573,6 +579,8 @@ export function mapLotsToBakery(rawLots: unknown[]): BakeryIngredientLot[] {
       unit: str(item.unitOfMeasure, "unit"),
       bestBefore: l.expiresAt ? shortDate(l.expiresAt) : "—",
       allergen: "Check spec",
+      itemId: str(item.id, str(l.itemId)) || undefined,
+      locationId: str(loc.id, str(l.locationId)) || undefined,
       unitCost: num(l.unitCostCents, 0) / 100,
       status,
     };

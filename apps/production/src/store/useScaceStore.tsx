@@ -1556,7 +1556,13 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             plannedOutputQty: Math.max(1, Number(payload.outputTarget) || 1),
             priority: payload.priority === "RUSH" ? "URGENT" : payload.priority,
             ...(payload.specId && payload.specId !== "—" ? { bomId: payload.specId } : {}),
-            ...(payload.orderId && payload.orderId !== "STOCK" ? { orderId: payload.orderId } : {}),
+            metadata: {
+              ...(payload.orderId && payload.orderId !== "STOCK" ? { orderId: payload.orderId } : {}),
+              ...(payload.lineItemId ? { lineItemId: payload.lineItemId } : {}),
+              shift: payload.shift,
+              station: payload.station,
+              operator: payload.operator,
+            },
             notes: payload.overrideReason ? `Override: ${payload.overrideReason}` : undefined,
           }),
         `Batch created for ${payload.product}`,
@@ -1579,17 +1585,25 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
 
   const updateBatchStatus = useCallback(
     (batchId: string, status: FactoryBatch["status"]) => {
+      const current = factoryBatches.find((b) => b.id === batchId);
       if (status === "IN_PRODUCTION") {
         void runMutation(() => api.production.startBatch(batchId), `Batch ${batchId} started`);
       } else if (status === "RELEASED") {
-        void runMutation(() => api.production.releaseBatch(batchId, {}), `Batch ${batchId} released`);
+        if (current?.status === "QC_HOLD") {
+          void runMutation(
+            () => api.production.qcReleaseBatch(batchId, { disposition: "RELEASE" }),
+            `Batch ${batchId} QA released`,
+          );
+        } else {
+          void runMutation(() => api.production.releaseBatch(batchId, {}), `Batch ${batchId} released`);
+        }
       } else if (status === "REJECTED") {
         void runMutation(() => api.production.cancelBatch(batchId, { reason: "Cancelled from desktop MES" }), `Batch ${batchId} cancelled`);
       } else if (status === "QC_HOLD") {
         void runMutation(() => api.production.completeBatch(batchId, {}), `Batch ${batchId} completed to QA`);
       }
     },
-    [api, runMutation],
+    [api, factoryBatches, runMutation],
   );
 
   const updateFactoryBatchProgress = useCallback(
@@ -1789,15 +1803,26 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
           `Batch ${target.batchId} QA released`,
         );
       } else if (status === "REJECTED") {
-        void runMutation(
-          () =>
-            api.production.inspectQcCheckpoint(target.batchId, target.id, {
-              status: "FAILED",
-              notes: notes || undefined,
-              disposition: status,
-            }),
-          `QA disposition saved: ${status}`,
-        );
+        if (target.id === target.batchId || target.checkpoints.length === 0) {
+          void runMutation(
+            () =>
+              api.production.qcReleaseBatch(target.batchId, {
+                disposition: "SCRAP",
+                notes: notes || "Rejected at QA gate",
+              }),
+            `Batch ${target.batchId} rejected`,
+          );
+        } else {
+          void runMutation(
+            () =>
+              api.production.inspectQcCheckpoint(target.batchId, target.id, {
+                status: "FAILED",
+                notes: notes || undefined,
+                disposition: status,
+              }),
+            `QA disposition saved: ${status}`,
+          );
+        }
       } else {
         void runMutation(
           () =>
@@ -1836,11 +1861,16 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const receiveFactoryLot = useCallback(
     (lot: InventoryLot) => {
       if (!requirePerm("manageInventory", "receiving stock")) return;
+      const locationId = lot.locationId || connectionRef.current.branchId;
+      if (!lot.itemId || !locationId) {
+        toast.error("Select a valid catalog item and location before receiving stock.");
+        return;
+      }
       void runMutation(
         () =>
           api.inventory.adjustStock({
-            locationId: connectionRef.current.branchId,
-            itemId: lot.sku,
+            locationId,
+            itemId: lot.itemId!,
             quantityDelta: lot.qtyOnHand,
             reason: `RECEIPT · Lot ${lot.id}`,
           }),
@@ -1855,11 +1885,16 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       if (!requirePerm("manageInventory", "adjusting stock")) return;
       const lot = lots.find((l) => l.id === lotId);
       if (!lot) return;
+      const locationId = lot.locationId || connectionRef.current.branchId;
+      if (!lot.itemId || !locationId) {
+        toast.error(`Cannot adjust lot ${lotId}: missing linked item or location ID.`);
+        return;
+      }
       void runMutation(
         () =>
           api.inventory.adjustStock({
-            locationId: connectionRef.current.branchId,
-            itemId: lot.sku,
+            locationId,
+            itemId: lot.itemId!,
             quantityDelta: delta,
             reason: `${delta >= 0 ? "COUNT_ADJUSTMENT" : "DAMAGE"} · Lot ${lot.id}`,
           }),
@@ -2070,10 +2105,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         );
         return null;
       }
+      const locationId = connectionRef.current.branchId;
+      if (!locationId) {
+        toast.error("Select an active location before queuing a bake batch.");
+        return null;
+      }
       void runMutation(
         () =>
           api.production.createBatch({
-            locationId: connectionRef.current.branchId,
+            locationId,
             name: line.name,
             metadata: { orderId, lineItemId },
             plannedOutputQty: Math.max(1, line.qty),
@@ -2122,18 +2162,29 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     }): BakeryBatch => {
       const recipe = bakeryRecipes.find((r) => r.id === payload.recipeId);
       const tempId = formatBakeryBatchId(bakerySettings, { recipe, wave: payload.wave });
-      void runMutation(
-        () =>
-          api.production.createBatch({
-            locationId: connectionRef.current.branchId,
-            name: recipe?.name ?? "Bake Batch",
-            bomId: recipe?.id,
-            plannedOutputQty: Math.max(1, payload.yieldTarget),
-            priority: payload.priority === "RUSH" ? "URGENT" : "NORMAL",
-            notes: `Wave: ${payload.wave} · Station: ${payload.station}`,
-          }),
-        `Bake batch submitted`,
-      );
+      const locationId = connectionRef.current.branchId;
+      if (!locationId) {
+        toast.error("Select an active location before launching a bake batch.");
+      } else {
+        void runMutation(
+          () =>
+            api.production.createBatch({
+              locationId,
+              name: recipe?.name ?? "Bake Batch",
+              ...(recipe?.id && recipe.id !== "—" ? { bomId: recipe.id } : {}),
+              plannedOutputQty: Math.max(1, payload.yieldTarget),
+              priority: payload.priority === "RUSH" ? "URGENT" : "NORMAL",
+              metadata: {
+                wave: payload.wave,
+                station: payload.station,
+                baker: payload.baker,
+                flourLot: payload.flourLot,
+              },
+              notes: `Wave: ${payload.wave} · Station: ${payload.station}`,
+            }),
+          `Bake batch submitted`,
+        );
+      }
       return {
         id: tempId,
         recipeId: payload.recipeId,
@@ -2316,6 +2367,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
           () => api.production.qcReleaseBatch(target.batchId, { disposition: "RELEASE", notes: notes || undefined }),
           `Batch ${target.batchId} QA released`,
         );
+      } else if (target.id === target.batchId || target.checks.length === 0) {
+        void runMutation(
+          () =>
+            api.production.qcReleaseBatch(target.batchId, {
+              disposition: status === "REJECTED" ? "SCRAP" : "QUARANTINE",
+              notes: notes || `QA disposition: ${status}`,
+            }),
+          `QA disposition saved: ${status}`,
+        );
       } else {
         void runMutation(
           () =>
@@ -2356,11 +2416,16 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const receiveBakeryLot = useCallback(
     (lot: BakeryIngredientLot) => {
       if (!requirePerm("manageInventory", "receiving lots")) return;
+      const locationId = lot.locationId || connectionRef.current.branchId;
+      if (!lot.itemId || !locationId) {
+        toast.error("Select a valid linked ingredient item and location before receiving stock.");
+        return;
+      }
       void runMutation(
         () =>
           api.inventory.adjustStock({
-            locationId: connectionRef.current.branchId,
-            itemId: lot.labSpec,
+            locationId,
+            itemId: lot.itemId!,
             quantityDelta: lot.qtyOnHand,
             reason: `RECEIPT · Lot ${lot.id}`,
           }),

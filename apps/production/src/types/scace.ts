@@ -263,6 +263,8 @@ export interface InventoryLot {
   status: "AVAILABLE" | "EXPIRING" | "QUARANTINE" | "LOW_STOCK";
   allocations: { batchId: string; orderId: string; qty: string; status: string }[];
   coaRef: string;
+  itemId?: string;
+  locationId?: string;
   unitCost?: number;
   notes?: string;
 }
@@ -538,6 +540,8 @@ export interface BakeryIngredientLot {
   unit: string;
   bestBefore: string;
   allergen: string;
+  itemId?: string;
+  locationId?: string;
   unitCost?: number;
   status: "RELEASED" | "USE_FIRST" | "LOW" | "EXPIRING" | "QUARANTINE";
 }

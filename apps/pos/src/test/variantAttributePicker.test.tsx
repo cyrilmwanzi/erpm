@@ -195,6 +195,7 @@ describe('Enterprise variant mapping and attribute-axis POS picker', () => {
 
     expect(screen.getByRole('radiogroup', { name: 'Color' })).toBeInTheDocument();
     expect(screen.getByRole('radiogroup', { name: 'Size' })).toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.getByText(/JKT-BLK-M/)).toBeInTheDocument();
     expect(screen.getByText(/Adjusted price/)).toBeInTheDocument();
 

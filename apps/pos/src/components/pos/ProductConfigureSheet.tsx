@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ImageOff, Minus, Plus, ShoppingCart } from 'lucide-react';
+import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import { Button } from '@scace/ui/button';
 import { Checkbox } from '@scace/ui/checkbox';
 import { Label } from '@scace/ui/label';
@@ -44,19 +44,6 @@ interface AttributeAxis {
   }>;
 }
 
-function getSafeImageUrl(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
 export function ProductConfigureSheet({
   open,
   onOpenChange,
@@ -72,7 +59,6 @@ export function ProductConfigureSheet({
   const [loadingAddons, setLoadingAddons] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [submitting, setSubmitting] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
 
   const visibleVariants = useMemo(
     () => (product?.variants ?? []).filter((v) => v.visibleInPos !== false),
@@ -91,7 +77,6 @@ export function ProductConfigureSheet({
     setRemoteAddons(null);
     setQuantity(1);
     setSubmitting(false);
-    setImageFailed(false);
 
     if (onLoadItemAddons && !product.addonGroups?.length) {
       const targetItemId = preferred?.id || product.id;
@@ -204,12 +189,6 @@ export function ProductConfigureSheet({
     );
   };
 
-  const activeImageUrl = getSafeImageUrl(activeVariant?.imageUrl ?? product?.imageUrl);
-
-  useEffect(() => {
-    setImageFailed(false);
-  }, [activeImageUrl]);
-
   const maxStock = useMemo(() => {
     if (!product) return 0;
     if (product.isService) return 99;
@@ -315,20 +294,7 @@ export function ProductConfigureSheet({
         <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5">
           {/* Dynamic selected variant summary header */}
           {product && (
-            <section className="flex items-center gap-3.5 pb-4 border-b border-border">
-              <div className="w-16 h-16 rounded-md border border-border bg-surface-low flex items-center justify-center overflow-hidden shrink-0">
-                {activeImageUrl && !imageFailed ? (
-                  <img
-                    src={activeImageUrl}
-                    alt={activeVariant?.label ?? product.name}
-                    referrerPolicy="no-referrer"
-                    onError={() => setImageFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <ImageOff className="w-5 h-5 text-muted-foreground" />
-                )}
-              </div>
+            <section className="flex flex-col gap-1 pb-4 border-b border-border">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-foreground truncate">
                   {activeVariant ? activeVariant.label : product.name}

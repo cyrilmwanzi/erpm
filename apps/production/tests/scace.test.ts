@@ -240,13 +240,47 @@ test("apiMappers normalize unified production envelopes for Factory and Bakery v
       id: "lot_01",
       lotNumber: "LOT-FLR-884",
       productName: "Organic Bread Flour",
+      item: { id: "item_flr_1", sku: "FLR-ORG", name: "Organic Bread Flour", unitOfMeasure: "kg" },
+      location: { id: "loc_main", code: "BAK-1", name: "Main Bakery" },
       onHandQty: 450,
       unit: "kg",
       status: "AVAILABLE",
     },
   ];
-  assert.equal(mapLotsToFactory(rawLots)[0].qtyOnHand, 450);
-  assert.equal(mapLotsToBakery(rawLots)[0].qtyOnHand, 450);
+  const fLot = mapLotsToFactory(rawLots)[0];
+  const bLot = mapLotsToBakery(rawLots)[0];
+  assert.equal(fLot.qtyOnHand, 450);
+  assert.equal(fLot.itemId, "item_flr_1");
+  assert.equal(fLot.locationId, "loc_main");
+  assert.equal(bLot.qtyOnHand, 450);
+  assert.equal(bLot.itemId, "item_flr_1");
+  assert.equal(bLot.locationId, "loc_main");
+
+  const metaBatches = [
+    {
+      id: "batch_meta_01",
+      batchNumber: "BCH-2612-002",
+      name: "Custom Chassis",
+      status: "PLANNED",
+      plannedOutputQty: 10,
+      metadata: {
+        orderId: "ord_99",
+        station: "CNC-02",
+        operator: "op_maya",
+        baker: "baker_leo",
+      },
+    },
+  ];
+  const mappedFactoryMeta = mapBatchesToFactory(metaBatches)[0];
+  assert.equal(mappedFactoryMeta.orderId, "ord_99");
+  assert.equal(mappedFactoryMeta.station, "CNC-02");
+  assert.equal(mappedFactoryMeta.operator, "op_maya");
+
+  const mappedBakeryMeta = mapBatchesToBakery(metaBatches)[0];
+  assert.equal(mappedBakeryMeta.orderId, "ord_99");
+  assert.equal(mappedBakeryMeta.source, "ord_99");
+  assert.equal(mappedBakeryMeta.station, "CNC-02");
+  assert.equal(mappedBakeryMeta.baker, "baker_leo");
 });
 
 test("formatTime renders MM:SS reliably", () => {
