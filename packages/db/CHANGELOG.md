@@ -1,5 +1,11 @@
 # @scace/db
 
+## 1.2.17
+
+### Patch Changes
+
+- 791678f: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.16
 
 ### Patch Changes
