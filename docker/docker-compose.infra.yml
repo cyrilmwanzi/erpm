@@ -101,7 +101,7 @@ services:
       - scace-network
 
   customermates:
-    image: ${CUSTOMERMATES_IMAGE:-ghcr.io/cyrilmwanzi/customermates:latest}
+    image: ${CUSTOMERMATES_IMAGE:-ghcr.io/customermates/customermates:latest}
     container_name: scace-customermates
     profiles: ["customermates"]
     restart: unless-stopped
