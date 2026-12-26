@@ -828,7 +828,11 @@ export function OrderDetailPage() {
                             void downloadPdf('invoice', inv.id, `invoice-${inv.invoiceNumber}.pdf`)
                           }
                         >
-                          <Download className="size-3" />
+                          {busyAction === `pdf-invoice-${inv.id}` ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Download className="size-3" />
+                          )}
                           <span>PDF</span>
                         </Button>
                         {inv.status === 'DRAFT' ? (
@@ -973,7 +977,11 @@ export function OrderDetailPage() {
                                     )
                                   }
                                 >
-                                  <Download className="size-3" />
+                                  {busyAction === `pdf-receipt-${rcpt.id}` ? (
+                                    <Loader2 className="size-3 animate-spin" />
+                                  ) : (
+                                    <Download className="size-3" />
+                                  )}
                                   <span>PDF</span>
                                 </Button>
                                 {!isVoided ? (

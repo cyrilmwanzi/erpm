@@ -41,6 +41,8 @@ export const API_CORS_ALLOWED_HEADERS = [
 export const API_CORS_EXPOSED_HEADERS = [
   "X-Request-Id",
   "WWW-Authenticate",
+  "Content-Disposition",
+  "Content-Length",
   "Mcp-Session-Id",
   "MCP-Protocol-Version",
   "X-Scace-Billing-Status",

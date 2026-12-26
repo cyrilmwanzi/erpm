@@ -93,7 +93,8 @@ export function escapeHtml(value: string): string {
 
 export function formatMoney(cents: number, currency: string): string {
   const code = (currency || "USD").toUpperCase();
-  const amount = (cents / 100).toFixed(2);
+  const safeCents = typeof cents === "number" && Number.isFinite(cents) ? cents : 0;
+  const amount = (safeCents / 100).toFixed(2);
   return `${code} ${amount}`;
 }
 
@@ -346,7 +347,7 @@ export function renderReceiptHtml(doc: PrintableReceiptDocument): string {
 // ==========================================
 
 function toPdfAscii(text: string): string {
-  const normalized = text
+  const normalized = String(text ?? "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/[^\x20-\x7E]/g, "?");
   return normalized
@@ -356,8 +357,46 @@ function toPdfAscii(text: string): string {
 }
 
 function truncateText(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - 3))}...`;
+  const safe = String(text ?? "");
+  if (safe.length <= maxChars) return safe;
+  return `${safe.slice(0, Math.max(0, maxChars - 3))}...`;
+}
+
+function wrapText(text: string, maxChars: number): string[] {
+  const normalized = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!normalized) return [];
+  const words = normalized.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    if (!current) {
+      current = word.length > maxChars ? word.slice(0, maxChars) : word;
+      let rest = word.length > maxChars ? word.slice(maxChars) : "";
+      while (rest.length > 0) {
+        lines.push(current);
+        current = rest.slice(0, maxChars);
+        rest = rest.slice(maxChars);
+      }
+      continue;
+    }
+    if (current.length + 1 + word.length <= maxChars) {
+      current = `${current} ${word}`;
+    } else {
+      lines.push(current);
+      if (word.length <= maxChars) {
+        current = word;
+      } else {
+        let rest = word;
+        while (rest.length > maxChars) {
+          lines.push(rest.slice(0, maxChars));
+          rest = rest.slice(maxChars);
+        }
+        current = rest;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
 }
 
 class PdfPageBuilder {
@@ -513,12 +552,15 @@ class PdfPageBuilder {
 
 export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
   const pdf = new PdfPageBuilder();
-  const orgName = doc.organization.companyName || doc.organization.name;
+  const org = doc.organization ?? { name: "Organization" };
+  const orgName = org.companyName || org.name || "Organization";
+  const currency = doc.currency || "USD";
+  const lines = Array.isArray(doc.lines) ? doc.lines : [];
 
   pdf.text(44, 770, "INVOICE", { size: 20, bold: true });
-  pdf.text(44, 750, `Status: ${doc.status}`, { size: 10, bold: true });
+  pdf.text(44, 750, `Status: ${doc.status || "DRAFT"}`, { size: 10, bold: true });
 
-  pdf.rightText(551, 772, `Invoice #: ${doc.invoiceNumber}`, {
+  pdf.rightText(551, 772, `Invoice #: ${doc.invoiceNumber || "-"}`, {
     size: 10,
     bold: true,
   });
@@ -540,20 +582,30 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
   });
   topY -= 14;
   pdf.rightText(551, topY, `Due: ${formatDateLabel(doc.dueAt)}`, { size: 9.5 });
+  topY -= 14;
+  if (doc.paidAt) {
+    pdf.rightText(551, topY, `Paid: ${formatDateLabel(doc.paidAt)}`, { size: 9.5 });
+    topY -= 14;
+  }
 
-  pdf.advance(46);
+  // Advance past whichever column (left title/status or right metadata) is lower.
+  pdf.advance(Math.max(46, pdf.cursorY() - topY + 2));
   pdf.divider(4, 14, 1.2);
 
-  const partyStartY = pdf.cursorY();
-  pdf.text(44, partyStartY, "FROM", { size: 8.5, bold: true });
-  pdf.text(310, partyStartY, "BILL TO", { size: 8.5, bold: true });
+  pdf.tableRow(
+    [
+      { text: "FROM", x: 44 },
+      { text: "BILL TO", x: 310 },
+    ],
+    { size: 8.5, bold: true, gap: 13 },
+  );
 
   const fromLines = [
     orgName,
-    ...(doc.organization.addressLines ?? []),
-    doc.organization.email ? `Email: ${doc.organization.email}` : null,
-    doc.organization.phone ? `Phone: ${doc.organization.phone}` : null,
-    doc.organization.taxId ? `Tax ID: ${doc.organization.taxId}` : null,
+    ...(Array.isArray(org.addressLines) ? org.addressLines : []),
+    org.email ? `Email: ${org.email}` : null,
+    org.phone ? `Phone: ${org.phone}` : null,
+    org.taxId ? `Tax ID: ${org.taxId}` : null,
   ].filter((v): v is string => Boolean(v));
 
   const billLines = doc.customer
@@ -562,7 +614,7 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
           ? `${doc.customer.companyName} (${doc.customer.name})`
           : doc.customer.name,
         doc.customer.code ? `Code: ${doc.customer.code}` : null,
-        ...(doc.customer.addressLines ?? []),
+        ...(Array.isArray(doc.customer.addressLines) ? doc.customer.addressLines : []),
         doc.customer.email ? `Email: ${doc.customer.email}` : null,
         doc.customer.phone ? `Phone: ${doc.customer.phone}` : null,
         doc.customer.taxId ? `Tax ID: ${doc.customer.taxId}` : null,
@@ -571,17 +623,16 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
 
   const maxPartyLines = Math.max(fromLines.length, billLines.length);
   for (let i = 0; i < maxPartyLines; i += 1) {
-    const rowY = partyStartY - 14 - i * 13;
-    if (fromLines[i]) {
-      pdf.text(44, rowY, truncateText(fromLines[i]!, 42), { size: 9.5 });
-    }
-    if (billLines[i]) {
-      pdf.text(310, rowY, truncateText(billLines[i]!, 42), { size: 9.5 });
-    }
+    pdf.tableRow(
+      [
+        { text: fromLines[i] ?? "", x: 44, maxChars: 42 },
+        { text: billLines[i] ?? "", x: 310, maxChars: 42 },
+      ],
+      { size: 9.5, gap: 13 },
+    );
   }
 
-  pdf.advance(18 + maxPartyLines * 13);
-  pdf.divider(4, 12, 0.75);
+  pdf.divider(6, 12, 0.75);
 
   pdf.tableRow(
     [
@@ -595,24 +646,25 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
   );
   pdf.divider(0, 10, 0.5);
 
-  for (const line of doc.lines) {
-    const label = line.sku ? `${line.description} [${line.sku}]` : line.description;
+  for (const line of lines) {
+    const desc = line?.description || line?.sku || "Item";
+    const label = line?.sku ? `${desc} [${line.sku}]` : desc;
     pdf.tableRow(
       [
         { text: label, x: 44, maxChars: 42 },
-        { text: String(line.quantity), x: 315, align: "right" },
+        { text: String(line?.quantity ?? 0), x: 315, align: "right" },
         {
-          text: formatMoney(line.unitPriceCents, doc.currency),
+          text: formatMoney(line?.unitPriceCents ?? 0, currency),
           x: 400,
           align: "right",
         },
         {
-          text: formatMoney(line.discountCents, doc.currency),
+          text: formatMoney(line?.discountCents ?? 0, currency),
           x: 470,
           align: "right",
         },
         {
-          text: formatMoney(line.lineTotalCents, doc.currency),
+          text: formatMoney(line?.lineTotalCents ?? 0, currency),
           x: 551,
           align: "right",
         },
@@ -624,12 +676,12 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
   pdf.divider(6, 14, 0.75);
 
   const summaryRows: Array<[string, string, boolean?]> = [
-    ["Subtotal", formatMoney(doc.subtotalCents, doc.currency)],
-    ["Discounts", `-${formatMoney(doc.discountTotalCents, doc.currency)}`],
-    ["Tax", formatMoney(doc.taxCents, doc.currency)],
-    ["Invoice Total", formatMoney(doc.totalCents, doc.currency), true],
-    ["Cash Paid", formatMoney(doc.paidAmountCents, doc.currency)],
-    ["Balance Due", formatMoney(doc.balanceDueCents, doc.currency), true],
+    ["Subtotal", formatMoney(doc.subtotalCents, currency)],
+    ["Discounts", `-${formatMoney(doc.discountTotalCents, currency)}`],
+    ["Tax", formatMoney(doc.taxCents, currency)],
+    ["Invoice Total", formatMoney(doc.totalCents, currency), true],
+    ["Cash Paid", formatMoney(doc.paidAmountCents, currency)],
+    ["Balance Due", formatMoney(doc.balanceDueCents, currency), true],
   ];
 
   for (const [label, val, bold] of summaryRows) {
@@ -643,8 +695,13 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
   }
 
   if (doc.notes) {
-    pdf.divider(8, 12, 0.5);
-    pdf.nextLine(`Notes: ${truncateText(doc.notes, 90)}`, { size: 9 });
+    const noteLines = wrapText(`Notes: ${doc.notes}`, 90);
+    if (noteLines.length > 0) {
+      pdf.divider(8, 12, 0.5);
+      for (const noteLine of noteLines) {
+        pdf.nextLine(noteLine, { size: 9, gap: 12 });
+      }
+    }
   }
 
   return pdf.toBuffer();
@@ -652,7 +709,11 @@ export function renderInvoicePdf(doc: PrintableInvoiceDocument): Buffer {
 
 export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
   const pdf = new PdfPageBuilder();
-  const orgName = doc.organization.companyName || doc.organization.name;
+  const org = doc.organization ?? { name: "Organization" };
+  const orgName = org.companyName || org.name || "Organization";
+  const currency = doc.currency || "USD";
+  const lines = Array.isArray(doc.lines) ? doc.lines : [];
+  const tenders = Array.isArray(doc.tenders) ? doc.tenders : [];
   const customerName = doc.customer
     ? doc.customer.companyName
       ? `${doc.customer.companyName} (${doc.customer.name})`
@@ -667,29 +728,29 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
       { size: 9.5, gap: 13 },
     );
   }
-  if (doc.organization.taxId) {
-    pdf.nextLine(`Tax ID: ${doc.organization.taxId}`, { size: 9, gap: 13 });
+  if (org.taxId) {
+    pdf.nextLine(`Tax ID: ${org.taxId}`, { size: 9, gap: 13 });
   }
 
   pdf.divider(4, 12, 1);
 
   pdf.tableRow(
     [
-      { text: `Receipt #: ${doc.receiptNumber}`, x: 44 },
+      { text: `Receipt #: ${doc.receiptNumber || "-"}`, x: 44 },
       { text: `Issued: ${formatDateTimeLabel(doc.issuedAt)}`, x: 551, align: "right" },
     ],
     { size: 9.5, bold: true, gap: 14 },
   );
   pdf.tableRow(
     [
-      { text: `Payment #: ${doc.paymentNumber}`, x: 44 },
-      { text: `Method: ${doc.paymentMethod}`, x: 551, align: "right" },
+      { text: `Payment #: ${doc.paymentNumber || "-"}`, x: 44 },
+      { text: `Method: ${doc.paymentMethod || "-"}`, x: 551, align: "right" },
     ],
     { size: 9.5, gap: 14 },
   );
   pdf.tableRow(
     [
-      { text: `Order #: ${doc.orderNumber} (${doc.channel})`, x: 44 },
+      { text: `Order #: ${doc.orderNumber || "-"} (${doc.channel || "POS"})`, x: 44 },
       {
         text: doc.invoiceNumber ? `Invoice #: ${doc.invoiceNumber}` : "",
         x: 551,
@@ -716,19 +777,20 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
   );
   pdf.divider(0, 10, 0.5);
 
-  for (const line of doc.lines) {
-    const label = line.sku ? `${line.description} [${line.sku}]` : line.description;
+  for (const line of lines) {
+    const desc = line?.description || line?.sku || "Item";
+    const label = line?.sku ? `${desc} [${line.sku}]` : desc;
     pdf.tableRow(
       [
         { text: label, x: 44, maxChars: 48 },
-        { text: String(line.quantity), x: 340, align: "right" },
+        { text: String(line?.quantity ?? 0), x: 340, align: "right" },
         {
-          text: formatMoney(line.unitPriceCents, doc.currency),
+          text: formatMoney(line?.unitPriceCents ?? 0, currency),
           x: 445,
           align: "right",
         },
         {
-          text: formatMoney(line.lineTotalCents, doc.currency),
+          text: formatMoney(line?.lineTotalCents ?? 0, currency),
           x: 551,
           align: "right",
         },
@@ -740,16 +802,16 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
   pdf.divider(6, 12, 0.75);
 
   const totals: Array<[string, string, boolean?]> = [
-    ["Order Subtotal", formatMoney(doc.subtotalCents, doc.currency)],
-    ["Discounts", `-${formatMoney(doc.discountTotalCents, doc.currency)}`],
-    ["Tax", formatMoney(doc.taxCents, doc.currency)],
-    ["Order Total", formatMoney(doc.totalCents, doc.currency), true],
-    ...(doc.tenders && doc.tenders.length > 1
-      ? doc.tenders.map(
+    ["Order Subtotal", formatMoney(doc.subtotalCents, currency)],
+    ["Discounts", `-${formatMoney(doc.discountTotalCents, currency)}`],
+    ["Tax", formatMoney(doc.taxCents, currency)],
+    ["Order Total", formatMoney(doc.totalCents, currency), true],
+    ...(tenders.length > 1
+      ? tenders.map(
           (t) =>
             [
-              `${t.label}${t.reference ? ` (${t.reference})` : ""}`,
-              formatMoney(t.amountCents, doc.currency),
+              `${t?.label || "Tender"}${t?.reference ? ` (${t.reference})` : ""}`,
+              formatMoney(t?.amountCents ?? 0, currency),
             ] as [string, string],
         )
       : []),
@@ -761,14 +823,14 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
     ...(doc.phoneNumber
       ? [["Phone", doc.phoneNumber] as [string, string]]
       : []),
-    ["Amount Applied", formatMoney(doc.amountAppliedCents, doc.currency)],
-    ["Cash Tendered", formatMoney(doc.cashTenderedCents, doc.currency)],
-    ["Change Given", formatMoney(doc.changeGivenCents, doc.currency), true],
+    ["Amount Applied", formatMoney(doc.amountAppliedCents, currency)],
+    ["Cash Tendered", formatMoney(doc.cashTenderedCents, currency)],
+    ["Change Given", formatMoney(doc.changeGivenCents, currency), true],
     ...(doc.refundedAmountCents && doc.refundedAmountCents > 0
       ? [
           [
             `Refunded (${doc.refundStatus ?? "PARTIALLY_REFUNDED"})`,
-            `-${formatMoney(doc.refundedAmountCents, doc.currency)}`,
+            `-${formatMoney(doc.refundedAmountCents, currency)}`,
           ] as [string, string],
         ]
       : []),
@@ -785,8 +847,13 @@ export function renderReceiptPdf(doc: PrintableReceiptDocument): Buffer {
   }
 
   if (doc.notes) {
-    pdf.divider(8, 12, 0.5);
-    pdf.nextLine(`Notes: ${truncateText(doc.notes, 90)}`, { size: 9 });
+    const noteLines = wrapText(`Notes: ${doc.notes}`, 90);
+    if (noteLines.length > 0) {
+      pdf.divider(8, 12, 0.5);
+      for (const noteLine of noteLines) {
+        pdf.nextLine(noteLine, { size: 9, gap: 12 });
+      }
+    }
   }
 
   return pdf.toBuffer();

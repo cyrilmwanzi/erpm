@@ -56,8 +56,19 @@ function sanitizeFilename(raw: string, fallback: string): string {
   return base.toLowerCase().endsWith('.pdf') ? base : `${base}.pdf`;
 }
 
+function isPdfHeader(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 // F
+  );
+}
+
 /**
  * Downloads a binary PDF SDK response using a temporary Blob URL.
+ * Validates the payload is a non-empty PDF before triggering download.
  * Returns the resolved filename that was used.
  */
 export function triggerBinaryPdfDownload(
@@ -65,6 +76,12 @@ export function triggerBinaryPdfDownload(
   fallbackFilename: string,
 ): string {
   const filename = extractSafeFilename(binary.contentDisposition, fallbackFilename);
+  if (!binary.data || binary.data.byteLength === 0) {
+    throw new Error('The server returned an empty PDF document.');
+  }
+  if (!isPdfHeader(binary.data)) {
+    throw new Error('The server did not return a valid PDF document.');
+  }
   const rawBlob = binary.blob();
   const pdfBlob =
     rawBlob.type === 'application/pdf' ? rawBlob : new Blob([rawBlob], { type: 'application/pdf' });

@@ -88,5 +88,29 @@ describe('document-utils', () => {
         vi.useRealTimers();
       }
     });
+
+    it('throws when the server returns an empty or non-PDF payload', () => {
+      const makeBinary = (bytes: Uint8Array<ArrayBuffer>, contentType = 'application/pdf') => ({
+        data: bytes,
+        contentType,
+        contentDisposition: 'attachment; filename="INV-007.pdf"',
+        etag: null,
+        arrayBuffer: () => bytes.buffer,
+        blob: () => new Blob([bytes], { type: contentType }),
+      });
+
+      expect(() => triggerBinaryPdfDownload(makeBinary(new Uint8Array([])), 'inv.pdf')).toThrow(
+        /empty PDF/i,
+      );
+      expect(() =>
+        triggerBinaryPdfDownload(
+          makeBinary(
+            new Uint8Array(new TextEncoder().encode('<!DOCTYPE html><html>Login</html>')),
+            'text/html',
+          ),
+          'inv.pdf',
+        ),
+      ).toThrow(/valid PDF/i);
+    });
   });
 });

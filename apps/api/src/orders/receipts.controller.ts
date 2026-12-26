@@ -166,6 +166,8 @@ export class ReceiptsController {
         "Content-Disposition",
         `attachment; filename="receipt-${safeName}.pdf"`,
       )
+      .header("Content-Length", String(pdfBuffer.byteLength))
+      .header("Cache-Control", "private, no-store")
       .header("X-Content-Type-Options", "nosniff")
       .send(pdfBuffer);
   }

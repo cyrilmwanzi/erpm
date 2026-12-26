@@ -1421,23 +1421,22 @@ export class InvoicesPaymentsService {
     receiptId: string,
   ): Promise<PrintableReceiptDocument> {
     const receipt = await this.getReceipt(tenant, receiptId);
-    const snap = receipt.snapshot as unknown as PrintableReceiptDocument | null;
-    if (snap && typeof snap === "object" && snap.receiptNumber) {
-      return snap;
-    }
-    return {
+    const fallback: PrintableReceiptDocument = {
       receiptNumber: receipt.receiptNumber,
       paymentNumber: receipt.payment.paymentNumber,
-      orderNumber: receipt.order?.orderNumber ?? receipt.salesInvoice?.invoiceNumber ?? receipt.receiptNumber,
+      orderNumber:
+        receipt.order?.orderNumber ??
+        receipt.salesInvoice?.invoiceNumber ??
+        receipt.receiptNumber,
       invoiceNumber: receipt.salesInvoice?.invoiceNumber ?? null,
       channel: receipt.channel,
       paymentMethod: receipt.payment.method,
       reference: receipt.payment.reference ?? null,
       mpesaReceiptNumber:
         receipt.payment.method === PaymentMethod.MPESA
-          ? receipt.payment.reference ?? null
+          ? (receipt.payment.reference ?? null)
           : null,
-      currency: receipt.currency,
+      currency: receipt.currency || "USD",
       issuedAt: receipt.issuedAt.toISOString(),
       subtotalCents: receipt.totalCents,
       discountTotalCents: 0,
@@ -1455,6 +1454,61 @@ export class InvoicesPaymentsService {
           }
         : null,
       lines: [],
+    };
+
+    const rawSnap = receipt.snapshot;
+    if (!rawSnap || typeof rawSnap !== "object" || Array.isArray(rawSnap)) {
+      return fallback;
+    }
+
+    const snap = rawSnap as Partial<PrintableReceiptDocument>;
+    const finiteOr = (value: unknown, fb: number): number =>
+      typeof value === "number" && Number.isFinite(value) ? value : fb;
+    const stringOr = (value: unknown, fb: string): string =>
+      typeof value === "string" && value.trim().length > 0 ? value : fb;
+
+    const org =
+      snap.organization && typeof snap.organization === "object"
+        ? {
+            ...fallback.organization,
+            ...snap.organization,
+            name: stringOr(snap.organization.name, fallback.organization.name),
+          }
+        : fallback.organization;
+
+    return {
+      ...fallback,
+      ...snap,
+      receiptNumber: stringOr(snap.receiptNumber, fallback.receiptNumber),
+      paymentNumber: stringOr(snap.paymentNumber, fallback.paymentNumber),
+      orderNumber: stringOr(snap.orderNumber, fallback.orderNumber),
+      channel: stringOr(snap.channel, fallback.channel),
+      paymentMethod: stringOr(snap.paymentMethod, fallback.paymentMethod),
+      currency: stringOr(snap.currency, fallback.currency),
+      issuedAt: stringOr(snap.issuedAt, fallback.issuedAt),
+      subtotalCents: finiteOr(snap.subtotalCents, fallback.subtotalCents),
+      discountTotalCents: finiteOr(
+        snap.discountTotalCents,
+        fallback.discountTotalCents,
+      ),
+      taxCents: finiteOr(snap.taxCents, fallback.taxCents),
+      totalCents: finiteOr(snap.totalCents, fallback.totalCents),
+      amountAppliedCents: finiteOr(
+        snap.amountAppliedCents,
+        fallback.amountAppliedCents,
+      ),
+      cashTenderedCents: finiteOr(
+        snap.cashTenderedCents,
+        fallback.cashTenderedCents,
+      ),
+      changeGivenCents: finiteOr(
+        snap.changeGivenCents,
+        fallback.changeGivenCents,
+      ),
+      organization: org,
+      customer: snap.customer ?? fallback.customer,
+      lines: Array.isArray(snap.lines) ? snap.lines : fallback.lines,
+      tenders: Array.isArray(snap.tenders) ? snap.tenders : undefined,
     };
   }
 

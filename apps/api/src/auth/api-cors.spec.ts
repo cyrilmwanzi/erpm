@@ -117,6 +117,13 @@ describe("API & Better Auth CORS", () => {
         getSessionAllowed.headers["access-control-allow-credentials"],
         "true",
       );
+      assert.ok(API_CORS_EXPOSED_HEADERS.includes("Content-Disposition"));
+      assert.ok(API_CORS_EXPOSED_HEADERS.includes("Content-Length"));
+      const exposed = String(
+        getSessionAllowed.headers["access-control-expose-headers"] ?? "",
+      );
+      assert.ok(exposed.includes("Content-Disposition"));
+      assert.ok(exposed.includes("Content-Length"));
 
       const getSessionTenant = await app.inject({
         method: "GET",

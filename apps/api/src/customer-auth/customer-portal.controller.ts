@@ -473,6 +473,8 @@ export class CustomerPortalController {
         "Content-Disposition",
         `attachment; filename="invoice-${safeName}.pdf"`,
       )
+      .header("Content-Length", String(pdfBuffer.byteLength))
+      .header("Cache-Control", "private, no-store")
       .header("X-Content-Type-Options", "nosniff")
       .send(pdfBuffer);
   }

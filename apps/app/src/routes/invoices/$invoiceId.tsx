@@ -243,7 +243,11 @@ export function InvoiceDetailPage() {
               void downloadPdf('invoice', invoice.id, `invoice-${invoice.invoiceNumber}.pdf`)
             }
           >
-            <Download className="size-3.5" />
+            {busyAction === `pdf-invoice-${invoice.id}` ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Download className="size-3.5" />
+            )}
             <span>Download PDF</span>
           </Button>
 
@@ -504,6 +508,8 @@ export function InvoiceDetailPage() {
                           size="xs"
                           variant="outline"
                           className="rounded-[4px]"
+                          title="Preview receipt HTML"
+                          aria-label={`Preview receipt ${rcpt.receiptNumber}`}
                           onClick={() =>
                             void openHtmlPreview(
                               'receipt',
@@ -519,6 +525,8 @@ export function InvoiceDetailPage() {
                           size="xs"
                           variant="outline"
                           className="rounded-[4px]"
+                          title="Download receipt PDF"
+                          aria-label={`Download PDF for receipt ${rcpt.receiptNumber}`}
                           disabled={busyAction === `pdf-receipt-${rcpt.id}`}
                           onClick={() =>
                             void downloadPdf(
@@ -528,13 +536,19 @@ export function InvoiceDetailPage() {
                             )
                           }
                         >
-                          <Download className="size-3" />
+                          {busyAction === `pdf-receipt-${rcpt.id}` ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <Download className="size-3" />
+                          )}
                         </Button>
                         {rcpt.payment.status !== 'VOIDED' ? (
                           <Button
                             size="xs"
                             variant="ghost"
                             className="rounded-[4px] text-status-error-fg"
+                            title="Refund receipt"
+                            aria-label={`Refund receipt ${rcpt.receiptNumber}`}
                             onClick={() => {
                               setActiveReceipt(rcpt);
                               setRefundOpen(true);
