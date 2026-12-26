@@ -668,7 +668,8 @@ async fn device_check_out(
     let maybe_device = read_device_credential();
     let maybe_checkin = read_device_checkin_token();
     if let (Some(device_cred), Some(checkin_token)) = (maybe_device, maybe_checkin) {
-        if let Ok(base_url) = state.api_base_url.lock().map(|g| g.clone()) {
+        let maybe_base_url = state.api_base_url.lock().ok().map(|g| g.clone());
+        if let Some(base_url) = maybe_base_url {
             if let Ok(url) = build_target_url(&base_url, DEVICE_CHECK_OUT_PATH) {
                 if let Ok(client) = build_http_client(10_000) {
                     let body = serde_json::json!({
