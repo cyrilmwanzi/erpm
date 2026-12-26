@@ -100,6 +100,26 @@ services:
     networks:
       - scace-network
 
+  customermates:
+    image: ${CUSTOMERMATES_IMAGE:-ghcr.io/cyrilmwanzi/customermates:latest}
+    container_name: scace-customermates
+    profiles: ["customermates"]
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: ${CUSTOMERMATES_PORT:-4000}
+      SCACE_WEBHOOK_BASE_URL: ${SCACE_WEBHOOK_BASE_URL:-http://api:3000/api/v1/crm/webhooks}
+      CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
+      CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+    networks:
+      scace-network:
+        aliases:
+          - customermates
+          - scace-customermates
+
 volumes:
   scace_postgres_data:
   scace_redis_data:

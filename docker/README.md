@@ -5,7 +5,7 @@ Deploy individual Scace applications or the full platform using pre-built contai
 ## Compose Files
 
 - `docker-compose.full.yml` — Full stack (PostgreSQL 18, Redis 7, RustFS, API, Auth, Docs, POS Web, ERP App, plus optional `temporal` and `worker` profiles).
-- `docker-compose.infra.yml` — Backing infrastructure only (PostgreSQL 18, Redis 7, RustFS, optional Temporal).
+- `docker-compose.infra.yml` — Backing infrastructure only (PostgreSQL 18, Redis 7, RustFS, optional Temporal, optional CustomerMates).
 - `docker-compose.api.yml` — Standalone Scace API service (automatically runs `prisma migrate deploy` on boot via `apps/api/docker-entrypoint.sh`).
 - `docker-compose.app.yml` — Standalone Scace ERP web application (`scace-app`).
 - `docker-compose.auth.yml` — Standalone Scace Auth portal (`@scace/auth`).
@@ -51,6 +51,9 @@ docker compose -f docker/docker-compose.full.yml --profile customermates up -d
 ```bash
 # Infrastructure + API only
 docker compose -f docker/docker-compose.infra.yml -f docker/docker-compose.api.yml up -d
+
+# Infrastructure + CustomerMates CRM
+docker compose -f docker/docker-compose.infra.yml --profile customermates up -d
 
 # Auth portal only (set SCACE_API_URL in root .env)
 docker compose -f docker/docker-compose.auth.yml up -d
