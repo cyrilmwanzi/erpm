@@ -29,6 +29,7 @@ import {
   ChevronDown,
   Clock,
   FileSpreadsheet,
+  FolderTree,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -84,6 +85,7 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/items/')) return { section: 'Catalog', page: 'Item Detail' };
   if (pathname.startsWith('/services/')) return { section: 'Catalog', page: 'Service Detail' };
   if (pathname.startsWith('/items')) return { section: 'Operations', page: 'Items & Services' };
+  if (pathname.startsWith('/categories')) return { section: 'Catalog', page: 'Categories' };
   if (pathname.startsWith('/variants')) return { section: 'Catalog', page: 'Variant Attributes' };
   if (pathname.startsWith('/orders/new')) return { section: 'Orders', page: 'Create Order' };
   if (pathname.startsWith('/orders/')) return { section: 'Orders', page: 'Order Detail' };
@@ -222,6 +224,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           to: '/items',
           label: 'Items & Services',
           icon: Tag,
+          requiredPermission: { item: ['read'] },
+        },
+        {
+          to: '/categories',
+          label: 'Categories',
+          icon: FolderTree,
           requiredPermission: { item: ['read'] },
         },
         {

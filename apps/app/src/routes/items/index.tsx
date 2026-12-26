@@ -17,6 +17,7 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertCircle,
   Box,
+  FolderTree,
   Layers,
   Loader2,
   Plus,
@@ -34,6 +35,7 @@ import {
   fetchCatalogListData,
   getApiErrorMessage,
 } from '@/lib/catalog-api';
+import { getCategoryOptionNames } from '@/lib/categories-api';
 import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
@@ -118,8 +120,8 @@ function ItemsServicesPage() {
   }, [branches, state.activeBranchId]);
 
   const categories = React.useMemo(
-    () => ['All', ...Array.from(new Set(items.map((i) => i.category)))],
-    [items],
+    () => ['All', ...getCategoryOptionNames(organization?.id, items)],
+    [organization?.id, items],
   );
 
   const filtered = React.useMemo(() => {
@@ -248,6 +250,15 @@ function ItemsServicesPage() {
           >
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            render={<Link to="/categories" />}
+          >
+            <FolderTree className="size-3.5" />
+            <span>Categories</span>
           </Button>
           {canCreateItem && (
             <>

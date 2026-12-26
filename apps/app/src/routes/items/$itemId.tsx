@@ -47,6 +47,7 @@ import {
   isValidCatalogSku,
   updateCatalogEntry,
 } from '@/lib/catalog-api';
+import { getCategoryOptionNames } from '@/lib/categories-api';
 import {
   calculateItemMarginPct,
   formatCurrency,
@@ -1314,15 +1315,31 @@ function ItemDetailPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="edit-item-category" className="text-xs">
-                  Category
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="edit-item-category" className="text-xs">
+                    Category
+                  </Label>
+                  <Link
+                    to="/categories"
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Manage
+                  </Link>
+                </div>
                 <Input
                   id="edit-item-category"
+                  list="edit-item-category-options"
                   value={editCategory}
                   onChange={(e) => setEditCategory(e.target.value)}
                   className="h-9 rounded-[4px] text-xs"
                 />
+                <datalist id="edit-item-category-options">
+                  {getCategoryOptionNames(organization?.id, [item, ...relatedItems], item.type).map(
+                    (cat) => (
+                      <option key={cat} value={cat} />
+                    ),
+                  )}
+                </datalist>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="edit-item-unit" className="text-xs">

@@ -38,6 +38,7 @@ import {
   isValidCatalogSku,
   updateCatalogEntry,
 } from '@/lib/catalog-api';
+import { getCategoryOptionNames } from '@/lib/categories-api';
 import { calculateItemMarginPct, formatCurrency } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
@@ -847,15 +848,33 @@ function ServiceDetailPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="edit-srv-category" className="text-xs">
-                  Category
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="edit-srv-category" className="text-xs">
+                    Category
+                  </Label>
+                  <Link
+                    to="/categories"
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Manage
+                  </Link>
+                </div>
                 <Input
                   id="edit-srv-category"
+                  list="edit-srv-category-options"
                   value={editCategory}
                   onChange={(e) => setEditCategory(e.target.value)}
                   className="h-9 rounded-[4px] text-xs"
                 />
+                <datalist id="edit-srv-category-options">
+                  {getCategoryOptionNames(
+                    organization?.id,
+                    [service, ...relatedItems],
+                    'service',
+                  ).map((cat) => (
+                    <option key={cat} value={cat} />
+                  ))}
+                </datalist>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="edit-srv-billing" className="text-xs">

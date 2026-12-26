@@ -196,6 +196,12 @@ function renderRoute(initialEntry: string) {
     component: () => <div>Supplier Page</div>,
   });
 
+  const categoriesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/categories',
+    component: () => <div>Categories Page</div>,
+  });
+
   const routeTree = rootRoute.addChildren([
     itemsRoute,
     newItemRoute,
@@ -203,6 +209,7 @@ function renderRoute(initialEntry: string) {
     serviceDetailRoute,
     branchRoute,
     supplierRoute,
+    categoriesRoute,
   ]);
 
   const router = createRouter({
@@ -234,6 +241,10 @@ describe('Items & Services API-connected ERP routes', () => {
 
     expect(await screen.findByText('Cashmere Overcoat')).toBeInTheDocument();
     expect(screen.getByText('Bespoke Tailoring')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Categories/i })).toHaveAttribute(
+      'href',
+      '/categories',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /Import Catalog/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Import Entries/i }));
