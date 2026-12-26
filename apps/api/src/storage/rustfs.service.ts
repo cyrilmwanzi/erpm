@@ -209,6 +209,17 @@ export class RustfsService {
         this.switchToMock(error instanceof Error ? error.message : undefined);
         return true;
       }
+      const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+      const name = typeof (error as { name?: unknown })?.name === "string" ? (error as { name: string }).name : "";
+      const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
+      if (
+        status === 403 ||
+        name === "AccessDenied" ||
+        code === "AccessDenied" ||
+        name === "Forbidden"
+      ) {
+        return true;
+      }
       throw error;
     }
   }

@@ -327,6 +327,8 @@ export interface NormalizedHttpError {
   message: string;
   errorDescription?: string;
   issues?: unknown[];
+  services?: Record<string, string>;
+  errors?: Record<string, string>;
 }
 
 function defaultErrorCodeForStatus(statusCode: number): string {
@@ -379,13 +381,30 @@ export function extractErrorDetails(
     if (typeof response === "object" && response !== null) {
       const resp = response as Record<string, unknown>;
       const issues = Array.isArray(resp.issues) ? resp.issues : undefined;
+      const services =
+        resp.services && typeof resp.services === "object" && !Array.isArray(resp.services)
+          ? (resp.services as Record<string, string>)
+          : undefined;
+      const errors =
+        resp.errors && typeof resp.errors === "object" && !Array.isArray(resp.errors)
+          ? (resp.errors as Record<string, string>)
+          : undefined;
+
       let message: string;
       if (Array.isArray(resp.message)) {
         message = resp.message.map((m) => scrubStringValue(String(m))).join("; ");
       } else if (typeof resp.message === "string" && resp.message.trim().length > 0) {
         message = scrubStringValue(resp.message);
       } else if (resp.status === "degraded") {
-        message = "One or more service dependencies are degraded.";
+        const downServices = services
+          ? Object.entries(services)
+              .filter(([_, v]) => v === "down")
+              .map(([k]) => k)
+          : [];
+        message =
+          downServices.length > 0
+            ? `Service dependencies degraded: ${downServices.join(", ")} down.`
+            : "One or more service dependencies are degraded.";
       } else {
         message = scrubStringValue(exception.message || errorLabel);
       }
@@ -413,6 +432,8 @@ export function extractErrorDetails(
         message,
         ...(errorDescription ? { errorDescription } : {}),
         ...(issues ? { issues } : {}),
+        ...(services ? { services } : {}),
+        ...(errors ? { errors } : {}),
       };
     }
 

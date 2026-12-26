@@ -33,6 +33,8 @@ export interface EnterpriseErrorEnvelope {
   timestamp: string;
   path: string;
   issues?: unknown[];
+  services?: Record<string, string>;
+  errors?: Record<string, string>;
 }
 
 @Catch()
@@ -122,7 +124,7 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
         // Error tracking must never break error handling
       }
       this.logger.error(
-        `[${requestId}] ${request.method} ${cleanPath} -> ${normalized.statusCode} ${normalized.code}`,
+        `[${requestId}] ${request.method} ${cleanPath} -> ${normalized.statusCode} ${normalized.code}: ${normalized.message}`,
         exception instanceof Error ? exception.stack : undefined,
       );
     } else {
@@ -144,6 +146,8 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
       timestamp: new Date().toISOString(),
       path: cleanPath,
       ...(normalized.issues ? { issues: normalized.issues } : {}),
+      ...(normalized.services ? { services: normalized.services } : {}),
+      ...(normalized.errors ? { errors: normalized.errors } : {}),
     };
 
     if (!reply.sent) {

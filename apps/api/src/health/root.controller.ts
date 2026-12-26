@@ -13,6 +13,24 @@ export class RootController {
     return buildDigitalAssetLinksStatements(getEnv());
   }
 
+  @Get("healthz")
+  @AllowAnonymous()
+  getHealthz() {
+    return { status: "ok", timestamp: new Date().toISOString() };
+  }
+
+  @Get("live")
+  @AllowAnonymous()
+  getLive() {
+    return { status: "ok", timestamp: new Date().toISOString() };
+  }
+
+  @Get("ready")
+  @AllowAnonymous()
+  getReady() {
+    return { status: "ok", timestamp: new Date().toISOString() };
+  }
+
   @Get()
   @AllowAnonymous()
   getServiceInfo() {
