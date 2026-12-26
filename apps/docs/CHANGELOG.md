@@ -1,5 +1,11 @@
 # @scace/docs
 
+## 1.2.16
+
+### Patch Changes
+
+- bdc5ac5: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.15
 
 ### Patch Changes
