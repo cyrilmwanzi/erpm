@@ -20,6 +20,7 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
+import { DocumentTemplatesSettingsPanel } from '@/components/erp/DocumentTemplatesSettingsPanel';
 import {
   type ExpiryEnforcementMode,
   fetchExpiryPolicy,
@@ -28,6 +29,11 @@ import {
   updateLowStockPolicy,
 } from '@/lib/alerts-replenishment-api';
 import { useAuth } from '@/lib/auth-context';
+import {
+  DEFAULT_DOCUMENT_SETTINGS,
+  type OrganizationDocumentSettings,
+  validateDocumentAssetUrlInput,
+} from '@/lib/document-templates';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
@@ -109,6 +115,11 @@ export function WorkspaceSettingsPage() {
   const [carrierTrackingApi, setCarrierTrackingApi] = React.useState(true);
   const [erpRestApi, setErpRestApi] = React.useState(true);
 
+  const [documentSettings, setDocumentSettings] = React.useState<OrganizationDocumentSettings>(
+    DEFAULT_DOCUMENT_SETTINGS,
+  );
+  const [activeTab, setActiveTab] = React.useState('general');
+
   const [confirmReset, setConfirmReset] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState(false);
 
@@ -150,6 +161,7 @@ export function WorkspaceSettingsPage() {
       setPosWebhook(data.prefs.integrations.posWebhook);
       setCarrierTrackingApi(data.prefs.integrations.carrierTrackingApi);
       setErpRestApi(data.prefs.integrations.erpRestApi);
+      setDocumentSettings(data.documentSettings ?? DEFAULT_DOCUMENT_SETTINGS);
 
       if (session) {
         const [expiryRes, lowStockRes] = await Promise.allSettled([
@@ -189,12 +201,30 @@ export function WorkspaceSettingsPage() {
       toast.error('Insufficient permissions to modify organization settings.');
       return;
     }
+    const logoUrlError = validateDocumentAssetUrlInput(documentSettings.brand.logoUrl ?? '');
+    const sigUrlError = validateDocumentAssetUrlInput(documentSettings.signature.imageUrl ?? '');
+    if (logoUrlError || sigUrlError) {
+      setActiveTab('documents');
+      toast.error(logoUrlError || sigUrlError || 'Fix invalid document image URLs before saving.');
+      return;
+    }
     setSaving(true);
     try {
       const parsedTax = Number.parseFloat(taxRatePct) || 8.25;
       const parsedLowStock = Number.parseInt(lowStockThreshold, 10) || 25;
       const parsedAutoApprove = Number.parseInt(autoApproveTransfersUnder, 10) || 50;
       const parsedMonth = Number.parseInt(fiscalYearStartMonth, 10) || 1;
+
+      const cleanedDocumentSettings: OrganizationDocumentSettings = {
+        ...documentSettings,
+        brand: {
+          ...documentSettings.brand,
+          addressLines: documentSettings.brand.addressLines
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .slice(0, 6),
+        },
+      };
 
       await saveOrganizationSettingsData(
         session,
@@ -204,6 +234,7 @@ export function WorkspaceSettingsPage() {
             defaultCurrency: currency,
             timezone,
             fiscalYearStartMonth: parsedMonth,
+            documentSettings: cleanedDocumentSettings,
           },
           prefs: {
             taxRatePct: parsedTax,
@@ -334,7 +365,7 @@ export function WorkspaceSettingsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-5 max-w-4xl">
+    <div className="flex flex-col gap-5 max-w-6xl">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-headline text-2xl font-bold tracking-tight">Workspace Settings</h2>
@@ -408,10 +439,11 @@ export function WorkspaceSettingsPage() {
           onSubmit={(e) => void handleSave(e)}
           className="bg-card border border-border rounded-[6px] overflow-hidden"
         >
-          <Tabs defaultValue="general" className="w-full gap-0">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full gap-0">
             <TabsList variant="line" className="px-4 bg-card">
               <TabsTrigger value="general">General & Appearance</TabsTrigger>
               <TabsTrigger value="accounting">Accounting & Inventory</TabsTrigger>
+              <TabsTrigger value="documents">Document Templates</TabsTrigger>
               <TabsTrigger value="prefixes">Prefixes & Integrations</TabsTrigger>
               <TabsTrigger value="security">Stock Freeze & Reset</TabsTrigger>
             </TabsList>
@@ -836,6 +868,16 @@ export function WorkspaceSettingsPage() {
                   />
                 </div>
               </div>
+            </TabsContent>
+
+            <TabsContent value="documents" className="p-5">
+              <DocumentTemplatesSettingsPanel
+                value={documentSettings}
+                onChange={setDocumentSettings}
+                organizationName={companyName || organization?.name || 'Scace'}
+                currency={currency}
+                disabled={!canUpdateSettings || saving}
+              />
             </TabsContent>
 
             <TabsContent value="prefixes" className="p-5 space-y-6">

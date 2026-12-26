@@ -317,6 +317,7 @@ model OrganizationSettings {
   storageBucket        String?      @unique
   storageQuotaBytes    BigInt       @default(1073741824)
   features             Json?
+  documentSettings     Json?
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 

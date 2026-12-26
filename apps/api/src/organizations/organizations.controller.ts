@@ -21,6 +21,7 @@ import {
   RequiredOrgPermissions,
   type AuthenticatedOrganization,
 } from "./organization.decorators.js";
+import { organizationDocumentSettingsSchema } from "../orders/document-templates.utils.js";
 import { OrganizationsService } from "./organizations.service.js";
 
 const organizationRoleEnum = z.enum(ORGANIZATION_ROLE_NAMES);
@@ -36,6 +37,7 @@ const updateOrganizationSettingsSchema = z.object({
   timezone: z.string().trim().min(1).max(100).optional(),
   fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
   features: z.record(z.string(), z.boolean()).optional(),
+  documentSettings: organizationDocumentSettingsSchema.optional(),
 });
 
 const updateMemberRoleSchema = z.object({

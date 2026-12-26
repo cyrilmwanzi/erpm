@@ -28,6 +28,11 @@ import { EmailDeliveryError } from "../email/email.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { deriveOrganizationBucketName } from "../storage/storage.utils.js";
+import {
+  mergeOrganizationDocumentSettings,
+  normalizeOrganizationDocumentSettings,
+  type OrganizationDocumentSettingsInput,
+} from "../orders/document-templates.utils.js";
 import type { AuthenticatedOrganization } from "./organization.decorators.js";
 
 export interface UpdateOrganizationSettingsInput {
@@ -36,6 +41,7 @@ export interface UpdateOrganizationSettingsInput {
   timezone?: string;
   fiscalYearStartMonth?: number;
   features?: Record<string, boolean>;
+  documentSettings?: OrganizationDocumentSettingsInput;
 }
 
 export interface CreateInvitationInput {
@@ -147,7 +153,11 @@ export class OrganizationsService {
       });
     }
 
-    const serialized = this.serializeSettings(settings);
+    const org = await this.prismaService.raw.organization.findUnique({
+      where: { id: organizationId },
+      select: { logo: true },
+    });
+    const serialized = this.serializeSettings(settings, org?.logo ?? null);
 
     try {
       await this.redisService.setJson(cacheKey, serialized, 300);
@@ -166,6 +176,14 @@ export class OrganizationsService {
     const env = getEnv();
     const existing = await this.prismaService.scoped.organizationSettings.findFirst({});
 
+    const mergedDocumentSettings =
+      input.documentSettings !== undefined
+        ? mergeOrganizationDocumentSettings(
+            (existing as { documentSettings?: unknown } | null)?.documentSettings,
+            input.documentSettings,
+          )
+        : undefined;
+
     const updated = existing
       ? await this.prismaService.scoped.organizationSettings.update({
           where: { id: existing.id },
@@ -182,6 +200,12 @@ export class OrganizationsService {
               : {}),
             ...(input.features !== undefined
               ? { features: input.features as Prisma.InputJsonValue }
+              : {}),
+            ...(mergedDocumentSettings !== undefined
+              ? {
+                  documentSettings:
+                    mergedDocumentSettings as unknown as Prisma.InputJsonValue,
+                }
               : {}),
           },
         })
@@ -200,8 +224,41 @@ export class OrganizationsService {
             ...(input.features !== undefined
               ? { features: input.features as Prisma.InputJsonValue }
               : {}),
+            ...(mergedDocumentSettings !== undefined
+              ? {
+                  documentSettings:
+                    mergedDocumentSettings as unknown as Prisma.InputJsonValue,
+                }
+              : {}),
           },
         });
+
+    const auditMetadata: Record<string, unknown> = {
+      ...input,
+      ...(input.documentSettings !== undefined
+        ? {
+            documentSettings: {
+              ...input.documentSettings,
+              ...(input.documentSettings.brand?.logoUrl?.startsWith("data:")
+                ? {
+                    brand: {
+                      ...input.documentSettings.brand,
+                      logoUrl: "[data-uri-redacted]",
+                    },
+                  }
+                : {}),
+              ...(input.documentSettings.signature?.imageUrl?.startsWith("data:")
+                ? {
+                    signature: {
+                      ...input.documentSettings.signature,
+                      imageUrl: "[data-uri-redacted]",
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
 
     await this.prismaService.scoped.auditLog.create({
       data: {
@@ -210,7 +267,7 @@ export class OrganizationsService {
         action: "organization.settings.updated",
         resourceType: "OrganizationSettings",
         resourceId: updated.id,
-        metadata: input as Prisma.InputJsonValue,
+        metadata: auditMetadata as Prisma.InputJsonValue,
         ipAddress: ipAddress ?? null,
       },
     });
@@ -224,7 +281,11 @@ export class OrganizationsService {
       // Non-fatal cache invalidation error
     }
 
-    const serialized = this.serializeSettings(updated);
+    const org = await this.prismaService.raw.organization.findUnique({
+      where: { id: organizationCtx.organizationId },
+      select: { logo: true },
+    });
+    const serialized = this.serializeSettings(updated, org?.logo ?? null);
     this.analyticsService.identifyOrganization({
       organizationId: organizationCtx.organizationId,
       distinctId: organizationCtx.userId,
@@ -248,14 +309,18 @@ export class OrganizationsService {
     return serialized;
   }
 
-  private serializeSettings<T extends { storageQuotaBytes?: bigint | number }>(
-    settings: T,
-  ) {
+  private serializeSettings<
+    T extends { storageQuotaBytes?: bigint | number; documentSettings?: unknown },
+  >(settings: T, fallbackLogoUrl?: string | null) {
     return {
       ...settings,
       ...(settings.storageQuotaBytes !== undefined
         ? { storageQuotaBytes: Number(settings.storageQuotaBytes) }
         : {}),
+      documentSettings: normalizeOrganizationDocumentSettings(
+        settings.documentSettings,
+        fallbackLogoUrl,
+      ),
     };
   }
 

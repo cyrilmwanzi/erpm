@@ -23,6 +23,7 @@ import {
   OrderChannel,
   OrderStatus,
   OrderType,
+  PaymentMethod,
   Prisma,
   SalesInvoiceStatus,
 } from "@scace/db";
@@ -39,7 +40,13 @@ import { OrderPlanningService } from "../order-planning/order-planning.service.j
 import type {
   PrintableInvoiceDocument,
   PrintableParty,
+  PrintableReceiptDocument,
 } from "../orders/document-renderer.utils.js";
+import {
+  DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS,
+  normalizeOrganizationDocumentSettings,
+  type NormalizedOrganizationDocumentSettings,
+} from "../orders/document-templates.utils.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import type { AuthenticatedCustomer } from "./customer-auth.decorators.js";
 import { CustomerAuthService } from "./customer-auth.service.js";
@@ -95,6 +102,14 @@ export interface PortalListOrdersQuery {
 
 export interface PortalListInvoicesQuery {
   status?: SalesInvoiceStatus;
+  search?: string;
+  limit: number;
+  cursor?: string;
+}
+
+export interface PortalListReceiptsQuery {
+  orderId?: string;
+  salesInvoiceId?: string;
   search?: string;
   limit: number;
   cursor?: string;
@@ -1020,6 +1035,8 @@ export class CustomerPortalService {
       };
     }
 
+    const branding = await this.loadOrganizationBranding(auth.organizationId);
+
     return {
       invoiceNumber: invoice.invoiceNumber,
       orderNumber: invoice.order?.orderNumber ?? null,
@@ -1041,6 +1058,10 @@ export class CustomerPortalService {
         name: orgSnap?.name ?? auth.organizationName,
         companyName:
           orgSnap?.companyLegalName ?? orgSnap?.name ?? auth.organizationName,
+        email: branding.brand.email,
+        phone: branding.brand.phone,
+        taxId: branding.brand.taxId,
+        addressLines: branding.brand.addressLines,
       },
       customer: customerParty,
       lines: invoice.lines.map((l) => ({
@@ -1052,7 +1073,288 @@ export class CustomerPortalService {
         discountCents: l.discountCents,
         lineTotalCents: l.lineTotalCents,
       })),
+      branding,
     };
+  }
+
+  private async loadOrganizationBranding(
+    organizationId: string,
+  ): Promise<NormalizedOrganizationDocumentSettings> {
+    try {
+      const [org, settings] = await Promise.all([
+        this.prismaService.raw.organization?.findUnique({
+          where: { id: organizationId },
+          select: { logo: true },
+        }),
+        this.prismaService.raw.organizationSettings?.findUnique({
+          where: { organizationId },
+          select: { documentSettings: true },
+        }),
+      ]);
+      return normalizeOrganizationDocumentSettings(
+        settings?.documentSettings ?? null,
+        org?.logo ?? null,
+      );
+    } catch {
+      return DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS;
+    }
+  }
+
+  async listReceipts(
+    auth: AuthenticatedCustomer,
+    query: PortalListReceiptsQuery,
+  ) {
+    const take = Math.min(Math.max(query.limit, 1), 100);
+    const search = query.search?.trim();
+
+    const records = await this.prismaService.raw.paymentReceipt.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+        ...(query.orderId ? { orderId: query.orderId } : {}),
+        ...(query.salesInvoiceId
+          ? { salesInvoiceId: query.salesInvoiceId }
+          : {}),
+        ...(search
+          ? {
+              OR: [
+                { receiptNumber: { contains: search, mode: "insensitive" } },
+                {
+                  order: {
+                    orderNumber: { contains: search, mode: "insensitive" },
+                  },
+                },
+                {
+                  salesInvoice: {
+                    invoiceNumber: { contains: search, mode: "insensitive" },
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        receiptNumber: true,
+        channel: true,
+        currency: true,
+        totalCents: true,
+        cashTenderedCents: true,
+        changeGivenCents: true,
+        issuedAt: true,
+        order: { select: { id: true, orderNumber: true, status: true } },
+        salesInvoice: {
+          select: { id: true, invoiceNumber: true, status: true },
+        },
+        payment: {
+          select: {
+            id: true,
+            paymentNumber: true,
+            method: true,
+            status: true,
+            amountAppliedCents: true,
+            reference: true,
+            receivedAt: true,
+          },
+        },
+      },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+    });
+
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+    return {
+      organizationId: auth.organizationId,
+      customerId: auth.customerId,
+      items,
+      nextCursor,
+    };
+  }
+
+  async getReceipt(auth: AuthenticatedCustomer, receiptId: string) {
+    const receipt = await this.prismaService.raw.paymentReceipt.findFirst({
+      where: {
+        id: receiptId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      select: {
+        id: true,
+        receiptNumber: true,
+        channel: true,
+        currency: true,
+        totalCents: true,
+        cashTenderedCents: true,
+        changeGivenCents: true,
+        snapshot: true,
+        issuedAt: true,
+        order: { select: { id: true, orderNumber: true, status: true } },
+        salesInvoice: {
+          select: { id: true, invoiceNumber: true, status: true },
+        },
+        customer: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            companyName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        payment: {
+          select: {
+            id: true,
+            paymentNumber: true,
+            method: true,
+            status: true,
+            amountAppliedCents: true,
+            reference: true,
+            receivedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!receipt) {
+      throw new NotFoundException("Customer receipt was not found.");
+    }
+
+    return receipt;
+  }
+
+  async buildReceiptPrintableDocument(
+    auth: AuthenticatedCustomer,
+    receiptId: string,
+  ): Promise<PrintableReceiptDocument> {
+    const [receipt, branding] = await Promise.all([
+      this.getReceipt(auth, receiptId),
+      this.loadOrganizationBranding(auth.organizationId),
+    ]);
+
+    const fallback: PrintableReceiptDocument = {
+      receiptNumber: receipt.receiptNumber,
+      paymentNumber: receipt.payment.paymentNumber,
+      orderNumber:
+        receipt.order?.orderNumber ??
+        receipt.salesInvoice?.invoiceNumber ??
+        receipt.receiptNumber,
+      invoiceNumber: receipt.salesInvoice?.invoiceNumber ?? null,
+      channel: receipt.channel,
+      paymentMethod: receipt.payment.method,
+      reference: receipt.payment.reference ?? null,
+      mpesaReceiptNumber:
+        receipt.payment.method === PaymentMethod.MPESA
+          ? (receipt.payment.reference ?? null)
+          : null,
+      currency: receipt.currency || "USD",
+      issuedAt: receipt.issuedAt.toISOString(),
+      subtotalCents: receipt.totalCents,
+      discountTotalCents: 0,
+      taxCents: 0,
+      totalCents: receipt.totalCents,
+      amountAppliedCents: receipt.payment.amountAppliedCents,
+      cashTenderedCents: receipt.cashTenderedCents,
+      changeGivenCents: receipt.changeGivenCents,
+      organization: {
+        name: auth.organizationName,
+        companyName: auth.organizationName,
+        email: branding.brand.email,
+        phone: branding.brand.phone,
+        taxId: branding.brand.taxId,
+        addressLines: branding.brand.addressLines,
+      },
+      customer: receipt.customer
+        ? {
+            name: receipt.customer.name,
+            companyName: receipt.customer.companyName,
+            code: receipt.customer.code,
+            email: receipt.customer.email,
+            phone: receipt.customer.phone,
+          }
+        : null,
+      lines: [],
+      branding,
+    };
+
+    const rawSnap = receipt.snapshot;
+    if (!rawSnap || typeof rawSnap !== "object" || Array.isArray(rawSnap)) {
+      return fallback;
+    }
+
+    const snap = rawSnap as Partial<PrintableReceiptDocument>;
+    const finiteOr = (value: unknown, fb: number): number =>
+      typeof value === "number" && Number.isFinite(value) ? value : fb;
+    const stringOr = (value: unknown, fb: string): string =>
+      typeof value === "string" && value.trim().length > 0 ? value : fb;
+
+    const org =
+      snap.organization && typeof snap.organization === "object"
+        ? {
+            ...fallback.organization,
+            ...snap.organization,
+            name: stringOr(snap.organization.name, fallback.organization.name),
+          }
+        : fallback.organization;
+
+    return {
+      ...fallback,
+      ...snap,
+      receiptNumber: stringOr(snap.receiptNumber, fallback.receiptNumber),
+      paymentNumber: stringOr(snap.paymentNumber, fallback.paymentNumber),
+      orderNumber: stringOr(snap.orderNumber, fallback.orderNumber),
+      channel: stringOr(snap.channel, fallback.channel),
+      paymentMethod: stringOr(snap.paymentMethod, fallback.paymentMethod),
+      currency: stringOr(snap.currency, fallback.currency),
+      issuedAt: stringOr(snap.issuedAt, fallback.issuedAt),
+      subtotalCents: finiteOr(snap.subtotalCents, fallback.subtotalCents),
+      discountTotalCents: finiteOr(
+        snap.discountTotalCents,
+        fallback.discountTotalCents,
+      ),
+      taxCents: finiteOr(snap.taxCents, fallback.taxCents),
+      totalCents: finiteOr(snap.totalCents, fallback.totalCents),
+      amountAppliedCents: finiteOr(
+        snap.amountAppliedCents,
+        fallback.amountAppliedCents,
+      ),
+      cashTenderedCents: finiteOr(
+        snap.cashTenderedCents,
+        fallback.cashTenderedCents,
+      ),
+      changeGivenCents: finiteOr(
+        snap.changeGivenCents,
+        fallback.changeGivenCents,
+      ),
+      organization: org,
+      customer: snap.customer ?? fallback.customer,
+      lines: Array.isArray(snap.lines) ? snap.lines : fallback.lines,
+      tenders: Array.isArray(snap.tenders) ? snap.tenders : undefined,
+      branding,
+    };
+  }
+
+  async buildLatestReceiptPrintableDocumentForOrder(
+    auth: AuthenticatedCustomer,
+    orderId: string,
+  ): Promise<PrintableReceiptDocument> {
+    const receipt = await this.prismaService.raw.paymentReceipt.findFirst({
+      where: {
+        orderId,
+        organizationId: auth.organizationId,
+        customerId: auth.customerId,
+      },
+      orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    if (!receipt) {
+      throw new NotFoundException("No receipt was found for this order.");
+    }
+    return this.buildReceiptPrintableDocument(auth, receipt.id);
   }
 
   async listDeliveries(

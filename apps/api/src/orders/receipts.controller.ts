@@ -23,6 +23,10 @@ import {
   renderReceiptHtml,
   renderReceiptPdf,
 } from "./document-renderer.utils.js";
+import {
+  DOCUMENT_HTML_CSP,
+  documentTemplateQuerySchema,
+} from "./document-templates.utils.js";
 import { InvoicesPaymentsService } from "./invoices-payments.service.js";
 
 const listPaymentsQuerySchema = z.object({
@@ -130,20 +134,26 @@ export class ReceiptsController {
   async getReceiptHtml(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("receiptId") receiptId: string,
+    @Query() query: unknown,
     @Res() reply: FastifyReply,
   ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
     const doc = await this.invoicesPaymentsService.buildReceiptPrintableDocument(
       tenant,
       receiptId,
     );
-    const html = renderReceiptHtml(doc);
+    const html = renderReceiptHtml(doc, { template: parsedQuery.data.template });
     return reply
       .header("Content-Type", "text/html; charset=utf-8")
+      .header("Cache-Control", "private, no-store")
       .header("X-Content-Type-Options", "nosniff")
-      .header(
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'",
-      )
+      .header("Content-Security-Policy", DOCUMENT_HTML_CSP)
       .send(html);
   }
 
@@ -152,13 +162,88 @@ export class ReceiptsController {
   async getReceiptPdf(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("receiptId") receiptId: string,
+    @Query() query: unknown,
     @Res() reply: FastifyReply,
   ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
     const doc = await this.invoicesPaymentsService.buildReceiptPrintableDocument(
       tenant,
       receiptId,
     );
-    const pdfBuffer = renderReceiptPdf(doc);
+    const pdfBuffer = renderReceiptPdf(doc, {
+      template: parsedQuery.data.template,
+    });
+    const safeName = sanitizeFilenameSegment(doc.receiptNumber);
+    return reply
+      .header("Content-Type", "application/pdf")
+      .header(
+        "Content-Disposition",
+        `attachment; filename="receipt-${safeName}.pdf"`,
+      )
+      .header("Content-Length", String(pdfBuffer.byteLength))
+      .header("Cache-Control", "private, no-store")
+      .header("X-Content-Type-Options", "nosniff")
+      .send(pdfBuffer);
+  }
+
+  @Get("orders/:orderId/receipt/html")
+  @RequiredOrgPermissions({ receipt: ["read"] })
+  async getOrderReceiptHtml(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Query() query: unknown,
+    @Res() reply: FastifyReply,
+  ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
+    const doc =
+      await this.invoicesPaymentsService.buildLatestReceiptPrintableDocumentForOrder(
+        tenant,
+        orderId,
+      );
+    const html = renderReceiptHtml(doc, { template: parsedQuery.data.template });
+    return reply
+      .header("Content-Type", "text/html; charset=utf-8")
+      .header("Cache-Control", "private, no-store")
+      .header("X-Content-Type-Options", "nosniff")
+      .header("Content-Security-Policy", DOCUMENT_HTML_CSP)
+      .send(html);
+  }
+
+  @Get("orders/:orderId/receipt/pdf")
+  @RequiredOrgPermissions({ receipt: ["read"] })
+  async getOrderReceiptPdf(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Param("orderId") orderId: string,
+    @Query() query: unknown,
+    @Res() reply: FastifyReply,
+  ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
+    const doc =
+      await this.invoicesPaymentsService.buildLatestReceiptPrintableDocumentForOrder(
+        tenant,
+        orderId,
+      );
+    const pdfBuffer = renderReceiptPdf(doc, {
+      template: parsedQuery.data.template,
+    });
     const safeName = sanitizeFilenameSegment(doc.receiptNumber);
     return reply
       .header("Content-Type", "application/pdf")

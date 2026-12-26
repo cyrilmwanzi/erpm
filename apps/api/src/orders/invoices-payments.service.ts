@@ -34,6 +34,11 @@ import type {
   PrintableReceiptDocument,
 } from "./document-renderer.utils.js";
 import {
+  DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS,
+  normalizeOrganizationDocumentSettings,
+  type NormalizedOrganizationDocumentSettings,
+} from "./document-templates.utils.js";
+import {
   releaseOrderStockInTransaction,
   resolveLineStockTargets,
 } from "./order-stock.utils.js";
@@ -1250,6 +1255,8 @@ export class InvoicesPaymentsService {
       };
     }
 
+    const branding = await this.loadOrganizationBranding(tenant.organizationId);
+
     return {
       invoiceNumber: invoice.invoiceNumber,
       orderNumber: invoice.order?.orderNumber ?? null,
@@ -1270,6 +1277,10 @@ export class InvoicesPaymentsService {
       organization: {
         name: orgSnap?.name ?? "Organization",
         companyName: orgSnap?.companyLegalName ?? orgSnap?.name ?? "Organization",
+        email: branding.brand.email,
+        phone: branding.brand.phone,
+        taxId: branding.brand.taxId,
+        addressLines: branding.brand.addressLines,
       },
       customer: customerParty,
       lines: invoice.lines.map((l) => ({
@@ -1281,7 +1292,31 @@ export class InvoicesPaymentsService {
         discountCents: l.discountCents,
         lineTotalCents: l.lineTotalCents,
       })),
+      branding,
     };
+  }
+
+  private async loadOrganizationBranding(
+    organizationId: string,
+  ): Promise<NormalizedOrganizationDocumentSettings> {
+    try {
+      const [org, settings] = await Promise.all([
+        this.prismaService.raw.organization?.findUnique({
+          where: { id: organizationId },
+          select: { logo: true },
+        }),
+        this.prismaService.raw.organizationSettings?.findUnique({
+          where: { organizationId },
+          select: { documentSettings: true },
+        }),
+      ]);
+      return normalizeOrganizationDocumentSettings(
+        settings?.documentSettings ?? null,
+        org?.logo ?? null,
+      );
+    } catch {
+      return DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS;
+    }
   }
 
   async listPayments(tenant: AuthenticatedOrganization, query: ListPaymentsQuery) {
@@ -1420,7 +1455,10 @@ export class InvoicesPaymentsService {
     tenant: AuthenticatedOrganization,
     receiptId: string,
   ): Promise<PrintableReceiptDocument> {
-    const receipt = await this.getReceipt(tenant, receiptId);
+    const [receipt, branding] = await Promise.all([
+      this.getReceipt(tenant, receiptId),
+      this.loadOrganizationBranding(tenant.organizationId),
+    ]);
     const fallback: PrintableReceiptDocument = {
       receiptNumber: receipt.receiptNumber,
       paymentNumber: receipt.payment.paymentNumber,
@@ -1445,7 +1483,13 @@ export class InvoicesPaymentsService {
       amountAppliedCents: receipt.payment.amountAppliedCents,
       cashTenderedCents: receipt.cashTenderedCents,
       changeGivenCents: receipt.changeGivenCents,
-      organization: { name: "Organization" },
+      organization: {
+        name: "Organization",
+        email: branding.brand.email,
+        phone: branding.brand.phone,
+        taxId: branding.brand.taxId,
+        addressLines: branding.brand.addressLines,
+      },
       customer: receipt.customer
         ? {
             name: receipt.customer.name,
@@ -1454,6 +1498,7 @@ export class InvoicesPaymentsService {
           }
         : null,
       lines: [],
+      branding,
     };
 
     const rawSnap = receipt.snapshot;
@@ -1509,7 +1554,24 @@ export class InvoicesPaymentsService {
       customer: snap.customer ?? fallback.customer,
       lines: Array.isArray(snap.lines) ? snap.lines : fallback.lines,
       tenders: Array.isArray(snap.tenders) ? snap.tenders : undefined,
+      branding,
     };
+  }
+
+  async buildLatestReceiptPrintableDocumentForOrder(
+    tenant: AuthenticatedOrganization,
+    orderId: string,
+  ): Promise<PrintableReceiptDocument> {
+    this.resolveVerifiedOrganizationId(tenant);
+    const receipt = await this.prismaService.scoped.paymentReceipt.findFirst({
+      where: { orderId },
+      orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    if (!receipt) {
+      throw new NotFoundException("No receipt was found for this order.");
+    }
+    return this.buildReceiptPrintableDocument(tenant, receipt.id);
   }
 
   async refundReceipt(

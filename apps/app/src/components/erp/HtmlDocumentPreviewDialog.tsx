@@ -8,6 +8,11 @@ import {
   DialogTitle,
 } from '@scace/ui/dialog';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
+import {
+  DOCUMENT_TEMPLATE_OPTIONS,
+  type DocumentTemplateId,
+} from '@/lib/document-templates';
+import { cn } from '@/lib/utils';
 
 export interface HtmlDocumentPreviewDialogProps {
   open: boolean;
@@ -20,6 +25,9 @@ export interface HtmlDocumentPreviewDialogProps {
   onRetry?: () => void;
   onDownloadPdf?: () => void;
   downloadingPdf?: boolean;
+  template?: DocumentTemplateId;
+  defaultTemplate?: DocumentTemplateId;
+  onTemplateChange?: (next: DocumentTemplateId) => void;
 }
 
 /**
@@ -37,11 +45,16 @@ export function HtmlDocumentPreviewDialog({
   onRetry,
   onDownloadPdf,
   downloadingPdf = false,
+  template,
+  defaultTemplate,
+  onTemplateChange,
 }: HtmlDocumentPreviewDialogProps) {
+  const activeTemplate = template ?? defaultTemplate ?? 'classic';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 py-3.5 border-b border-border flex-row items-center justify-between gap-4 space-y-0">
+      <DialogContent className="sm:max-w-5xl h-[88vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-5 py-3.5 border-b border-border flex-col sm:flex-row sm:items-center justify-between gap-3 space-y-0">
           <div className="min-w-0">
             <DialogTitle className="font-headline text-base font-bold truncate">
               {title}
@@ -52,21 +65,62 @@ export function HtmlDocumentPreviewDialog({
               </DialogDescription>
             ) : null}
           </div>
-          {onDownloadPdf ? (
-            <Button
-              size="sm"
-              className="rounded-[4px] h-8 gap-1.5 text-xs shrink-0 mr-6"
-              onClick={onDownloadPdf}
-              disabled={downloadingPdf || loading}
-            >
-              {downloadingPdf ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Download className="size-3.5" />
-              )}
-              <span>Download PDF</span>
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:mr-6">
+            {onTemplateChange ? (
+              <div
+                className="inline-flex items-center rounded-[4px] border border-border bg-muted/40 p-0.5 shrink-0"
+                role="tablist"
+                aria-label="Document template"
+              >
+                {DOCUMENT_TEMPLATE_OPTIONS.map((opt) => {
+                  const selected = activeTemplate === opt.id;
+                  const isDefault = defaultTemplate === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      disabled={loading || downloadingPdf}
+                      onClick={() => {
+                        if (!selected) {
+                          onTemplateChange(opt.id);
+                        }
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-[3px] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors',
+                        selected
+                          ? 'bg-card text-foreground shadow-xs border border-border'
+                          : 'text-muted-foreground hover:text-foreground',
+                        (loading || downloadingPdf) && 'opacity-60 cursor-not-allowed',
+                      )}
+                      title={isDefault ? `${opt.label} (Organization default)` : opt.label}
+                    >
+                      <span>{opt.label}</span>
+                      {isDefault ? (
+                        <span className="size-1.5 rounded-full bg-primary shrink-0" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {onDownloadPdf ? (
+              <Button
+                size="sm"
+                className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+                onClick={onDownloadPdf}
+                disabled={downloadingPdf || loading}
+              >
+                {downloadingPdf ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Download className="size-3.5" />
+                )}
+                <span>Download PDF</span>
+              </Button>
+            ) : null}
+          </div>
         </DialogHeader>
 
         <div className="flex-1 min-h-0 bg-muted/40 p-4 overflow-hidden flex flex-col">

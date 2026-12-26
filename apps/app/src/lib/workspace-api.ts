@@ -10,6 +10,10 @@ import {
   isSessionAuthenticated,
 } from '@/lib/auth';
 import { getApiErrorMessage, mapCatalogItem, mapLocationToBranch } from '@/lib/catalog-api';
+import {
+  normalizeClientDocumentSettings,
+  type OrganizationDocumentSettings,
+} from '@/lib/document-templates';
 import { getStockHealth } from '@/lib/erp-logic';
 import type { ApiMovementItem } from '@/lib/inventory-api';
 import { type ErpOrderView, mapApiOrderToView } from '@/lib/orders-api';
@@ -150,6 +154,7 @@ export interface OrganizationSettingsData {
   timezone: string;
   fiscalYearStartMonth: number;
   features: Record<string, boolean>;
+  documentSettings: OrganizationDocumentSettings;
   prefs: ErpOperationalPrefs;
 }
 
@@ -225,6 +230,7 @@ export async function fetchOrganizationSettingsData(
     fiscalYearStartMonth:
       typeof rawSettings.fiscalYearStartMonth === 'number' ? rawSettings.fiscalYearStartMonth : 1,
     features,
+    documentSettings: normalizeClientDocumentSettings(rawSettings.documentSettings),
     prefs,
   };
 }
@@ -232,7 +238,9 @@ export async function fetchOrganizationSettingsData(
 export async function saveOrganizationSettingsData(
   session: AuthSession | null,
   input: {
-    apiSettings: OrganizationsUpdateSettingsInput;
+    apiSettings: OrganizationsUpdateSettingsInput & {
+      documentSettings?: OrganizationDocumentSettings;
+    };
     prefs: Partial<ErpOperationalPrefs>;
   },
   organizationId?: string,
@@ -249,9 +257,14 @@ export async function saveOrganizationSettingsData(
     erpRestApi: nextPrefs.integrations.erpRestApi,
   };
 
-  await sdk.organizations.updateSettings({
-    ...input.apiSettings,
-    features: mergedFeatures,
+  await sdk.http.request({
+    method: 'PATCH',
+    path: '/api/v1/organizations/settings',
+    body: {
+      ...input.apiSettings,
+      features: mergedFeatures,
+    },
+    responseKind: 'json',
   });
 
   return fetchOrganizationSettingsData(session, orgId);

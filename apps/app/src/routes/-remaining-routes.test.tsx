@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_DOCUMENT_SETTINGS } from '@/lib/document-templates';
 import * as ordersApi from '@/lib/orders-api';
 import { WorkspaceProvider } from '@/lib/store';
 import { ThemeProvider } from '@/lib/theme';
@@ -305,6 +306,7 @@ describe('Remaining API-connected ERP routes', () => {
       timezone: 'UTC',
       fiscalYearStartMonth: 1,
       features: { stockMovementsFrozen: false },
+      documentSettings: DEFAULT_DOCUMENT_SETTINGS,
       prefs: workspaceApi.DEFAULT_ERP_PREFS,
     });
     const saveSpy = vi.spyOn(workspaceApi, 'saveOrganizationSettingsData').mockResolvedValue({
@@ -316,6 +318,7 @@ describe('Remaining API-connected ERP routes', () => {
       timezone: 'UTC',
       fiscalYearStartMonth: 1,
       features: { stockMovementsFrozen: false },
+      documentSettings: DEFAULT_DOCUMENT_SETTINGS,
       prefs: workspaceApi.DEFAULT_ERP_PREFS,
     });
 

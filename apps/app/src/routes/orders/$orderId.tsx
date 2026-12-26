@@ -47,11 +47,16 @@ import { StatusBadge } from '@/components/erp/StatusBadge';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';
+import {
+  DEFAULT_DOCUMENT_SETTINGS,
+  type DocumentTemplateId,
+} from '@/lib/document-templates';
 import { formatCurrency } from '@/lib/erp-logic';
 import {
   createOrderErpInvoice,
   fetchInvoiceHtmlPreview,
   fetchInvoicePdfBinary,
+  fetchOrderReceiptPdfBinary,
   fetchReceiptHtmlPreview,
   fetchReceiptPdfBinary,
   formatInvoiceStatusLabel,
@@ -61,6 +66,7 @@ import {
   refundErpReceipt,
   voidErpInvoice,
 } from '@/lib/invoices-api';
+import { fetchOrganizationSettingsData } from '@/lib/workspace-api';
 import {
   type ApiCustomerRecord,
   type ApiInvoiceRecord,
@@ -128,6 +134,14 @@ export function OrderDetailPage() {
   const [activeReceipt, setActiveReceipt] = React.useState<ApiOrderReceiptRecord | null>(null);
   const [refundOpen, setRefundOpen] = React.useState(false);
 
+  const [orgDefaults, setOrgDefaults] = React.useState<{
+    invoice: DocumentTemplateId;
+    receipt: DocumentTemplateId;
+  }>({
+    invoice: DEFAULT_DOCUMENT_SETTINGS.defaultInvoiceTemplate,
+    receipt: DEFAULT_DOCUMENT_SETTINGS.defaultReceiptTemplate,
+  });
+
   // Shared HTML preview state (invoice or receipt)
   const [previewState, setPreviewState] = React.useState<{
     open: boolean;
@@ -136,6 +150,7 @@ export function OrderDetailPage() {
     title: string;
     subtitle: string;
     fallbackFilename: string;
+    template: DocumentTemplateId;
     html: string | null;
     loading: boolean;
     error: string | null;
@@ -147,6 +162,7 @@ export function OrderDetailPage() {
     title: '',
     subtitle: '',
     fallbackFilename: 'document.pdf',
+    template: DEFAULT_DOCUMENT_SETTINGS.defaultInvoiceTemplate,
     html: null,
     loading: false,
     error: null,
@@ -175,6 +191,25 @@ export function OrderDetailPage() {
     void loadOrder();
   }, [loadOrder]);
 
+  React.useEffect(() => {
+    if (!isSessionAuthenticated(session) || !organization?.id) return;
+    let active = true;
+    void fetchOrganizationSettingsData(session, organization.id)
+      .then((data) => {
+        if (!active) return;
+        setOrgDefaults({
+          invoice: data.documentSettings.defaultInvoiceTemplate,
+          receipt: data.documentSettings.defaultReceiptTemplate,
+        });
+      })
+      .catch(() => {
+        // Non-fatal fallback to classic default
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, organization?.id]);
+
   const openDraftEditor = async () => {
     setEditOpen(true);
     if (refCatalog.length > 0 && refCustomers.length > 0) return;
@@ -196,7 +231,10 @@ export function OrderDetailPage() {
     title: string,
     subtitle: string,
     fallbackFilename: string,
+    templateOverride?: DocumentTemplateId,
   ) => {
+    const selectedTemplate =
+      templateOverride ?? (kind === 'invoice' ? orgDefaults.invoice : orgDefaults.receipt);
     setPreviewState({
       open: true,
       kind,
@@ -204,6 +242,7 @@ export function OrderDetailPage() {
       title,
       subtitle,
       fallbackFilename,
+      template: selectedTemplate,
       html: null,
       loading: true,
       error: null,
@@ -212,8 +251,8 @@ export function OrderDetailPage() {
     try {
       const html =
         kind === 'invoice'
-          ? await fetchInvoiceHtmlPreview(session, id, organization?.id)
-          : await fetchReceiptHtmlPreview(session, id, organization?.id);
+          ? await fetchInvoiceHtmlPreview(session, id, organization?.id, selectedTemplate)
+          : await fetchReceiptHtmlPreview(session, id, organization?.id, selectedTemplate);
       setPreviewState((prev) => ({ ...prev, html, loading: false, error: null }));
     } catch (err) {
       setPreviewState((prev) => ({
@@ -224,7 +263,12 @@ export function OrderDetailPage() {
     }
   };
 
-  const downloadPdf = async (kind: 'invoice' | 'receipt', id: string, fallbackFilename: string) => {
+  const downloadPdf = async (
+    kind: 'invoice' | 'receipt',
+    id: string,
+    fallbackFilename: string,
+    templateOverride?: DocumentTemplateId,
+  ) => {
     const key = `pdf-${kind}-${id}`;
     setBusyAction(key);
     setPreviewState((prev) =>
@@ -233,8 +277,8 @@ export function OrderDetailPage() {
     try {
       const binary =
         kind === 'invoice'
-          ? await fetchInvoicePdfBinary(session, id, organization?.id)
-          : await fetchReceiptPdfBinary(session, id, organization?.id);
+          ? await fetchInvoicePdfBinary(session, id, organization?.id, templateOverride)
+          : await fetchReceiptPdfBinary(session, id, organization?.id, templateOverride);
       const savedName = triggerBinaryPdfDownload(binary, fallbackFilename);
       toast.success(`Downloaded ${savedName}`);
     } catch (err) {
@@ -244,6 +288,28 @@ export function OrderDetailPage() {
       setPreviewState((prev) =>
         prev.open && prev.id === id ? { ...prev, downloadingPdf: false } : prev,
       );
+    }
+  };
+
+  const downloadOrderReceiptPdf = async () => {
+    if (!detail) return;
+    setBusyAction('pdf-order-receipt');
+    try {
+      const binary = await fetchOrderReceiptPdfBinary(
+        session,
+        detail.rawOrder.id,
+        organization?.id,
+        orgDefaults.receipt,
+      );
+      const savedName = triggerBinaryPdfDownload(
+        binary,
+        `receipt-${detail.rawOrder.orderNumber}.pdf`,
+      );
+      toast.success(`Downloaded ${savedName}`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err));
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -338,12 +404,30 @@ export function OrderDetailPage() {
             type="button"
             variant="outline"
             size="sm"
-            className="rounded-[4px] h-8 gap-1.5 text-xs"
+            className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
             onClick={handlePackingSlip}
           >
             <FileText className="size-3.5" />
             <span>Packing Slip</span>
           </Button>
+
+          {receipts.length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+              disabled={busyAction !== null}
+              onClick={() => void downloadOrderReceiptPdf()}
+            >
+              {busyAction === 'pdf-order-receipt' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              <span>Download Receipt</span>
+            </Button>
+          ) : null}
 
           {isDraft ? (
             <Button
@@ -1371,6 +1455,20 @@ export function OrderDetailPage() {
         loading={previewState.loading}
         error={previewState.error}
         downloadingPdf={previewState.downloadingPdf}
+        template={previewState.template}
+        defaultTemplate={
+          previewState.kind === 'invoice' ? orgDefaults.invoice : orgDefaults.receipt
+        }
+        onTemplateChange={(nextTemplate) =>
+          void openHtmlPreview(
+            previewState.kind,
+            previewState.id,
+            previewState.title,
+            previewState.subtitle,
+            previewState.fallbackFilename,
+            nextTemplate,
+          )
+        }
         onRetry={() =>
           void openHtmlPreview(
             previewState.kind,
@@ -1378,10 +1476,16 @@ export function OrderDetailPage() {
             previewState.title,
             previewState.subtitle,
             previewState.fallbackFilename,
+            previewState.template,
           )
         }
         onDownloadPdf={() =>
-          void downloadPdf(previewState.kind, previewState.id, previewState.fallbackFilename)
+          void downloadPdf(
+            previewState.kind,
+            previewState.id,
+            previewState.fallbackFilename,
+            previewState.template,
+          )
         }
       />
     </div>

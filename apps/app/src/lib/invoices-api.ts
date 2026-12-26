@@ -20,6 +20,7 @@ import {
   isSessionAuthenticated,
 } from '@/lib/auth';
 import { fetchCatalogListData, getApiErrorMessage } from '@/lib/catalog-api';
+import type { DocumentTemplateId } from '@/lib/document-templates';
 import type { CatalogItem } from '@/types/erp';
 
 export { getApiErrorMessage };
@@ -250,36 +251,90 @@ export async function fetchInvoiceHtmlPreview(
   session: AuthSession | null,
   invoiceId: string,
   organizationId?: string,
+  template?: DocumentTemplateId,
 ): Promise<string> {
   const { sdk } = getEffectiveSession(session, organizationId);
-  return sdk.invoices.getInvoiceHtml(invoiceId);
+  return sdk.http.request<string>({
+    method: 'GET',
+    path: `/api/v1/invoices/${encodeURIComponent(invoiceId)}/html`,
+    query: template ? { template } : undefined,
+    responseKind: 'text',
+  });
 }
 
 export async function fetchInvoicePdfBinary(
   session: AuthSession | null,
   invoiceId: string,
   organizationId?: string,
+  template?: DocumentTemplateId,
 ): Promise<SdkBinaryResponse> {
   const { sdk } = getEffectiveSession(session, organizationId);
-  return sdk.invoices.getInvoicePdf(invoiceId);
+  return sdk.http.request<SdkBinaryResponse>({
+    method: 'GET',
+    path: `/api/v1/invoices/${encodeURIComponent(invoiceId)}/pdf`,
+    query: template ? { template } : undefined,
+    responseKind: 'binary',
+  });
 }
 
 export async function fetchReceiptHtmlPreview(
   session: AuthSession | null,
   receiptId: string,
   organizationId?: string,
+  template?: DocumentTemplateId,
 ): Promise<string> {
   const { sdk } = getEffectiveSession(session, organizationId);
-  return sdk.receipts.getReceiptHtml(receiptId);
+  return sdk.http.request<string>({
+    method: 'GET',
+    path: `/api/v1/receipts/${encodeURIComponent(receiptId)}/html`,
+    query: template ? { template } : undefined,
+    responseKind: 'text',
+  });
 }
 
 export async function fetchReceiptPdfBinary(
   session: AuthSession | null,
   receiptId: string,
   organizationId?: string,
+  template?: DocumentTemplateId,
 ): Promise<SdkBinaryResponse> {
   const { sdk } = getEffectiveSession(session, organizationId);
-  return sdk.receipts.getReceiptPdf(receiptId);
+  return sdk.http.request<SdkBinaryResponse>({
+    method: 'GET',
+    path: `/api/v1/receipts/${encodeURIComponent(receiptId)}/pdf`,
+    query: template ? { template } : undefined,
+    responseKind: 'binary',
+  });
+}
+
+export async function fetchOrderReceiptHtmlPreview(
+  session: AuthSession | null,
+  orderId: string,
+  organizationId?: string,
+  template?: DocumentTemplateId,
+): Promise<string> {
+  const { sdk } = getEffectiveSession(session, organizationId);
+  return sdk.http.request<string>({
+    method: 'GET',
+    path: `/api/v1/orders/${encodeURIComponent(orderId)}/receipt/html`,
+    query: template ? { template } : undefined,
+    responseKind: 'text',
+  });
+}
+
+export async function fetchOrderReceiptPdfBinary(
+  session: AuthSession | null,
+  orderId: string,
+  organizationId?: string,
+  template?: DocumentTemplateId,
+): Promise<SdkBinaryResponse> {
+  const { sdk } = getEffectiveSession(session, organizationId);
+  return sdk.http.request<SdkBinaryResponse>({
+    method: 'GET',
+    path: `/api/v1/orders/${encodeURIComponent(orderId)}/receipt/pdf`,
+    query: template ? { template } : undefined,
+    responseKind: 'binary',
+  });
 }
 
 export async function refundErpReceipt(

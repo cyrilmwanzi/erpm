@@ -24,6 +24,10 @@ import {
   renderInvoiceHtml,
   renderInvoicePdf,
 } from "./document-renderer.utils.js";
+import {
+  DOCUMENT_HTML_CSP,
+  documentTemplateQuerySchema,
+} from "./document-templates.utils.js";
 import { InvoicesPaymentsService } from "./invoices-payments.service.js";
 
 const dateStringSchema = z
@@ -163,20 +167,26 @@ export class InvoicesController {
   async getInvoiceHtml(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("invoiceId") invoiceId: string,
+    @Query() query: unknown,
     @Res() reply: FastifyReply,
   ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
     const doc = await this.invoicesPaymentsService.buildInvoicePrintableDocument(
       tenant,
       invoiceId,
     );
-    const html = renderInvoiceHtml(doc);
+    const html = renderInvoiceHtml(doc, { template: parsedQuery.data.template });
     return reply
       .header("Content-Type", "text/html; charset=utf-8")
+      .header("Cache-Control", "private, no-store")
       .header("X-Content-Type-Options", "nosniff")
-      .header(
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'",
-      )
+      .header("Content-Security-Policy", DOCUMENT_HTML_CSP)
       .send(html);
   }
 
@@ -185,13 +195,23 @@ export class InvoicesController {
   async getInvoicePdf(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("invoiceId") invoiceId: string,
+    @Query() query: unknown,
     @Res() reply: FastifyReply,
   ) {
+    const parsedQuery = documentTemplateQuerySchema.safeParse(query ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({
+        message: "Invalid document template parameter.",
+        issues: parsedQuery.error.issues,
+      });
+    }
     const doc = await this.invoicesPaymentsService.buildInvoicePrintableDocument(
       tenant,
       invoiceId,
     );
-    const pdfBuffer = renderInvoicePdf(doc);
+    const pdfBuffer = renderInvoicePdf(doc, {
+      template: parsedQuery.data.template,
+    });
     const safeName = sanitizeFilenameSegment(doc.invoiceNumber);
     return reply
       .header("Content-Type", "application/pdf")

@@ -26,6 +26,10 @@ import { StatusBadge } from '@/components/erp/StatusBadge';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';
+import {
+  DEFAULT_DOCUMENT_SETTINGS,
+  type DocumentTemplateId,
+} from '@/lib/document-templates';
 import { formatCurrency } from '@/lib/erp-logic';
 import {
   type ApiReceiptRecord,
@@ -43,6 +47,7 @@ import {
   refundErpReceipt,
   voidErpInvoice,
 } from '@/lib/invoices-api';
+import { fetchOrganizationSettingsData } from '@/lib/workspace-api';
 
 export const Route = createFileRoute('/invoices/$invoiceId')({
   component: InvoiceDetailPage,
@@ -63,12 +68,21 @@ export function InvoiceDetailPage() {
   const [activeReceipt, setActiveReceipt] = React.useState<ApiReceiptRecord | null>(null);
   const [refundOpen, setRefundOpen] = React.useState(false);
 
+  const [orgDefaults, setOrgDefaults] = React.useState<{
+    invoice: DocumentTemplateId;
+    receipt: DocumentTemplateId;
+  }>({
+    invoice: DEFAULT_DOCUMENT_SETTINGS.defaultInvoiceTemplate,
+    receipt: DEFAULT_DOCUMENT_SETTINGS.defaultReceiptTemplate,
+  });
+
   const [previewState, setPreviewState] = React.useState<{
     open: boolean;
     kind: 'invoice' | 'receipt';
     id: string;
     title: string;
     fallbackFilename: string;
+    template: DocumentTemplateId;
     html: string | null;
     loading: boolean;
     error: string | null;
@@ -79,6 +93,7 @@ export function InvoiceDetailPage() {
     id: '',
     title: '',
     fallbackFilename: 'invoice.pdf',
+    template: DEFAULT_DOCUMENT_SETTINGS.defaultInvoiceTemplate,
     html: null,
     loading: false,
     error: null,
@@ -106,6 +121,25 @@ export function InvoiceDetailPage() {
     void loadInvoice();
   }, [loadInvoice]);
 
+  React.useEffect(() => {
+    if (!isSessionAuthenticated(session) || !organization?.id) return;
+    let active = true;
+    void fetchOrganizationSettingsData(session, organization.id)
+      .then((data) => {
+        if (!active) return;
+        setOrgDefaults({
+          invoice: data.documentSettings.defaultInvoiceTemplate,
+          receipt: data.documentSettings.defaultReceiptTemplate,
+        });
+      })
+      .catch(() => {
+        // Non-fatal fallback to classic default
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, organization?.id]);
+
   const runAction = async (key: string, fn: () => Promise<void>, successMessage: string) => {
     setBusyAction(key);
     try {
@@ -124,13 +158,17 @@ export function InvoiceDetailPage() {
     id: string,
     title: string,
     fallbackFilename: string,
+    templateOverride?: DocumentTemplateId,
   ) => {
+    const selectedTemplate =
+      templateOverride ?? (kind === 'invoice' ? orgDefaults.invoice : orgDefaults.receipt);
     setPreviewState({
       open: true,
       kind,
       id,
       title,
       fallbackFilename,
+      template: selectedTemplate,
       html: null,
       loading: true,
       error: null,
@@ -139,15 +177,20 @@ export function InvoiceDetailPage() {
     try {
       const html =
         kind === 'invoice'
-          ? await fetchInvoiceHtmlPreview(session, id, organization?.id)
-          : await fetchReceiptHtmlPreview(session, id, organization?.id);
+          ? await fetchInvoiceHtmlPreview(session, id, organization?.id, selectedTemplate)
+          : await fetchReceiptHtmlPreview(session, id, organization?.id, selectedTemplate);
       setPreviewState((prev) => ({ ...prev, html, loading: false, error: null }));
     } catch (err) {
       setPreviewState((prev) => ({ ...prev, loading: false, error: getApiErrorMessage(err) }));
     }
   };
 
-  const downloadPdf = async (kind: 'invoice' | 'receipt', id: string, fallbackFilename: string) => {
+  const downloadPdf = async (
+    kind: 'invoice' | 'receipt',
+    id: string,
+    fallbackFilename: string,
+    templateOverride?: DocumentTemplateId,
+  ) => {
     const key = `pdf-${kind}-${id}`;
     setBusyAction(key);
     setPreviewState((prev) =>
@@ -156,8 +199,8 @@ export function InvoiceDetailPage() {
     try {
       const binary =
         kind === 'invoice'
-          ? await fetchInvoicePdfBinary(session, id, organization?.id)
-          : await fetchReceiptPdfBinary(session, id, organization?.id);
+          ? await fetchInvoicePdfBinary(session, id, organization?.id, templateOverride)
+          : await fetchReceiptPdfBinary(session, id, organization?.id, templateOverride);
       const saved = triggerBinaryPdfDownload(binary, fallbackFilename);
       toast.success(`Downloaded ${saved}`);
     } catch (err) {
@@ -668,16 +711,35 @@ export function InvoiceDetailPage() {
         loading={previewState.loading}
         error={previewState.error}
         downloadingPdf={previewState.downloadingPdf}
+        template={previewState.template}
+        defaultTemplate={
+          previewState.kind === 'invoice' ? orgDefaults.invoice : orgDefaults.receipt
+        }
+        onTemplateChange={(nextTemplate) =>
+          void openHtmlPreview(
+            previewState.kind,
+            previewState.id,
+            previewState.title,
+            previewState.fallbackFilename,
+            nextTemplate,
+          )
+        }
         onRetry={() =>
           void openHtmlPreview(
             previewState.kind,
             previewState.id,
             previewState.title,
             previewState.fallbackFilename,
+            previewState.template,
           )
         }
         onDownloadPdf={() =>
-          void downloadPdf(previewState.kind, previewState.id, previewState.fallbackFilename)
+          void downloadPdf(
+            previewState.kind,
+            previewState.id,
+            previewState.fallbackFilename,
+            previewState.template,
+          )
         }
       />
     </div>
