@@ -46,11 +46,8 @@ import {
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
+import { DEFAULT_DOCUMENT_SETTINGS, type DocumentTemplateId } from '@/lib/document-templates';
 import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';
-import {
-  DEFAULT_DOCUMENT_SETTINGS,
-  type DocumentTemplateId,
-} from '@/lib/document-templates';
 import { formatCurrency } from '@/lib/erp-logic';
 import {
   createOrderErpInvoice,
@@ -66,7 +63,6 @@ import {
   refundErpReceipt,
   voidErpInvoice,
 } from '@/lib/invoices-api';
-import { fetchOrganizationSettingsData } from '@/lib/workspace-api';
 import {
   type ApiCustomerRecord,
   type ApiInvoiceRecord,
@@ -84,6 +80,7 @@ import {
   updateHeldPosOrderFull,
   updateOrderDraftNotes,
 } from '@/lib/orders-api';
+import { fetchOrganizationSettingsData } from '@/lib/workspace-api';
 import type { CatalogItem } from '@/types/erp';
 
 export const Route = createFileRoute('/orders/$orderId')({

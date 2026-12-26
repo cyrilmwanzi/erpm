@@ -26,12 +26,7 @@ export interface DocumentTemplatesSettingsPanelProps {
   signatureError?: string | null;
 }
 
-const ALLOWED_IMAGE_MIME = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
+const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 function TemplateWireframe({ id }: { id: DocumentTemplateId }) {
   if (id === 'editorial_bar') {
@@ -110,12 +105,9 @@ function AssetPreviewBox({
   alt: string;
   invalid?: boolean;
 }) {
-  const [broken, setBroken] = React.useState(false);
+  const [brokenUrl, setBrokenUrl] = React.useState<string | null>(null);
   const safeUrl = invalid ? null : sanitizeDocumentAssetUrl(url);
-
-  React.useEffect(() => {
-    setBroken(false);
-  }, [safeUrl]);
+  const broken = Boolean(safeUrl && brokenUrl === safeUrl);
 
   return (
     <div className="h-14 w-28 shrink-0 rounded-[4px] border border-border bg-muted/40 flex items-center justify-center overflow-hidden p-1.5">
@@ -124,7 +116,7 @@ function AssetPreviewBox({
           src={safeUrl}
           alt={alt}
           className="max-h-full max-w-full object-contain"
-          onError={() => setBroken(true)}
+          onError={() => setBrokenUrl(safeUrl)}
         />
       ) : (
         <div className="flex flex-col items-center gap-0.5 text-muted-foreground">
@@ -170,10 +162,7 @@ export function DocumentTemplatesSettingsPanel({
     [previewKind, activePreviewTemplate, value, organizationName, currency],
   );
 
-  const handleImageUpload = (
-    file: File | undefined,
-    onLoaded: (dataUri: string) => void,
-  ) => {
+  const handleImageUpload = (file: File | undefined, onLoaded: (dataUri: string) => void) => {
     setUploadError(null);
     if (!file) return;
     if (!ALLOWED_IMAGE_MIME.has(file.type.toLowerCase())) {
@@ -490,9 +479,7 @@ export function DocumentTemplatesSettingsPanel({
                 id="doc-brand-address"
                 value={value.brand.addressLines.join('\n')}
                 onChange={(e) => {
-                  const lines = e.target.value
-                    .split('\n')
-                    .slice(0, 6);
+                  const lines = e.target.value.split('\n').slice(0, 6);
                   updateBrand({ addressLines: lines });
                 }}
                 placeholder={'124 Commerce Plaza\nNairobi, Kenya'}

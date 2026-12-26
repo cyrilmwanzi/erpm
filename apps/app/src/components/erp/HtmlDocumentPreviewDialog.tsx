@@ -8,10 +8,7 @@ import {
   DialogTitle,
 } from '@scace/ui/dialog';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
-import {
-  DOCUMENT_TEMPLATE_OPTIONS,
-  type DocumentTemplateId,
-} from '@/lib/document-templates';
+import { DOCUMENT_TEMPLATE_OPTIONS, type DocumentTemplateId } from '@/lib/document-templates';
 import { cn } from '@/lib/utils';
 
 export interface HtmlDocumentPreviewDialogProps {
@@ -98,7 +95,10 @@ export function HtmlDocumentPreviewDialog({
                     >
                       <span>{opt.label}</span>
                       {isDefault ? (
-                        <span className="size-1.5 rounded-full bg-primary shrink-0" aria-hidden="true" />
+                        <span
+                          className="size-1.5 rounded-full bg-primary shrink-0"
+                          aria-hidden="true"
+                        />
                       ) : null}
                     </button>
                   );

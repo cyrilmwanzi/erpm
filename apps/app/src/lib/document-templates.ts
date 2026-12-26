@@ -1,8 +1,4 @@
-export const DOCUMENT_TEMPLATE_IDS = [
-  'classic',
-  'editorial_bar',
-  'modern_executive',
-] as const;
+export const DOCUMENT_TEMPLATE_IDS = ['classic', 'editorial_bar', 'modern_executive'] as const;
 
 export type DocumentTemplateId = (typeof DOCUMENT_TEMPLATE_IDS)[number];
 
@@ -148,8 +144,12 @@ function cleanStr(value: unknown): string | null {
 }
 
 export function normalizeClientDocumentSettings(raw: unknown): OrganizationDocumentSettings {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const b = obj.brand && typeof obj.brand === 'object' && !Array.isArray(obj.brand) ? (obj.brand as Record<string, unknown>) : {};
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const b =
+    obj.brand && typeof obj.brand === 'object' && !Array.isArray(obj.brand)
+      ? (obj.brand as Record<string, unknown>)
+      : {};
   const bank =
     obj.bankDetails && typeof obj.bankDetails === 'object' && !Array.isArray(obj.bankDetails)
       ? (obj.bankDetails as Record<string, unknown>)
@@ -231,18 +231,26 @@ export function buildSampleDocumentPreviewHtml(
   const sigUrl = sanitizeDocumentAssetUrl(settings.signature.imageUrl);
   const slogan = settings.brand.slogan ? esc(settings.brand.slogan) : '';
   const contactParts = [settings.brand.email, settings.brand.phone, settings.brand.website]
-    .filter((v): v is string => Boolean(v && v.trim()))
+    .filter((v): v is string => Boolean(v?.trim()))
     .map(esc);
   const addressHtml = settings.brand.addressLines.map(esc).join('<br/>');
   const taxHtml = settings.brand.taxId ? `Tax ID: ${esc(settings.brand.taxId)}` : '';
 
   const bankLines = [
     settings.bankDetails.bankName ? `Bank: ${esc(settings.bankDetails.bankName)}` : null,
-    settings.bankDetails.accountName ? `Account Name: ${esc(settings.bankDetails.accountName)}` : null,
-    settings.bankDetails.accountNumber ? `Account No: ${esc(settings.bankDetails.accountNumber)}` : null,
+    settings.bankDetails.accountName
+      ? `Account Name: ${esc(settings.bankDetails.accountName)}`
+      : null,
+    settings.bankDetails.accountNumber
+      ? `Account No: ${esc(settings.bankDetails.accountNumber)}`
+      : null,
     settings.bankDetails.sortCode ? `Sort / Routing: ${esc(settings.bankDetails.sortCode)}` : null,
-    settings.bankDetails.branchOrSwift ? `Branch / SWIFT: ${esc(settings.bankDetails.branchOrSwift)}` : null,
-    settings.bankDetails.mpesaInstructions ? `M-Pesa: ${esc(settings.bankDetails.mpesaInstructions)}` : null,
+    settings.bankDetails.branchOrSwift
+      ? `Branch / SWIFT: ${esc(settings.bankDetails.branchOrSwift)}`
+      : null,
+    settings.bankDetails.mpesaInstructions
+      ? `M-Pesa: ${esc(settings.bankDetails.mpesaInstructions)}`
+      : null,
   ].filter((v): v is string => Boolean(v));
 
   const termsHtml = settings.termsAndConditions

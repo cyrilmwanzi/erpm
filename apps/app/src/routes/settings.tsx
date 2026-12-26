@@ -115,9 +115,8 @@ export function WorkspaceSettingsPage() {
   const [carrierTrackingApi, setCarrierTrackingApi] = React.useState(true);
   const [erpRestApi, setErpRestApi] = React.useState(true);
 
-  const [documentSettings, setDocumentSettings] = React.useState<OrganizationDocumentSettings>(
-    DEFAULT_DOCUMENT_SETTINGS,
-  );
+  const [documentSettings, setDocumentSettings] =
+    React.useState<OrganizationDocumentSettings>(DEFAULT_DOCUMENT_SETTINGS);
   const [activeTab, setActiveTab] = React.useState('general');
 
   const [confirmReset, setConfirmReset] = React.useState(false);
