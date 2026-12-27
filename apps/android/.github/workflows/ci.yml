@@ -179,8 +179,8 @@ jobs:
       - name: Run Unit & Robolectric Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Build Debug APK & AAB
+        run: ./gradlew :app:assembleDebug :app:bundleDebug --no-daemon
 
       - name: Upload Test Report
         if: always()
@@ -196,4 +196,12 @@ jobs:
         with:
           name: scace-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      - name: Upload Debug AAB
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-debug-aab
+          path: app/build/outputs/bundle/debug/*.aab
           retention-days: 7

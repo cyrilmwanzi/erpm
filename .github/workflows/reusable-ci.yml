@@ -560,7 +560,7 @@ jobs:
           }
           run_gradle_with_retry :app:testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Debug APK
+      - name: Build Debug APK & AAB
         run: |
           run_gradle_with_retry() {
             local log_file
@@ -584,7 +584,7 @@ jobs:
               return "$status"
             done
           }
-          run_gradle_with_retry :app:assembleDebug --no-daemon
+          run_gradle_with_retry :app:assembleDebug :app:bundleDebug --no-daemon
 
       - name: Upload Test Report
         if: ${{ (success() || failure()) && inputs.upload_artifacts }}
@@ -600,4 +600,12 @@ jobs:
         with:
           name: scace-debug-apk
           path: apps/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      - name: Upload Debug AAB
+        if: ${{ success() && inputs.upload_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: scace-debug-aab
+          path: apps/android/app/build/outputs/bundle/debug/*.aab
           retention-days: 7

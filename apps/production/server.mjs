@@ -82,30 +82,88 @@ function getRuntimeConfig() {
     process.env.SCACE_API_URL ||
       process.env.API_URL ||
       process.env.VITE_SCACE_API_URL ||
-      process.env.VITE_API_URL,
+      process.env.VITE_API_URL ||
+      process.env.SCACE_API_BASE_URL,
     "https://api.scace.io",
   );
   const publicApiRaw =
     process.env.SCACE_PUBLIC_API_URL ||
     process.env.PUBLIC_API_URL ||
+    process.env.VITE_SCACE_PUBLIC_API_URL ||
     process.env.VITE_SCACE_API_URL ||
     process.env.VITE_API_URL ||
+    process.env.SCACE_API_BASE_URL ||
     "";
-  const publicApiUrl = publicApiRaw.trim()
+  const publicApiUrl = stripMatchingOuterQuotes(publicApiRaw)
     ? normalizeServiceUrl(publicApiRaw, apiUrl)
     : apiUrl;
   const authPortalUrl = normalizeServiceUrl(
-    process.env.SCACE_AUTH_PORTAL_URL ||
+    process.env.SCACE_AUTH_URL ||
+      process.env.SCACE_AUTH_PORTAL_URL ||
       process.env.AUTH_PORTAL_URL ||
+      process.env.SCACE_AUTH_BASE_URL ||
       process.env.VITE_SCACE_AUTH_URL ||
-      process.env.SCACE_AUTH_BASE_URL,
+      process.env.VITE_AUTH_PORTAL_URL,
     "https://auth.scace.io",
+  );
+  const appUrlRaw =
+    process.env.SCACE_PRODUCTION_URL ||
+    process.env.SCACE_APP_URL ||
+    process.env.VITE_SCACE_PRODUCTION_URL ||
+    process.env.VITE_SCACE_APP_URL ||
+    process.env.VITE_APP_URL ||
+    "";
+  const appUrl = stripMatchingOuterQuotes(appUrlRaw)
+    ? normalizeServiceUrl(appUrlRaw, "")
+    : undefined;
+  const oauthClientId =
+    stripMatchingOuterQuotes(
+      process.env.SCACE_PRODUCTION_OAUTH_CLIENT_ID ||
+        process.env.SCACE_OAUTH_CLIENT_ID ||
+        process.env.VITE_SCACE_OAUTH_CLIENT_ID ||
+        "scace_production",
+    ) || "scace_production";
+  const sentryDsn = stripMatchingOuterQuotes(
+    process.env.VITE_SENTRY_DSN || process.env.SENTRY_DSN || "",
+  );
+  const sentryEnvironment = stripMatchingOuterQuotes(
+    process.env.VITE_SENTRY_ENVIRONMENT ||
+      process.env.SENTRY_ENVIRONMENT ||
+      process.env.NODE_ENV ||
+      "production",
+  );
+  const rawSampleRate = Number.parseFloat(
+    stripMatchingOuterQuotes(
+      process.env.VITE_SENTRY_TRACES_SAMPLE_RATE ||
+        process.env.SENTRY_TRACES_SAMPLE_RATE ||
+        "0.2",
+    ) || "0.2",
+  );
+  const posthogKey = stripMatchingOuterQuotes(
+    process.env.VITE_POSTHOG_KEY ||
+      process.env.POSTHOG_API_KEY ||
+      process.env.POSTHOG_PROJECT_TOKEN ||
+      "",
+  );
+  const posthogHost = normalizeServiceUrl(
+    process.env.VITE_POSTHOG_HOST || process.env.POSTHOG_HOST,
+    "https://us.i.posthog.com",
   );
 
   return {
     apiUrl,
     publicApiUrl,
+    apiBaseUrl: publicApiUrl,
     authPortalUrl,
+    ...(appUrl ? { appUrl } : {}),
+    oauthClientId,
+    ...(sentryDsn ? { sentryDsn } : {}),
+    sentryEnvironment: sentryEnvironment || "production",
+    sentryTracesSampleRate: Number.isFinite(rawSampleRate)
+      ? Math.min(1, Math.max(0, rawSampleRate))
+      : 0.2,
+    ...(posthogKey ? { posthogKey } : {}),
+    posthogHost,
   };
 }
 
@@ -122,7 +180,6 @@ const port = Number(
         "3000"
     : rawPort,
 );
-const apiTarget = getRuntimeConfig().apiUrl;
 
 /** @type {Record<string, string>} */
 const MIME_TYPES = {
@@ -168,10 +225,26 @@ function readNodeRequestBody(req) {
 }
 
 /**
+ * @param {string} cookieHeader
+ * @param {boolean} isHttpsRequest
+ */
+function sanitizeSetCookieForLocalProxy(cookieHeader, isHttpsRequest) {
+  if (isHttpsRequest) {
+    return cookieHeader;
+  }
+  return cookieHeader
+    .replace(/;\s*Domain=[^;]+/gi, "")
+    .replace(/;\s*Secure/gi, "")
+    .replace(/;\s*Partitioned/gi, "")
+    .replace(/;\s*SameSite=None/gi, "; SameSite=Lax");
+}
+
+/**
  * @param {http.ServerResponse} res
  * @param {Response} webResponse
+ * @param {boolean} [isHttpsRequest]
  */
-async function sendWebResponse(res, webResponse) {
+async function sendWebResponse(res, webResponse, isHttpsRequest = true) {
   res.statusCode = webResponse.status;
   const setCookies =
     typeof webResponse.headers.getSetCookie === "function"
@@ -187,11 +260,17 @@ async function sendWebResponse(res, webResponse) {
   });
 
   if (setCookies.length > 0) {
-    res.setHeader("Set-Cookie", setCookies);
+    res.setHeader(
+      "Set-Cookie",
+      setCookies.map((c) => sanitizeSetCookieForLocalProxy(c, isHttpsRequest)),
+    );
   } else {
     const fallbackSetCookie = webResponse.headers.get("set-cookie");
     if (fallbackSetCookie) {
-      res.setHeader("Set-Cookie", fallbackSetCookie);
+      res.setHeader(
+        "Set-Cookie",
+        sanitizeSetCookieForLocalProxy(fallbackSetCookie, isHttpsRequest),
+      );
     }
   }
 
@@ -273,6 +352,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (isProxiedApiPath(pathname)) {
+      const apiTarget = getRuntimeConfig().apiUrl;
       const targetUrl = `${apiTarget}${reqUrl.pathname}${reqUrl.search}`;
       const forwardHeaders = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
@@ -301,7 +381,7 @@ const server = http.createServer(async (req, res) => {
         body,
         redirect: "manual",
       });
-      await sendWebResponse(res, upstream);
+      await sendWebResponse(res, upstream, proto.toLowerCase() === "https");
       return;
     }
 
@@ -395,6 +475,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(port, host, () => {
   console.log(
-    `[scace-production] Listening on http://${host}:${port} (API target: ${apiTarget})`,
+    `[scace-production] Listening on http://${host}:${port} (API target: ${getRuntimeConfig().apiUrl})`,
   );
 });

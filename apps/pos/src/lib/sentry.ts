@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/react';
+import { getRuntimePosConfig } from '@/src/services/scaceSdk';
 
 const SENSITIVE_KEY_PATTERN = /(pin|password|token|secret|authorization|cookie|dataurl)/i;
 
@@ -23,19 +24,31 @@ export function isSentryEnabled(): boolean {
 }
 
 export function initSentry(): boolean {
-  const dsn = import.meta.env.VITE_SENTRY_DSN?.trim();
+  const runtimeCfg = getRuntimePosConfig();
+  const dsn =
+    (typeof runtimeCfg?.sentryDsn === 'string' && runtimeCfg.sentryDsn.trim()) ||
+    import.meta.env.VITE_SENTRY_DSN?.trim() ||
+    '';
   if (!dsn) {
     sentryInitialized = false;
     return false;
   }
 
   const environment =
-    import.meta.env.VITE_SENTRY_ENVIRONMENT?.trim() || import.meta.env.MODE || 'development';
+    (typeof runtimeCfg?.sentryEnvironment === 'string' && runtimeCfg.sentryEnvironment.trim()) ||
+    import.meta.env.VITE_SENTRY_ENVIRONMENT?.trim() ||
+    import.meta.env.MODE ||
+    'development';
+  const tracesSampleRate =
+    typeof runtimeCfg?.sentryTracesSampleRate === 'number' &&
+    Number.isFinite(runtimeCfg.sentryTracesSampleRate)
+      ? Math.min(1, Math.max(0, runtimeCfg.sentryTracesSampleRate))
+      : 0.2;
 
   Sentry.init({
     dsn,
     environment,
-    tracesSampleRate: 0.2,
+    tracesSampleRate,
     beforeSend(event) {
       if (event.extra) {
         event.extra = scrubRecord(event.extra);

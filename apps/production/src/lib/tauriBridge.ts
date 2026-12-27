@@ -89,13 +89,22 @@ export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => 
 export interface ProductionRuntimeConfig {
   apiUrl?: string;
   publicApiUrl?: string;
+  apiBaseUrl?: string;
   authPortalUrl?: string;
+  appUrl?: string;
+  oauthClientId?: string;
+  sentryDsn?: string;
+  sentryEnvironment?: string;
+  sentryTracesSampleRate?: number;
+  posthogKey?: string;
+  posthogHost?: string;
 }
 
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
     __SCACE_PRODUCTION_RUNTIME_CONFIG__?: ProductionRuntimeConfig;
+    __SCACE_RUNTIME_CONFIG__?: ProductionRuntimeConfig;
   }
 }
 
@@ -103,7 +112,7 @@ export const DEFAULT_SCACE_API_URL = "https://api.scace.io";
 
 export function getRuntimeProductionConfig(): ProductionRuntimeConfig | null {
   if (typeof window === "undefined") return null;
-  const cfg = window.__SCACE_PRODUCTION_RUNTIME_CONFIG__;
+  const cfg = window.__SCACE_PRODUCTION_RUNTIME_CONFIG__ ?? window.__SCACE_RUNTIME_CONFIG__;
   if (!cfg || typeof cfg !== "object") return null;
   return cfg;
 }
@@ -115,7 +124,11 @@ export function getDefaultWebApiBaseUrl(): string {
     typeof (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SCACE_API_URL === "string"
       ? (import.meta as { env: Record<string, string | undefined> }).env.VITE_SCACE_API_URL?.trim() || ""
       : "";
-  const raw = cfg?.publicApiUrl?.trim() || cfg?.apiUrl?.trim() || envUrl;
+  const raw =
+    cfg?.publicApiUrl?.trim() ||
+    cfg?.apiBaseUrl?.trim() ||
+    cfg?.apiUrl?.trim() ||
+    envUrl;
   if (raw) {
     return normalizeApiBaseUrl(raw);
   }

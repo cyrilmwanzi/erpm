@@ -560,41 +560,28 @@ export class AvailabilityService {
       }
     }
 
-    if (includeShifts && staffMembers.length > 0) {
+    if (includeShifts && staffMembers.length > 0 && staffIds.length > 0 && this.prismaService.raw.staffShift) {
       const rangeEndExclusive = new Date(toDate.getTime() + 24 * 60 * 60 * 1000);
-      const [defaultSched, concreteShifts] = await Promise.all([
-        this.prismaService.raw.workSchedule.findFirst({
-          where: { organizationId, isDefault: true, isActive: true },
-        }),
-        staffIds.length > 0 && this.prismaService.raw.staffShift
-          ? this.prismaService.raw.staffShift.findMany({
-              where: {
-                organizationId,
-                staffId: { in: staffIds },
-                shiftDate: { gte: fromDate, lt: rangeEndExclusive },
-                status: {
-                  notIn: [
-                    StaffShiftStatus.CANCELLED,
-                    StaffShiftStatus.NO_SHOW,
-                    StaffShiftStatus.DRAFT,
-                  ],
-                },
-              },
-              include: {
-                staff: { select: { id: true, displayName: true, timezone: true } },
-              },
-            })
-          : Promise.resolve([]),
-      ]);
-      const fallbackDays = normalizeWorkingDays(
-        defaultSched?.workingDays ?? DEFAULT_WORKING_DAYS,
-      );
+      const concreteShifts = await this.prismaService.raw.staffShift.findMany({
+        where: {
+          organizationId,
+          staffId: { in: staffIds },
+          shiftDate: { gte: fromDate, lt: rangeEndExclusive },
+          status: {
+            notIn: [
+              StaffShiftStatus.CANCELLED,
+              StaffShiftStatus.NO_SHOW,
+              StaffShiftStatus.DRAFT,
+            ],
+          },
+        },
+        include: {
+          staff: { select: { id: true, displayName: true, timezone: true } },
+        },
+      });
 
-      const concreteDatesByStaff = new Set<string>();
       for (const s of concreteShifts) {
         if (!s.staffId || !s.staff) continue;
-        const dayStr = formatUtcDateString(s.shiftDate);
-        concreteDatesByStaff.add(`${s.staffId}:${dayStr}`);
         events.push({
           id: `work-shift-${s.id}`,
           kind: "WORK_SHIFT",
@@ -613,38 +600,6 @@ export class AvailabilityService {
             breakMinutes: s.plannedBreakMinutes,
           },
         });
-      }
-
-      for (const staff of staffMembers) {
-        const daysMap = staff.workSchedule
-          ? normalizeWorkingDays(staff.workSchedule.workingDays)
-          : fallbackDays;
-
-        for (const d of dates) {
-          const dayStr = formatUtcDateString(d);
-          if (concreteDatesByStaff.has(`${staff.id}:${dayStr}`)) {
-            continue;
-          }
-          const weekdayKey = WEEKDAY_KEYS[d.getUTCDay()] ?? "monday";
-          const dayCfg = daysMap[weekdayKey];
-          if (!dayCfg.enabled) {
-            continue;
-          }
-          events.push({
-            id: `shift-${staff.id}-${dayStr}`,
-            kind: "WORK_SHIFT",
-            title: `${staff.displayName} (${dayCfg.start}-${dayCfg.end})`,
-            start: `${dayStr}T${dayCfg.start}:00`,
-            end: `${dayStr}T${dayCfg.end}:00`,
-            allDay: false,
-            timezone: staff.timezone,
-            staffId: staff.id,
-            staffName: staff.displayName,
-            metadata: {
-              breakMinutes: dayCfg.breakMinutes,
-            },
-          });
-        }
       }
     }
 

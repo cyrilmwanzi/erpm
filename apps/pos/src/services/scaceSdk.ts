@@ -26,12 +26,21 @@ export {
 export interface ScacePosRuntimeConfig {
   apiUrl?: string;
   publicApiUrl?: string;
+  apiBaseUrl?: string;
   authPortalUrl?: string;
+  appUrl?: string;
+  oauthClientId?: string;
+  sentryDsn?: string;
+  sentryEnvironment?: string;
+  sentryTracesSampleRate?: number;
+  posthogKey?: string;
+  posthogHost?: string;
 }
 
 declare global {
   interface Window {
     __SCACE_POS_RUNTIME_CONFIG__?: Partial<ScacePosRuntimeConfig>;
+    __SCACE_RUNTIME_CONFIG__?: Partial<ScacePosRuntimeConfig>;
   }
 }
 
@@ -39,27 +48,46 @@ function normalizeConfigUrl(raw?: string): string {
   return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
 }
 
-function getInjectedRuntimeConfig(): Partial<ScacePosRuntimeConfig> | undefined {
-  if (typeof window !== 'undefined' && window.__SCACE_POS_RUNTIME_CONFIG__) {
-    return window.__SCACE_POS_RUNTIME_CONFIG__;
+export function getRuntimePosConfig(): Partial<ScacePosRuntimeConfig> | undefined {
+  if (typeof window !== 'undefined') {
+    return window.__SCACE_POS_RUNTIME_CONFIG__ ?? window.__SCACE_RUNTIME_CONFIG__;
   }
   return undefined;
 }
 
-const injectedRuntimeConfig = getInjectedRuntimeConfig();
+export function getDefaultScaceApiUrl(): string {
+  const cfg = getRuntimePosConfig();
+  return (
+    normalizeConfigUrl(cfg?.publicApiUrl) ||
+    normalizeConfigUrl(cfg?.apiBaseUrl) ||
+    normalizeConfigUrl(cfg?.apiUrl) ||
+    normalizeConfigUrl(import.meta.env.VITE_SCACE_API_URL) ||
+    'https://api.scace.io'
+  );
+}
 
-export const DEFAULT_SCACE_API_URL =
-  normalizeConfigUrl(injectedRuntimeConfig?.publicApiUrl) ||
-  normalizeConfigUrl(injectedRuntimeConfig?.apiUrl) ||
-  normalizeConfigUrl(import.meta.env.VITE_SCACE_API_URL) ||
-  'https://api.scace.io';
+export function getDefaultScaceAuthUrl(): string {
+  const cfg = getRuntimePosConfig();
+  return (
+    normalizeConfigUrl(cfg?.authPortalUrl) ||
+    normalizeConfigUrl(import.meta.env.VITE_SCACE_AUTH_URL) ||
+    'https://auth.scace.io'
+  );
+}
 
-export const DEFAULT_SCACE_AUTH_URL =
-  normalizeConfigUrl(injectedRuntimeConfig?.authPortalUrl) ||
-  normalizeConfigUrl(import.meta.env.VITE_SCACE_AUTH_URL) ||
-  'https://auth.scace.io';
+export function getWebOAuthClientId(): string {
+  const cfg = getRuntimePosConfig();
+  const fromRuntime = typeof cfg?.oauthClientId === 'string' ? cfg.oauthClientId.trim() : '';
+  const fromEnv =
+    typeof import.meta.env.VITE_SCACE_OAUTH_CLIENT_ID === 'string'
+      ? import.meta.env.VITE_SCACE_OAUTH_CLIENT_ID.trim()
+      : '';
+  return fromRuntime || fromEnv || 'scace_pos_web';
+}
 
-export const WEB_OAUTH_CLIENT_ID = 'scace_pos_web';
+export const DEFAULT_SCACE_API_URL = getDefaultScaceApiUrl();
+export const DEFAULT_SCACE_AUTH_URL = getDefaultScaceAuthUrl();
+export const WEB_OAUTH_CLIENT_ID = getWebOAuthClientId();
 export const WEB_OAUTH_SCOPE = '';
 
 export const BROWSER_STORAGE_KEYS = {
@@ -334,15 +362,16 @@ export function onScaceSessionExpired(listener: ((err: ScaceApiError) => void) |
 }
 
 export function getStoredBrowserApiUrl(): string {
-  if (typeof localStorage === 'undefined') return DEFAULT_SCACE_API_URL;
+  const defaultApiUrl = getDefaultScaceApiUrl();
+  if (typeof localStorage === 'undefined') return defaultApiUrl;
   return (
     localStorage.getItem(BROWSER_STORAGE_KEYS.apiBaseUrl)?.trim().replace(/\/+$/, '') ||
-    DEFAULT_SCACE_API_URL
+    defaultApiUrl
   );
 }
 
 export function setStoredBrowserApiUrl(url: string): string {
-  const normalized = url.trim().replace(/\/+$/, '') || DEFAULT_SCACE_API_URL;
+  const normalized = url.trim().replace(/\/+$/, '') || getDefaultScaceApiUrl();
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(BROWSER_STORAGE_KEYS.apiBaseUrl, normalized);
   }
@@ -351,15 +380,16 @@ export function setStoredBrowserApiUrl(url: string): string {
 }
 
 export function getStoredAuthPortalUrl(): string {
-  if (typeof localStorage === 'undefined') return DEFAULT_SCACE_AUTH_URL;
+  const defaultAuthUrl = getDefaultScaceAuthUrl();
+  if (typeof localStorage === 'undefined') return defaultAuthUrl;
   return (
     localStorage.getItem(BROWSER_STORAGE_KEYS.authPortalUrl)?.trim().replace(/\/+$/, '') ||
-    DEFAULT_SCACE_AUTH_URL
+    defaultAuthUrl
   );
 }
 
 export function setStoredAuthPortalUrl(url: string): string {
-  const normalized = url.trim().replace(/\/+$/, '') || DEFAULT_SCACE_AUTH_URL;
+  const normalized = url.trim().replace(/\/+$/, '') || getDefaultScaceAuthUrl();
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(BROWSER_STORAGE_KEYS.authPortalUrl, normalized);
   }
@@ -435,7 +465,7 @@ function applyWebOAuthSessionToSdk(session: ScaceWebOAuthSession): void {
   } else {
     scaceSdk.setOAuthTokens(session.accessToken, {
       refreshToken: session.refreshToken,
-      clientId: WEB_OAUTH_CLIENT_ID,
+      clientId: getWebOAuthClientId(),
       onTokenRefreshed: (tokens) => {
         const current = getStoredWebOAuthSession() ?? session;
         const updated: ScaceWebOAuthSession = {
@@ -534,7 +564,7 @@ export function clearWebOAuthSession(options?: { revokeRemote?: boolean }): void
         apiBaseUrl,
         token,
         tokenTypeHint: hint,
-        clientId: WEB_OAUTH_CLIENT_ID,
+        clientId: getWebOAuthClientId(),
       }).catch(() => {});
     }
   }
@@ -589,7 +619,7 @@ export async function startWebOAuthSignIn(params?: {
 
   return buildOAuthAuthorizeUrl({
     authPortalUrl,
-    clientId: WEB_OAUTH_CLIENT_ID,
+    clientId: getWebOAuthClientId(),
     redirectUri,
     codeChallenge: pkce.codeChallenge,
     state: pkce.state,
@@ -658,7 +688,7 @@ export async function completeWebOAuthCallback(
 
   const tokenRes = await exchangeOAuthAuthorizationCode({
     apiBaseUrl: pending.apiBaseUrl,
-    clientId: WEB_OAUTH_CLIENT_ID,
+    clientId: getWebOAuthClientId(),
     code,
     redirectUri: pending.redirectUri,
     codeVerifier: pending.codeVerifier,

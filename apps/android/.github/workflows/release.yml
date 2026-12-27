@@ -310,11 +310,19 @@ jobs:
               HAS_SIGNED_AAB="true"
             fi
           else
-            ./gradlew :app:assembleDebug \
+            ./gradlew :app:assembleDebug :app:bundleDebug \
               -PversionName="$VERSION" \
               -PversionCode="$CODE" \
               --no-daemon
             APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            AAB_FILE=$(find app/build/outputs/bundle/debug -name "*.aab" | head -n 1)
+            if [ -n "$AAB_FILE" ] && [ -f "$AAB_FILE" ]; then
+              cp "$AAB_FILE" "release-artifacts/scace-v${VERSION}.aab"
+              (cd release-artifacts && sha256sum "scace-v${VERSION}.aab" > "scace-v${VERSION}.aab.sha256")
+              echo "Artifact ready (debug AAB, not for Play Store upload): release-artifacts/scace-v${VERSION}.aab"
+            else
+              echo "::warning::Debug build completed without an .aab artifact."
+            fi
           fi
 
           if [ -n "$APK_FILE" ] && [ -f "$APK_FILE" ]; then

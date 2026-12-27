@@ -15,6 +15,7 @@ import {
   type DesktopDeviceContext,
   getDefaultWebApiBaseUrl,
   getDesktopDeviceStatus,
+  getRuntimeProductionConfig,
   initializeDesktopDevice,
   isTauriDesktop,
   normalizeApiBaseUrl,
@@ -407,17 +408,29 @@ const ScaceContext = createContext<ScaceContextValue | null>(null);
 export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const initialPrefs = useMemo(() => loadPreferences(), []);
 
-  const [connection, setConnection] = useState<ConnectionConfig>(() => ({
-    ...DEFAULT_CONNECTION,
-    baseUrl: normalizeApiBaseUrl(initialPrefs.baseUrl || getDefaultWebApiBaseUrl()),
-    facilityMode: initialPrefs.facilityMode ?? "factory",
-    orgId: initialPrefs.orgId ?? "",
-    orgSlug: initialPrefs.orgSlug ?? "",
-    branchId: initialPrefs.branchId ?? "",
-    branchName: initialPrefs.branchName ?? "",
-    tlsPinning: initialPrefs.tlsPinning ?? true,
-    mockMode: false,
-  }));
+  const [connection, setConnection] = useState<ConnectionConfig>(() => {
+    const runtimeCfg = !isTauriDesktop() ? getRuntimeProductionConfig() : null;
+    const hasRuntimeApiUrl = Boolean(
+      runtimeCfg?.publicApiUrl?.trim() ||
+        runtimeCfg?.apiBaseUrl?.trim() ||
+        runtimeCfg?.apiUrl?.trim(),
+    );
+    return {
+      ...DEFAULT_CONNECTION,
+      baseUrl: normalizeApiBaseUrl(
+        hasRuntimeApiUrl
+          ? getDefaultWebApiBaseUrl()
+          : initialPrefs.baseUrl || getDefaultWebApiBaseUrl(),
+      ),
+      facilityMode: initialPrefs.facilityMode ?? "factory",
+      orgId: initialPrefs.orgId ?? "",
+      orgSlug: initialPrefs.orgSlug ?? "",
+      branchId: initialPrefs.branchId ?? "",
+      branchName: initialPrefs.branchName ?? "",
+      tlsPinning: initialPrefs.tlsPinning ?? true,
+      mockMode: false,
+    };
+  });
 
   const connectionRef = useRef(connection);
   connectionRef.current = connection;
