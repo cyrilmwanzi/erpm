@@ -14,6 +14,7 @@ import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as AuditLogRouteImport } from './routes/audit-log'
 import { Route as CalendarRouteImport } from './routes/calendar'
 import { Route as CallbackRouteImport } from './routes/callback'
+import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as ReceptionRouteImport } from './routes/reception'
@@ -68,6 +69,11 @@ const CalendarRoute = CalendarRouteImport.update({
 const CallbackRoute = CallbackRouteImport.update({
   id: '/callback',
   path: '/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CategoriesRoute = CategoriesRouteImport.update({
+  id: '/categories',
+  path: '/categories',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevicesRoute = DevicesRouteImport.update({
@@ -227,6 +233,7 @@ export interface FileRoutesByFullPath {
   '/audit-log': typeof AuditLogRoute
   '/calendar': typeof CalendarRoute
   '/callback': typeof CallbackRoute
+  '/categories': typeof CategoriesRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
@@ -264,6 +271,7 @@ export interface FileRoutesByTo {
   '/audit-log': typeof AuditLogRoute
   '/calendar': typeof CalendarRoute
   '/callback': typeof CallbackRoute
+  '/categories': typeof CategoriesRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
@@ -302,6 +310,7 @@ export interface FileRoutesById {
   '/audit-log': typeof AuditLogRoute
   '/calendar': typeof CalendarRoute
   '/callback': typeof CallbackRoute
+  '/categories': typeof CategoriesRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
@@ -341,6 +350,7 @@ export interface FileRouteTypes {
     | '/audit-log'
     | '/calendar'
     | '/callback'
+    | '/categories'
     | '/devices'
     | '/inventory'
     | '/reception'
@@ -378,6 +388,7 @@ export interface FileRouteTypes {
     | '/audit-log'
     | '/calendar'
     | '/callback'
+    | '/categories'
     | '/devices'
     | '/inventory'
     | '/reception'
@@ -415,6 +426,7 @@ export interface FileRouteTypes {
     | '/audit-log'
     | '/calendar'
     | '/callback'
+    | '/categories'
     | '/devices'
     | '/inventory'
     | '/reception'
@@ -453,6 +465,7 @@ export interface RootRouteChildren {
   AuditLogRoute: typeof AuditLogRoute
   CalendarRoute: typeof CalendarRoute
   CallbackRoute: typeof CallbackRoute
+  CategoriesRoute: typeof CategoriesRoute
   DevicesRoute: typeof DevicesRoute
   InventoryRoute: typeof InventoryRoute
   ReceptionRoute: typeof ReceptionRoute
@@ -520,6 +533,13 @@ declare module '@tanstack/react-router' {
       path: '/callback'
       fullPath: '/callback'
       preLoaderRoute: typeof CallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/categories': {
+      id: '/categories'
+      path: '/categories'
+      fullPath: '/categories'
+      preLoaderRoute: typeof CategoriesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/devices': {
@@ -741,6 +761,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuditLogRoute: AuditLogRoute,
   CalendarRoute: CalendarRoute,
   CallbackRoute: CallbackRoute,
+  CategoriesRoute: CategoriesRoute,
   DevicesRoute: DevicesRoute,
   InventoryRoute: InventoryRoute,
   ReceptionRoute: ReceptionRoute,
@@ -775,12 +796,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}
