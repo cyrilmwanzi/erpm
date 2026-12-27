@@ -1123,4 +1123,87 @@ describe("Branch Devices, Initialization & User Check-In Pipeline", () => {
     });
     assert.equal(limitedAdminRemoteCheckIn.statusCode, 403);
   });
+
+  it("authorizes POS and kiosk devices with flexible payloads (nulls, setupCredential, hardwareId, pasted setup tokens)", async () => {
+    // 1. Register a test POS device
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices",
+      headers: { authorization: "Bearer sess_admin_token" },
+      payload: {
+        name: "Flexible POS Counter",
+        deviceType: "POS_TERMINAL",
+        locationId: "loc_nairobi",
+      },
+    });
+    assert.equal(createRes.statusCode, 201);
+    const { setupCode, setupToken, device } = createRes.json();
+
+    // 2. Tauri POS style initialization payload containing nulls for omitted Option values
+    const tauriStyleInit = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices/initialize",
+      payload: {
+        setupToken: null,
+        setupCode: setupCode,
+        deviceIdentifier: "tauri:machine-uuid-abc",
+        name: null,
+        osVersion: "linux (x86_64)",
+        appVersion: null,
+      },
+    });
+    assert.equal(tauriStyleInit.statusCode, 201);
+    assert.ok(tauriStyleInit.json().credential.startsWith("scace_dev_"));
+
+    // 3. Register second device to test setupCredential single field
+    const create2Res = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices",
+      headers: { authorization: "Bearer sess_admin_token" },
+      payload: {
+        name: "Kiosk Terminal",
+        deviceType: "PRODUCTION_KIOSK",
+        locationId: "loc_nairobi",
+      },
+    });
+    assert.equal(create2Res.statusCode, 201);
+    const kioskSetupToken = create2Res.json().setupToken;
+
+    // Initialize with setupCredential containing token and hardwareId alias
+    const kioskInit = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices/initialize",
+      payload: {
+        setupCredential: kioskSetupToken,
+        hardwareId: "kiosk-hw-9988",
+      },
+    });
+    assert.equal(kioskInit.statusCode, 201);
+    assert.ok(kioskInit.json().credential.startsWith("scace_dev_"));
+
+    // 4. Register third device to test setup token pasted into setupCode field
+    const create3Res = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices",
+      headers: { authorization: "Bearer sess_admin_token" },
+      payload: {
+        name: "Pasted Token Terminal",
+        deviceType: "POS_TERMINAL",
+        locationId: "loc_nairobi",
+      },
+    });
+    assert.equal(create3Res.statusCode, 201);
+    const pastedToken = create3Res.json().setupToken;
+
+    const crossOverInit = await app.inject({
+      method: "POST",
+      url: "/api/v1/devices/initialize",
+      payload: {
+        setupCode: pastedToken,
+        deviceIdentifier: "tauri:machine-pasted",
+      },
+    });
+    assert.equal(crossOverInit.statusCode, 201);
+    assert.ok(crossOverInit.json().credential.startsWith("scace_dev_"));
+  });
 });

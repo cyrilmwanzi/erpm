@@ -896,8 +896,22 @@ export class DevicesService {
   // ==========================================
 
   async initializeDevice(input: InitializeDeviceInput, clientIp?: string) {
-    const rawSetupToken = input.setupToken?.trim();
-    const rawSetupCode = input.setupCode?.trim();
+    let rawSetupToken = input.setupToken?.trim() || undefined;
+    let rawSetupCode = input.setupCode?.trim() || undefined;
+
+    // Cross-over fallback in case token was passed in code field or vice versa
+    if (rawSetupCode?.startsWith("scace_dsetup_")) {
+      rawSetupToken = rawSetupToken || rawSetupCode;
+      rawSetupCode = undefined;
+    } else if (
+      rawSetupToken &&
+      !rawSetupToken.startsWith("scace_dsetup_") &&
+      rawSetupToken.length <= 32
+    ) {
+      rawSetupCode = rawSetupCode || rawSetupToken;
+      rawSetupToken = undefined;
+    }
+
     if (!rawSetupToken && !rawSetupCode) {
       throw new BadRequestException("Provide either setupToken or setupCode to initialize a device.");
     }

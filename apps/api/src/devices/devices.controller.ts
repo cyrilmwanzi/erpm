@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   Inject,
+  Logger,
   Param,
   Patch,
   Post,
@@ -24,7 +25,7 @@ import {
   RequiredOrgPermissions,
   type AuthenticatedOrganization,
 } from "../organizations/organization.decorators.js";
-import { DevicesService } from "./devices.service.js";
+import { DevicesService, type InitializeDeviceInput } from "./devices.service.js";
 
 const deviceTypeEnum = z.enum([
   "ANDROID",
@@ -54,19 +55,84 @@ const issueSetupTokenSchema = z.object({
   expiresInMinutes: z.number().int().min(5).max(1440).optional(),
 });
 
+const sanitizeOptionalString = (max: number) =>
+  z
+    .unknown()
+    .optional()
+    .transform((val) => {
+      if (val === null || val === undefined) return undefined;
+      if (typeof val === "number") {
+        const s = String(val).trim();
+        return s.length > 0 ? s : undefined;
+      }
+      if (typeof val !== "string") return undefined;
+      const trimmed = val.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    })
+    .refine((val) => val === undefined || val.length <= max, {
+      message: `Must not exceed ${max} characters.`,
+    });
+
 const initializeDeviceSchema = z
   .object({
-    setupToken: z.string().trim().min(10).max(200).optional(),
-    setupCode: z.string().trim().min(4).max(32).optional(),
-    deviceIdentifier: z.string().trim().min(2).max(160),
-    name: z.string().trim().min(1).max(120).optional(),
-    osVersion: z.string().trim().max(80).optional(),
-    appVersion: z.string().trim().max(80).optional(),
+    setupToken: sanitizeOptionalString(255),
+    setupCode: sanitizeOptionalString(255),
+    setupCredential: sanitizeOptionalString(255),
+    deviceIdentifier: sanitizeOptionalString(160),
+    hardwareId: sanitizeOptionalString(160),
+    deviceId: sanitizeOptionalString(160),
+    name: sanitizeOptionalString(120),
+    osVersion: sanitizeOptionalString(80),
+    appVersion: sanitizeOptionalString(80),
     metadata: z.record(z.string(), z.unknown()).nullable().optional(),
+  })
+  .transform((val) => {
+    let resolvedToken = val.setupToken;
+    let resolvedCode = val.setupCode;
+
+    // Support single setupCredential input (e.g., from kiosk setup screens)
+    if (val.setupCredential) {
+      if (val.setupCredential.startsWith("scace_dsetup_")) {
+        resolvedToken = resolvedToken ?? val.setupCredential;
+      } else {
+        resolvedCode = resolvedCode ?? val.setupCredential;
+      }
+    }
+
+    // Auto-detect if setupCode is actually a setupToken (e.g. pasted into code field)
+    if (resolvedCode && resolvedCode.startsWith("scace_dsetup_")) {
+      resolvedToken = resolvedToken ?? resolvedCode;
+      resolvedCode = undefined;
+    }
+
+    // Auto-detect if setupToken is actually an alphanumeric setupCode
+    if (resolvedToken && !resolvedToken.startsWith("scace_dsetup_") && resolvedToken.length <= 32) {
+      resolvedCode = resolvedCode ?? resolvedToken;
+      resolvedToken = undefined;
+    }
+
+    const resolvedIdentifier =
+      val.deviceIdentifier ?? val.hardwareId ?? val.deviceId;
+
+    return {
+      setupToken: resolvedToken,
+      setupCode: resolvedCode,
+      deviceIdentifier: resolvedIdentifier,
+      name: val.name,
+      osVersion: val.osVersion,
+      appVersion: val.appVersion,
+      metadata: val.metadata,
+    };
   })
   .refine((val) => Boolean(val.setupToken || val.setupCode), {
     message: "Either setupToken or setupCode is required.",
-  });
+  })
+  .refine(
+    (val) => Boolean(val.deviceIdentifier && val.deviceIdentifier.length >= 2),
+    {
+      message: "deviceIdentifier (or hardwareId) must be at least 2 characters.",
+    },
+  );
 
 const listDevicesQuerySchema = z.object({
   deviceType: deviceTypeEnum.optional(),
@@ -98,10 +164,18 @@ const updateDeviceSchema = z.object({
 
 const setStaffCredentialSchema = z
   .object({
-    pin: z.string().trim().min(4).max(12).optional(),
-    badgeCode: z.string().trim().min(4).max(128).optional(),
-    clearBadge: z.boolean().optional(),
-    isActive: z.boolean().optional(),
+    pin: sanitizeOptionalString(12),
+    badgeCode: sanitizeOptionalString(128),
+    clearBadge: z
+      .boolean()
+      .nullable()
+      .optional()
+      .transform((v) => (v === null ? undefined : v)),
+    isActive: z
+      .boolean()
+      .nullable()
+      .optional()
+      .transform((v) => (v === null ? undefined : v)),
   })
   .refine(
     (val) =>
@@ -116,18 +190,18 @@ const setStaffCredentialSchema = z
 
 const checkInSchema = z
   .object({
-    pin: z.string().trim().min(4).max(12).optional(),
-    badgeCode: z.string().trim().min(4).max(128).optional(),
-    employeeCode: z.string().trim().min(1).max(64).optional(),
-    staffId: z.string().trim().min(1).optional(),
-    deviceId: z.string().trim().min(1).optional(),
+    pin: sanitizeOptionalString(12),
+    badgeCode: sanitizeOptionalString(128),
+    employeeCode: sanitizeOptionalString(64),
+    staffId: sanitizeOptionalString(120),
+    deviceId: sanitizeOptionalString(120),
   })
   .refine((val) => Boolean(val.pin || val.badgeCode), {
     message: "Provide either a PIN or badgeCode.",
   });
 
 const checkOutSchema = z.object({
-  reason: z.string().trim().max(200).optional(),
+  reason: sanitizeOptionalString(200),
 });
 
 const activityQuerySchema = z.object({
@@ -136,6 +210,8 @@ const activityQuerySchema = z.object({
 
 @Controller("api/v1/devices")
 export class DevicesController {
+  private readonly logger = new Logger(DevicesController.name);
+
   constructor(
     @Inject(DevicesService) private readonly devicesService: DevicesService,
   ) {}
@@ -149,12 +225,18 @@ export class DevicesController {
   async initialize(@Body() body: unknown, @Req() req: FastifyRequest) {
     const parsed = initializeDeviceSchema.safeParse(body);
     if (!parsed.success) {
+      this.logger.warn(
+        `Device initialization rejected with validation error: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join(", ")}`,
+      );
       throw new BadRequestException({
         message: "Invalid device initialization payload.",
         issues: parsed.error.issues,
       });
     }
-    return this.devicesService.initializeDevice(parsed.data, req.ip);
+    return this.devicesService.initializeDevice(
+      parsed.data as InitializeDeviceInput,
+      req.ip,
+    );
   }
 
   // ==========================================

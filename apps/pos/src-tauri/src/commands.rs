@@ -320,20 +320,48 @@ pub async fn pos_initialize_device(
     let hw_id = machine_uid::get().unwrap_or_else(|_| "tauri-pos-host".to_string());
     let os_ver = format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH);
 
-    let payload = json!({
-        "setupToken": input.setup_token,
-        "setupCode": input.setup_code,
-        "deviceIdentifier": format!("tauri:{hw_id}"),
-        "name": input.terminal_name,
-        "osVersion": os_ver,
-        "appVersion": input.app_version,
-    });
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "deviceIdentifier".to_string(),
+        json!(format!("tauri:{hw_id}")),
+    );
+    payload.insert("osVersion".to_string(), json!(os_ver));
 
+    if let Some(token) = input.setup_token {
+        let trimmed = token.trim();
+        if !trimmed.is_empty() {
+            payload.insert("setupToken".to_string(), json!(trimmed));
+        }
+    }
+    if let Some(code) = input.setup_code {
+        let trimmed = code.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with("scace_dsetup_") && !payload.contains_key("setupToken") {
+                payload.insert("setupToken".to_string(), json!(trimmed));
+            } else {
+                payload.insert("setupCode".to_string(), json!(trimmed.to_ascii_uppercase()));
+            }
+        }
+    }
+    if let Some(name) = input.terminal_name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            payload.insert("name".to_string(), json!(trimmed));
+        }
+    }
+    if let Some(app_ver) = input.app_version {
+        let trimmed = app_ver.trim();
+        if !trimmed.is_empty() {
+            payload.insert("appVersion".to_string(), json!(trimmed));
+        }
+    }
+
+    let payload_val = Value::Object(payload);
     let res: Value = state
         .request_json(
             Method::POST,
             "/api/v1/devices/initialize",
-            Some(&payload),
+            Some(&payload_val),
             false,
         )
         .await?;
@@ -587,18 +615,38 @@ pub async fn pos_operator_check_in(
     state: State<'_, PosState>,
     input: OperatorCheckInInput,
 ) -> Result<SanitizedCheckInResult, ScaceApiErrorPayload> {
-    let payload = json!({
-        "pin": input.pin,
-        "badgeCode": input.badge_code,
-        "employeeCode": input.employee_code,
-        "staffId": input.staff_id,
-    });
+    let mut payload = serde_json::Map::new();
+    if let Some(pin) = input.pin {
+        let trimmed = pin.trim();
+        if !trimmed.is_empty() {
+            payload.insert("pin".to_string(), json!(trimmed));
+        }
+    }
+    if let Some(badge) = input.badge_code {
+        let trimmed = badge.trim();
+        if !trimmed.is_empty() {
+            payload.insert("badgeCode".to_string(), json!(trimmed));
+        }
+    }
+    if let Some(emp) = input.employee_code {
+        let trimmed = emp.trim();
+        if !trimmed.is_empty() {
+            payload.insert("employeeCode".to_string(), json!(trimmed));
+        }
+    }
+    if let Some(staff) = input.staff_id {
+        let trimmed = staff.trim();
+        if !trimmed.is_empty() {
+            payload.insert("staffId".to_string(), json!(trimmed));
+        }
+    }
 
+    let payload_val = Value::Object(payload);
     let res: Value = state
         .request_json(
             Method::POST,
             "/api/v1/devices/check-in",
-            Some(&payload),
+            Some(&payload_val),
             true,
         )
         .await?;
