@@ -42,6 +42,7 @@ import { TemporalWorkerModule } from "./temporal/temporal-worker.module.js";
 import { TemporalModule } from "./temporal/temporal.module.js";
 import { OrganizationContextModule } from "./organizations/organization-context.module.js";
 import { OrganizationsModule } from "./organizations/organizations.module.js";
+import { UnitsModule } from "./units/units.module.js";
 import { VariantsModule } from "./variants/variants.module.js";
 import { WorkItemsModule } from "./work-items/work-items.module.js";
 
@@ -95,6 +96,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     HealthModule,
     OrganizationsModule,
     ItemsModule,
+    UnitsModule,
     VariantsModule,
     AddonsModule,
     LocationsModule,

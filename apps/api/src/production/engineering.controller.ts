@@ -89,7 +89,9 @@ const bomLineSchema = z.object({
   lineNumber: z.number().int().min(1).max(10_000).optional(),
   componentItemId: z.string().trim().min(1),
   packId: z.string().trim().min(1).nullable().optional(),
+  unitId: z.string().trim().min(1).nullable().optional(),
   quantity: z.number().int().min(1).max(10_000_000),
+  quantityDecimal: z.union([z.number().positive(), z.string().trim().min(1).max(32)]).nullable().optional(),
   scrapBps: z.number().int().min(0).max(9999).optional(),
   issueMethod: z
     .enum([BomIssueMethod.MANUAL, BomIssueMethod.BACKFLUSH])

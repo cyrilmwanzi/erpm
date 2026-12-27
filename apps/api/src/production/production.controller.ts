@@ -68,6 +68,8 @@ const createBatchSchema = z.object({
   autoCreateSubAssemblyBatches: z.boolean().optional(),
   parentBatchId: z.string().trim().min(1).nullable().optional(),
   plannedOutputQty: z.number().int().min(0).max(10_000_000).optional(),
+  outputUnitId: z.string().trim().min(1).nullable().optional(),
+  plannedOutputQtyDecimal: z.union([z.number().nonnegative(), z.string().trim().min(1).max(32)]).nullable().optional(),
   priority: priorityEnum.optional(),
   templateItemId: z.string().trim().min(1).nullable().optional(),
   variantAttributes: z.array(variantAttributeSelectorSchema).min(1).max(20).optional(),

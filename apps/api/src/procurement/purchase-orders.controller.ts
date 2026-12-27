@@ -32,7 +32,10 @@ const currencySchema = z
 const poLineSchema = z.object({
   itemId: z.string().trim().min(1),
   packId: z.string().trim().min(1).nullable().optional(),
+  unitId: z.string().trim().min(1).nullable().optional(),
   orderedQty: z.number().int().min(1).max(1_000_000),
+  orderedQtyDecimal: z.union([z.number().positive(), z.string().trim().min(1).max(32)]).nullable().optional(),
+  conversionFactorDecimal: z.union([z.number().positive(), z.string().trim().min(1).max(32)]).nullable().optional(),
   unitCostCents: z.number().int().min(0).max(2_000_000_000).optional(),
   supplierSku: z.string().trim().max(64).nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),

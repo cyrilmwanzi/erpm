@@ -266,6 +266,10 @@ model Organization {
   staffNotifications            StaffNotification[]
   pushDeviceTokens              PushDeviceToken[]
   notificationPreferences       NotificationPreference[]
+  unitsOfMeasure                UnitOfMeasure[]
+  unitConversions               UnitConversion[]
+  repackOrders                  RepackOrder[]
+  repackOrderLines              RepackOrderLine[]
 
   @@map("organization")
 }
@@ -387,8 +391,16 @@ model Item {
   description        String?
   type               ItemType
   status             ItemStatus     @default(ACTIVE)
-  unitOfMeasure      String         @default("unit")
-  currency           String         @default("USD")
+  unitOfMeasure           String         @default("unit")
+  baseUnitId              String?
+  baseUnit                UnitOfMeasure? @relation("ItemBaseUnit", fields: [baseUnitId], references: [id], onDelete: SetNull)
+  defaultPurchaseUnitId   String?
+  defaultPurchaseUnit     UnitOfMeasure? @relation("ItemDefaultPurchaseUnit", fields: [defaultPurchaseUnitId], references: [id], onDelete: SetNull)
+  defaultSalesUnitId      String?
+  defaultSalesUnit        UnitOfMeasure? @relation("ItemDefaultSalesUnit", fields: [defaultSalesUnitId], references: [id], onDelete: SetNull)
+  defaultProductionUnitId String?
+  defaultProductionUnit   UnitOfMeasure? @relation("ItemDefaultProductionUnit", fields: [defaultProductionUnitId], references: [id], onDelete: SetNull)
+  currency                String         @default("USD")
   salePriceCents     Int            @default(0)
   costPriceCents     Int            @default(0)
   trackInventory        Boolean             @default(true)
@@ -467,6 +479,8 @@ model Item {
   orderLineAddonComponents       OrderLineAddon[]          @relation("OrderLineAddonComponentItem")
   productionBatchAddonComponents ProductionBatchAddon[]    @relation("ProductionBatchAddonComponentItem")
   productWorkflowProfiles        ProductWorkflowProfile[]
+  repackSourceOrders             RepackOrder[]             @relation("RepackSourceItem")
+  repackTargetLines              RepackOrderLine[]         @relation("RepackTargetItem")
 
   @@unique([organizationId, sku])
   @@unique([organizationId, parentItemId, variantKey])
@@ -521,6 +535,9 @@ enum StockMovementType {
   PRODUCTION_CONSUMPTION
   PRODUCTION_OUTPUT
   EXPIRY_WRITEOFF
+  REPACK_OUT
+  REPACK_IN
+  CONVERSION_LOSS
 }
 
 enum LotAllocationStrategy {
@@ -630,6 +647,7 @@ model Location {
   orderCapacityReservations OrderCapacityReservation[]
   shiftHandovers            ShiftHandover[]
   timesheetPeriods          TimesheetPeriod[]
+  repackOrders              RepackOrder[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -646,6 +664,8 @@ model StockBalance {
   location       Location     @relation(fields: [locationId], references: [id], onDelete: Cascade)
   onHandQty              Int          @default(0)
   reservedQty            Int          @default(0)
+  onHandQtyDecimal       Decimal      @default(0) @db.Decimal(18, 6)
+  reservedQtyDecimal     Decimal      @default(0) @db.Decimal(18, 6)
   reorderPointOverride   Int?
   targetStockQtyOverride Int?
   lowStockAlertsEnabled  Boolean      @default(true)
@@ -666,12 +686,17 @@ model StockMovement {
   locationId     String
   location       Location          @relation(fields: [locationId], references: [id], onDelete: Cascade)
   type           StockMovementType
-  quantityDelta  Int
-  balanceAfter   Int
-  stockLotId     String?
-  stockLot       StockLot?         @relation(fields: [stockLotId], references: [id], onDelete: SetNull)
-  referenceType  String?
-  referenceId    String?
+  quantityDelta        Int
+  balanceAfter         Int
+  quantityDeltaDecimal Decimal?          @db.Decimal(18, 6)
+  balanceAfterDecimal  Decimal?          @db.Decimal(18, 6)
+  enteredQtyDecimal    Decimal?          @db.Decimal(18, 6)
+  unitId               String?
+  unitCode             String?
+  stockLotId           String?
+  stockLot             StockLot?         @relation(fields: [stockLotId], references: [id], onDelete: SetNull)
+  referenceType        String?
+  referenceId          String?
   reason         String?
   actorUserId    String?
   createdAt      DateTime          @default(now())
@@ -994,21 +1019,28 @@ model PurchaseOrderLine {
   item                 Item               @relation(fields: [itemId], references: [id], onDelete: Restrict)
   packId               String?
   pack                 ItemPack?          @relation(fields: [packId], references: [id], onDelete: SetNull)
-  unitsPerPack         Int                @default(1)
-  orderedBaseQty       Int                @default(0)
-  receivedBaseQty      Int                @default(0)
-  acceptedBaseQty      Int                @default(0)
-  rejectedBaseQty      Int                @default(0)
-  quarantinedBaseQty   Int                @default(0)
-  creditedClaimBaseQty Int                @default(0)
-  billedBaseQty        Int                @default(0)
-  supplierSku          String?
-  description          String?
-  orderedQty           Int
-  receivedQty          Int                @default(0)
-  unitCostCents        Int
-  lineTotalCents       Int
-  pricingSnapshot      Json?
+  unitsPerPack            Int                @default(1)
+  unitId                  String?
+  unit                    UnitOfMeasure?     @relation("PoLineUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal Decimal?           @db.Decimal(18, 6)
+  orderedQtyDecimal       Decimal?           @db.Decimal(18, 6)
+  orderedBaseQtyDecimal   Decimal?           @db.Decimal(18, 6)
+  receivedBaseQtyDecimal  Decimal?           @db.Decimal(18, 6)
+  acceptedBaseQtyDecimal  Decimal?           @db.Decimal(18, 6)
+  orderedBaseQty          Int                @default(0)
+  receivedBaseQty         Int                @default(0)
+  acceptedBaseQty         Int                @default(0)
+  rejectedBaseQty         Int                @default(0)
+  quarantinedBaseQty      Int                @default(0)
+  creditedClaimBaseQty    Int                @default(0)
+  billedBaseQty           Int                @default(0)
+  supplierSku             String?
+  description             String?
+  orderedQty              Int
+  receivedQty             Int                @default(0)
+  unitCostCents           Int
+  lineTotalCents          Int
+  pricingSnapshot         Json?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
   receiptLines         GoodsReceiptLine[]
@@ -1072,12 +1104,19 @@ model GoodsReceiptLine {
   supplierItemId       String?
   supplierItem         SupplierItem?         @relation(fields: [supplierItemId], references: [id], onDelete: SetNull)
   supplierBatchNumber  String?
-  unitsPerPack         Int                   @default(1)
-  packQty              Int                   @default(0)
-  looseBaseQty         Int                   @default(0)
-  receivedQty          Int
-  receivedBaseQty      Int                   @default(0)
-  unitCostCents        Int
+  unitsPerPack            Int                   @default(1)
+  unitId                  String?
+  unit                    UnitOfMeasure?        @relation("ReceiptLineUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal Decimal?              @db.Decimal(18, 6)
+  packQtyDecimal          Decimal?              @db.Decimal(18, 6)
+  looseBaseQtyDecimal     Decimal?              @db.Decimal(18, 6)
+  receivedBaseQtyDecimal  Decimal?              @db.Decimal(18, 6)
+  acceptedBaseQtyDecimal  Decimal?              @db.Decimal(18, 6)
+  packQty                 Int                   @default(0)
+  looseBaseQty            Int                   @default(0)
+  receivedQty             Int
+  receivedBaseQty         Int                   @default(0)
+  unitCostCents           Int
   lotNumber            String?
   batchCode            String?
   manufacturedAt       DateTime?
@@ -1130,6 +1169,11 @@ model StockLot {
   serialNumbers          Json?
   onHandQty              Int                             @default(0)
   quarantinedQty         Int                             @default(0)
+  onHandQtyDecimal       Decimal                         @default(0) @db.Decimal(18, 6)
+  quarantinedQtyDecimal  Decimal                         @default(0) @db.Decimal(18, 6)
+  parentLotId            String?
+  parentLot              StockLot?                       @relation("LotLineage", fields: [parentLotId], references: [id], onDelete: SetNull)
+  childLots              StockLot[]                      @relation("LotLineage")
   initialQty             Decimal                         @default(0) @db.Decimal(18, 4)
   consumedQty            Decimal                         @default(0) @db.Decimal(18, 4)
   unitCostCents          Int                             @default(0)
@@ -1143,6 +1187,8 @@ model StockLot {
   stockMovements         StockMovement[]
   expiryAlerts           StockExpiryAlert[]
   expiryWriteOffs        StockExpiryWriteOff[]
+  repackSourceOrders     RepackOrder[]                   @relation("RepackSourceLot")
+  repackTargetLines      RepackOrderLine[]               @relation("RepackTargetLot")
 
   @@index([organizationId, itemId, locationId])
   @@index([organizationId, lotNumber])
@@ -1931,39 +1977,49 @@ model ItemPack {
   item                  Item                  @relation(fields: [itemId], references: [id], onDelete: Cascade)
   code                  String
   name                  String
-  unitOfMeasure         String
-  unitsPerPack          Int                   @default(1)
-  barcode               String?
-  packSku               String?
-  salePriceCents        Int?
-  costPriceCents        Int?
-  isSellable            Boolean               @default(true)
-  isPurchasable         Boolean               @default(true)
-  isDefaultSalesPack    Boolean               @default(false)
-  isDefaultPurchasePack Boolean               @default(false)
-  minOrderPacks         Int                   @default(1)
-  packStep              Int                   @default(1)
-  weightGrams           Int?
-  dimensionsJson        Json?
-  isActive              Boolean               @default(true)
-  metadata              Json?
-  createdAt             DateTime              @default(now())
-  updatedAt             DateTime              @updatedAt
-  bundleComponents      ItemBundleComponent[]
-  priceRules            PriceRule[]
-  discountRules         DiscountRule[]
-  supplierItems         SupplierItem[]
-  purchaseOrderLines    PurchaseOrderLine[]
-  goodsReceiptLines     GoodsReceiptLine[]
-  crmDealLinks          CrmDealItemLink[]
-  orderLines                    OrderLine[]
-  bomLinesAsPack                BomLine[]
-  billsOfMaterial               BillOfMaterial[]
+  unitOfMeasure           String                @default("unit")
+  unitId                  String?
+  unit                    UnitOfMeasure?        @relation("ItemPackUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  unitsPerPack            Int                   @default(1)
+  conversionFactorDecimal Decimal               @default(1) @db.Decimal(18, 6)
+  allowDecimals           Boolean               @default(false)
+  minOrderQtyDecimal      Decimal?              @db.Decimal(18, 6)
+  stepQtyDecimal          Decimal?              @db.Decimal(18, 6)
+  barcode                 String?
+  packSku                 String?
+  salePriceCents          Int?
+  costPriceCents          Int?
+  isSellable              Boolean               @default(true)
+  isPurchasable           Boolean               @default(true)
+  isProducible            Boolean               @default(false)
+  isConsumable            Boolean               @default(true)
+  isDefaultSalesPack      Boolean               @default(false)
+  isDefaultPurchasePack   Boolean               @default(false)
+  minOrderPacks           Int                   @default(1)
+  packStep                Int                   @default(1)
+  weightGrams             Int?
+  dimensionsJson          Json?
+  isActive                Boolean               @default(true)
+  metadata                Json?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  bundleComponents        ItemBundleComponent[]
+  priceRules              PriceRule[]
+  discountRules           DiscountRule[]
+  supplierItems           SupplierItem[]
+  purchaseOrderLines      PurchaseOrderLine[]
+  goodsReceiptLines       GoodsReceiptLine[]
+  crmDealLinks            CrmDealItemLink[]
+  orderLines                     OrderLine[]
+  bomLinesAsPack                 BomLine[]
+  billsOfMaterial                BillOfMaterial[]
   productionReservationsAsPack   ProductionMaterialReservation[]
   productionConsumptions         ProductionConsumption[]
   addonOptionComponents          AddonOption[]
   orderLineAddonComponents       OrderLineAddon[]
   productionBatchAddonComponents ProductionBatchAddon[]
+  repackSourceOrders             RepackOrder[]         @relation("RepackSourcePack")
+  repackTargetLines              RepackOrderLine[]     @relation("RepackTargetPack")
 
   @@unique([organizationId, itemId, code])
   @@index([organizationId, itemId, isActive])
@@ -2450,12 +2506,18 @@ model OrderLine {
   sku              String
   name             String
   description      String?
-  unitOfMeasure    String             @default("unit")
-  unitsPerPack     Int                @default(1)
-  quantity         Int
-  fulfilledQty     Int                @default(0)
-  orderedBaseQty   Int                @default(0)
-  reservedBaseQty  Int                @default(0)
+  unitOfMeasure              String             @default("unit")
+  unitId                     String?
+  unit                       UnitOfMeasure?     @relation("OrderLineUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  unitsPerPack               Int                @default(1)
+  conversionFactorDecimal    Decimal?           @db.Decimal(18, 6)
+  quantityDecimal            Decimal?           @db.Decimal(18, 6)
+  orderedBaseQtyDecimal      Decimal?           @db.Decimal(18, 6)
+  priceSource                String?
+  quantity                   Int
+  fulfilledQty               Int                @default(0)
+  orderedBaseQty             Int                @default(0)
+  reservedBaseQty            Int                @default(0)
   fulfilledBaseQty           Int                @default(0)
   productionRequiredBaseQty  Int                @default(0)
   estimatedProductionMinutes Int                @default(0)
@@ -3775,9 +3837,14 @@ model BomLine {
   componentItem       Item                @relation("ComponentItemBomLines", fields: [componentItemId], references: [id], onDelete: Restrict)
   packId              String?
   pack                ItemPack?           @relation(fields: [packId], references: [id], onDelete: SetNull)
-  unitsPerPack        Int                 @default(1)
-  quantity            Int                 @default(1)
-  baseQuantity        Int                 @default(1)
+  unitsPerPack            Int                 @default(1)
+  unitId                  String?
+  unit                    UnitOfMeasure?      @relation("BomLineUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal Decimal?            @db.Decimal(18, 6)
+  quantityDecimal         Decimal?            @db.Decimal(18, 6)
+  baseQuantityDecimal     Decimal?            @db.Decimal(18, 6)
+  quantity                Int                 @default(1)
+  baseQuantity            Int                 @default(1)
   scrapBps            Int                 @default(0)
   issueMethod         BomIssueMethod      @default(MANUAL)
   subAssemblyStrategy SubAssemblyStrategy @default(CONSUME_STOCK_OR_EXPLODE)
@@ -3871,9 +3938,15 @@ model ProductionBatch {
   status                    ProductionBatchStatus           @default(PLANNED)
   priority                  ProductionPriority              @default(NORMAL)
   qcStatus                  ProductionQcStatus              @default(NOT_REQUIRED)
-  plannedOutputQty          Int                             @default(1)
-  actualOutputQty           Int                             @default(0)
-  scrapQty                  Int                             @default(0)
+  plannedOutputQty              Int                             @default(1)
+  actualOutputQty               Int                             @default(0)
+  scrapQty                      Int                             @default(0)
+  outputUnitId                  String?
+  outputUnit                    UnitOfMeasure?                  @relation("BatchOutputUnit", fields: [outputUnitId], references: [id], onDelete: SetNull)
+  outputConversionFactorDecimal Decimal?                        @db.Decimal(18, 6)
+  plannedOutputQtyDecimal       Decimal?                        @db.Decimal(18, 6)
+  actualOutputQtyDecimal        Decimal?                        @db.Decimal(18, 6)
+  scrapQtyDecimal               Decimal?                        @db.Decimal(18, 6)
   outputLotId               String?
   outputLot                 StockLot?                       @relation("OutputStockLot", fields: [outputLotId], references: [id], onDelete: SetNull)
   scheduledStartAt          DateTime?
@@ -4115,10 +4188,15 @@ model ProductionConsumption {
   pack                  ItemPack?             @relation(fields: [packId], references: [id], onDelete: SetNull)
   stockLotId            String
   stockLot              StockLot              @relation(fields: [stockLotId], references: [id], onDelete: Restrict)
-  unitsPerPack          Int                   @default(1)
-  packQty               Int                   @default(0)
-  looseBaseQty          Int                   @default(0)
-  consumedBaseQty       Int
+  unitsPerPack            Int                   @default(1)
+  unitId                  String?
+  unit                    UnitOfMeasure?        @relation("ConsumptionUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal Decimal?              @db.Decimal(18, 6)
+  consumedQtyDecimal      Decimal?              @db.Decimal(18, 6)
+  consumedBaseQtyDecimal  Decimal?              @db.Decimal(18, 6)
+  packQty                 Int                   @default(0)
+  looseBaseQty            Int                   @default(0)
+  consumedBaseQty         Int
   unitCostCents         Int                   @default(0)
   totalCostCents        Int                   @default(0)
   allocationStrategy    LotAllocationStrategy @default(FEFO)
@@ -6615,10 +6693,147 @@ model NotificationPreference {
   @@map("notification_preference")
 }
 
+// ==========================================
+// Unit Management, Conversions & Repacking
+// ==========================================
 
+enum UnitDimension {
+  COUNT
+  WEIGHT
+  VOLUME
+  LENGTH
+  AREA
+  TIME
+  PACK
+}
 
+enum RepackOrderStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
 
+model UnitOfMeasure {
+  id                  String                  @id @default(cuid())
+  organizationId      String
+  organization        Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                String
+  name                String
+  symbol              String
+  dimension           UnitDimension           @default(COUNT)
+  allowDecimals       Boolean                 @default(false)
+  decimalPlaces       Int                     @default(0)
+  isBaseForDimension  Boolean                 @default(false)
+  isSystem            Boolean                 @default(false)
+  isActive            Boolean                 @default(true)
+  notes               String?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  conversionsFrom     UnitConversion[]        @relation("ConversionFromUnit")
+  conversionsTo       UnitConversion[]        @relation("ConversionToUnit")
+  itemsAsBase         Item[]                  @relation("ItemBaseUnit")
+  itemsAsPurchase     Item[]                  @relation("ItemDefaultPurchaseUnit")
+  itemsAsSales        Item[]                  @relation("ItemDefaultSalesUnit")
+  itemsAsProduction   Item[]                  @relation("ItemDefaultProductionUnit")
+  itemPacks           ItemPack[]              @relation("ItemPackUnit")
+  poLines             PurchaseOrderLine[]     @relation("PoLineUnit")
+  receiptLines        GoodsReceiptLine[]      @relation("ReceiptLineUnit")
+  orderLines          OrderLine[]             @relation("OrderLineUnit")
+  bomLines            BomLine[]               @relation("BomLineUnit")
+  productionBatches   ProductionBatch[]       @relation("BatchOutputUnit")
+  consumptions        ProductionConsumption[] @relation("ConsumptionUnit")
+  repackSourceOrders  RepackOrder[]           @relation("RepackSourceUnit")
+  repackTargetLines   RepackOrderLine[]       @relation("RepackTargetUnit")
 
+  @@unique([organizationId, code])
+  @@index([organizationId, dimension, isActive])
+  @@map("unit_of_measure")
+}
 
+model UnitConversion {
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fromUnitId     String
+  fromUnit       UnitOfMeasure @relation("ConversionFromUnit", fields: [fromUnitId], references: [id], onDelete: Cascade)
+  toUnitId       String
+  toUnit         UnitOfMeasure @relation("ConversionToUnit", fields: [toUnitId], references: [id], onDelete: Cascade)
+  factor         Decimal       @db.Decimal(18, 6)
+  isExact        Boolean       @default(true)
+  notes          String?
+  isActive       Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
+  @@unique([organizationId, fromUnitId, toUnitId])
+  @@index([organizationId, isActive])
+  @@map("unit_conversion")
+}
 
+model RepackOrder {
+  id                      String            @id @default(cuid())
+  organizationId          String
+  organization            Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  repackNumber            String
+  locationId              String
+  location                Location          @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  status                  RepackOrderStatus @default(DRAFT)
+  sourceItemId            String
+  sourceItem              Item              @relation("RepackSourceItem", fields: [sourceItemId], references: [id], onDelete: Restrict)
+  sourcePackId            String?
+  sourcePack              ItemPack?         @relation("RepackSourcePack", fields: [sourcePackId], references: [id], onDelete: SetNull)
+  sourceUnitId            String?
+  sourceUnit              UnitOfMeasure?    @relation("RepackSourceUnit", fields: [sourceUnitId], references: [id], onDelete: SetNull)
+  sourceLotId             String?
+  sourceLot               StockLot?         @relation("RepackSourceLot", fields: [sourceLotId], references: [id], onDelete: SetNull)
+  sourceQtyDecimal        Decimal           @db.Decimal(18, 6)
+  sourceBaseQtyDecimal    Decimal           @db.Decimal(18, 6)
+  sourceUnitCostCents     Int               @default(0)
+  sourceTotalCostCents    Int               @default(0)
+  lossBaseQtyDecimal      Decimal           @default(0) @db.Decimal(18, 6)
+  lossReasonCode          String?
+  lossCostCents           Int               @default(0)
+  notes                   String?
+  postedAt                DateTime?
+  postedByUserId          String?
+  cancelledAt             DateTime?
+  cancelledByUserId       String?
+  createdByUserId         String?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+  lines                   RepackOrderLine[]
+
+  @@unique([organizationId, repackNumber])
+  @@index([organizationId, locationId, status])
+  @@index([organizationId, sourceItemId])
+  @@map("repack_order")
+}
+
+model RepackOrderLine {
+  id                      String         @id @default(cuid())
+  organizationId          String
+  organization            Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  repackOrderId           String
+  repackOrder             RepackOrder    @relation(fields: [repackOrderId], references: [id], onDelete: Cascade)
+  targetItemId            String
+  targetItem              Item           @relation("RepackTargetItem", fields: [targetItemId], references: [id], onDelete: Restrict)
+  targetPackId            String?
+  targetPack              ItemPack?      @relation("RepackTargetPack", fields: [targetPackId], references: [id], onDelete: SetNull)
+  targetUnitId            String?
+  targetUnit              UnitOfMeasure? @relation("RepackTargetUnit", fields: [targetUnitId], references: [id], onDelete: SetNull)
+  targetLotId             String?
+  targetLot               StockLot?      @relation("RepackTargetLot", fields: [targetLotId], references: [id], onDelete: SetNull)
+  targetLotNumber         String?
+  expectedQtyDecimal      Decimal        @db.Decimal(18, 6)
+  actualQtyDecimal        Decimal        @db.Decimal(18, 6)
+  conversionFactorDecimal Decimal        @default(1) @db.Decimal(18, 6)
+  baseEquivalentDecimal   Decimal        @db.Decimal(18, 6)
+  allocatedCostCents      Int            @default(0)
+  unitCostCents           Int            @default(0)
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  @@index([organizationId, repackOrderId])
+  @@index([organizationId, targetItemId])
+  @@map("repack_order_line")
+}
