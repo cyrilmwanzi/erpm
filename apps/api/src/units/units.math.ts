@@ -24,7 +24,7 @@ export function parseDecimalToMicro(input: string | number | null | undefined): 
     throw new Error(`Invalid decimal value: "${raw}".`);
   }
   const sign = match[1] === "-" ? -1n : 1n;
-  const intPart = BigInt(match[2]);
+  const intPart = BigInt(match[2] ?? "0");
   const fracStr = (match[3] ?? "").padEnd(DECIMAL_SCALE + 1, "0");
   const keepFrac = BigInt(fracStr.slice(0, DECIMAL_SCALE));
   const roundDigit = Number(fracStr[DECIMAL_SCALE] ?? "0");

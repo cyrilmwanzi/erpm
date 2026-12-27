@@ -252,7 +252,7 @@ export function normalizeDecimalBulkQuantity(
       );
     }
     const sign = match[1] === "-" ? -1n : 1n;
-    const intP = BigInt(match[2]);
+    const intP = BigInt(match[2] ?? "0");
     const frac = (match[3] ?? "").padEnd(7, "0");
     const keep = BigInt(frac.slice(0, 6));
     const roundUp = Number(frac[6] ?? "0") >= 5 ? 1n : 0n;
