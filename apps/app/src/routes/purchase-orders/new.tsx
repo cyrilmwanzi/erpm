@@ -19,7 +19,16 @@ import {
   getApiErrorMessage,
 } from '@/lib/procurement-api';
 import { useWorkspace } from '@/lib/store';
+import {
+  formatDecimalQty,
+  getItemUnits,
+  type ItemUnitsDetail,
+  listUnits,
+  type UnitRecord,
+} from '@/lib/units-api';
 import type { Branch, CatalogItem, Supplier } from '@/types/erp';
+
+const BASE_UNIT_VALUE = '__base__';
 
 export const Route = createFileRoute('/purchase-orders/new')({
   validateSearch: (search: Record<string, unknown>): { supplierId?: string } => ({
@@ -31,6 +40,8 @@ export const Route = createFileRoute('/purchase-orders/new')({
 interface DraftPoLine {
   key: string;
   itemId: string;
+  packId: string;
+  unitId: string;
   orderedQty: number;
   unitCost: number;
   supplierSku: string;
@@ -52,6 +63,8 @@ export function CreatePurchaseOrderPage() {
   const [suppliers, setSuppliers] = React.useState<Supplier[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
   const [items, setItems] = React.useState<CatalogItem[]>([]);
+  const [units, setUnits] = React.useState<UnitRecord[]>([]);
+  const [itemUnitsCache, setItemUnitsCache] = React.useState<Record<string, ItemUnitsDetail>>({});
   const [currency, setCurrency] = React.useState('USD');
 
   const [loading, setLoading] = React.useState(true);
@@ -74,10 +87,14 @@ export function CreatePurchaseOrderPage() {
     setLoading(true);
     setError(null);
     try {
-      const ref = await fetchCreatePoReferenceData(session);
+      const [ref, unitList] = await Promise.all([
+        fetchCreatePoReferenceData(session),
+        session ? listUnits(session).catch(() => [] as UnitRecord[]) : Promise.resolve([]),
+      ]);
       setSuppliers(ref.suppliers);
       setBranches(ref.branches);
       setItems(ref.items);
+      setUnits(unitList);
       setCurrency(ref.currency);
 
       const initialSupplier =
@@ -100,6 +117,8 @@ export function CreatePurchaseOrderPage() {
               {
                 key: 'line-1',
                 itemId: firstItem.id,
+                packId: BASE_UNIT_VALUE,
+                unitId: BASE_UNIT_VALUE,
                 orderedQty: 50,
                 unitCost: firstItem.costBasis,
                 supplierSku: '',
@@ -107,6 +126,11 @@ export function CreatePurchaseOrderPage() {
             ]
           : [],
       );
+      if (firstItem && session) {
+        getItemUnits(session, firstItem.id)
+          .then((detail) => setItemUnitsCache((prev) => ({ ...prev, [firstItem.id]: detail })))
+          .catch(() => undefined);
+      }
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
@@ -118,14 +142,27 @@ export function CreatePurchaseOrderPage() {
     void loadReferences();
   }, [loadReferences]);
 
+  const ensureItemUnits = React.useCallback(
+    (itemId: string) => {
+      if (!session || !itemId || itemUnitsCache[itemId]) return;
+      getItemUnits(session, itemId)
+        .then((detail) => setItemUnitsCache((prev) => ({ ...prev, [itemId]: detail })))
+        .catch(() => undefined);
+    },
+    [session, itemUnitsCache],
+  );
+
   const handleAddLine = () => {
     const unused = items.find((i) => !lines.some((l) => l.itemId === i.id)) ?? items[0];
     if (!unused) return;
+    ensureItemUnits(unused.id);
     setLines((prev) => [
       ...prev,
       {
         key: `line-${Date.now()}-${prev.length}`,
         itemId: unused.id,
+        packId: BASE_UNIT_VALUE,
+        unitId: BASE_UNIT_VALUE,
         orderedQty: 25,
         unitCost: unused.costBasis,
         supplierSku: '',
@@ -135,12 +172,15 @@ export function CreatePurchaseOrderPage() {
 
   const handleLineItemChange = (key: string, nextItemId: string) => {
     const found = items.find((i) => i.id === nextItemId);
+    ensureItemUnits(nextItemId);
     setLines((prev) =>
       prev.map((l) =>
         l.key === key
           ? {
               ...l,
               itemId: nextItemId,
+              packId: BASE_UNIT_VALUE,
+              unitId: BASE_UNIT_VALUE,
               unitCost: found ? found.costBasis : l.unitCost,
             }
           : l,
@@ -148,11 +188,47 @@ export function CreatePurchaseOrderPage() {
     );
   };
 
+  const handleLineSelectionChange = (key: string, selection: string) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.key !== key) return l;
+        const detail = itemUnitsCache[l.itemId];
+        if (selection === BASE_UNIT_VALUE) {
+          const baseItem = items.find((i) => i.id === l.itemId);
+          return {
+            ...l,
+            packId: BASE_UNIT_VALUE,
+            unitId: BASE_UNIT_VALUE,
+            unitCost: baseItem ? baseItem.costBasis : l.unitCost,
+          };
+        }
+        if (selection.startsWith('pack:')) {
+          const packId = selection.slice(5);
+          const pack = detail?.packs.find((p) => p.id === packId);
+          return {
+            ...l,
+            packId,
+            unitId: BASE_UNIT_VALUE,
+            unitCost: pack ? pack.effectiveCostPriceCents / 100 : l.unitCost,
+          };
+        }
+        if (selection.startsWith('unit:')) {
+          return {
+            ...l,
+            packId: BASE_UNIT_VALUE,
+            unitId: selection.slice(5),
+          };
+        }
+        return l;
+      }),
+    );
+  };
+
   const merchandiseSubtotal = lines.reduce(
-    (sum, l) => sum + Math.max(1, l.orderedQty) * Math.max(0, l.unitCost),
+    (sum, l) => sum + Math.max(0, l.orderedQty) * Math.max(0, l.unitCost),
     0,
   );
-  const totalUnits = lines.reduce((sum, l) => sum + Math.max(1, l.orderedQty), 0);
+  const totalUnits = lines.reduce((sum, l) => sum + Math.max(0, l.orderedQty), 0);
   const taxNum = Math.max(0, Number.parseFloat(taxAmount) || 0);
   const totalCommitment = merchandiseSubtotal + taxNum;
 
@@ -164,18 +240,31 @@ export function CreatePurchaseOrderPage() {
 
     const mergedLines = new Map<
       string,
-      { itemId: string; orderedQty: number; unitCost: number; supplierSku?: string }
+      {
+        itemId: string;
+        orderedQty: number;
+        orderedQtyDecimal?: number;
+        packId?: string;
+        unitId?: string;
+        unitCost: number;
+        supplierSku?: string;
+      }
     >();
     for (const line of lines) {
       if (!line.itemId) continue;
-      const qty = Math.max(1, Math.round(line.orderedQty));
-      const existing = mergedLines.get(line.itemId);
+      const qty = Math.max(0.0001, line.orderedQty);
+      const mergeKey = `${line.itemId}::${line.packId}::${line.unitId}`;
+      const existing = mergedLines.get(mergeKey);
       if (existing) {
         existing.orderedQty += qty;
+        existing.orderedQtyDecimal = existing.orderedQty;
       } else {
-        mergedLines.set(line.itemId, {
+        mergedLines.set(mergeKey, {
           itemId: line.itemId,
           orderedQty: qty,
+          orderedQtyDecimal: qty,
+          ...(line.packId !== BASE_UNIT_VALUE ? { packId: line.packId } : {}),
+          ...(line.unitId !== BASE_UNIT_VALUE ? { unitId: line.unitId } : {}),
           unitCost: Math.max(0, line.unitCost),
           ...(line.supplierSku.trim() ? { supplierSku: line.supplierSku.trim() } : {}),
         });
@@ -375,6 +464,7 @@ export function CreatePurchaseOrderPage() {
                 <TableHeader>
                   <TableRow className="bg-surface-subtle hover:bg-surface-subtle">
                     <TableHead className="text-[11px] uppercase">Catalog SKU</TableHead>
+                    <TableHead className="text-[11px] uppercase">Unit / Pack</TableHead>
                     <TableHead className="text-[11px] uppercase">Supplier SKU</TableHead>
                     <TableHead className="text-[11px] uppercase text-right">Order Qty</TableHead>
                     <TableHead className="text-[11px] uppercase text-right">Unit Cost</TableHead>
@@ -386,113 +476,163 @@ export function CreatePurchaseOrderPage() {
                   {lines.length === 0 ? (
                     <TableRow>
                       <TableCell
-                        colSpan={6}
+                        colSpan={7}
                         className="py-8 text-center text-xs text-muted-foreground"
                       >
                         No catalog items available to add.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    lines.map((line) => (
-                      <TableRow key={line.key}>
-                        <TableCell>
-                          <Select
-                            value={line.itemId}
-                            onValueChange={(v) => v && handleLineItemChange(line.key, v)}
-                          >
-                            <SelectTrigger className="h-8 rounded-[4px] text-xs w-full min-w-[200px]">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {items.map((i) => (
-                                <SelectItem key={i.id} value={i.id}>
-                                  {i.sku} — {i.name}
+                    lines.map((line) => {
+                      const foundItem = items.find((i) => i.id === line.itemId);
+                      const detail = itemUnitsCache[line.itemId];
+                      const purchasablePacks = (detail?.packs ?? []).filter((p) => p.isPurchasable);
+                      const selectValue =
+                        line.packId !== BASE_UNIT_VALUE
+                          ? `pack:${line.packId}`
+                          : line.unitId !== BASE_UNIT_VALUE
+                            ? `unit:${line.unitId}`
+                            : BASE_UNIT_VALUE;
+                      const selectedPack =
+                        line.packId !== BASE_UNIT_VALUE
+                          ? purchasablePacks.find((p) => p.id === line.packId)
+                          : undefined;
+                      const baseEquivalent = selectedPack
+                        ? line.orderedQty * selectedPack.conversionFactor
+                        : null;
+
+                      return (
+                        <TableRow key={line.key}>
+                          <TableCell>
+                            <Select
+                              value={line.itemId}
+                              onValueChange={(v) => v && handleLineItemChange(line.key, v)}
+                            >
+                              <SelectTrigger className="h-8 rounded-[4px] text-xs w-full min-w-[200px]">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {items.map((i) => (
+                                  <SelectItem key={i.id} value={i.id}>
+                                    {i.sku} — {i.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </TableCell>
+                          <TableCell>
+                            <Select
+                              value={selectValue}
+                              onValueChange={(v) => v && handleLineSelectionChange(line.key, v)}
+                            >
+                              <SelectTrigger className="h-8 rounded-[4px] text-xs w-40">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={BASE_UNIT_VALUE}>
+                                  Base ({foundItem?.unit ?? 'unit'})
                                 </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                        <TableCell>
-                          <Input
-                            value={line.supplierSku}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key ? { ...l, supplierSku: e.target.value } : l,
-                                ),
-                              )
-                            }
-                            placeholder="Optional"
-                            className="w-28 h-8 rounded-[4px] font-mono text-xs"
-                          />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Input
-                            type="number"
-                            aria-label="Order Qty"
-                            min={1}
-                            value={line.orderedQty}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? {
-                                        ...l,
-                                        orderedQty: Math.max(
-                                          1,
-                                          Number.parseInt(e.target.value, 10) || 1,
-                                        ),
-                                      }
-                                    : l,
-                                ),
-                              )
-                            }
-                            className="w-20 ml-auto h-8 rounded-[4px] font-mono text-xs text-right"
-                          />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Input
-                            type="number"
-                            aria-label="Unit Cost"
-                            min={0}
-                            step="0.01"
-                            value={line.unitCost}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? {
-                                        ...l,
-                                        unitCost: Math.max(
-                                          0,
-                                          Number.parseFloat(e.target.value) || 0,
-                                        ),
-                                      }
-                                    : l,
-                                ),
-                              )
-                            }
-                            className="w-24 ml-auto h-8 rounded-[4px] font-mono text-xs text-right"
-                          />
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatCurrency(line.orderedQty * line.unitCost, currency)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            disabled={lines.length <= 1}
-                            onClick={() =>
-                              setLines((prev) => prev.filter((l) => l.key !== line.key))
-                            }
-                          >
-                            <Trash2 className="size-3.5 text-muted-foreground" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))
+                                {purchasablePacks.map((p) => (
+                                  <SelectItem key={p.id} value={`pack:${p.id}`}>
+                                    {p.name} (×{formatDecimalQty(p.conversionFactorDecimal)})
+                                  </SelectItem>
+                                ))}
+                                {units.map((u) => (
+                                  <SelectItem key={u.id} value={`unit:${u.id}`}>
+                                    {u.code} ({u.symbol})
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            {baseEquivalent !== null ? (
+                              <div className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                                ≈ {formatDecimalQty(baseEquivalent)} {foundItem?.unit ?? 'base'}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              value={line.supplierSku}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key ? { ...l, supplierSku: e.target.value } : l,
+                                  ),
+                                )
+                              }
+                              placeholder="Optional"
+                              className="w-28 h-8 rounded-[4px] font-mono text-xs"
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Input
+                              type="number"
+                              aria-label="Order Qty"
+                              min="0.001"
+                              step="any"
+                              value={line.orderedQty}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key
+                                      ? {
+                                          ...l,
+                                          orderedQty: Math.max(
+                                            0.001,
+                                            Number.parseFloat(e.target.value) || 0,
+                                          ),
+                                        }
+                                      : l,
+                                  ),
+                                )
+                              }
+                              className="w-20 ml-auto h-8 rounded-[4px] font-mono text-xs text-right"
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Input
+                              type="number"
+                              aria-label="Unit Cost"
+                              min={0}
+                              step="0.01"
+                              value={line.unitCost}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key
+                                      ? {
+                                          ...l,
+                                          unitCost: Math.max(
+                                            0,
+                                            Number.parseFloat(e.target.value) || 0,
+                                          ),
+                                        }
+                                      : l,
+                                  ),
+                                )
+                              }
+                              className="w-24 ml-auto h-8 rounded-[4px] font-mono text-xs text-right"
+                            />
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatCurrency(line.orderedQty * line.unitCost, currency)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              disabled={lines.length <= 1}
+                              onClick={() =>
+                                setLines((prev) => prev.filter((l) => l.key !== line.key))
+                              }
+                            >
+                              <Trash2 className="size-3.5 text-muted-foreground" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>

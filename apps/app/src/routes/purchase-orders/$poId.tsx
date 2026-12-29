@@ -59,7 +59,10 @@ import {
   submitPurchaseOrder,
   updateSupplierClaim,
 } from '@/lib/procurement-api';
+import { formatDecimalQty, getItemUnits, type ItemUnitsDetail } from '@/lib/units-api';
 import type { Branch } from '@/types/erp';
+
+const BASE_PACK_VALUE = '__base__';
 
 export const Route = createFileRoute('/purchase-orders/$poId')({
   component: PurchaseOrderDetailPage,
@@ -67,6 +70,7 @@ export const Route = createFileRoute('/purchase-orders/$poId')({
 
 interface LineReceiveDraft {
   qty: string;
+  packId: string;
   lotNumber: string;
   batchCode: string;
   expiresAt: string;
@@ -108,6 +112,7 @@ export function PurchaseOrderDetailPage() {
   const [packingSlipNumber, setPackingSlipNumber] = React.useState('');
   const [receiptNotes, setReceiptNotes] = React.useState('');
   const [lineDrafts, setLineDrafts] = React.useState<Record<string, LineReceiveDraft>>({});
+  const [itemUnitsCache, setItemUnitsCache] = React.useState<Record<string, ItemUnitsDetail>>({});
   const [submittingMode, setSubmittingMode] = React.useState<'staged' | 'direct' | null>(null);
 
   // PO status action states
@@ -174,10 +179,16 @@ export function PurchaseOrderDetailPage() {
           const openQty = previewLine ? previewLine.openBaseQty : line.openBaseQty;
           nextDrafts[line.id] = {
             qty: String(Math.max(0, openQty)),
+            packId: BASE_PACK_VALUE,
             lotNumber: '',
             batchCode: '',
             expiresAt: '',
           };
+          if (session) {
+            getItemUnits(session, line.itemId)
+              .then((detail) => setItemUnitsCache((prev) => ({ ...prev, [line.itemId]: detail })))
+              .catch(() => undefined);
+          }
         }
         setLineDrafts(nextDrafts);
       } catch (err) {
@@ -248,6 +259,8 @@ export function PurchaseOrderDetailPage() {
     const selected: Array<{
       purchaseOrderLineId: string;
       baseQty: number;
+      packId?: string | null;
+      packQty?: number;
       lotNumber?: string | null;
       batchCode?: string | null;
       expiresAt?: string | null;
@@ -256,11 +269,29 @@ export function PurchaseOrderDetailPage() {
     for (const line of po.lines) {
       const draft = lineDrafts[line.id];
       if (!draft) continue;
-      const qty = Number.parseInt(draft.qty, 10) || 0;
-      if (qty > 0) {
+      const entered = Number.parseFloat(draft.qty) || 0;
+      if (entered <= 0) continue;
+      const detail = itemUnitsCache[line.itemId];
+      const chosenPack =
+        draft.packId !== BASE_PACK_VALUE
+          ? detail?.packs.find((p) => p.id === draft.packId)
+          : undefined;
+      if (chosenPack) {
+        const packQty = Math.max(1, Math.round(entered));
+        const baseQty = Math.max(1, Math.round(packQty * chosenPack.conversionFactor));
         selected.push({
           purchaseOrderLineId: line.id,
-          baseQty: qty,
+          packId: chosenPack.id,
+          packQty,
+          baseQty,
+          lotNumber: draft.lotNumber.trim() || null,
+          batchCode: draft.batchCode.trim() || null,
+          expiresAt: draft.expiresAt ? `${draft.expiresAt}T00:00:00.000Z` : null,
+        });
+      } else {
+        selected.push({
+          purchaseOrderLineId: line.id,
+          baseQty: Math.max(1, Math.round(entered)),
           lotNumber: draft.lotNumber.trim() || null,
           batchCode: draft.batchCode.trim() || null,
           expiresAt: draft.expiresAt ? `${draft.expiresAt}T00:00:00.000Z` : null,
@@ -793,10 +824,22 @@ export function PurchaseOrderDetailPage() {
               {po.lines.map((line) => {
                 const draft = lineDrafts[line.id] ?? {
                   qty: '0',
+                  packId: BASE_PACK_VALUE,
                   lotNumber: '',
                   batchCode: '',
                   expiresAt: '',
                 };
+                const itemPacks = (itemUnitsCache[line.itemId]?.packs ?? []).filter(
+                  (p) => p.isPurchasable,
+                );
+                const selectedPack =
+                  draft.packId !== BASE_PACK_VALUE
+                    ? itemPacks.find((p) => p.id === draft.packId)
+                    : undefined;
+                const enteredQty = Number.parseFloat(draft.qty) || 0;
+                const basePreview = selectedPack
+                  ? Math.round(enteredQty * selectedPack.conversionFactor)
+                  : null;
                 return (
                   <TableRow key={line.id}>
                     <TableCell>
@@ -828,20 +871,54 @@ export function PurchaseOrderDetailPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       {canReceive && line.openBaseQty > 0 ? (
-                        <Input
-                          type="number"
-                          aria-label={`Receive qty for ${line.item.sku}`}
-                          min={0}
-                          max={line.openBaseQty}
-                          value={draft.qty}
-                          onChange={(e) =>
-                            setLineDrafts((prev) => ({
-                              ...prev,
-                              [line.id]: { ...draft, qty: e.target.value },
-                            }))
-                          }
-                          className="w-20 ml-auto h-8 rounded-[4px] font-mono text-xs text-right"
-                        />
+                        <div className="flex flex-col items-end gap-1">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {itemPacks.length > 0 ? (
+                              <Select
+                                value={draft.packId}
+                                onValueChange={(v) =>
+                                  v &&
+                                  setLineDrafts((prev) => ({
+                                    ...prev,
+                                    [line.id]: { ...draft, packId: v },
+                                  }))
+                                }
+                              >
+                                <SelectTrigger className="w-28 h-8 rounded-[4px] text-[11px]">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value={BASE_PACK_VALUE}>
+                                    {line.item.unitOfMeasure}
+                                  </SelectItem>
+                                  {itemPacks.map((p) => (
+                                    <SelectItem key={p.id} value={p.id}>
+                                      {p.name} (×{formatDecimalQty(p.conversionFactorDecimal)})
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            ) : null}
+                            <Input
+                              type="number"
+                              aria-label={`Receive qty for ${line.item.sku}`}
+                              min={0}
+                              value={draft.qty}
+                              onChange={(e) =>
+                                setLineDrafts((prev) => ({
+                                  ...prev,
+                                  [line.id]: { ...draft, qty: e.target.value },
+                                }))
+                              }
+                              className="w-20 h-8 rounded-[4px] font-mono text-xs text-right"
+                            />
+                          </div>
+                          {basePreview !== null ? (
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              = {basePreview} {line.item.unitOfMeasure}
+                            </span>
+                          ) : null}
+                        </div>
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
                       )}

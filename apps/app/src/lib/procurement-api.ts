@@ -87,6 +87,10 @@ export interface CreatePoInput {
   lines: Array<{
     itemId: string;
     orderedQty: number;
+    orderedQtyDecimal?: string | number | null;
+    unitId?: string | null;
+    packId?: string | null;
+    conversionFactorDecimal?: string | number | null;
     unitCost?: number;
     supplierSku?: string | null;
     description?: string | null;
@@ -104,6 +108,9 @@ export interface CreateDeliveryInput {
   lines: Array<{
     purchaseOrderLineId: string;
     baseQty: number;
+    packId?: string | null;
+    packQty?: number;
+    looseBaseQty?: number;
     lotNumber?: string | null;
     batchCode?: string | null;
     supplierBatchNumber?: string | null;
@@ -121,6 +128,9 @@ export interface DirectReceivePoInput {
   lines: Array<{
     purchaseOrderLineId: string;
     baseQty: number;
+    packId?: string | null;
+    packQty?: number;
+    looseBaseQty?: number;
     lotNumber?: string | null;
     batchCode?: string | null;
     expiresAt?: string | null;
@@ -481,6 +491,14 @@ export async function createPurchaseOrder(
     lines: input.lines.map((l) => ({
       itemId: l.itemId,
       orderedQty: Math.max(1, Math.round(l.orderedQty)),
+      ...(l.orderedQtyDecimal !== undefined && l.orderedQtyDecimal !== null
+        ? { orderedQtyDecimal: l.orderedQtyDecimal }
+        : {}),
+      ...(l.unitId ? { unitId: l.unitId } : {}),
+      ...(l.packId ? { packId: l.packId } : {}),
+      ...(l.conversionFactorDecimal !== undefined && l.conversionFactorDecimal !== null
+        ? { conversionFactorDecimal: l.conversionFactorDecimal }
+        : {}),
       ...(l.unitCost !== undefined ? { unitCostCents: amountToCents(l.unitCost) } : {}),
       ...(l.supplierSku?.trim() ? { supplierSku: l.supplierSku.trim() } : {}),
       ...(l.description?.trim() ? { description: l.description.trim() } : {}),
@@ -533,6 +551,11 @@ export async function createPoDelivery(
     lines: input.lines.map((l) => ({
       purchaseOrderLineId: l.purchaseOrderLineId,
       baseQty: Math.max(1, Math.round(l.baseQty)),
+      ...(l.packId ? { packId: l.packId } : {}),
+      ...(l.packQty !== undefined ? { packQty: Math.max(0, Math.round(l.packQty)) } : {}),
+      ...(l.looseBaseQty !== undefined
+        ? { looseBaseQty: Math.max(0, Math.round(l.looseBaseQty)) }
+        : {}),
       ...(l.lotNumber?.trim() ? { lotNumber: l.lotNumber.trim() } : {}),
       ...(l.batchCode?.trim() ? { batchCode: l.batchCode.trim() } : {}),
       ...(l.supplierBatchNumber?.trim()
@@ -559,6 +582,11 @@ export async function receivePurchaseOrderDirect(
     lines: input.lines.map((l) => ({
       purchaseOrderLineId: l.purchaseOrderLineId,
       baseQty: Math.max(1, Math.round(l.baseQty)),
+      ...(l.packId ? { packId: l.packId } : {}),
+      ...(l.packQty !== undefined ? { packQty: Math.max(0, Math.round(l.packQty)) } : {}),
+      ...(l.looseBaseQty !== undefined
+        ? { looseBaseQty: Math.max(0, Math.round(l.looseBaseQty)) }
+        : {}),
       ...(l.lotNumber?.trim() ? { lotNumber: l.lotNumber.trim() } : {}),
       ...(l.batchCode?.trim() ? { batchCode: l.batchCode.trim() } : {}),
       ...(l.expiresAt ? { expiresAt: l.expiresAt } : {}),

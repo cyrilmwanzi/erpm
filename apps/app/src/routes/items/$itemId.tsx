@@ -28,11 +28,13 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Ruler,
   Sparkles,
   Warehouse,
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
+import { ItemUnitsPanel } from '@/components/erp/ItemUnitsPanel';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { useAuth } from '@/lib/auth-context';
 import {
@@ -102,6 +104,7 @@ function ItemDetailPage() {
 
   const [editOpen, setEditOpen] = React.useState(false);
   const [tierOpen, setTierOpen] = React.useState(false);
+  const [packsCount, setPacksCount] = React.useState<number | null>(null);
 
   const [editName, setEditName] = React.useState('');
   const [editSku, setEditSku] = React.useState('');
@@ -701,6 +704,11 @@ function ItemDetailPage() {
               <span>Pricing & Tiers</span>
               <TabBadge>{item.pricingTiers.length}</TabBadge>
             </TabsTrigger>
+            <TabsTrigger value="units">
+              <Ruler />
+              <span>Units & Packs</span>
+              {packsCount !== null ? <TabBadge>{packsCount}</TabBadge> : null}
+            </TabsTrigger>
             <TabsTrigger value="stock">
               <Warehouse />
               <span>Stock & Suppliers</span>
@@ -988,6 +996,16 @@ function ItemDetailPage() {
               </Table>
             </div>
           </div>
+        </TabsContent>
+
+        <TabsContent value="units">
+          <ItemUnitsPanel
+            itemId={item.id}
+            session={session}
+            canEdit={canEdit}
+            currency={currency}
+            onPacksCountChange={setPacksCount}
+          />
         </TabsContent>
 
         <TabsContent value="stock">

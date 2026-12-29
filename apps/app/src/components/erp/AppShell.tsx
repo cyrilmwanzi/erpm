@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   Bell,
+  Boxes,
   Building2,
   CalendarDays,
   CheckSquare,
@@ -44,6 +45,7 @@ import {
   PanelLeftOpen,
   Plus,
   ReceiptText,
+  Ruler,
   Search,
   Settings,
   ShieldAlert,
@@ -118,6 +120,8 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/services/')) return { section: 'Catalog', page: 'Service Detail' };
   if (pathname.startsWith('/items')) return { section: 'Operations', page: 'Items & Services' };
   if (pathname.startsWith('/categories')) return { section: 'Catalog', page: 'Categories' };
+  if (pathname.startsWith('/units')) return { section: 'Catalog', page: 'Units & Conversions' };
+  if (pathname.startsWith('/repack')) return { section: 'Operations', page: 'Repack & Break-Bulk' };
   if (pathname.startsWith('/orders/new')) return { section: 'Orders', page: 'Create Order' };
   if (pathname.startsWith('/orders/')) return { section: 'Orders', page: 'Order Detail' };
   if (pathname.startsWith('/orders')) return { section: 'Operations', page: 'Orders' };
@@ -269,6 +273,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               badge: metrics.pendingReceptionsCount,
               requiredPermission: { purchaseOrder: ['read'] },
             },
+            {
+              to: '/repack',
+              railIcon: Boxes,
+              label: 'Repack & Break-Bulk',
+              requiredPermission: { item: ['read'] },
+            },
           ],
         },
         {
@@ -285,6 +295,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               to: '/categories',
               railIcon: FolderTree,
               label: 'Categories',
+              requiredPermission: { item: ['read'] },
+            },
+            {
+              to: '/units',
+              railIcon: Ruler,
+              label: 'Units & Conversions',
               requiredPermission: { item: ['read'] },
             },
           ],

@@ -18,11 +18,13 @@ import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as ReceptionRouteImport } from './routes/reception'
+import { Route as RepackRouteImport } from './routes/repack'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ShiftsRouteImport } from './routes/shifts'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as TransfersRouteImport } from './routes/transfers'
+import { Route as UnitsRouteImport } from './routes/units'
 import { Route as ValuationRouteImport } from './routes/valuation'
 import { Route as VariantsRouteImport } from './routes/variants'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
@@ -91,6 +93,11 @@ const ReceptionRoute = ReceptionRouteImport.update({
   path: '/reception',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RepackRoute = RepackRouteImport.update({
+  id: '/repack',
+  path: '/repack',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -114,6 +121,11 @@ const TasksRoute = TasksRouteImport.update({
 const TransfersRoute = TransfersRouteImport.update({
   id: '/transfers',
   path: '/transfers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UnitsRoute = UnitsRouteImport.update({
+  id: '/units',
+  path: '/units',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ValuationRoute = ValuationRouteImport.update({
@@ -237,11 +249,13 @@ export interface FileRoutesByFullPath {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
+  '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
   '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
+  '/units': typeof UnitsRoute
   '/valuation': typeof ValuationRoute
   '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
@@ -275,11 +289,13 @@ export interface FileRoutesByTo {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
+  '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
   '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
+  '/units': typeof UnitsRoute
   '/valuation': typeof ValuationRoute
   '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
@@ -314,11 +330,13 @@ export interface FileRoutesById {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/reception': typeof ReceptionRoute
+  '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
   '/shifts': typeof ShiftsRoute
   '/sign-in': typeof SignInRoute
   '/tasks': typeof TasksRoute
   '/transfers': typeof TransfersRoute
+  '/units': typeof UnitsRoute
   '/valuation': typeof ValuationRoute
   '/variants': typeof VariantsRoute
   '/workflows': typeof WorkflowsRoute
@@ -354,11 +372,13 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/reception'
+    | '/repack'
     | '/settings'
     | '/shifts'
     | '/sign-in'
     | '/tasks'
     | '/transfers'
+    | '/units'
     | '/valuation'
     | '/variants'
     | '/workflows'
@@ -392,11 +412,13 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/reception'
+    | '/repack'
     | '/settings'
     | '/shifts'
     | '/sign-in'
     | '/tasks'
     | '/transfers'
+    | '/units'
     | '/valuation'
     | '/variants'
     | '/workflows'
@@ -430,11 +452,13 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/reception'
+    | '/repack'
     | '/settings'
     | '/shifts'
     | '/sign-in'
     | '/tasks'
     | '/transfers'
+    | '/units'
     | '/valuation'
     | '/variants'
     | '/workflows'
@@ -469,11 +493,13 @@ export interface RootRouteChildren {
   DevicesRoute: typeof DevicesRoute
   InventoryRoute: typeof InventoryRoute
   ReceptionRoute: typeof ReceptionRoute
+  RepackRoute: typeof RepackRoute
   SettingsRoute: typeof SettingsRoute
   ShiftsRoute: typeof ShiftsRoute
   SignInRoute: typeof SignInRoute
   TasksRoute: typeof TasksRoute
   TransfersRoute: typeof TransfersRoute
+  UnitsRoute: typeof UnitsRoute
   ValuationRoute: typeof ValuationRoute
   VariantsRoute: typeof VariantsRoute
   WorkflowsRoute: typeof WorkflowsRoute
@@ -563,6 +589,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReceptionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/repack': {
+      id: '/repack'
+      path: '/repack'
+      fullPath: '/repack'
+      preLoaderRoute: typeof RepackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -596,6 +629,13 @@ declare module '@tanstack/react-router' {
       path: '/transfers'
       fullPath: '/transfers'
       preLoaderRoute: typeof TransfersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/units': {
+      id: '/units'
+      path: '/units'
+      fullPath: '/units'
+      preLoaderRoute: typeof UnitsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/valuation': {
@@ -765,11 +805,13 @@ const rootRouteChildren: RootRouteChildren = {
   DevicesRoute: DevicesRoute,
   InventoryRoute: InventoryRoute,
   ReceptionRoute: ReceptionRoute,
+  RepackRoute: RepackRoute,
   SettingsRoute: SettingsRoute,
   ShiftsRoute: ShiftsRoute,
   SignInRoute: SignInRoute,
   TasksRoute: TasksRoute,
   TransfersRoute: TransfersRoute,
+  UnitsRoute: UnitsRoute,
   ValuationRoute: ValuationRoute,
   VariantsRoute: VariantsRoute,
   WorkflowsRoute: WorkflowsRoute,
