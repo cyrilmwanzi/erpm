@@ -972,9 +972,12 @@ export async function createCatalogEntry(
           allowBackorder: false,
         }
       : undefined;
-  const normalizedFulfillmentRules = isRawMaterial
+  const normalizedFulfillmentRules: ItemFulfillmentRules | undefined = isRawMaterial
     ? {
-        ...input.fulfillmentRules,
+        requireWorkOrderNotes: input.fulfillmentRules?.requireWorkOrderNotes ?? false,
+        allowBundleInclusion: input.fulfillmentRules?.allowBundleInclusion ?? false,
+        autoDeductBom: input.fulfillmentRules?.autoDeductBom ?? true,
+        lowStockPoAlert: input.fulfillmentRules?.lowStockPoAlert ?? true,
         hideFromPos: !rawMaterialSellable,
       }
     : input.fulfillmentRules;
@@ -1240,11 +1243,25 @@ export async function updateCatalogEntry(
           ? patch.wholesalePrice
           : undefined;
 
-    const nextFulfillmentRules =
+    const nextFulfillmentRules: ItemFulfillmentRules | undefined =
       currentItem.type === 'raw_material' && patch.channelFlags !== undefined
         ? {
-            ...currentItem.fulfillmentRules,
-            ...patch.fulfillmentRules,
+            requireWorkOrderNotes:
+              patch.fulfillmentRules?.requireWorkOrderNotes ??
+              currentItem.fulfillmentRules?.requireWorkOrderNotes ??
+              false,
+            allowBundleInclusion:
+              patch.fulfillmentRules?.allowBundleInclusion ??
+              currentItem.fulfillmentRules?.allowBundleInclusion ??
+              false,
+            autoDeductBom:
+              patch.fulfillmentRules?.autoDeductBom ??
+              currentItem.fulfillmentRules?.autoDeductBom ??
+              true,
+            lowStockPoAlert:
+              patch.fulfillmentRules?.lowStockPoAlert ??
+              currentItem.fulfillmentRules?.lowStockPoAlert ??
+              true,
             hideFromPos: !patch.channelFlags.posCheckout,
           }
         : patch.fulfillmentRules;
@@ -1328,9 +1345,7 @@ export async function updateCatalogEntry(
             : false
           : undefined,
       visibleInPos:
-        patch.channelFlags !== undefined
-          ? Boolean(patch.channelFlags.posCheckout)
-          : undefined,
+        patch.channelFlags !== undefined ? Boolean(patch.channelFlags.posCheckout) : undefined,
       metadata: mergedMetadata,
       expectedVersion,
       reason: patch.reason ?? 'Updated in Scace ERP',

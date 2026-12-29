@@ -550,7 +550,10 @@ function ItemDetailPage() {
         ...(item.type === 'raw_material' && key === 'posCheckout'
           ? {
               fulfillmentRules: {
-                ...item.fulfillmentRules,
+                requireWorkOrderNotes: item.fulfillmentRules?.requireWorkOrderNotes ?? false,
+                allowBundleInclusion: item.fulfillmentRules?.allowBundleInclusion ?? false,
+                autoDeductBom: item.fulfillmentRules?.autoDeductBom ?? true,
+                lowStockPoAlert: item.fulfillmentRules?.lowStockPoAlert ?? true,
                 hideFromPos: !value,
               },
             }
