@@ -590,7 +590,7 @@ function CreateItemPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {(
           [
-            { id: 'physical', title: 'Physical Item', desc: 'Tracked SKU & variants', icon: Box },
+            { id: 'physical', title: 'Physical Item', desc: 'Tracked SKU & inventory', icon: Box },
             { id: 'service', title: 'Service', desc: 'SLA & fulfillment labor', icon: Wrench },
             { id: 'bundle', title: 'Bundle / Kit', desc: 'Multi-SKU assembly', icon: Layers },
             {
@@ -925,10 +925,6 @@ function CreateItemPage() {
                 <div>
                   <span className="block text-[10px] text-muted-foreground">Currency</span>
                   <span className="font-mono font-medium">{state.settings.currency}</span>
-                </div>
-                <div>
-                  <span className="block text-[10px] text-muted-foreground">Variant Kind</span>
-                  <span className="font-mono font-medium">STANDARD</span>
                 </div>
                 <div>
                   <span className="block text-[10px] text-muted-foreground">Initial Rev</span>

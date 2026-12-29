@@ -28,18 +28,15 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  SlidersHorizontal,
   Sparkles,
   Warehouse,
 } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
-import { VariantMatrixStudio } from '@/components/erp/variants/VariantMatrixStudio';
 import { useAuth } from '@/lib/auth-context';
 import {
   addCatalogPricingTier,
-  addCatalogVariant,
   adjustCatalogBranchStock,
   duplicateCatalogEntry,
   fetchCatalogItemDetail,
@@ -82,16 +79,6 @@ function AutoTag({ label = 'Auto-generated' }: { label?: string }) {
   );
 }
 
-function sanitizeSkuSuffixPreview(value: string, fallback: string): string {
-  const cleaned = value
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
-  return cleaned || fallback;
-}
-
 function ItemDetailPage() {
   const { itemId } = Route.useParams();
   const { state } = useWorkspace();
@@ -115,7 +102,6 @@ function ItemDetailPage() {
 
   const [editOpen, setEditOpen] = React.useState(false);
   const [tierOpen, setTierOpen] = React.useState(false);
-  const [variantOpen, setVariantOpen] = React.useState(false);
 
   const [editName, setEditName] = React.useState('');
   const [editSku, setEditSku] = React.useState('');
@@ -151,14 +137,6 @@ function ItemDetailPage() {
   const [tierPrice, setTierPrice] = React.useState('');
   const [tierAttempted, setTierAttempted] = React.useState(false);
   const [tierError, setTierError] = React.useState<string | null>(null);
-
-  const [varName, setVarName] = React.useState('');
-  const [varSuffix, setVarSuffix] = React.useState('');
-  const [varSize, setVarSize] = React.useState('M');
-  const [varColor, setVarColor] = React.useState('Slate');
-  const [varQty, setVarQty] = React.useState('40');
-  const [varAttempted, setVarAttempted] = React.useState(false);
-  const [varError, setVarError] = React.useState<string | null>(null);
 
   const resetEditForm = React.useCallback((source: CatalogItem) => {
     setEditName(source.name);
@@ -215,16 +193,6 @@ function ItemDetailPage() {
     setTierPrice(String(Math.round(source.unitPrice * 0.85 * 100) / 100));
     setTierAttempted(false);
     setTierError(null);
-  }, []);
-
-  const resetVariantForm = React.useCallback(() => {
-    setVarName('');
-    setVarSuffix('');
-    setVarSize('M');
-    setVarColor('Slate');
-    setVarQty('40');
-    setVarAttempted(false);
-    setVarError(null);
   }, []);
 
   const applyDetail = React.useCallback(
@@ -383,19 +351,6 @@ function ItemDetailPage() {
     item.costBasis,
     Number.isFinite(parsedTierPrice) ? Math.max(0, parsedTierPrice) : 0,
   );
-
-  const computedVarSuffix = sanitizeSkuSuffixPreview(
-    varSuffix ||
-      `${sanitizeSkuSuffixPreview(varColor, 'DEF')}-${sanitizeSkuSuffixPreview(varSize, 'STD')}`,
-    'STD',
-  );
-  const previewVariantSku = `${item.sku}-${computedVarSuffix}`;
-  const parsedVarQty = Number.parseInt(varQty, 10);
-  const varNameError = !varName.trim() ? 'Configuration name is required.' : null;
-  const varQtyError =
-    varQty.trim() !== '' && (!Number.isFinite(parsedVarQty) || parsedVarQty < 0)
-      ? 'Initial qty must be 0 or greater.'
-      : null;
 
   const handleDuplicate = async () => {
     if (mutating || !canCreate) return;
@@ -580,39 +535,6 @@ function ItemDetailPage() {
     }
   };
 
-  const handleAddVariant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (mutating || !canEdit) return;
-    setVarAttempted(true);
-    setVarError(null);
-    const validationError = varNameError ?? varQtyError;
-    if (validationError) {
-      setVarError(validationError);
-      return;
-    }
-    setMutating(true);
-    try {
-      const detail = await addCatalogVariant(session, item, {
-        name: varName.trim(),
-        size: varSize.trim() || 'M',
-        color: varColor.trim() || 'Slate',
-        skuSuffix: varSuffix.trim() || undefined,
-        initialQty: Number.isFinite(parsedVarQty) ? Math.max(0, parsedVarQty) : 0,
-        locationId: branches[0]?.id,
-      });
-      applyDetail(detail);
-      setVariantOpen(false);
-      resetVariantForm();
-      toast.success(`Added SKU variant ${previewVariantSku} to ${item.sku}.`);
-    } catch (err) {
-      const msg = getApiErrorMessage(err, 'Failed to add SKU variant.');
-      setVarError(msg);
-      toast.error(msg);
-    } finally {
-      setMutating(false);
-    }
-  };
-
   const toggleFlag = async (key: keyof typeof flags, value: boolean) => {
     if (mutating) return;
     setMutating(true);
@@ -761,8 +683,8 @@ function ItemDetailPage() {
         <article className="bg-card border border-border rounded-[6px] p-4">
           <span className="text-xs text-muted-foreground">Catalog Revision</span>
           <p className="font-headline text-2xl font-bold tabular-nums mt-1">v{item.version ?? 1}</p>
-          <span className="text-[11px] text-muted-foreground">
-            {item.variantKind ?? 'STANDARD'} · {item.type.replace('_', ' ')}
+          <span className="text-[11px] text-muted-foreground capitalize">
+            {item.type.replace('_', ' ')}
           </span>
         </article>
       </section>
@@ -778,11 +700,6 @@ function ItemDetailPage() {
               <BadgeDollarSign />
               <span>Pricing & Tiers</span>
               <TabBadge>{item.pricingTiers.length}</TabBadge>
-            </TabsTrigger>
-            <TabsTrigger value="variants">
-              <SlidersHorizontal />
-              <span>Configurations & Variants</span>
-              <TabBadge>{item.variants.length}</TabBadge>
             </TabsTrigger>
             <TabsTrigger value="stock">
               <Warehouse />
@@ -906,21 +823,39 @@ function ItemDetailPage() {
             </div>
 
             <div className="lg:col-span-4 flex flex-col gap-5">
-              <div className="bg-card border border-border rounded-[6px] p-5 space-y-3">
-                <h3 className="text-sm font-semibold">Channel Availability</h3>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between p-2 rounded-[4px] bg-surface-subtle border border-border">
-                    <span>Retail POS Checkout</span>
-                    <StatusBadge label={flags.posCheckout ? 'Active' : 'Archived'} />
-                  </div>
-                  <div className="flex items-center justify-between p-2 rounded-[4px] bg-surface-subtle border border-border">
-                    <span>Wholesale B2B Portal</span>
-                    <StatusBadge label={flags.b2bPortal ? 'Active' : 'Archived'} />
-                  </div>
-                  <div className="flex items-center justify-between p-2 rounded-[4px] bg-surface-subtle border border-border">
-                    <span>Batch / Lot Tracking</span>
-                    <StatusBadge label={flags.trackSerialLot ? 'Confirmed' : 'Pending'} />
-                  </div>
+              <div className="bg-card border border-border rounded-[6px] p-5 space-y-3 text-xs">
+                <h3 className="text-sm font-semibold">Operational Rules</h3>
+                <div className="flex items-center justify-between">
+                  <span>Retail POS Checkout</span>
+                  <Switch
+                    checked={flags.posCheckout}
+                    disabled={mutating || !canEdit}
+                    onCheckedChange={(v) => void toggleFlag('posCheckout', v)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>B2B Portal Ordering</span>
+                  <Switch
+                    checked={flags.b2bPortal}
+                    disabled={mutating || !canEdit}
+                    onCheckedChange={(v) => void toggleFlag('b2bPortal', v)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Serial / Dye-Lot Tracking</span>
+                  <Switch
+                    checked={flags.trackSerialLot}
+                    disabled={mutating || !canEdit}
+                    onCheckedChange={(v) => void toggleFlag('trackSerialLot', v)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Allow Backorder Reservations</span>
+                  <Switch
+                    checked={flags.allowBackorder}
+                    disabled={mutating || !canEdit}
+                    onCheckedChange={(v) => void toggleFlag('allowBackorder', v)}
+                  />
                 </div>
               </div>
 
@@ -947,6 +882,32 @@ function ItemDetailPage() {
                   <p className="text-xs text-muted-foreground">
                     No primary supplier assigned to this item.
                   </p>
+                )}
+              </div>
+
+              <div className="bg-card border border-border rounded-[6px] p-5 space-y-2.5 text-xs">
+                <h3 className="text-sm font-semibold">Linked Add-On Services</h3>
+                {services.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No active add-on services registered in this organization yet.
+                  </p>
+                ) : (
+                  services.map((srv) => (
+                    <Link
+                      key={srv.id}
+                      to="/services/$serviceId"
+                      params={{ serviceId: srv.id }}
+                      className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
+                    >
+                      <div>
+                        <p className="font-semibold text-primary">{srv.name}</p>
+                        <p className="font-mono text-[10px] text-muted-foreground">{srv.sku}</p>
+                      </div>
+                      <span className="font-mono font-semibold">
+                        {formatCurrency(srv.unitPrice, currency)}
+                      </span>
+                    </Link>
+                  ))
                 )}
               </div>
             </div>
@@ -1025,82 +986,6 @@ function ItemDetailPage() {
                   ))}
                 </TableBody>
               </Table>
-            </div>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="variants">
-          <div className="flex flex-col gap-5">
-            <VariantMatrixStudio
-              item={item}
-              session={session}
-              canEdit={canEdit}
-              currency={currency}
-              onItemChanged={loadDetail}
-            />
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className="bg-card border border-border rounded-[6px] p-5 space-y-3 text-xs">
-                <h3 className="text-sm font-semibold">Operational Rules</h3>
-                <div className="flex items-center justify-between">
-                  <span>Retail POS Checkout</span>
-                  <Switch
-                    checked={flags.posCheckout}
-                    disabled={mutating || !canEdit}
-                    onCheckedChange={(v) => void toggleFlag('posCheckout', v)}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>B2B Portal Ordering</span>
-                  <Switch
-                    checked={flags.b2bPortal}
-                    disabled={mutating || !canEdit}
-                    onCheckedChange={(v) => void toggleFlag('b2bPortal', v)}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Serial / Dye-Lot Tracking</span>
-                  <Switch
-                    checked={flags.trackSerialLot}
-                    disabled={mutating || !canEdit}
-                    onCheckedChange={(v) => void toggleFlag('trackSerialLot', v)}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Allow Backorder Reservations</span>
-                  <Switch
-                    checked={flags.allowBackorder}
-                    disabled={mutating || !canEdit}
-                    onCheckedChange={(v) => void toggleFlag('allowBackorder', v)}
-                  />
-                </div>
-              </div>
-
-              <div className="bg-card border border-border rounded-[6px] p-5 space-y-2.5 text-xs">
-                <h3 className="text-sm font-semibold">Linked Add-On Services</h3>
-                {services.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No active add-on services registered in this organization yet.
-                  </p>
-                ) : (
-                  services.map((srv) => (
-                    <Link
-                      key={srv.id}
-                      to="/services/$serviceId"
-                      params={{ serviceId: srv.id }}
-                      className="flex items-center justify-between p-2.5 rounded-[4px] bg-surface-subtle border border-border hover:border-border-strong"
-                    >
-                      <div>
-                        <p className="font-semibold text-primary">{srv.name}</p>
-                        <p className="font-mono text-[10px] text-muted-foreground">{srv.sku}</p>
-                      </div>
-                      <span className="font-mono font-semibold">
-                        {formatCurrency(srv.unitPrice, currency)}
-                      </span>
-                    </Link>
-                  ))
-                )}
-              </div>
             </div>
           </div>
         </TabsContent>
@@ -1807,131 +1692,6 @@ function ItemDetailPage() {
               <Button type="submit" disabled={mutating} className="gap-1.5">
                 {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
                 <span>Add Tier</span>
-              </Button>
-            </SheetFooter>
-          </form>
-        </SheetContent>
-      </Sheet>
-
-      {/* Add Variant Sheet */}
-      <Sheet
-        open={variantOpen}
-        onOpenChange={(open) => {
-          setVariantOpen(open);
-          if (open) {
-            resetVariantForm();
-          } else {
-            setVarError(null);
-            setVarAttempted(false);
-          }
-        }}
-      >
-        <SheetContent className="sm:max-w-sm overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle className="font-headline">Add SKU Variant</SheetTitle>
-            <SheetDescription>Register a new size or colorway matrix option.</SheetDescription>
-          </SheetHeader>
-          <form onSubmit={handleAddVariant} noValidate className="flex flex-col gap-4 px-4 py-2">
-            {varError ? (
-              <div
-                role="alert"
-                className="rounded-[4px] border border-destructive/40 bg-status-error-bg px-3 py-2 text-xs text-status-error-fg"
-              >
-                {varError}
-              </div>
-            ) : null}
-            <div className="space-y-1.5">
-              <Label htmlFor="var-name" className="text-xs">
-                Configuration Name
-                <RequiredMark />
-              </Label>
-              <Input
-                id="var-name"
-                aria-required="true"
-                aria-invalid={varAttempted && Boolean(varNameError)}
-                value={varName}
-                onChange={(e) => setVarName(e.target.value)}
-                placeholder="e.g. Slate / XL"
-                className={cn(
-                  'h-9 rounded-[4px] text-xs',
-                  varAttempted && varNameError && 'border-destructive bg-status-error-bg/30',
-                )}
-              />
-              {varAttempted && varNameError ? (
-                <p className="text-[11px] text-status-error-fg">{varNameError}</p>
-              ) : null}
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="var-size" className="text-xs">
-                  Size
-                </Label>
-                <Input
-                  id="var-size"
-                  value={varSize}
-                  onChange={(e) => setVarSize(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="var-color" className="text-xs">
-                  Color
-                </Label>
-                <Input
-                  id="var-color"
-                  value={varColor}
-                  onChange={(e) => setVarColor(e.target.value)}
-                  className="h-9 rounded-[4px] text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="var-qty" className="text-xs">
-                  Initial Qty
-                </Label>
-                <Input
-                  id="var-qty"
-                  type="number"
-                  min="0"
-                  value={varQty}
-                  onChange={(e) => setVarQty(e.target.value)}
-                  className={cn(
-                    'h-9 rounded-[4px] font-mono text-xs',
-                    varAttempted && varQtyError && 'border-destructive bg-status-error-bg/30',
-                  )}
-                />
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="var-suffix" className="text-xs">
-                  SKU Suffix
-                </Label>
-                <AutoTag label={varSuffix.trim() ? 'Custom suffix' : 'Auto-generated'} />
-              </div>
-              <Input
-                id="var-suffix"
-                value={varSuffix}
-                onChange={(e) => setVarSuffix(e.target.value.toUpperCase())}
-                placeholder={computedVarSuffix}
-                className="h-9 rounded-[4px] font-mono text-xs"
-              />
-              <div className="rounded-[4px] bg-surface-subtle border border-border px-2.5 py-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-muted-foreground">Assigned Variant SKU</span>
-                <span className="font-mono font-semibold text-foreground">{previewVariantSku}</span>
-              </div>
-            </div>
-            <SheetFooter className="px-0 pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={mutating}
-                onClick={() => setVariantOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={mutating} className="gap-1.5">
-                {mutating ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                <span>Add Variant</span>
               </Button>
             </SheetFooter>
           </form>
