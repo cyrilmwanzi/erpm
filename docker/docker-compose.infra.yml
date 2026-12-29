@@ -100,6 +100,30 @@ services:
     networks:
       - scace-network
 
+  customermates-postgres:
+    image: postgres:16-alpine
+    container_name: scace-customermates-postgres
+    profiles: ["customermates"]
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      POSTGRES_USER: ${CUSTOMERMATES_POSTGRES_USER:-customermates}
+      POSTGRES_PASSWORD: ${CUSTOMERMATES_POSTGRES_PASSWORD:-customermates_dev_password}
+      POSTGRES_DB: ${CUSTOMERMATES_POSTGRES_DB:-customermates}
+    volumes:
+      - scace_customermates_postgres_data:/var/lib/postgresql/data
+    networks:
+      scace-network:
+        aliases:
+          - customermates-postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U ${CUSTOMERMATES_POSTGRES_USER:-customermates} -d ${CUSTOMERMATES_POSTGRES_DB:-customermates} > /dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   customermates:
     image: ${CUSTOMERMATES_IMAGE:-ghcr.io/customermates/customermates:latest}
     container_name: scace-customermates
@@ -108,12 +132,33 @@ services:
     env_file:
       - path: ../.env
         required: false
+    depends_on:
+      customermates-postgres:
+        condition: service_healthy
     environment:
+      APP_MODE: ${CUSTOMERMATES_APP_MODE:-self-hosted}
       NODE_ENV: production
       PORT: ${CUSTOMERMATES_PORT:-4000}
+      DATABASE_URL: ${CUSTOMERMATES_DATABASE_URL:-postgresql://${CUSTOMERMATES_POSTGRES_USER:-customermates}:${CUSTOMERMATES_POSTGRES_PASSWORD:-customermates_dev_password}@customermates-postgres:5432/${CUSTOMERMATES_POSTGRES_DB:-customermates}}
+      WORKFLOW_POSTGRES_URL: ${CUSTOMERMATES_WORKFLOW_POSTGRES_URL:-${CUSTOMERMATES_DATABASE_URL:-postgresql://${CUSTOMERMATES_POSTGRES_USER:-customermates}:${CUSTOMERMATES_POSTGRES_PASSWORD:-customermates_dev_password}@customermates-postgres:5432/${CUSTOMERMATES_POSTGRES_DB:-customermates}}}
+      BASE_URL: ${CUSTOMERMATES_PUBLIC_URL:-${CUSTOMERMATES_BASE_URL:-http://customermates:${CUSTOMERMATES_PORT:-4000}}}
+      BETTER_AUTH_SECRET: ${CUSTOMERMATES_BETTER_AUTH_SECRET:-${BETTER_AUTH_SECRET:-}}
+      SECRET_BOX_KEY: ${CUSTOMERMATES_SECRET_BOX_KEY:-}
+      RESEND_API_KEY: ${CUSTOMERMATES_RESEND_API_KEY:-${RESEND_API_KEY:-}}
+      RESEND_OPERATOR_EMAIL: ${CUSTOMERMATES_RESEND_OPERATOR_EMAIL:-${RESEND_FROM_EMAIL:-}}
+      FILE_STORAGE_DRIVER: ${CUSTOMERMATES_FILE_STORAGE_DRIVER:-}
+      FILE_MAX_UPLOAD_BYTES: ${CUSTOMERMATES_FILE_MAX_UPLOAD_BYTES:-}
+      S3_ENDPOINT: ${CUSTOMERMATES_S3_ENDPOINT:-${DOCKER_RUSTFS_ENDPOINT:-http://rustfs:9000}}
+      S3_REGION: ${CUSTOMERMATES_S3_REGION:-${RUSTFS_REGION:-us-east-1}}
+      S3_BUCKET: ${CUSTOMERMATES_S3_BUCKET:-customermates}
+      S3_ACCESS_KEY_ID: ${CUSTOMERMATES_S3_ACCESS_KEY_ID:-${RUSTFS_ACCESS_KEY:-scaceadmin}}
+      S3_SECRET_ACCESS_KEY: ${CUSTOMERMATES_S3_SECRET_ACCESS_KEY:-${RUSTFS_SECRET_KEY:-scaceadmin}}
+      S3_FORCE_PATH_STYLE: ${CUSTOMERMATES_S3_FORCE_PATH_STYLE:-true}
       SCACE_WEBHOOK_BASE_URL: ${SCACE_WEBHOOK_BASE_URL:-http://api:3000/api/v1/crm/webhooks}
       CUSTOMERMATES_PROVISIONING_API_KEY: ${CUSTOMERMATES_PROVISIONING_API_KEY:-}
       CUSTOMERMATES_WEBHOOK_SECRET: ${CUSTOMERMATES_WEBHOOK_SECRET:-}
+    expose:
+      - "${CUSTOMERMATES_PORT:-4000}"
     networks:
       scace-network:
         aliases:
@@ -122,6 +167,7 @@ services:
 
 volumes:
   scace_postgres_data:
+  scace_customermates_postgres_data:
   scace_redis_data:
   scace_rustfs_data:
 

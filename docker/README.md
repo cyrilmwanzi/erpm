@@ -11,6 +11,7 @@ Deploy individual Scace applications or the full platform using pre-built contai
 - `docker-compose.auth.yml` — Standalone Scace Auth portal (`@scace/auth`).
 - `docker-compose.docs.yml` — Standalone Scace Docs & API Reference portal (`@scace/docs`).
 - `docker-compose.pos.yml` — Standalone Scace POS Web terminal (`scace-pos`).
+- `docker-compose.production.yml` — Standalone Scace Production web app (`scace-production`).
 - `docker-compose.proxy.yml` — Optional overlay attaching `scace-app` to an existing external host proxy network (e.g., `dokploy-network` or `coolify`).
 - `docker-compose.wildcard.yml` — Optional overlay enabling wildcard `*.app.scace.io` routing and DNS-01 Let's Encrypt TLS certificates.
 
@@ -66,6 +67,9 @@ docker compose -f docker/docker-compose.app.yml up -d
 
 # POS web terminal only (set SCACE_PUBLIC_API_URL / SCACE_AUTH_PORTAL_URL in root .env)
 docker compose -f docker/docker-compose.pos.yml up -d
+
+# Production web app only (set SCACE_PUBLIC_API_URL / SCACE_AUTH_PORTAL_URL in root .env)
+docker compose -f docker/docker-compose.production.yml up -d
 ```
 
 ## Reverse Proxy Routing & Network Architecture
@@ -79,11 +83,13 @@ All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts w
 | **Auth** | `scace-auth` | `http://auth:3001` | TanStack Start Auth Portal |
 | **Docs** | `scace-docs` | `http://docs:3000` | Developer Docs & API Spec |
 | **POS Web** | `scace-pos` | `http://pos:3000` | Web Point-of-Sale Terminal |
+| **Production** | `scace-production` | `http://production:3000` | Production Web Application (`production.scace.io`) |
 | **Postgres** | `scace-postgres` | `postgres:5432` | PostgreSQL 18 Database |
 | **Redis** | `scace-redis` | `redis:6379` | Redis 7 Cache & Queue |
 | **RustFS** | `scace-rustfs` | `http://rustfs:9000` | S3-Compatible Object Store |
 | **Temporal** | `scace-temporal` | `temporal:7233` | Temporal Orchestration |
 | **Temporal UI** | `scace-temporal-ui` | `http://temporal-ui:8080` | Temporal Web Console |
+| **CustomerMates DB** | `scace-customermates-postgres` | `customermates-postgres:5432` | Dedicated PostgreSQL 16 DB (`customermates` profile) |
 | **CustomerMates** | `scace-customermates` | `http://customermates:4000` | Single-Instance CRM (`customermates` profile) |
 
 ### Dual-Mode Organization Context (`app.scace.io` & `[slug].app.scace.io`)
@@ -127,7 +133,7 @@ All Compose manifests avoid binding host ports (`ports:`) to prevent conflicts w
 
 ## Runtime Customization on Pre-built GHCR Images
 
-All pre-built images (`scace-api`, `scace-app`, `scace-auth`, `scace-docs`, `scace-pos`) load environment variables at container startup rather than baking them at build time:
+All pre-built images (`scace-api`, `scace-app`, `scace-auth`, `scace-docs`, `scace-pos`, `scace-production`) load environment variables at container startup rather than baking them at build time:
 
 - **Direct `docker run` with flags or `--env-file` attached to a network**:
   ```bash
@@ -137,6 +143,7 @@ All pre-built images (`scace-api`, `scace-app`, `scace-auth`, `scace-docs`, `sca
   ```bash
   docker run --rm --network scace-network -v "$(pwd)/.env:/app/.env:ro" ghcr.io/cyrilmwanzi/scace-api:latest
   ```
-- **Browser & SSR runtime settings** in `scace-app`, `scace-auth`, `scace-docs`, and `scace-pos` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `SCACE_AUTH_URL`, `SCACE_AUTH_PORTAL_URL`, `SCACE_OAUTH_CLIENT_ID`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
+- **Browser & SSR runtime settings** in `scace-app`, `scace-auth`, `scace-docs`, `scace-pos`, and `scace-production` (`SCACE_API_URL`, `SCACE_PUBLIC_API_URL`, `SCACE_AUTH_URL`, `SCACE_AUTH_PORTAL_URL`, `SCACE_OAUTH_CLIENT_ID`, `TENANT_APP_DOMAIN`, `CUSTOMER_AUTH_DOMAIN`, `AUTH_ALLOWED_REDIRECT_ORIGINS`) are injected dynamically into HTML and `/runtime-config.json` / `/runtime-config.js` on startup.
+- **CustomerMates CRM (`--profile customermates` in `docker-compose.infra.yml`)**: starts a dedicated PostgreSQL 16 database (`scace-customermates-postgres`) and sets `APP_MODE=self-hosted`, `DATABASE_URL`, `WORKFLOW_POSTGRES_URL`, `BASE_URL`, `BETTER_AUTH_SECRET`, `SECRET_BOX_KEY`, Resend email settings (`RESEND_API_KEY` / `RESEND_OPERATOR_EMAIL`), and optional S3/RustFS file storage variables. Set `CUSTOMERMATES_BETTER_AUTH_SECRET` (32+ chars), `CUSTOMERMATES_SECRET_BOX_KEY`, `CUSTOMERMATES_POSTGRES_PASSWORD`, `CUSTOMERMATES_PUBLIC_URL`, `CUSTOMERMATES_BASE_URL=http://customermates:4000`, `CUSTOMERMATES_PROVISIONING_API_KEY`, `CUSTOMERMATES_WEBHOOK_SECRET`, and `CRM_ALLOW_PRIVATE_URLS=true` in `.env` before starting.
 - **Production Email (Resend)** in `scace-api` and `scace-worker`: pass `RESEND_API_KEY` and a verified-domain `RESEND_FROM_EMAIL` via root `.env` or Compose `environment:` variables. Both `docker-compose.api.yml` and `docker-compose.full.yml` forward these variables to API and worker containers.
 - Explicit `-e` / Compose `environment:` variables take precedence over `.env` files, and blank `KEY=` lines in `.env` fall back cleanly to defaults.
