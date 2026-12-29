@@ -773,7 +773,11 @@ export function SuppliersPage() {
                     aria-label="Primary receiving hub"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue placeholder="Optional" />
+                    <SelectValue placeholder="Optional">
+                      {primaryBranchId === 'NONE'
+                        ? 'None selected'
+                        : branches.find((b) => b.id === primaryBranchId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None selected</SelectItem>

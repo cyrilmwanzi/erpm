@@ -539,7 +539,12 @@ function DevicesPage() {
           {branches.length > 0 && (
             <Select value={branchFilter} onValueChange={(v) => v && setBranchFilter(v)}>
               <SelectTrigger className="h-8 w-[180px] text-xs bg-card">
-                <SelectValue placeholder="All branches" />
+                <SelectValue placeholder="All branches">
+                  {branchFilter === 'ALL'
+                    ? 'All branches'
+                    : (branches.find((branch) => branch.id === branchFilter)?.name ??
+                      'All branches')}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All branches</SelectItem>
@@ -804,7 +809,9 @@ function DevicesPage() {
                   onValueChange={(v) => v && setRegisterLocationId(v)}
                 >
                   <SelectTrigger className="w-full text-xs">
-                    <SelectValue placeholder="Select branch" />
+                    <SelectValue placeholder="Select branch">
+                      {branches.find((branch) => branch.id === registerLocationId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((branch) => (
@@ -1111,7 +1118,9 @@ function DevicesPage() {
                         disabled={!canUpdate || selectedDevice.status === 'REVOKED'}
                       >
                         <SelectTrigger className="w-full text-xs">
-                          <SelectValue placeholder="Select branch" />
+                          <SelectValue placeholder="Select branch">
+                            {branches.find((branch) => branch.id === editLocationId)?.name}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {branches.map((branch) => (

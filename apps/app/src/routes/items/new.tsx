@@ -1255,7 +1255,9 @@ function CreateItemPage() {
                     <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
                       <SelectValue
                         placeholder={refLoading ? 'Loading locations...' : 'Select branch'}
-                      />
+                      >
+                        {branches.find((b) => b.id === initialBranch)?.name}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {branches.map((b) => (
@@ -1324,7 +1326,9 @@ function CreateItemPage() {
                     >
                       <SelectValue
                         placeholder={refLoading ? 'Loading locations...' : 'Select branch'}
-                      />
+                      >
+                        {branches.find((b) => b.id === initialBranch)?.name}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {branches.map((b) => (

@@ -2357,7 +2357,11 @@ export function SupplierDetailPage() {
                   onValueChange={(v) => v && setEditPrimaryBranch(v)}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Optional" />
+                    <SelectValue placeholder="Optional">
+                      {editPrimaryBranch === 'NONE'
+                        ? 'None selected'
+                        : branches.find((b) => b.id === editPrimaryBranch)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None selected</SelectItem>
@@ -2710,7 +2714,9 @@ export function SupplierDetailPage() {
                   aria-label="Receiving location"
                   className="h-9 rounded-[4px] text-xs w-full"
                 >
-                  <SelectValue placeholder="Select location" />
+                  <SelectValue placeholder="Select location">
+                    {branches.find((b) => b.id === restockBranchId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (

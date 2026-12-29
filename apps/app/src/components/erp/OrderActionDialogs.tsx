@@ -587,7 +587,9 @@ export function EditDraftOrderDialog({
                 <Label className="text-xs">Branch Location</Label>
                 <Select value={locationId} onValueChange={(v) => v && setLocationId(v)}>
                   <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue placeholder="Select branch">
+                      {branches.find((b) => b.id === locationId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((b) => (

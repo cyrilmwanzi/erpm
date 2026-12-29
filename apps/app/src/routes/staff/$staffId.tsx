@@ -1731,7 +1731,9 @@ function StaffDetailPage() {
               <Label className="text-xs">Facility / Branch</Label>
               <Select value={newBranchId} onValueChange={(v) => v && setNewBranchId(v)}>
                 <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue placeholder="Select location" />
+                  <SelectValue placeholder="Select location">
+                    {locations.find((loc) => loc.id === newBranchId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {locations.map((loc) => (

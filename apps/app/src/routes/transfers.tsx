@@ -654,7 +654,11 @@ export function StockTransfersPage() {
                 className="h-8 w-52 rounded-[4px] text-xs bg-card"
               >
                 <Building2 className="size-3.5 text-muted-foreground mr-1.5 shrink-0" />
-                <SelectValue placeholder="All Branches" />
+                <SelectValue placeholder="All Branches">
+                  {branchFilter === 'ALL'
+                    ? `All Branches (${branches.length})`
+                    : (branches.find((b) => b.id === branchFilter)?.name ?? 'All Branches')}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Branches ({branches.length})</SelectItem>
@@ -856,7 +860,9 @@ export function StockTransfersPage() {
                 <Label className="text-xs">Origin Branch</Label>
                 <Select value={fromBranch} onValueChange={(v) => v && setFromBranch(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Select origin" />
+                    <SelectValue placeholder="Select origin">
+                      {branches.find((b) => b.id === fromBranch)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((b) => (
@@ -881,7 +887,9 @@ export function StockTransfersPage() {
                 <Label className="text-xs">Destination Branch</Label>
                 <Select value={toBranch} onValueChange={(v) => v && setToBranch(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Select destination" />
+                    <SelectValue placeholder="Select destination">
+                      {branches.find((b) => b.id === toBranch)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((b) => (

@@ -904,7 +904,11 @@ export function OperationsCalendarPage() {
                 </Label>
                 <Select value={branchId} onValueChange={(v) => v && setBranchId(v)}>
                   <SelectTrigger id="cal-event-branch" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {branchId === 'ALL'
+                        ? 'All Branches'
+                        : (branches.find((b) => b.id === branchId)?.name ?? 'All Branches')}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Branches</SelectItem>

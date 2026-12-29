@@ -1938,7 +1938,9 @@ export function StaffTasksPage() {
                           id="edit-task-branch"
                           className="h-8 rounded-[4px] text-xs w-full"
                         >
-                          <SelectValue />
+                          <SelectValue placeholder="Select branch">
+                            {branches.find((b) => b.id === editBranchId)?.name}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {branches.map((b) => (
@@ -2458,7 +2460,9 @@ export function StaffTasksPage() {
                 </Label>
                 <Select value={newBranchId} onValueChange={(v) => v && setNewBranchId(v)}>
                   <SelectTrigger id="new-task-branch" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue placeholder="Select branch">
+                      {branches.find((b) => b.id === newBranchId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((b) => (

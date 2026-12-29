@@ -394,7 +394,9 @@ export function CreatePurchaseOrderPage() {
                       aria-label="Receiving Location"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue placeholder="Select location" />
+                      <SelectValue placeholder="Select location">
+                        {branches.find((b) => b.id === locationId)?.name}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {branches.map((b) => (

@@ -601,7 +601,12 @@ function StaffDirectoryPage() {
 
                 <Select value={branchFilter} onValueChange={(v) => v && setBranchFilter(v)}>
                   <SelectTrigger className="h-8 w-44 rounded-[4px] text-xs bg-card">
-                    <SelectValue placeholder="Branch" />
+                    <SelectValue placeholder="Branch">
+                      {branchFilter === 'ALL'
+                        ? 'All Branches'
+                        : (locations.find((loc) => loc.id === branchFilter)?.name ??
+                          'All Branches')}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Branches</SelectItem>
@@ -1070,7 +1075,11 @@ function StaffDirectoryPage() {
                 </Label>
                 <Select value={locationId} onValueChange={(v) => v && setLocationId(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Select branch" />
+                    <SelectValue placeholder="Select branch">
+                      {locationId === 'NONE'
+                        ? 'No Branch Assigned'
+                        : locations.find((loc) => loc.id === locationId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">No Branch Assigned</SelectItem>

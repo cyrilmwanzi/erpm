@@ -1647,7 +1647,9 @@ export function StaffShiftsPage() {
                   id="shift-branch-select"
                   className="h-9 rounded-[4px] text-xs w-full"
                 >
-                  <SelectValue placeholder="Select branch" />
+                  <SelectValue placeholder="Select branch">
+                    {branches.find((b) => b.id === branchId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (

@@ -1009,7 +1009,11 @@ function ServiceDetailPage() {
                 </Label>
                 <Select value={editHubBranchId} onValueChange={(v) => v && setEditHubBranchId(v)}>
                   <SelectTrigger id="edit-srv-hub" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue placeholder="All Branches">
+                      {editHubBranchId === ALL_BRANCHES_VALUE
+                        ? 'All Branches'
+                        : (branches.find((b) => b.id === editHubBranchId)?.name ?? 'All Branches')}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={ALL_BRANCHES_VALUE}>All Branches</SelectItem>

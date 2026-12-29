@@ -534,7 +534,11 @@ export function InventoryOverviewPage() {
                 className="h-8 w-52 rounded-[4px] text-xs bg-card"
               >
                 <Building2 className="size-3.5 text-muted-foreground mr-1.5 shrink-0" />
-                <SelectValue placeholder="All Branches" />
+                <SelectValue placeholder="All Branches">
+                  {branchFilter === 'ALL'
+                    ? `All Branches (${branches.length})`
+                    : (branches.find((b) => b.id === branchFilter)?.name ?? 'All Branches')}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Branches ({branches.length})</SelectItem>
@@ -715,7 +719,9 @@ export function InventoryOverviewPage() {
               <Label className="text-xs">Target Branch</Label>
               <Select value={adjustBranchId} onValueChange={(v) => v && setAdjustBranchId(v)}>
                 <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue placeholder="Select branch location" />
+                  <SelectValue placeholder="Select branch location">
+                    {branches.find((b) => b.id === adjustBranchId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (
@@ -798,7 +804,9 @@ export function InventoryOverviewPage() {
                 }}
               >
                 <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue placeholder="Select branch" />
+                  <SelectValue placeholder="Select branch">
+                    {branches.find((b) => b.id === thresholdBranchId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (

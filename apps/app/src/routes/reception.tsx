@@ -449,7 +449,11 @@ export function GoodsReceptionPage() {
               aria-label="Filter by location"
               className="h-8 rounded-[4px] text-xs w-48 bg-card"
             >
-              <SelectValue />
+              <SelectValue placeholder="All Locations">
+                {branchFilter === 'ALL'
+                  ? 'All Locations'
+                  : (branches.find((b) => b.id === branchFilter)?.name ?? 'All Locations')}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Locations</SelectItem>
@@ -1272,7 +1276,9 @@ export function GoodsReceptionPage() {
               <Label className="text-xs">Putaway Location</Label>
               <Select value={acceptLocationId} onValueChange={(v) => v && setAcceptLocationId(v)}>
                 <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                  <SelectValue />
+                  <SelectValue placeholder="Select location">
+                    {branches.find((b) => b.id === acceptLocationId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (

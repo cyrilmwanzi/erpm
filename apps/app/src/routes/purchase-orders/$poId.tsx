@@ -747,7 +747,9 @@ export function PurchaseOrderDetailPage() {
               <Label className="text-xs">Receiving Location</Label>
               <Select value={receiveLocationId} onValueChange={(v) => v && setReceiveLocationId(v)}>
                 <SelectTrigger className="h-8 rounded-[4px] text-xs w-full">
-                  <SelectValue />
+                  <SelectValue placeholder="Select location">
+                    {branches.find((b) => b.id === receiveLocationId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (
@@ -1428,7 +1430,9 @@ export function PurchaseOrderDetailPage() {
               <Label className="text-xs">Putaway Location</Label>
               <Select value={acceptLocationId} onValueChange={(v) => v && setAcceptLocationId(v)}>
                 <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                  <SelectValue />
+                  <SelectValue placeholder="Select location">
+                    {branches.find((b) => b.id === acceptLocationId)?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((b) => (

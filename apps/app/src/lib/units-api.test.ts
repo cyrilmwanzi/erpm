@@ -9,16 +9,19 @@ import {
   majorInputToCents,
 } from '@/lib/units-api';
 
-const mockSession: AuthSession = {
-  token: 'tok_test',
-  expiresAt: new Date(Date.now() + 60_000).toISOString(),
-  organizationId: 'org_1',
-  user: {
-    id: 'usr_1',
-    email: 'ops@scace.io',
-    name: 'Ops Manager',
+const mockSession = {
+  user: { id: 'usr_1', email: 'ops@scace.io', name: 'Ops Manager', role: 'admin' },
+  tokens: {
+    accessToken: 'tok_test',
+    expiresAt: Date.now() + 60_000,
+    tokenType: 'Bearer',
+    scope: 'openid',
   },
-};
+  organization: { id: 'org_1', name: 'Scace Test', slug: 'scace-test' },
+  organizations: [{ id: 'org_1', name: 'Scace Test', slug: 'scace-test' }],
+  apiBaseUrl: 'https://api.scace.test',
+  authPortalUrl: 'https://auth.scace.test',
+} as AuthSession;
 
 const mockSdk = {
   units: {

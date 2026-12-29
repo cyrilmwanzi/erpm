@@ -398,7 +398,11 @@ function RepackOrdersPage() {
         </div>
         <Select value={locationFilter} onValueChange={(v) => v && setLocationFilter(v)}>
           <SelectTrigger className="h-8 w-44 rounded-[4px] text-xs">
-            <SelectValue placeholder="All Branches" />
+            <SelectValue placeholder="All Branches">
+              {locationFilter === 'ALL'
+                ? 'All Branches'
+                : (branches.find((b) => b.id === locationFilter)?.name ?? 'All Branches')}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All Branches</SelectItem>
@@ -601,7 +605,9 @@ function RepackOrdersPage() {
                 <Label className="text-xs">Branch / Location</Label>
                 <Select value={locationId} onValueChange={(v) => v && setLocationId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="Select branch" />
+                    <SelectValue placeholder="Select branch">
+                      {branches.find((b) => b.id === locationId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {branches.map((b) => (

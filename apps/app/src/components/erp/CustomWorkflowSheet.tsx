@@ -506,7 +506,12 @@ export function CustomWorkflowSheet({
                       <Label className="text-xs">Branch Scope</Label>
                       <Select value={locationId} onValueChange={(v) => setLocationId(v ?? 'ALL')}>
                         <SelectTrigger className="h-8 text-xs">
-                          <SelectValue />
+                          <SelectValue>
+                            {locationId === 'ALL'
+                              ? 'All organization branches'
+                              : (locations.find((loc) => loc.id === locationId)?.name ??
+                                'All organization branches')}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="ALL">All organization branches</SelectItem>
