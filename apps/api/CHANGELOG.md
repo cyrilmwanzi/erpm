@@ -1,5 +1,13 @@
 # @scace/api
 
+## 1.2.18
+
+### Patch Changes
+
+- e33e523: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [e33e523]
+  - @scace/db@1.2.18
+
 ## 1.2.17
 
 ### Patch Changes
