@@ -232,8 +232,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const alerts = metrics.alerts;
   const totalBadgeCount = unreadNotificationCount > 0 ? unreadNotificationCount : alerts.length;
 
-  const canViewSettings = hasErpPermission(session, { organizationSettings: ['read'] });
-
   const rawNavSections: NavSection[] = [
     {
       title: 'Daily Operation',
