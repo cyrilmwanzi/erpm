@@ -27,6 +27,7 @@ import {
   CalendarDays,
   CheckSquare,
   ChevronDown,
+  ChevronUp,
   Clock,
   FileSpreadsheet,
   FolderTree,
@@ -34,17 +35,18 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Minus,
   Monitor,
   Moon,
   Package,
   PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   ReceiptText,
   Search,
   Settings,
   ShieldAlert,
-  Store,
   Sun,
   Tag,
   Truck,
@@ -67,13 +69,44 @@ import { type ThemePreference, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { type AppShellLiveMetrics, fetchAppShellLiveMetrics } from '@/lib/workspace-api';
 
-interface NavEntry {
+interface NavLeaf {
   to: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
   badge?: number;
   requiredPermission?: OrgPermissionRequirement;
+  /** Used for child rows in the collapsed rail; expanded child rows are text only. */
+  railIcon?: React.ComponentType<{ className?: string }>;
 }
+
+/** A top-level sidebar row: either a link, or an expandable parent with children. */
+type NavEntry = {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+} & (
+  | (NavLeaf & { children?: undefined })
+  | { children: NavLeaf[]; to?: undefined; badge?: undefined; requiredPermission?: undefined }
+);
+
+interface NavSection {
+  title: string;
+  defaultOpen: boolean;
+  items: NavEntry[];
+}
+
+function NavBadge({ count }: { count?: number }) {
+  if (!count || count <= 0) return null;
+  return (
+    <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
+const rowBase =
+  'w-full flex items-center gap-2.5 h-9 px-2 rounded-[8px] border text-[13.5px] transition-colors';
+const rowIdle =
+  'border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground';
+const rowActive = 'border-border bg-surface-base text-foreground shadow-xs';
 
 function getBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname === '/') return { section: 'Overview', page: 'Dashboard Overview' };
@@ -143,6 +176,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
+  // Only explicit user toggles are stored; otherwise open state follows the active route.
+  const [openState, setOpenState] = React.useState<Record<string, boolean>>({});
   const [metrics, setMetrics] = React.useState<AppShellLiveMetrics>({
     branches: [],
     openOrdersCount: 0,
@@ -197,38 +232,64 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const alerts = metrics.alerts;
   const totalBadgeCount = unreadNotificationCount > 0 ? unreadNotificationCount : alerts.length;
 
-  const rawNavGroups: { title: string; items: NavEntry[] }[] = [
+  const canViewSettings = hasErpPermission(session, { organizationSettings: ['read'] });
+
+  const rawNavSections: NavSection[] = [
     {
-      title: 'Core',
-      items: [{ to: '/', label: 'Overview', icon: LayoutDashboard }],
-    },
-    {
-      title: 'Operations',
+      title: 'Daily Operation',
+      defaultOpen: true,
       items: [
+        { to: '/', label: 'Dashboard', icon: LayoutDashboard },
         {
-          to: '/inventory',
           label: 'Inventory',
           icon: Package,
-          requiredPermission: { inventory: ['read'] },
+          children: [
+            {
+              to: '/inventory',
+              railIcon: Package,
+              label: 'Stock',
+              requiredPermission: { inventory: ['read'] },
+            },
+            {
+              to: '/alerts',
+              railIcon: ShieldAlert,
+              label: 'Alerts & Restock',
+              badge: unreadNotificationCount,
+              requiredPermission: { inventory: ['read'] },
+            },
+            {
+              to: '/transfers',
+              railIcon: ArrowLeftRight,
+              label: 'Stock Transfers',
+              badge: metrics.activeTransfersCount,
+              requiredPermission: { inventory: ['read'] },
+            },
+            {
+              to: '/reception',
+              railIcon: PackageCheck,
+              label: 'Goods Reception',
+              badge: metrics.pendingReceptionsCount,
+              requiredPermission: { purchaseOrder: ['read'] },
+            },
+          ],
         },
         {
-          to: '/alerts',
-          label: 'Alerts & Restock',
-          icon: ShieldAlert,
-          badge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
-          requiredPermission: { inventory: ['read'] },
-        },
-        {
-          to: '/items',
-          label: 'Items & Services',
+          label: 'Catalog',
           icon: Tag,
-          requiredPermission: { item: ['read'] },
-        },
-        {
-          to: '/categories',
-          label: 'Categories',
-          icon: FolderTree,
-          requiredPermission: { item: ['read'] },
+          children: [
+            {
+              to: '/items',
+              railIcon: Tag,
+              label: 'Items & Services',
+              requiredPermission: { item: ['read'] },
+            },
+            {
+              to: '/categories',
+              railIcon: FolderTree,
+              label: 'Categories',
+              requiredPermission: { item: ['read'] },
+            },
+          ],
         },
         {
           to: '/orders',
@@ -238,30 +299,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           requiredPermission: { order: ['read'] },
         },
         {
-          to: '/invoices',
-          label: 'Invoices',
-          icon: FileSpreadsheet,
-          requiredPermission: { invoice: ['read'] },
-        },
-        {
-          to: '/transfers',
-          label: 'Stock Transfers',
-          icon: ArrowLeftRight,
-          badge: metrics.activeTransfersCount,
-          requiredPermission: { inventory: ['read'] },
-        },
-        {
-          to: '/reception',
-          label: 'Goods Reception',
-          icon: PackageCheck,
-          badge: metrics.pendingReceptionsCount,
-          requiredPermission: { purchaseOrder: ['read'] },
-        },
-        {
           to: '/suppliers',
           label: 'Suppliers',
           icon: Truck,
           requiredPermission: { supplier: ['read'] },
+        },
+        {
+          label: 'Manage Staff',
+          icon: Users,
+          children: [
+            {
+              to: '/staff',
+              railIcon: Users,
+              label: 'Staff & Roles',
+              requiredPermission: { staff: ['read'] },
+            },
+            {
+              to: '/shifts',
+              railIcon: Clock,
+              label: 'Shift Coverage',
+              requiredPermission: { workShift: ['read'] },
+            },
+            {
+              to: '/tasks',
+              railIcon: CheckSquare,
+              label: 'Tasks',
+              badge: metrics.openTasksCount,
+              requiredPermission: { workItem: ['read'] },
+            },
+            {
+              to: '/calendar',
+              railIcon: CalendarDays,
+              label: 'Calendar',
+              requiredPermission: { calendar: ['read'] },
+            },
+          ],
         },
         {
           to: '/branches',
@@ -269,6 +341,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           icon: Building2,
           requiredPermission: { location: ['read'] },
         },
+      ],
+    },
+    {
+      title: 'Accounting',
+      defaultOpen: false,
+      items: [
+        {
+          to: '/invoices',
+          label: 'Invoices',
+          icon: FileSpreadsheet,
+          requiredPermission: { invoice: ['read'] },
+        },
+        {
+          to: '/valuation',
+          label: 'Stock Valuation',
+          icon: BarChart3,
+          requiredPermission: { report: ['read'] },
+        },
+      ],
+    },
+    {
+      title: 'System Options',
+      defaultOpen: false,
+      items: [
         {
           to: '/devices',
           label: 'Devices',
@@ -281,67 +377,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           icon: Workflow,
           requiredPermission: { workflow: ['read'] },
         },
-      ],
-    },
-    {
-      title: 'Workforce',
-      items: [
-        {
-          to: '/staff',
-          label: 'Staff & Roles',
-          icon: Users,
-          requiredPermission: { staff: ['read'] },
-        },
-        {
-          to: '/shifts',
-          label: 'Shift Coverage',
-          icon: Clock,
-          requiredPermission: { workShift: ['read'] },
-        },
-        {
-          to: '/tasks',
-          label: 'Tasks',
-          icon: CheckSquare,
-          badge: metrics.openTasksCount,
-          requiredPermission: { workItem: ['read'] },
-        },
-        {
-          to: '/calendar',
-          label: 'Calendar',
-          icon: CalendarDays,
-          requiredPermission: { calendar: ['read'] },
-        },
-      ],
-    },
-    {
-      title: 'Analytics',
-      items: [
-        {
-          to: '/valuation',
-          label: 'Stock Valuation',
-          icon: BarChart3,
-          requiredPermission: { report: ['read'] },
-        },
         {
           to: '/audit-log',
           label: 'Audit Log',
           icon: Activity,
           requiredPermission: { auditLog: ['read'] },
         },
+        {
+          to: '/settings',
+          label: 'Settings',
+          icon: Settings,
+          requiredPermission: { organizationSettings: ['read'] },
+        },
       ],
     },
   ];
 
-  const navGroups = rawNavGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (item) => !item.requiredPermission || hasErpPermission(session, item.requiredPermission),
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
+  const isAllowed = (item: { requiredPermission?: OrgPermissionRequirement }) =>
+    !item.requiredPermission || hasErpPermission(session, item.requiredPermission);
 
-  const canViewSettings = hasErpPermission(session, { organizationSettings: ['read'] });
+  const navSections = rawNavSections
+    .map((section) => ({
+      ...section,
+      items: section.items.flatMap<NavEntry>((item) => {
+        if (item.children) {
+          const children = item.children.filter(isAllowed);
+          return children.length > 0 ? [{ ...item, children }] : [];
+        }
+        return isAllowed(item) ? [item] : [];
+      }),
+    }))
+    .filter((section) => section.items.length > 0);
 
   const isRouteActive = (to: string) => {
     if (to === '/') return pathname === '/';
@@ -350,284 +416,493 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const brandLabel = organization?.name || state.settings.companyName || 'Scace';
 
-  const renderSidebarBody = (isMobile = false) => (
-    <div className="flex h-full flex-col justify-between bg-surface-base">
-      <div className="flex flex-col min-h-0 flex-1 overflow-y-auto">
-        <div className="h-14 shrink-0 px-3.5 border-b border-border flex items-center justify-between">
+  const themeOptions: {
+    id: ThemePreference;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: 'system', label: 'System', icon: Monitor },
+    { id: 'dark', label: 'Dark', icon: Moon },
+    { id: 'light', label: 'Light', icon: Sun },
+  ];
+
+  const renderAlertsPanel = () => (
+    <>
+      <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-foreground">
+          Alerts &amp; Notifications ({totalBadgeCount})
+        </span>
+        <div className="flex items-center gap-2">
+          {unreadNotificationCount > 0 && session && (
+            <button
+              type="button"
+              onClick={async () => {
+                await markAllNotificationsRead(session);
+                await loadNotifications();
+              }}
+              className="text-[10px] font-medium text-primary hover:underline"
+            >
+              Mark all read
+            </button>
+          )}
           <Link
-            to="/"
-            onClick={() => isMobile && setMobileOpen(false)}
-            className="flex items-center gap-2 min-w-0"
+            to="/alerts"
+            search={{ tab: 'expiry', draftId: undefined }}
+            className="text-[10px] font-medium text-muted-foreground hover:text-foreground"
           >
-            <div className="size-7 shrink-0 rounded-[4px] bg-primary text-primary-foreground flex items-center justify-center font-headline text-sm font-bold">
-              {brandLabel.slice(0, 1).toUpperCase()}
-            </div>
-            {(!collapsed || isMobile) && (
-              <>
-                <span className="font-headline text-[17px] font-semibold tracking-tight text-foreground truncate">
-                  {brandLabel}
-                </span>
-                <span className="px-1.5 py-0.5 rounded-[2px] bg-surface-elevated border border-border text-muted-foreground font-mono text-[10px] font-medium shrink-0">
-                  ERP
-                </span>
-              </>
-            )}
+            Alert Center
           </Link>
+        </div>
+      </div>
+      <div className="divide-y divide-border max-h-80 overflow-y-auto">
+        {inAppNotifications.length === 0 && alerts.length === 0 ? (
+          <div className="p-4 text-xs text-muted-foreground">
+            All expiry alerts, low-stock thresholds, and SLA tasks are nominal.
+          </div>
+        ) : (
+          <>
+            {inAppNotifications.map((notif) => (
+              <Link
+                key={notif.id}
+                to="/alerts"
+                search={{
+                  tab: notif.category === 'LOW_STOCK' ? 'low-stock' : 'expiry',
+                  draftId: undefined,
+                }}
+                onClick={() => {
+                  if (!notif.readAt && session) {
+                    void markNotificationRead(session, notif.id).then(() => loadNotifications());
+                  }
+                }}
+                className={cn(
+                  'flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors',
+                  !notif.readAt && 'bg-secondary/20',
+                )}
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground truncate">{notif.title}</p>
+                  <p className="text-[11px] text-muted-foreground line-clamp-2">{notif.body}</p>
+                </div>
+                <span
+                  className={cn(
+                    'shrink-0 px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold',
+                    notif.severity === 'CRITICAL'
+                      ? 'bg-status-error-bg text-status-error-fg'
+                      : notif.severity === 'WARNING'
+                        ? 'bg-status-warning-bg text-status-warning-fg'
+                        : 'bg-status-info-bg text-status-info-fg',
+                  )}
+                >
+                  {notif.category === 'LOW_STOCK' ? 'LOW' : notif.category}
+                </span>
+              </Link>
+            ))}
+            {alerts.map((alert) => (
+              <Link
+                key={alert.id}
+                to={alert.to}
+                className="flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground truncate">{alert.title}</p>
+                  <p className="text-[11px] text-muted-foreground">{alert.meta}</p>
+                </div>
+                <span className="shrink-0 px-1.5 py-0.5 rounded-[3px] bg-status-error-bg text-status-error-fg text-[10px] font-semibold">
+                  {alert.severity}
+                </span>
+              </Link>
+            ))}
+          </>
+        )}
+      </div>
+    </>
+  );
+
+  const renderSidebarBody = (isMobile = false) => {
+    const compact = collapsed && !isMobile;
+    const closeMobile = () => {
+      if (isMobile) setMobileOpen(false);
+    };
+    const switcherTitle = activeBranch ? activeBranch.name : brandLabel;
+    const switcherSubtitle = activeBranch
+      ? [activeBranch.code, activeBranch.city].filter(Boolean).join(' · ') || 'Branch'
+      : `All branches (${branches.length})`;
+
+    /** Top-level link row. In the collapsed rail it shows the icon only. */
+    const renderLink = (item: NavLeaf & { icon: React.ComponentType<{ className?: string }> }) => {
+      const active = isRouteActive(item.to);
+      const Icon = item.icon;
+      return (
+        <Link
+          key={item.to}
+          to={item.to}
+          onClick={closeMobile}
+          title={compact ? item.label : undefined}
+          aria-label={compact ? item.label : undefined}
+          aria-current={active ? 'page' : undefined}
+          className={cn(
+            rowBase,
+            active ? cn(rowActive, 'font-semibold') : rowIdle,
+            compact && 'justify-center px-0',
+          )}
+        >
+          <Icon className="size-4 shrink-0" />
+          {!compact && (
+            <>
+              <span className="flex-1 truncate">{item.label}</span>
+              <NavBadge count={item.badge} />
+            </>
+          )}
+        </Link>
+      );
+    };
+
+    /** Expandable parent with the tree connector pointing at the active child. */
+    const renderParent = (item: NavEntry & { children: NavLeaf[] }) => {
+      const activeIndex = item.children.findIndex((child) => isRouteActive(child.to));
+      const open = openState[item.label] ?? activeIndex >= 0;
+      const Icon = item.icon;
+      const Chevron = open ? ChevronUp : ChevronDown;
+      const total = item.children.reduce((sum, child) => sum + (child.badge ?? 0), 0);
+      return (
+        <div key={item.label}>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpenState((prev) => ({ ...prev, [item.label]: !open }))}
+            className={cn(rowBase, 'text-left', open ? cn(rowActive, 'font-semibold') : rowIdle)}
+          >
+            <Icon className="size-4 shrink-0" />
+            <span className="flex-1 truncate">{item.label}</span>
+            {!open && <NavBadge count={total} />}
+            <Chevron className="size-3.5 shrink-0" />
+          </button>
+          {open && (
+            <div className="relative mt-1 flex flex-col">
+              {activeIndex >= 0 && (
+                <>
+                  {/* Rows are 36px tall, so the elbow ends at the active row's middle. */}
+                  <span
+                    aria-hidden
+                    className="absolute left-[3px] -top-1 w-3 rounded-bl-[8px] border-b border-l border-border-strong"
+                    style={{ height: activeIndex * 36 + 22 }}
+                  />
+                  <span
+                    aria-hidden
+                    className="absolute left-[10px] size-1.5 rotate-45 border-r border-t border-border-strong"
+                    style={{ top: activeIndex * 36 + 15 }}
+                  />
+                </>
+              )}
+              {item.children.map((child) => {
+                const active = isRouteActive(child.to);
+                return (
+                  <Link
+                    key={child.to}
+                    to={child.to}
+                    onClick={closeMobile}
+                    aria-current={active ? 'page' : undefined}
+                    className={cn(
+                      rowBase,
+                      'ml-[22px] w-auto pl-[7px]',
+                      active ? cn(rowActive, 'font-semibold') : rowIdle,
+                    )}
+                  >
+                    <span className="flex-1 truncate">{child.label}</span>
+                    <NavBadge count={child.badge} />
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div className="flex h-full flex-col bg-surface-canvas px-3.5">
+        <div
+          className={cn(
+            'h-16 shrink-0 flex items-center gap-2',
+            compact ? 'justify-center' : 'justify-between',
+          )}
+        >
+          {!compact && (
+            <Link to="/" onClick={closeMobile} className="flex items-center gap-2 min-w-0">
+              <span className="size-6 shrink-0 rounded-[6px] bg-primary/15 text-primary flex items-center justify-center text-sm font-bold">
+                S
+              </span>
+              <span className="font-headline text-[17px] font-bold tracking-tight text-foreground truncate">
+                Scace
+              </span>
+            </Link>
+          )}
           {!isMobile && (
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="p-1 rounded-[4px] text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+              className="h-6 w-7 shrink-0 flex items-center justify-center rounded-[6px] border border-border text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
             >
               {collapsed ? (
-                <PanelLeftOpen className="size-4" />
+                <PanelLeftOpen className="size-3.5" />
               ) : (
-                <PanelLeftClose className="size-4" />
+                <PanelLeftClose className="size-3.5" />
               )}
             </button>
           )}
         </div>
 
-        {(!collapsed || isMobile) && (
-          <div className="p-3 border-b border-border">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    className="w-full px-2.5 py-1.5 bg-surface-subtle border border-border rounded-[4px] flex items-center justify-between gap-2 hover:border-border-strong transition-colors text-left"
-                  />
-                }
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Store className="size-4 shrink-0 text-primary" />
-                  <span className="text-xs font-medium text-foreground truncate">
-                    {activeBranch
-                      ? `${activeBranch.code ?? activeBranch.id} · ${activeBranch.city || activeBranch.name}`
-                      : `All Branches (${branches.length})`}
-                  </span>
-                </div>
-                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                    Branch Scope
-                  </DropdownMenuLabel>
-                  <DropdownMenuItem
-                    onClick={() => dispatch({ type: 'SET_BRANCH', branchId: 'ALL' })}
-                  >
-                    <span className="font-medium">All Branches ({branches.length})</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                {branches.map((b) => (
-                  <DropdownMenuItem
-                    key={b.id}
-                    onClick={() => dispatch({ type: 'SET_BRANCH', branchId: b.id })}
-                  >
-                    <span className="font-mono text-[11px] text-muted-foreground mr-2">
-                      {b.code ?? b.id.slice(0, 8)}
-                    </span>
-                    <span className="truncate">{b.name}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-
-        <nav aria-label="Main navigation" className="p-2.5 flex flex-col gap-4">
-          {navGroups.map((group) => (
-            <div key={group.title} className="flex flex-col gap-0.5">
-              {(!collapsed || isMobile) && (
-                <span className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                  {group.title}
-                </span>
-              )}
-              {group.items.map((item) => {
-                const active = isRouteActive(item.to);
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    onClick={() => isMobile && setMobileOpen(false)}
-                    title={collapsed && !isMobile ? item.label : undefined}
-                    className={cn(
-                      'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors duration-100',
-                      active
-                        ? 'bg-secondary text-secondary-foreground'
-                        : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
-                      collapsed && !isMobile && 'justify-center px-2',
-                    )}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon className={cn('size-4 shrink-0', active && 'text-primary')} />
-                      {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
-                    </span>
-                    {(!collapsed || isMobile) && item.badge !== undefined && item.badge > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-[3px] bg-surface-elevated border border-border text-[11px] font-mono tabular-nums text-foreground">
-                        {item.badge}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-      </div>
-
-      <div className="p-2.5 border-t border-border flex flex-col gap-2 shrink-0">
-        {(!collapsed || isMobile) && (
-          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[4px] bg-surface-subtle border border-border">
-            {(
-              [
-                { id: 'system', label: 'System', icon: Monitor },
-                { id: 'dark', label: 'Dark', icon: Moon },
-                { id: 'light', label: 'Light', icon: Sun },
-              ] as {
-                id: ThemePreference;
-                label: string;
-                icon: React.ComponentType<{ className?: string }>;
-              }[]
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const selected = preference === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPreference(opt.id)}
-                  className={cn(
-                    'flex items-center justify-center gap-1 py-1 rounded-[3px] text-[11px] font-medium transition-colors',
-                    selected
-                      ? 'bg-surface-base text-foreground border border-border'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Icon className="size-3" />
-                  <span>{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {canViewSettings && (
-          <Link
-            to="/settings"
-            onClick={() => isMobile && setMobileOpen(false)}
-            className={cn(
-              'flex items-center gap-2.5 px-2.5 py-1.5 rounded-[4px] text-[13px] font-medium transition-colors',
-              isRouteActive('/settings')
-                ? 'bg-secondary text-secondary-foreground'
-                : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
-              collapsed && !isMobile && 'justify-center px-2',
-            )}
-          >
-            <Settings className="size-4 shrink-0" />
-            {(!collapsed || isMobile) && <span>Settings</span>}
-          </Link>
-        )}
-
-        <div className="pt-1">
+        {!compact && (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <button
                   type="button"
-                  aria-label="User account menu"
-                  className={cn(
-                    'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[4px] bg-surface-subtle border border-border hover:bg-surface-hover hover:border-border-strong transition-colors text-left',
-                    collapsed && !isMobile && 'justify-center p-2',
-                  )}
+                  aria-label="Switch branch"
+                  className="w-full shrink-0 h-10 px-2 mb-3 rounded-[8px] bg-surface-base border border-border shadow-xs flex items-center gap-2 text-left hover:border-border-strong transition-colors"
                 />
               }
             >
-              <div className="size-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-semibold shrink-0">
-                {initials}
-              </div>
-              {(!collapsed || isMobile) && (
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-foreground truncate">{displayName}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {organization?.name ? `${organization.name} · ${displayRole}` : displayRole}
-                  </p>
-                </div>
-              )}
+              <span className="size-5 shrink-0 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[10px] font-semibold">
+                {switcherTitle.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-semibold leading-tight text-foreground">
+                  {switcherTitle}
+                </span>
+                <span className="block truncate text-[10px] leading-tight text-muted-foreground">
+                  {switcherSubtitle}
+                </span>
+              </span>
+              <span className="size-5 shrink-0 rounded-full border border-border flex items-center justify-center">
+                <ChevronDown className="size-3 text-muted-foreground" />
+              </span>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align={collapsed && !isMobile ? 'center' : 'end'} className="w-56">
+            <DropdownMenuContent align="start" className="w-60">
               <DropdownMenuGroup>
-                <DropdownMenuLabel className="font-normal">
-                  <div className="flex flex-col space-y-1">
-                    <p className="text-xs font-semibold text-foreground truncate">{displayName}</p>
-                    {user?.email && (
-                      <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
-                    )}
-                  </div>
+                <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                  Branch Scope
                 </DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => dispatch({ type: 'SET_BRANCH', branchId: 'ALL' })}>
+                  <span className="font-medium">All Branches ({branches.length})</span>
+                </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
-              {orderedOrganizations.length > 0 && (
-                <>
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
-                      {orderedOrganizations.length > 1
-                        ? 'Active & Switch Organization'
-                        : 'Active Organization'}
-                    </DropdownMenuLabel>
-                    {orderedOrganizations.map((org) => {
-                      const isActiveOrg = organization?.id === org.id;
-                      return (
-                        <DropdownMenuItem
-                          key={org.id}
-                          onClick={() => {
-                            if (!isActiveOrg) {
-                              void switchOrganization(org.id);
-                            }
-                          }}
-                          className={cn(
-                            'text-xs justify-between gap-2',
-                            isActiveOrg && 'font-semibold text-primary',
-                          )}
-                        >
-                          <span className="truncate">{org.name}</span>
-                          {isActiveOrg && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-primary shrink-0">
-                              <span className="size-1.5 rounded-full bg-primary" />
-                              Active
-                            </span>
-                          )}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              <DropdownMenuItem
-                onClick={() => signOut()}
-                className="text-xs text-status-error focus:text-status-error focus:bg-status-error-bg cursor-pointer"
-              >
-                <LogOut className="size-3.5 mr-2" />
-                <span>Sign Out</span>
-              </DropdownMenuItem>
+              {branches.map((b) => (
+                <DropdownMenuItem
+                  key={b.id}
+                  onClick={() => dispatch({ type: 'SET_BRANCH', branchId: b.id })}
+                >
+                  <span className="font-mono text-[11px] text-muted-foreground mr-2">
+                    {b.code ?? b.id.slice(0, 8)}
+                  </span>
+                  <span className="truncate">{b.name}</span>
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+
+        <nav aria-label="Main navigation" className="flex-1 min-h-0 overflow-y-auto pb-3">
+          {navSections.map((section) => {
+            const hasActive = section.items.some((item) =>
+              item.children
+                ? item.children.some((child) => isRouteActive(child.to))
+                : isRouteActive(item.to),
+            );
+            const open = openState[section.title] ?? (section.defaultOpen || hasActive);
+            const Toggle = open ? Minus : Plus;
+            return (
+              <div key={section.title} className="pt-1 pb-1">
+                {!compact && (
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpenState((prev) => ({ ...prev, [section.title]: !open }))}
+                    className="w-full h-8 flex items-center justify-between pr-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
+                  >
+                    <span>{section.title}</span>
+                    <Toggle className="size-3.5" />
+                  </button>
+                )}
+                {(compact || open) && (
+                  <div className="flex flex-col gap-px">
+                    {section.items.map((item) => {
+                      if (!item.children) return renderLink(item);
+                      if (!compact) return renderParent(item);
+                      return item.children.map((child) =>
+                        renderLink({ ...child, icon: child.railIcon ?? item.icon }),
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="shrink-0 pb-3">
+          <Popover>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="Notifications"
+                  className={cn(rowBase, rowIdle, 'relative', compact && 'justify-center px-0')}
+                />
+              }
+            >
+              <Bell className="size-4 shrink-0" />
+              {!compact && <span className="flex-1 text-left">Notifications</span>}
+              {totalBadgeCount > 0 && (
+                <span
+                  className={cn(
+                    'min-w-5 h-5 px-1 rounded-full bg-status-error text-white text-[10px] font-semibold flex items-center justify-center',
+                    compact && 'absolute -top-0.5 right-0 min-w-4 h-4',
+                  )}
+                >
+                  {totalBadgeCount > 99 ? '99+' : totalBadgeCount}
+                </span>
+              )}
+            </PopoverTrigger>
+            <PopoverContent side="right" align="end" className="w-80 p-0">
+              {renderAlertsPanel()}
+            </PopoverContent>
+          </Popover>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeMobile();
+              setHelpOpen(true);
+            }}
+            aria-label="Support"
+            className={cn(rowBase, rowIdle, compact && 'justify-center px-0')}
+          >
+            <HelpCircle className="size-4 shrink-0" />
+            {!compact && <span>Support</span>}
+          </button>
+
+          <div className="mt-2 pt-2 border-t border-border">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="User account menu"
+                    className={cn(
+                      'w-full flex items-center gap-2.5 p-1.5 rounded-[8px] hover:bg-surface-hover transition-colors text-left',
+                      compact && 'justify-center p-0.5',
+                    )}
+                  />
+                }
+              >
+                <span className="size-8 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[11px] font-semibold shrink-0">
+                  {initials}
+                </span>
+                {!compact && (
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold text-foreground">
+                      {displayName}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {displayRole}
+                    </span>
+                  </span>
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align={compact ? 'center' : 'end'} className="w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="font-normal">
+                    <div className="flex flex-col space-y-1">
+                      <p className="text-xs font-semibold text-foreground truncate">
+                        {displayName}
+                      </p>
+                      {user?.email && (
+                        <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
+                      )}
+                    </div>
+                  </DropdownMenuLabel>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                {orderedOrganizations.length > 0 && (
+                  <>
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
+                        {orderedOrganizations.length > 1
+                          ? 'Active & Switch Organization'
+                          : 'Active Organization'}
+                      </DropdownMenuLabel>
+                      {orderedOrganizations.map((org) => {
+                        const isActiveOrg = organization?.id === org.id;
+                        return (
+                          <DropdownMenuItem
+                            key={org.id}
+                            onClick={() => {
+                              if (!isActiveOrg) {
+                                void switchOrganization(org.id);
+                              }
+                            }}
+                            className={cn(
+                              'text-xs justify-between gap-2',
+                              isActiveOrg && 'font-semibold text-primary',
+                            )}
+                          >
+                            <span className="truncate">{org.name}</span>
+                            {isActiveOrg && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-primary shrink-0">
+                                <span className="size-1.5 rounded-full bg-primary" />
+                                Active
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel className="text-[10px] uppercase font-mono tracking-wider text-muted-foreground">
+                    Theme
+                  </DropdownMenuLabel>
+                  {themeOptions.map(({ id, label, icon: Icon }) => (
+                    <DropdownMenuItem
+                      key={id}
+                      onClick={() => setPreference(id)}
+                      className={cn(
+                        'text-xs gap-2',
+                        preference === id && 'font-semibold text-primary',
+                      )}
+                    >
+                      <Icon className="size-3.5" />
+                      <span>{label}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => signOut()}
+                  className="text-xs text-status-error focus:text-status-error focus:bg-status-error-bg cursor-pointer"
+                >
+                  <LogOut className="size-3.5 mr-2" />
+                  <span>Sign Out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="min-h-screen flex bg-surface-canvas text-foreground">
       <aside
         className={cn(
           'hidden lg:flex shrink-0 sticky top-0 h-screen border-r border-border flex-col transition-[width] duration-150',
-          collapsed ? 'w-16' : 'w-56',
+          collapsed ? 'w-16' : 'w-[218px]',
         )}
       >
         {renderSidebarBody(false)}
@@ -703,101 +978,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </PopoverTrigger>
               <PopoverContent align="end" className="w-80 p-0">
-                <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    Alerts &amp; Notifications ({totalBadgeCount})
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {unreadNotificationCount > 0 && session && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await markAllNotificationsRead(session);
-                          await loadNotifications();
-                        }}
-                        className="text-[10px] font-medium text-primary hover:underline"
-                      >
-                        Mark all read
-                      </button>
-                    )}
-                    <Link
-                      to="/alerts"
-                      search={{ tab: 'expiry', draftId: undefined }}
-                      className="text-[10px] font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      Alert Center
-                    </Link>
-                  </div>
-                </div>
-                <div className="divide-y divide-border max-h-80 overflow-y-auto">
-                  {inAppNotifications.length === 0 && alerts.length === 0 ? (
-                    <div className="p-4 text-xs text-muted-foreground">
-                      All expiry alerts, low-stock thresholds, and SLA tasks are nominal.
-                    </div>
-                  ) : (
-                    <>
-                      {inAppNotifications.map((notif) => (
-                        <Link
-                          key={notif.id}
-                          to="/alerts"
-                          search={{
-                            tab: notif.category === 'LOW_STOCK' ? 'low-stock' : 'expiry',
-                            draftId: undefined,
-                          }}
-                          onClick={() => {
-                            if (!notif.readAt && session) {
-                              void markNotificationRead(session, notif.id).then(() =>
-                                loadNotifications(),
-                              );
-                            }
-                          }}
-                          className={cn(
-                            'flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors',
-                            !notif.readAt && 'bg-secondary/20',
-                          )}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium text-foreground truncate">
-                              {notif.title}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground line-clamp-2">
-                              {notif.body}
-                            </p>
-                          </div>
-                          <span
-                            className={cn(
-                              'shrink-0 px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold',
-                              notif.severity === 'CRITICAL'
-                                ? 'bg-status-error-bg text-status-error-fg'
-                                : notif.severity === 'WARNING'
-                                  ? 'bg-status-warning-bg text-status-warning-fg'
-                                  : 'bg-status-info-bg text-status-info-fg',
-                            )}
-                          >
-                            {notif.category === 'LOW_STOCK' ? 'LOW' : notif.category}
-                          </span>
-                        </Link>
-                      ))}
-                      {alerts.map((alert) => (
-                        <Link
-                          key={alert.id}
-                          to={alert.to}
-                          className="flex items-start justify-between gap-2 p-3 hover:bg-surface-hover transition-colors"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium text-foreground truncate">
-                              {alert.title}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground">{alert.meta}</p>
-                          </div>
-                          <span className="shrink-0 px-1.5 py-0.5 rounded-[3px] bg-status-error-bg text-status-error-fg text-[10px] font-semibold">
-                            {alert.severity}
-                          </span>
-                        </Link>
-                      ))}
-                    </>
-                  )}
-                </div>
+                {renderAlertsPanel()}
               </PopoverContent>
             </Popover>
 
