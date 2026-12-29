@@ -2648,6 +2648,7 @@ export default function App() {
         orderNumber={cart.orderNumber}
         totalDue={cart.totalDue}
         defaultPhone={selectedCustomerObj?.phone || ''}
+        mpesaEnabled={settings.mpesaEnabled}
         requiresManagerPin={Boolean(cart.hasManualAdjustment)}
         initialManagerPin={managerApprovedPin}
         onConfirm={handleCompleteSplitCheckout}

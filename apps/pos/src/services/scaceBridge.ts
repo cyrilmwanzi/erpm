@@ -143,12 +143,25 @@ function asArray<T = Record<string, unknown>>(
 }
 
 function extractItemPriceCents(raw: Record<string, unknown>): number {
+  const effectivePricing =
+    raw.effectivePricing && typeof raw.effectivePricing === 'object'
+      ? (raw.effectivePricing as Record<string, unknown>)
+      : null;
+  const parentItem =
+    raw.parentItem && typeof raw.parentItem === 'object'
+      ? (raw.parentItem as Record<string, unknown>)
+      : null;
   const candidates = [
+    raw.salePriceOverrideCents,
+    effectivePricing?.salePriceCents,
+    effectivePricing?.effectiveSalePriceCents,
+    raw.salePriceCents,
     raw.sellingPriceCents,
     raw.unitPriceCents,
     raw.retailPriceCents,
     raw.priceCents,
     raw.defaultPriceCents,
+    raw.inheritParentPricing !== false ? parentItem?.salePriceCents : undefined,
   ];
   for (const c of candidates) {
     if (c !== undefined && c !== null && Number.isFinite(Number(c))) {
@@ -156,6 +169,51 @@ function extractItemPriceCents(raw: Record<string, unknown>): number {
     }
   }
   return 0;
+}
+
+function isItemSellableInPos(
+  raw: Record<string, unknown>,
+  parentMeta?: Record<string, unknown> | null,
+): boolean {
+  if (raw.visibleInPos === false) return false;
+
+  const itemType = String(raw.type ?? raw.itemType ?? parentMeta?.type ?? '').toUpperCase();
+  if (itemType !== 'RAW_MATERIAL') {
+    return true;
+  }
+
+  const readErpFlags = (src?: Record<string, unknown> | null) => {
+    const metadata =
+      src?.metadata && typeof src.metadata === 'object' && !Array.isArray(src.metadata)
+        ? (src.metadata as Record<string, unknown>)
+        : null;
+    const erp =
+      metadata?.erp && typeof metadata.erp === 'object' && !Array.isArray(metadata.erp)
+        ? (metadata.erp as Record<string, unknown>)
+        : null;
+    const channelFlags =
+      erp?.channelFlags && typeof erp.channelFlags === 'object' && !Array.isArray(erp.channelFlags)
+        ? (erp.channelFlags as Record<string, unknown>)
+        : null;
+    const fulfillmentRules =
+      erp?.fulfillmentRules &&
+      typeof erp.fulfillmentRules === 'object' &&
+      !Array.isArray(erp.fulfillmentRules)
+        ? (erp.fulfillmentRules as Record<string, unknown>)
+        : null;
+    return { channelFlags, fulfillmentRules };
+  };
+
+  const own = readErpFlags(raw);
+  const parent = readErpFlags(parentMeta);
+  const hideFromPos = own.fulfillmentRules?.hideFromPos ?? parent.fulfillmentRules?.hideFromPos;
+  if (hideFromPos === true) return false;
+
+  const posCheckout = own.channelFlags?.posCheckout ?? parent.channelFlags?.posCheckout;
+  if (posCheckout === false) return false;
+  if (posCheckout === true) return true;
+
+  return raw.isSellable === true;
 }
 
 export function mapScaceAddonGroups(payload: unknown): {
@@ -323,7 +381,7 @@ export function mapScaceItemsAndBalancesToProducts(
       if (raw.parentItem && typeof raw.parentItem === 'object') {
         parentMetadata.set(parentId, raw.parentItem as Record<string, unknown>);
       }
-      if (raw.visibleInPos === false) {
+      if (!isItemSellableInPos(raw, parentMetadata.get(parentId) ?? null)) {
         continue;
       }
 
@@ -379,7 +437,7 @@ export function mapScaceItemsAndBalancesToProducts(
       continue;
     }
 
-    if (raw.visibleInPos === false) {
+    if (!isItemSellableInPos(raw)) {
       continue;
     }
     standaloneItems.push(raw);
@@ -2854,7 +2912,9 @@ export const scaceBridge = {
         pending: {
           orderId: String(order.id ?? ''),
           orderNumber: String(order.orderNumber ?? params.orderNumber),
-          totalDue: centsToCurrency(order.totalCents ?? currencyToCents(params.totalDue)),
+          totalDue: centsToCurrency(
+            tx.amountCents ?? stkLeg?.amountCents ?? order.totalCents ?? currencyToCents(params.totalDue),
+          ),
           transaction: {
             id: String(tx.id ?? ''),
             transactionNumber:

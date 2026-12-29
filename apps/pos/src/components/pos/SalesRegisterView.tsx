@@ -1120,12 +1120,12 @@ export function SalesRegisterView({
       />
 
       <Dialog open={quickCustOpen} onOpenChange={setQuickCustOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md p-4 gap-3">
+          <DialogHeader className="gap-1">
             <DialogTitle>Quick Add Customer</DialogTitle>
             <DialogDescription>Register customer and attach to active sale</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleQuickCustomerSubmit} className="p-6 flex flex-col gap-3.5">
+          <form onSubmit={handleQuickCustomerSubmit} className="flex flex-col gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="quick-cust-name">Full Name / Business</Label>
               <Input
@@ -1147,7 +1147,7 @@ export function SalesRegisterView({
                 className="font-mono-tabular text-xs"
               />
             </div>
-            <DialogFooter className="-mx-6 -mb-6 mt-2">
+            <DialogFooter className="p-3">
               <Button type="button" variant="outline" onClick={() => setQuickCustOpen(false)}>
                 Cancel
               </Button>
@@ -1160,14 +1160,14 @@ export function SalesRegisterView({
       </Dialog>
 
       <Dialog open={clockOutOpen} onOpenChange={setClockOutOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent className="sm:max-w-md p-4 gap-3">
+          <DialogHeader className="gap-1">
             <DialogTitle>Clock Out &amp; Shift Handover</DialogTitle>
             <DialogDescription>
               {shift.cashierName} · {shift.branchName}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleClockOutConfirm} className="p-6 flex flex-col gap-4">
+          <form onSubmit={handleClockOutConfirm} className="flex flex-col gap-3">
             <div className="space-y-2">
               <Label className="text-xs">Handover Checklist</Label>
               <div className="space-y-2 rounded border border-border bg-surface-low p-3">
@@ -1195,7 +1195,7 @@ export function SalesRegisterView({
                 placeholder="Till balanced, no pending M-Pesa holds"
               />
             </div>
-            <DialogFooter className="-mx-6 -mb-6 mt-1">
+            <DialogFooter className="p-3">
               <Button type="button" variant="outline" onClick={() => setClockOutOpen(false)}>
                 Cancel
               </Button>

@@ -331,11 +331,15 @@ function CreateItemPage() {
     setCustomCategory(false);
     if (next === 'raw_material') {
       setPhysicalUsage('raw-material');
+      setPosCheckout(false);
+      setHideFromPos(true);
       setCategory('Textiles & Raw Materials');
       setUnit('bolt');
       setGlAccount('4010 · Merchandise Revenue');
       setGlCogsAccount('5010 · Cost of Goods');
     } else if (next === 'service') {
+      setPosCheckout(true);
+      setHideFromPos(false);
       setCategory('Fulfillment Services');
       setUnit('service');
       setTaxClass('Services Tax');
@@ -343,6 +347,8 @@ function CreateItemPage() {
       setGlCogsAccount('5120 · Branch Service Labor');
       setBillingModel('Per Job');
     } else if (next === 'bundle') {
+      setPosCheckout(true);
+      setHideFromPos(false);
       setCategory('Bundles & Kits');
       setUnit('kit');
       setGlAccount('4010 · Merchandise Revenue');
@@ -352,6 +358,8 @@ function CreateItemPage() {
       }
     } else {
       setPhysicalUsage('sellable');
+      setPosCheckout(true);
+      setHideFromPos(false);
       setCategory('Apparel');
       setUnit('unit');
       setTaxClass('Standard Tax');
@@ -638,7 +646,16 @@ function CreateItemPage() {
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setPhysicalUsage(opt.id)}
+                onClick={() => {
+                  setPhysicalUsage(opt.id);
+                  if (opt.id === 'raw-material') {
+                    setPosCheckout(false);
+                    setHideFromPos(true);
+                  } else {
+                    setPosCheckout(true);
+                    setHideFromPos(false);
+                  }
+                }}
                 className={cn(
                   'px-3 py-1.5 rounded-[4px] border text-xs font-medium transition-colors',
                   physicalUsage === opt.id
@@ -1500,9 +1517,19 @@ function CreateItemPage() {
                 <Checkbox
                   id="flag-pos"
                   checked={posCheckout}
-                  onCheckedChange={(v) => setPosCheckout(Boolean(v))}
+                  onCheckedChange={(v) => {
+                    const checked = Boolean(v);
+                    setPosCheckout(checked);
+                    if (effectiveType === 'raw_material') {
+                      setHideFromPos(!checked);
+                    }
+                  }}
                 />
-                <span className="text-xs">Enable on Retail POS &amp; Storefront</span>
+                <span className="text-xs">
+                  {effectiveType === 'raw_material'
+                    ? 'Sellable (allow on Retail POS & Storefront)'
+                    : 'Enable on Retail POS & Storefront'}
+                </span>
               </Label>
               <Label
                 htmlFor="flag-b2b"
@@ -1535,7 +1562,11 @@ function CreateItemPage() {
                     <Checkbox
                       id="flag-hide-pos"
                       checked={hideFromPos}
-                      onCheckedChange={(v) => setHideFromPos(Boolean(v))}
+                      onCheckedChange={(v) => {
+                        const checked = Boolean(v);
+                        setHideFromPos(checked);
+                        setPosCheckout(!checked);
+                      }}
                     />
                     <span className="text-xs">Hide internal raw material from POS</span>
                   </Label>

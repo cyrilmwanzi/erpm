@@ -254,4 +254,109 @@ describe('POS split payments, discounts, overrides, and partial refunds', () => 
       { channel: 'CARD', amountCents: 50000, reference: 'AUTH-99' },
     ]);
   });
+
+  it('SplitPaymentDialog supports Cash + M-Pesa STK quick split and respects mpesaEnabled=false', async () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+
+    const { rerender } = render(
+      <SplitPaymentDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        orderNumber="#POS-9002"
+        totalDue={1000}
+        mpesaEnabled={false}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /cash \+ m-pesa stk/i })).toBeDisabled();
+
+    rerender(
+      <SplitPaymentDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        orderNumber="#POS-9002"
+        totalDue={1000}
+        defaultPhone="0712345678"
+        mpesaEnabled={true}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const stkPresetBtn = screen.getByRole('button', { name: /cash \+ m-pesa stk/i });
+    expect(stkPresetBtn).not.toBeDisabled();
+    fireEvent.click(stkPresetBtn);
+
+    const phoneInput = screen.getByLabelText(/m-pesa stk phone/i);
+    expect(phoneInput).toHaveValue('0712345678');
+    expect(screen.getByText(/sends an stk pin prompt for/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /charge ksh 1,000/i }));
+
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        [
+          { channel: 'CASH', amount: 500, cashTendered: 500 },
+          { channel: 'MPESA_STK', amount: 500, phoneNumber: '0712345678' },
+        ],
+        undefined,
+      ),
+    );
+  });
+
+  it('scaceBridge.checkoutSplit returns the STK leg amount (not full order total) in PENDING_MPESA', async () => {
+    vi.spyOn(utils, 'isTauriRuntime').mockReturnValue(false);
+    persistWebOAuthSession({
+      authKind: 'bearer',
+      accessToken: 'tok_split_stk',
+      apiBaseUrl: 'https://api.scace.io',
+      organizationId: 'org-1',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          checkoutStatus: 'PENDING_MPESA_CONFIRMATION',
+          order: { id: 'ord-stk-split', orderNumber: 'POS-STK-SPLIT', totalCents: 100000 },
+          transaction: {
+            id: 'tx-stk-split',
+            status: 'PENDING',
+            amountCents: 60000,
+            phoneNumber: '254712345678',
+          },
+          stkResponse: {
+            customerMessage: 'Check handset for M-Pesa PIN prompt.',
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await scaceBridge.checkoutSplit({
+      orderNumber: 'POS-STK-SPLIT',
+      locationId: 'loc-main',
+      items: [
+        {
+          productId: 'item-1',
+          sku: 'SKU-1',
+          name: 'Scanner',
+          unitPrice: 1000,
+          quantity: 1,
+          lineTotal: 1000,
+        },
+      ],
+      tenders: [
+        { channel: 'CASH', amount: 400, cashTendered: 400 },
+        { channel: 'MPESA_STK', amount: 600, phoneNumber: '0712345678' },
+      ],
+      totalDue: 1000,
+      branchName: 'Nairobi HQ',
+      cashierName: 'Amina',
+    });
+
+    expect(res.mode).toBe('PENDING_MPESA');
+    if (res.mode === 'PENDING_MPESA') {
+      expect(res.pending.totalDue).toBe(600);
+    }
+  });
 });

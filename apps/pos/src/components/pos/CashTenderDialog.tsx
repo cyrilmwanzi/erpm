@@ -68,15 +68,15 @@ export function CashTenderDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[420px] p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle>Cash Tender</DialogTitle>
           <DialogDescription>
             {orderNumber} · {registerName} Drawer
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <div className="p-3 rounded border border-border bg-surface-low flex items-center justify-between">
             <span className="text-xs font-medium text-muted-foreground">Total Amount Due</span>
             <span className="font-display text-[15px] font-semibold text-foreground tabular-nums">
@@ -120,7 +120,7 @@ export function CashTenderDialog({
 
           <div
             className={cn(
-              'p-4 rounded border flex items-center justify-between',
+              'p-3 rounded border flex items-center justify-between',
               isSufficient
                 ? 'border-border bg-success-container text-on-success-container'
                 : 'border-destructive/40 bg-destructive/10 text-destructive',
@@ -141,7 +141,7 @@ export function CashTenderDialog({
             </span>
           </div>
 
-          <DialogFooter className="-mx-6 -mb-6 mt-2">
+          <DialogFooter className="p-3">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>

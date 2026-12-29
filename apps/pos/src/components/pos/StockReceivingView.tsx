@@ -680,8 +680,8 @@ export function StockReceivingView({
           if (!open) setPreviewAttachment(null);
         }}
       >
-        <DialogContent className="sm:max-w-[720px]">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-[720px] p-4 gap-3">
+          <DialogHeader className="gap-1">
             <DialogTitle className="flex items-center gap-2 text-sm">
               {previewAttachment?.mimeType === 'application/pdf' ? (
                 <FileText className="w-4 h-4 text-primary" aria-hidden="true" />

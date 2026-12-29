@@ -584,8 +584,8 @@ export function ReceiptsView({
       </main>
 
       <Dialog open={refundTarget !== null} onOpenChange={(o) => !o && setRefundTarget(null)}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-lg p-4 gap-3">
+          <DialogHeader className="gap-1">
             <DialogTitle>Authorize Refund</DialogTitle>
             <DialogDescription>
               {refundTarget?.receiptNumber} · {refundTarget ? formatKsh(refundTarget.totalAmount) : ''}
@@ -593,7 +593,8 @@ export function ReceiptsView({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleConfirmRefund} className="p-6 flex flex-col gap-4 max-h-[75vh] overflow-y-auto">
+          <form onSubmit={handleConfirmRefund} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 max-h-[65vh] overflow-y-auto pr-0.5">
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -736,7 +737,9 @@ export function ReceiptsView({
               </p>
             )}
 
-            <DialogFooter className="-mx-6 -mb-6 mt-1">
+            </div>
+
+            <DialogFooter className="p-3">
               <Button type="button" variant="outline" onClick={() => setRefundTarget(null)}>
                 Cancel
               </Button>

@@ -126,8 +126,8 @@ export function QrMobileUploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[440px] p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle className="flex items-center gap-2">
             <QrCode className="w-4 h-4 text-primary" aria-hidden="true" />
             <span>Upload from Android Phone</span>
@@ -138,7 +138,7 @@ export function QrMobileUploadDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col items-center gap-4 py-2">
+        <div className="flex flex-col items-center gap-3 py-1">
           {loading ? (
             <div className="w-[216px] h-[216px] rounded-md border border-border bg-surface-low flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="w-5 h-5 animate-spin text-primary" aria-hidden="true" />
@@ -201,7 +201,7 @@ export function QrMobileUploadDialog({
           ) : null}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="p-3">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Done
           </Button>

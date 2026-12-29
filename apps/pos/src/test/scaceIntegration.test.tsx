@@ -1710,4 +1710,100 @@ describe('Scace Cloud UI Flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /verify status now/i }));
     await waitFor(() => expect(onVerifyCloudStatus).toHaveBeenCalledWith('tx-stk-2'));
   });
+
+  it('maps API salePriceCents and effectivePricing prices and hides RAW_MATERIAL items unless marked sellable', () => {
+    const products = mapScaceItemsAndBalancesToProducts(
+      {
+        items: [
+          {
+            id: 'fg-1',
+            variantKind: 'STANDARD',
+            type: 'FINISHED_GOOD',
+            name: 'Roasted Coffee 250g',
+            sku: 'COF-250',
+            salePriceCents: 65000,
+            visibleInPos: true,
+          },
+          {
+            id: 'tpl-price',
+            variantKind: 'TEMPLATE',
+            type: 'FINISHED_GOOD',
+            name: 'T-Shirt',
+            sku: 'TSH-TPL',
+            salePriceCents: 120000,
+          },
+          {
+            id: 'var-override',
+            variantKind: 'VARIANT',
+            parentItemId: 'tpl-price',
+            variantName: 'XL',
+            sku: 'TSH-XL',
+            salePriceOverrideCents: 145000,
+          },
+          {
+            id: 'var-effective',
+            variantKind: 'VARIANT',
+            parentItemId: 'tpl-price',
+            variantName: 'M',
+            sku: 'TSH-M',
+            effectivePricing: { salePriceCents: 125000 },
+          },
+          {
+            id: 'raw-hidden-default',
+            variantKind: 'STANDARD',
+            type: 'RAW_MATERIAL',
+            name: 'Green Coffee Beans',
+            sku: 'RM-GREEN',
+            salePriceCents: 40000,
+            // Prisma default visibleInPos: true, no explicit posCheckout opt-in
+            visibleInPos: true,
+          },
+          {
+            id: 'raw-hidden-rule',
+            variantKind: 'STANDARD',
+            type: 'RAW_MATERIAL',
+            name: 'Kraft Packaging Bag',
+            sku: 'RM-BAG',
+            salePriceCents: 5000,
+            visibleInPos: true,
+            metadata: {
+              erp: {
+                channelFlags: { posCheckout: true },
+                fulfillmentRules: { hideFromPos: true },
+              },
+            },
+          },
+          {
+            id: 'raw-sellable',
+            variantKind: 'STANDARD',
+            type: 'RAW_MATERIAL',
+            name: 'Whole Milk 1L',
+            sku: 'RM-MILK',
+            salePriceCents: 18000,
+            visibleInPos: true,
+            metadata: {
+              erp: {
+                channelFlags: { posCheckout: true },
+                fulfillmentRules: { hideFromPos: false },
+              },
+            },
+          },
+        ],
+      },
+      { balances: [] },
+    );
+
+    const ids = products.map((p) => p.id);
+    expect(ids).toContain('fg-1');
+    expect(ids).toContain('raw-sellable');
+    expect(ids).not.toContain('raw-hidden-default');
+    expect(ids).not.toContain('raw-hidden-rule');
+
+    expect(products.find((p) => p.id === 'fg-1')?.unitPrice).toBe(650);
+    expect(products.find((p) => p.id === 'raw-sellable')?.unitPrice).toBe(180);
+
+    const tpl = products.find((p) => p.scaceTemplateId === 'tpl-price');
+    expect(tpl?.variants?.find((v) => v.id === 'var-override')?.unitPrice).toBe(1450);
+    expect(tpl?.variants?.find((v) => v.id === 'var-effective')?.unitPrice).toBe(1250);
+  });
 });

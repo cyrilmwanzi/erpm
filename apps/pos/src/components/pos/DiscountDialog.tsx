@@ -132,8 +132,8 @@ export function DiscountDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-md p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle className="flex items-center gap-2">
             <Percent className="w-4 h-4 text-primary" aria-hidden="true" />
             <span>{mode === 'cart' ? 'Cart Discount' : 'Line Discount / Override'}</span>
@@ -141,7 +141,7 @@ export function DiscountDialog({
           <DialogDescription className="truncate">{title}</DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           {mode === 'line' && (
             <div className="space-y-1.5">
               <Label htmlFor="override-unit-price">
@@ -250,7 +250,7 @@ export function DiscountDialog({
             </p>
           )}
 
-          <DialogFooter className="-mx-6 -mb-6 mt-1 flex items-center justify-between gap-2">
+          <DialogFooter className="p-3 flex items-center justify-between gap-2">
             {onClear && (initialDiscount || typeof initialOverrideUnitPrice === 'number') ? (
               <Button
                 type="button"

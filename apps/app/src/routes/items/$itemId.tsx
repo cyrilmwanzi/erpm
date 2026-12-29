@@ -294,7 +294,7 @@ function ItemDetailPage() {
     item.wholesalePrice ?? item.pricingTiers[1]?.unitPrice ?? Math.round(item.unitPrice * 0.78);
   const services = relatedItems.filter((i) => i.type === 'service');
   const flags = item.channelFlags ?? {
-    posCheckout: true,
+    posCheckout: item.type !== 'raw_material',
     b2bPortal: true,
     trackSerialLot: false,
     allowBackorder: false,
@@ -547,6 +547,14 @@ function ItemDetailPage() {
           ...flags,
           [key]: value,
         },
+        ...(item.type === 'raw_material' && key === 'posCheckout'
+          ? {
+              fulfillmentRules: {
+                ...item.fulfillmentRules,
+                hideFromPos: !value,
+              },
+            }
+          : {}),
         reason: `Toggled ${key} channel rule`,
       });
       setItem(updated);
@@ -833,8 +841,12 @@ function ItemDetailPage() {
             <div className="lg:col-span-4 flex flex-col gap-5">
               <div className="bg-card border border-border rounded-[6px] p-5 space-y-3 text-xs">
                 <h3 className="text-sm font-semibold">Operational Rules</h3>
-                <div className="flex items-center justify-between">
-                  <span>Retail POS Checkout</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {item.type === 'raw_material'
+                      ? 'Sellable (Retail POS Checkout)'
+                      : 'Retail POS Checkout'}
+                  </span>
                   <Switch
                     checked={flags.posCheckout}
                     disabled={mutating || !canEdit}

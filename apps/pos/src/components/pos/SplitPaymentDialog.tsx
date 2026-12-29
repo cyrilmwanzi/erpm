@@ -44,6 +44,7 @@ interface SplitPaymentDialogProps {
   orderNumber: string;
   totalDue: number;
   defaultPhone?: string;
+  mpesaEnabled?: boolean;
   requiresManagerPin?: boolean;
   initialManagerPin?: string;
   onConfirm: (tenders: PosSplitTenderInput[], managerPin?: string) => Promise<void>;
@@ -55,6 +56,7 @@ export function SplitPaymentDialog({
   orderNumber,
   totalDue,
   defaultPhone = '',
+  mpesaEnabled = true,
   requiresManagerPin = false,
   initialManagerPin = '',
   onConfirm,
@@ -98,7 +100,33 @@ export function SplitPaymentDialog({
   );
   const remaining = roundCurrency(totalDue - allocatedTotal);
   const isBalanced = Math.abs(remaining) < 0.01;
+  const stkRow = rows.find((r) => r.channel === 'MPESA_STK');
   const stkCount = rows.filter((r) => r.channel === 'MPESA_STK').length;
+  const stkAmount = stkRow ? roundCurrency(Number(stkRow.amount) || 0) : 0;
+
+  const applySplitPreset = (secondChannel: PosPaymentChannel) => {
+    const half = roundCurrency(totalDue / 2);
+    const rest = roundCurrency(totalDue - half);
+    setRows([
+      {
+        id: 't-1',
+        channel: 'CASH',
+        amount: String(half),
+        cashTendered: String(half),
+        reference: '',
+        phoneNumber: '',
+      },
+      {
+        id: 't-2',
+        channel: secondChannel,
+        amount: String(rest),
+        cashTendered: '',
+        reference: '',
+        phoneNumber: defaultPhone,
+      },
+    ]);
+    setError('');
+  };
 
   const updateRow = (id: string, patch: Partial<SplitTenderRow>) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -225,209 +253,283 @@ export function SplitPaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-xl p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle>Split Payment</DialogTitle>
           <DialogDescription>
             {orderNumber} · Total Due {formatKsh(totalDue)}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4 max-h-[75vh] overflow-y-auto">
-          <div className="rounded bg-surface-low border border-border px-3.5 py-2.5 flex items-center justify-between text-xs">
-            <div>
-              <span className="text-muted-foreground">Allocated </span>
-              <span className="font-mono-tabular font-semibold text-foreground">
-                {formatKsh(allocatedTotal)}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 max-h-[65vh] overflow-y-auto pr-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted-foreground mr-1">
+                Quick split:
               </span>
-              <span className="text-muted-foreground"> / {formatKsh(totalDue)}</span>
+              <Button
+                type="button"
+                variant={
+                  rows.length === 2 &&
+                  rows[0]?.channel === 'CASH' &&
+                  rows[1]?.channel === 'MPESA_STK'
+                    ? 'default'
+                    : 'outline'
+                }
+                size="sm"
+                disabled={!mpesaEnabled}
+                onClick={() => applySplitPreset('MPESA_STK')}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                <Smartphone className="w-3 h-3" aria-hidden="true" />
+                <span>Cash + M-Pesa STK</span>
+              </Button>
+              <Button
+                type="button"
+                variant={
+                  rows.length === 2 &&
+                  rows[0]?.channel === 'CASH' &&
+                  rows[1]?.channel === 'MPESA_MANUAL'
+                    ? 'default'
+                    : 'outline'
+                }
+                size="sm"
+                onClick={() => applySplitPreset('MPESA_MANUAL')}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                <span>Cash + M-Pesa Manual</span>
+              </Button>
+              <Button
+                type="button"
+                variant={
+                  rows.length === 2 &&
+                  rows[0]?.channel === 'CASH' &&
+                  rows[1]?.channel === 'CARD'
+                    ? 'default'
+                    : 'outline'
+                }
+                size="sm"
+                onClick={() => applySplitPreset('CARD')}
+                className="h-7 px-2.5 text-[11px]"
+              >
+                <CreditCard className="w-3 h-3" aria-hidden="true" />
+                <span>Cash + Card</span>
+              </Button>
             </div>
-            <span
-              className={cn(
-                'font-mono-tabular font-semibold',
-                isBalanced
-                  ? 'text-success'
-                  : remaining > 0
-                    ? 'text-foreground'
-                    : 'text-destructive',
-              )}
-            >
-              {isBalanced
-                ? 'Balanced'
-                : remaining > 0
-                  ? `${formatKsh(remaining)} left`
-                  : `Over by ${formatKsh(Math.abs(remaining))}`}
-            </span>
-          </div>
 
-          <div className="flex flex-col gap-3">
-            {rows.map((row, idx) => {
-              const amt = Number(row.amount) || 0;
-              const tendered = row.cashTendered.trim() ? Number(row.cashTendered) : amt;
-              const change = row.channel === 'CASH' && tendered > amt ? roundCurrency(tendered - amt) : 0;
-              return (
-                <div
-                  key={row.id}
-                  className="rounded border border-border bg-card p-3 flex flex-col gap-2.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <Select
-                        value={row.channel}
-                        onValueChange={(v) =>
-                          updateRow(row.id, {
-                            channel: v as PosPaymentChannel,
-                            cashTendered: v === 'CASH' ? row.amount : '',
-                          })
-                        }
-                      >
-                        <SelectTrigger className="h-8 text-xs">
-                          <span className="flex items-center gap-1.5">
-                            {row.channel === 'CASH' ? (
-                              <Banknote className="w-3.5 h-3.5 text-muted-foreground" />
-                            ) : row.channel === 'CARD' ? (
-                              <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
-                            ) : (
-                              <Smartphone className="w-3.5 h-3.5 text-muted-foreground" />
-                            )}
-                            <SelectValue />
-                          </span>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {CHANNEL_OPTIONS.map((opt) => (
-                            <SelectItem key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="w-32">
-                      <Input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        value={row.amount}
-                        onChange={(e) => updateRow(row.id, { amount: e.target.value })}
-                        placeholder="Amount"
-                        aria-label={`Tender ${idx + 1} amount`}
-                        className="h-8 text-xs font-mono-tabular"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fillRemaining(row.id)}
-                      className="h-8 px-2 text-[11px]"
-                    >
-                      Fill
-                    </Button>
-                    {rows.length > 2 && (
+            <div className="rounded bg-surface-low border border-border px-3 py-2 flex items-center justify-between text-xs">
+              <div>
+                <span className="text-muted-foreground">Allocated </span>
+                <span className="font-mono-tabular font-semibold text-foreground">
+                  {formatKsh(allocatedTotal)}
+                </span>
+                <span className="text-muted-foreground"> / {formatKsh(totalDue)}</span>
+              </div>
+              <span
+                className={cn(
+                  'font-mono-tabular font-semibold',
+                  isBalanced
+                    ? 'text-success'
+                    : remaining > 0
+                      ? 'text-foreground'
+                      : 'text-destructive',
+                )}
+              >
+                {isBalanced
+                  ? 'Balanced'
+                  : remaining > 0
+                    ? `${formatKsh(remaining)} left`
+                    : `Over by ${formatKsh(Math.abs(remaining))}`}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              {rows.map((row, idx) => {
+                const amt = Number(row.amount) || 0;
+                const tendered = row.cashTendered.trim() ? Number(row.cashTendered) : amt;
+                const change = row.channel === 'CASH' && tendered > amt ? roundCurrency(tendered - amt) : 0;
+                return (
+                  <div
+                    key={row.id}
+                    className="rounded border border-border bg-card p-2.5 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <Select
+                          value={row.channel}
+                          onValueChange={(v) =>
+                            updateRow(row.id, {
+                              channel: v as PosPaymentChannel,
+                              cashTendered: v === 'CASH' ? row.amount : '',
+                            })
+                          }
+                        >
+                          <SelectTrigger className="h-8 text-xs">
+                            <span className="flex items-center gap-1.5">
+                              {row.channel === 'CASH' ? (
+                                <Banknote className="w-3.5 h-3.5 text-muted-foreground" />
+                              ) : row.channel === 'CARD' ? (
+                                <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
+                              ) : (
+                                <Smartphone className="w-3.5 h-3.5 text-muted-foreground" />
+                              )}
+                              <SelectValue />
+                            </span>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {CHANNEL_OPTIONS.map((opt) => (
+                              <SelectItem
+                                key={opt.value}
+                                value={opt.value}
+                                disabled={opt.value === 'MPESA_STK' && !mpesaEnabled}
+                              >
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="w-28 shrink-0">
+                        <Input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={row.amount}
+                          onChange={(e) => updateRow(row.id, { amount: e.target.value })}
+                          placeholder="Amount"
+                          aria-label={`Tender ${idx + 1} amount`}
+                          className="h-8 text-xs font-mono-tabular"
+                        />
+                      </div>
                       <Button
                         type="button"
                         variant="outline"
-                        size="icon-sm"
-                        onClick={() => removeRow(row.id)}
-                        aria-label={`Remove tender ${idx + 1}`}
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        size="sm"
+                        onClick={() => fillRemaining(row.id)}
+                        className="h-8 px-2 text-[11px] shrink-0"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        Fill
                       </Button>
+                      {rows.length > 2 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => removeRow(row.id)}
+                          aria-label={`Remove tender ${idx + 1}`}
+                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+
+                    {row.channel === 'CASH' && (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 flex-1">
+                          <Label htmlFor={`cash-t-${row.id}`} className="text-[11px] shrink-0">
+                            Tendered
+                          </Label>
+                          <Input
+                            id={`cash-t-${row.id}`}
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={row.cashTendered}
+                            onChange={(e) => updateRow(row.id, { cashTendered: e.target.value })}
+                            placeholder={row.amount || '0'}
+                            className="h-7 text-xs font-mono-tabular"
+                          />
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-muted-foreground shrink-0">
+                          Change: <strong className="text-foreground">{formatKsh(change)}</strong>
+                        </span>
+                      </div>
+                    )}
+
+                    {row.channel === 'MPESA_STK' && (
+                      <div className="flex flex-col gap-1">
+                        <Input
+                          type="tel"
+                          value={row.phoneNumber}
+                          onChange={(e) => updateRow(row.id, { phoneNumber: e.target.value })}
+                          placeholder="Customer M-Pesa phone (e.g. 0712345678)"
+                          aria-label={`Tender ${idx + 1} M-Pesa STK phone`}
+                          className="h-8 text-xs font-mono-tabular"
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Sends an STK PIN prompt for {formatKsh(amt)} after charging the split.
+                        </p>
+                      </div>
+                    )}
+
+                    {(row.channel === 'MPESA_MANUAL' ||
+                      row.channel === 'AIRTEL_MONEY' ||
+                      row.channel === 'CARD') && (
+                      <Input
+                        type="text"
+                        value={row.reference}
+                        onChange={(e) => updateRow(row.id, { reference: e.target.value })}
+                        placeholder={
+                          row.channel === 'CARD'
+                            ? 'Card auth / approval code (optional)'
+                            : 'Confirmation code (required)'
+                        }
+                        className="h-8 text-xs font-mono-tabular uppercase"
+                      />
                     )}
                   </div>
+                );
+              })}
+            </div>
 
-                  {row.channel === 'CASH' && (
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 flex-1">
-                        <Label htmlFor={`cash-t-${row.id}`} className="text-[11px] shrink-0">
-                          Tendered
-                        </Label>
-                        <Input
-                          id={`cash-t-${row.id}`}
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={row.cashTendered}
-                          onChange={(e) => updateRow(row.id, { cashTendered: e.target.value })}
-                          placeholder={row.amount || '0'}
-                          className="h-7 text-xs font-mono-tabular"
-                        />
-                      </div>
-                      <span className="font-mono-tabular text-[11px] text-muted-foreground shrink-0">
-                        Change: <strong className="text-foreground">{formatKsh(change)}</strong>
-                      </span>
-                    </div>
-                  )}
+            {stkCount > 0 && stkAmount > 0 && (
+              <p className="text-[11px] text-muted-foreground rounded border border-primary/20 bg-primary/5 px-2.5 py-1.5">
+                Other tenders record immediately, then an M-Pesa STK prompt for{' '}
+                <strong className="text-foreground font-mono-tabular">{formatKsh(stkAmount)}</strong>{' '}
+                is sent to the customer handset.
+              </p>
+            )}
 
-                  {row.channel === 'MPESA_STK' && (
-                    <Input
-                      type="tel"
-                      value={row.phoneNumber}
-                      onChange={(e) => updateRow(row.id, { phoneNumber: e.target.value })}
-                      placeholder="Customer M-Pesa phone (e.g. 0712345678)"
-                      className="h-8 text-xs font-mono-tabular"
-                    />
-                  )}
+            {rows.length < 6 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={addRow}
+                className="self-start h-8"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Add Payment Method</span>
+              </Button>
+            )}
 
-                  {(row.channel === 'MPESA_MANUAL' ||
-                    row.channel === 'AIRTEL_MONEY' ||
-                    row.channel === 'CARD') && (
-                    <Input
-                      type="text"
-                      value={row.reference}
-                      onChange={(e) => updateRow(row.id, { reference: e.target.value })}
-                      placeholder={
-                        row.channel === 'CARD'
-                          ? 'Card auth / approval code (optional)'
-                          : 'Confirmation code (required)'
-                      }
-                      className="h-8 text-xs font-mono-tabular uppercase"
-                    />
-                  )}
-                </div>
-              );
-            })}
+            {requiresManagerPin && (
+              <div className="space-y-1">
+                <Label htmlFor="split-manager-pin" className="flex items-center gap-1.5 text-xs">
+                  <ShieldCheck className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  <span>Manager PIN (manual discount / override applied)</span>
+                </Label>
+                <Input
+                  id="split-manager-pin"
+                  type="password"
+                  value={managerPin}
+                  onChange={(e) => setManagerPin(e.target.value)}
+                  placeholder="Enter Supervisor PIN"
+                  className="font-mono-tabular h-9"
+                  required
+                />
+              </div>
+            )}
+
+            {error && (
+              <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-2.5 py-2">
+                {error}
+              </p>
+            )}
           </div>
 
-          {rows.length < 6 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={addRow}
-              className="self-start"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Add Payment Method</span>
-            </Button>
-          )}
-
-          {requiresManagerPin && (
-            <div className="space-y-1.5">
-              <Label htmlFor="split-manager-pin" className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                <span>Manager PIN (manual discount / override applied)</span>
-              </Label>
-              <Input
-                id="split-manager-pin"
-                type="password"
-                value={managerPin}
-                onChange={(e) => setManagerPin(e.target.value)}
-                placeholder="Enter Supervisor PIN"
-                className="font-mono-tabular"
-                required
-              />
-            </div>
-          )}
-
-          {error && (
-            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-              {error}
-            </p>
-          )}
-
-          <DialogFooter className="-mx-6 -mb-6 mt-1">
+          <DialogFooter className="p-3">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>

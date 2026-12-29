@@ -400,6 +400,37 @@ export class PricingEngineService {
       if (item.status === ItemStatus.ARCHIVED) {
         throw new BadRequestException(`Archived item "${item.sku}" cannot be quoted.`);
       }
+      if (direction === PriceBookDirection.SALES && item.type === ItemType.RAW_MATERIAL) {
+        const metaObj =
+          item.metadata && typeof item.metadata === "object" && !Array.isArray(item.metadata)
+            ? (item.metadata as Record<string, unknown>)
+            : null;
+        const erpMeta =
+          metaObj?.erp && typeof metaObj.erp === "object" && !Array.isArray(metaObj.erp)
+            ? (metaObj.erp as Record<string, unknown>)
+            : null;
+        const channelFlags =
+          erpMeta?.channelFlags &&
+          typeof erpMeta.channelFlags === "object" &&
+          !Array.isArray(erpMeta.channelFlags)
+            ? (erpMeta.channelFlags as Record<string, unknown>)
+            : null;
+        const fulfillmentRules =
+          erpMeta?.fulfillmentRules &&
+          typeof erpMeta.fulfillmentRules === "object" &&
+          !Array.isArray(erpMeta.fulfillmentRules)
+            ? (erpMeta.fulfillmentRules as Record<string, unknown>)
+            : null;
+        const isSellableRaw =
+          item.visibleInPos === true &&
+          fulfillmentRules?.hideFromPos !== true &&
+          channelFlags?.posCheckout === true;
+        if (!isSellableRaw) {
+          throw new BadRequestException(
+            `Raw material "${item.sku}" is not marked sellable and cannot be sold.`,
+          );
+        }
+      }
       if (lineReq.quantity < 1) {
         throw new BadRequestException("Line quantity must be >= 1.");
       }

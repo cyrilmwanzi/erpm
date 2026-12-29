@@ -94,6 +94,7 @@ const createItemSchema = z.object({
   expiryCriticalDays: z.number().int().min(0).max(3650).nullable().optional(),
   lotAllocationStrategy: lotAllocationStrategyEnum.optional(),
   isBundle: z.boolean().optional(),
+  visibleInPos: z.boolean().optional(),
   variantKind: z
     .enum([ItemVariantKind.STANDARD, ItemVariantKind.TEMPLATE])
     .optional(),
@@ -122,6 +123,7 @@ const updateItemSchema = z.object({
   expiryCriticalDays: z.number().int().min(0).max(3650).nullable().optional(),
   lotAllocationStrategy: lotAllocationStrategyEnum.optional(),
   isBundle: z.boolean().optional(),
+  visibleInPos: z.boolean().optional(),
   tags: tagsSchema.optional(),
   metadata: metadataSchema.optional(),
   expectedVersion: z.number().int().min(1).optional(),

@@ -42,6 +42,7 @@ export interface CreateItemInput {
   expiryCriticalDays?: number | null;
   lotAllocationStrategy?: LotAllocationStrategy;
   isBundle?: boolean;
+  visibleInPos?: boolean;
   variantKind?: "STANDARD" | "TEMPLATE";
   tags?: string[];
   metadata?: Record<string, unknown> | null;
@@ -68,6 +69,7 @@ export interface UpdateItemInput {
   expiryCriticalDays?: number | null;
   lotAllocationStrategy?: LotAllocationStrategy;
   isBundle?: boolean;
+  visibleInPos?: boolean;
   tags?: string[];
   metadata?: Record<string, unknown> | null;
   expectedVersion?: number;
@@ -241,6 +243,10 @@ export class ItemsService {
       ? (input.allowNegativeStock ?? false)
       : false;
     const reorderPoint = trackInventory ? (input.reorderPoint ?? null) : null;
+    const resolvedVisibleInPos =
+      input.visibleInPos !== undefined
+        ? input.visibleInPos
+        : input.type !== ItemType.RAW_MATERIAL;
 
     try {
       const result = await this.prismaService.raw.$transaction(async (tx) => {
@@ -275,6 +281,7 @@ export class ItemsService {
             expiryCriticalDays,
             lotAllocationStrategy,
             isBundle: input.isBundle ?? false,
+            visibleInPos: resolvedVisibleInPos,
             variantKind,
             tags: normalizedTags,
             metadata: toNullableJsonInput(normalizedMetadata),
@@ -303,6 +310,7 @@ export class ItemsService {
           expiryCriticalDays: { from: null, to: item.expiryCriticalDays },
           lotAllocationStrategy: { from: null, to: item.lotAllocationStrategy },
           isBundle: { from: null, to: item.isBundle },
+          visibleInPos: { from: null, to: item.visibleInPos },
           variantKind: { from: null, to: item.variantKind },
           tags: { from: null, to: item.tags },
           metadata: { from: null, to: item.metadata },
@@ -593,6 +601,7 @@ export class ItemsService {
           expiryCriticalDays: number | null;
           lotAllocationStrategy: LotAllocationStrategy;
           isBundle: boolean;
+          visibleInPos: boolean;
           tags: string[];
           metadata: Prisma.JsonValue | null;
         } = {
@@ -651,6 +660,13 @@ export class ItemsService {
               : existing.lotAllocationStrategy,
           isBundle:
             input.isBundle !== undefined ? input.isBundle : existing.isBundle,
+          visibleInPos:
+            input.visibleInPos !== undefined
+              ? input.visibleInPos
+              : existing.type !== ItemType.RAW_MATERIAL &&
+                  input.type === ItemType.RAW_MATERIAL
+                ? false
+                : existing.visibleInPos,
           tags:
             input.tags !== undefined ? normalizeTags(input.tags) : existing.tags,
           metadata:
@@ -682,6 +698,7 @@ export class ItemsService {
           "expiryCriticalDays",
           "lotAllocationStrategy",
           "isBundle",
+          "visibleInPos",
           "tags",
           "metadata",
         ] as const;

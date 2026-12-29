@@ -646,12 +646,27 @@ function mapApiItemToCatalogItem(
     serviceDurationMins: erpMeta.serviceDurationMins ?? (erpType === 'service' ? 45 : undefined),
     slaTier: erpMeta.slaTier ?? (erpType === 'service' ? 'Same-Day Flagship SLA' : undefined),
     serviceConfig: erpMeta.serviceConfig,
-    channelFlags: erpMeta.channelFlags ?? {
-      posCheckout: true,
-      b2bPortal: true,
-      trackSerialLot: false,
-      allowBackorder: apiItem.allowNegativeStock,
-    },
+    channelFlags: erpMeta.channelFlags
+      ? {
+          ...erpMeta.channelFlags,
+          posCheckout:
+            erpType === 'raw_material'
+              ? Boolean(
+                  erpMeta.channelFlags.posCheckout &&
+                    erpMeta.fulfillmentRules?.hideFromPos !== true &&
+                    (apiItem as { visibleInPos?: boolean }).visibleInPos !== false,
+                )
+              : erpMeta.channelFlags.posCheckout,
+        }
+      : {
+          posCheckout:
+            erpType === 'raw_material'
+              ? false
+              : (apiItem as { visibleInPos?: boolean }).visibleInPos !== false,
+          b2bPortal: true,
+          trackSerialLot: false,
+          allowBackorder: apiItem.allowNegativeStock,
+        },
     fulfillmentRules: erpMeta.fulfillmentRules,
     recentUpdates: mapRevisionsToUpdates(context?.revisions),
   };
@@ -936,6 +951,34 @@ export async function createCatalogEntry(
         ? 'raw-material'
         : 'sellable';
 
+  const isRawMaterial = input.type === 'raw_material';
+  const rawMaterialSellable =
+    isRawMaterial &&
+    input.channelFlags?.posCheckout === true &&
+    input.fulfillmentRules?.hideFromPos !== true;
+  const resolvedVisibleInPos = isRawMaterial
+    ? rawMaterialSellable
+    : input.channelFlags?.posCheckout !== false;
+  const normalizedChannelFlags = input.channelFlags
+    ? {
+        ...input.channelFlags,
+        posCheckout: isRawMaterial ? rawMaterialSellable : input.channelFlags.posCheckout,
+      }
+    : isRawMaterial
+      ? {
+          posCheckout: false,
+          b2bPortal: false,
+          trackSerialLot: false,
+          allowBackorder: false,
+        }
+      : undefined;
+  const normalizedFulfillmentRules = isRawMaterial
+    ? {
+        ...input.fulfillmentRules,
+        hideFromPos: !rawMaterialSellable,
+      }
+    : input.fulfillmentRules;
+
   const metadata = mergeErpMetadata(null, {
     category: input.category,
     barcode: input.barcode?.trim() || undefined,
@@ -952,8 +995,8 @@ export async function createCatalogEntry(
     slaTier: input.type === 'service' ? input.slaTier : undefined,
     serviceConfig: input.type === 'service' ? input.serviceConfig : undefined,
     bundleAssembly: input.type === 'bundle' ? (input.bundleAssembly ?? 'virtual') : undefined,
-    channelFlags: input.channelFlags,
-    fulfillmentRules: input.fulfillmentRules,
+    channelFlags: normalizedChannelFlags,
+    fulfillmentRules: normalizedFulfillmentRules,
     itemUsage,
   });
 
@@ -969,7 +1012,7 @@ export async function createCatalogEntry(
     costPriceCents: dollarsToCents(input.costBasis),
     trackInventory: apiShape.trackInventory,
     allowNegativeStock: apiShape.trackInventory
-      ? Boolean(input.channelFlags?.allowBackorder)
+      ? Boolean(normalizedChannelFlags?.allowBackorder)
       : false,
     reorderPoint: apiShape.trackInventory ? Math.max(0, Math.round(input.reorderPoint)) : null,
     ...(apiShape.trackInventory && input.targetStockQty !== undefined
@@ -991,6 +1034,7 @@ export async function createCatalogEntry(
       ? { lotAllocationStrategy: input.lotAllocationStrategy }
       : {}),
     isBundle: apiShape.isBundle,
+    visibleInPos: resolvedVisibleInPos,
     variantKind: 'STANDARD',
     metadata,
     reason: 'Created via Scace ERP',
@@ -1196,6 +1240,15 @@ export async function updateCatalogEntry(
           ? patch.wholesalePrice
           : undefined;
 
+    const nextFulfillmentRules =
+      currentItem.type === 'raw_material' && patch.channelFlags !== undefined
+        ? {
+            ...currentItem.fulfillmentRules,
+            ...patch.fulfillmentRules,
+            hideFromPos: !patch.channelFlags.posCheckout,
+          }
+        : patch.fulfillmentRules;
+
     const mergedMetadata = mergeErpMetadata(currentItem.metadata, {
       category: patch.category,
       barcode:
@@ -1227,7 +1280,7 @@ export async function updateCatalogEntry(
       serviceConfig: patch.serviceConfig,
       bundleAssembly: patch.bundleAssembly,
       channelFlags: patch.channelFlags,
-      fulfillmentRules: patch.fulfillmentRules,
+      fulfillmentRules: nextFulfillmentRules,
     });
 
     const updatePayload: Parameters<ScaceSdk['items']['updateItem']>[1] = {
@@ -1273,6 +1326,10 @@ export async function updateCatalogEntry(
           ? trackInventory
             ? Boolean(patch.channelFlags.allowBackorder)
             : false
+          : undefined,
+      visibleInPos:
+        patch.channelFlags !== undefined
+          ? Boolean(patch.channelFlags.posCheckout)
           : undefined,
       metadata: mergedMetadata,
       expectedVersion,

@@ -115,15 +115,15 @@ export function CameraScannerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[480px]">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[480px] p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle>Barcode Scanner</DialogTitle>
           <DialogDescription>
             Camera viewfinder · USB HID wedge · Manual EAN-13 / SKU entry
           </DialogDescription>
         </DialogHeader>
 
-        <div className="p-6 flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           <div className="relative h-48 rounded border border-border bg-primary/5 overflow-hidden flex items-center justify-center">
             {cameraStatus === 'active' ? (
               <video
@@ -189,7 +189,7 @@ export function CameraScannerDialog({
           </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="p-3">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>

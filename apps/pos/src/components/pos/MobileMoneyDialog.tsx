@@ -310,8 +310,8 @@ export function MobileMoneyDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[460px] p-4 gap-3">
+        <DialogHeader className="gap-1">
           <DialogTitle>
             {step === 'pending-stk' ? 'Awaiting M-Pesa PIN Confirmation' : 'Mobile Money Checkout'}
           </DialogTitle>
@@ -321,7 +321,7 @@ export function MobileMoneyDialog({
         </DialogHeader>
 
         {step === 'pending-stk' && pendingStk ? (
-          <div className="p-6 flex flex-col gap-4">
+          <div className="flex flex-col gap-3">
             <div className="p-3.5 rounded border border-border bg-surface-low flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-medium text-foreground">
@@ -429,7 +429,7 @@ export function MobileMoneyDialog({
               </div>
             )}
 
-            <DialogFooter className="-mx-6 -mb-6 mt-1">
+            <DialogFooter className="p-3">
               <Button
                 type="button"
                 variant="outline"
@@ -442,7 +442,7 @@ export function MobileMoneyDialog({
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <div className="p-3 rounded border border-border bg-surface-low flex items-center justify-between">
               <span className="text-xs font-medium text-muted-foreground">Total Amount Due</span>
               <span className="font-display text-lg font-semibold text-foreground tabular-nums">
@@ -627,7 +627,7 @@ export function MobileMoneyDialog({
               </p>
             )}
 
-            <DialogFooter className="-mx-6 -mb-6 mt-2">
+            <DialogFooter className="p-3">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
