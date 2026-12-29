@@ -1,5 +1,11 @@
 # @scace/docs
 
+## 1.2.18
+
+### Patch Changes
+
+- e33e523: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.17
 
 ### Patch Changes
