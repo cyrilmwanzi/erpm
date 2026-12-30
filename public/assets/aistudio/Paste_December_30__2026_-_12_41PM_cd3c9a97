@@ -1,0 +1,401 @@
+Run bun --filter pos lint
+pos prelint: Exited with code 0
+pos lint: Found 0 warnings and 0 errors.
+pos lint: Finished in 14ms on 48 files with 96 rules using 4 threads.
+pos lint: Exited with code 0
+pos pretest: Exited with code 0
+pos test: 
+pos test:  RUN  v5.1.2 /home/runner/work/erpm/erpm/apps/pos
+pos test: 
+pos test:  ✓ src/test/webIndexedDbBackend.test.ts (9 tests) 171ms
+pos test:  ✓ src/test/scaceIntegration.test.tsx (19 tests) 1492ms
+pos test:  ✓ src/test/posViews.test.tsx (9 tests) 1627ms
+pos test:    ✓ Scace POS UI views (9)
+pos test:      ✓ switches to Preorders & Custom Orders tab in ReceiptsView and creates/records deposits 628ms
+pos test:  ❯ src/test/splitDiscountsRefunds.test.tsx (6 tests | 1 failed) 1144ms
+pos test:    ❯ POS split payments, discounts, overrides, and partial refunds (6)
+pos test:      ✓ DiscountDialog requires manager PIN and applies percent/fixed discount and line override 441ms
+pos test:      ✓ SplitPaymentDialog balances Cash + M-Pesa Manual tenders and forwards manager PIN when required 137ms
+pos test:      ✓ ReceiptsView partial refund enforces manager PIN and submits per-line RESTOCK/DAMAGED dispositions 394ms
+pos test:      ✓ scaceBridge.checkoutSplit forwards tenders, cartDiscount, line manualDiscount, and managerPin 13ms
+pos test:      × SplitPaymentDialog supports Cash + M-Pesa STK quick split and respects mpesaEnabled=false 154ms
+pos test:      ✓ scaceBridge.checkoutSplit returns the STK leg amount (not full order total) in PENDING_MPESA 2ms
+pos test:  ✓ src/test/utils.test.ts (9 tests) 27ms
+pos test:  ✓ src/test/variantAttributePicker.test.tsx (2 tests) 217ms
+pos test:  ✓ src/test/sentry.test.tsx (2 tests) 85ms
+pos test: 
+pos test: ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+pos test: 
+pos test:  FAIL  src/test/splitDiscountsRefunds.test.tsx > POS split payments, discounts, overrides, and partial refunds > SplitPaymentDialog supports Cash + M-Pesa STK quick split and respects mpesaEnabled=false
+pos test: TestingLibraryElementError: Unable to find an accessible element with the role "button" and name `/charge ksh 1,000/i`
+pos test: 
+pos test: Here are the accessible roles:
+pos test: 
+pos test:   dialog:
+pos test: 
+pos test:   Name "Split Payment":
+pos test:   <div
+pos test:     aria-describedby="base-ui-_r_19_"
+pos test:     aria-labelledby="base-ui-_r_18_"
+pos test:     class="fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 sm:max-w-xl p-4 gap-3"
+pos test:     data-base-ui-focusable=""
+pos test:     data-open=""
+pos test:     data-slot="dialog-content"
+pos test:     id="_r_16_"
+pos test:     role="dialog"
+pos test:     style="--nested-dialogs: 0;"
+pos test:     tabindex="-1"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   heading:
+pos test: 
+pos test:   Name "Split Payment":
+pos test:   <h2
+pos test:     class="text-base leading-none font-medium"
+pos test:     data-slot="dialog-title"
+pos test:     id="base-ui-_r_18_"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   paragraph:
+pos test: 
+pos test:   Name "":
+pos test:   <p
+pos test:     class="text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground"
+pos test:     data-slot="dialog-description"
+pos test:     id="base-ui-_r_19_"
+pos test:   />
+pos test: 
+pos test:   Name "":
+pos test:   <p
+pos test:     class="text-[11px] text-muted-foreground"
+pos test:   />
+pos test: 
+pos test:   Name "":
+pos test:   <p
+pos test:     class="text-[11px] text-muted-foreground rounded border border-primary/20 bg-primary/5 px-2.5 py-1.5"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   button:
+pos test: 
+pos test:   Name "Cash + M-Pesa STK":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/80 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Cash + M-Pesa Manual":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Cash + Card":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Fill":
+pos test:   <button
+pos test:     class="group/button inline-flex items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-8 px-2 text-[11px] shrink-0"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Fill":
+pos test:   <button
+pos test:     class="group/button inline-flex items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-8 px-2 text-[11px] shrink-0"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Add Payment Method":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 self-start h-8"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Cancel":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center rounded-lg border bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "Charge Split & Send STK":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground hover:bg-primary/80 h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2"
+pos test:     data-slot="button"
+pos test:     tabindex="0"
+pos test:     type="submit"
+pos test:   />
+pos test: 
+pos test:   Name "Close":
+pos test:   <button
+pos test:     class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50 size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg absolute top-2 right-2"
+pos test:     data-slot="dialog-close"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   combobox:
+pos test: 
+pos test:   Name "":
+pos test:   <button
+pos test:     aria-expanded="false"
+pos test:     aria-haspopup="listbox"
+pos test:     class="flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 h-8 text-xs"
+pos test:     data-size="default"
+pos test:     data-slot="select-trigger"
+pos test:     id="base-ui-_r_1a_"
+pos test:     role="combobox"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   Name "":
+pos test:   <button
+pos test:     aria-expanded="false"
+pos test:     aria-haspopup="listbox"
+pos test:     class="flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 h-8 text-xs"
+pos test:     data-size="default"
+pos test:     data-slot="select-trigger"
+pos test:     id="base-ui-_r_1f_"
+pos test:     role="combobox"
+pos test:     tabindex="0"
+pos test:     type="button"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   spinbutton:
+pos test: 
+pos test:   Name "Tender 1 amount":
+pos test:   <input
+pos test:     aria-label="Tender 1 amount"
+pos test:     class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"
+pos test:     data-slot="input"
+pos test:     id="base-ui-_r_1d_"
+pos test:     min="0.01"
+pos test:     placeholder="Amount"
+pos test:     step="0.01"
+pos test:     type="number"
+pos test:     value="500"
+pos test:   />
+pos test: 
+pos test:   Name "Tendered":
+pos test:   <input
+pos test:     class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-7 text-xs font-mono-tabular"
+pos test:     data-slot="input"
+pos test:     id="cash-t-t-1"
+pos test:     min="0"
+pos test:     placeholder="500"
+pos test:     step="0.01"
+pos test:     type="number"
+pos test:     value="500"
+pos test:   />
+pos test: 
+pos test:   Name "Tender 2 amount":
+pos test:   <input
+pos test:     aria-label="Tender 2 amount"
+pos test:     class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"
+pos test:     data-slot="input"
+pos test:     id="base-ui-_r_1i_"
+pos test:     min="0.01"
+pos test:     placeholder="Amount"
+pos test:     step="0.01"
+pos test:     type="number"
+pos test:     value="500"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   strong:
+pos test: 
+pos test:   Name "":
+pos test:   <strong
+pos test:     class="text-foreground"
+pos test:   />
+pos test: 
+pos test:   Name "":
+pos test:   <strong
+pos test:     class="text-foreground font-mono-tabular"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test:   textbox:
+pos test: 
+pos test:   Name "Tender 2 M-Pesa STK phone":
+pos test:   <input
+pos test:     aria-label="Tender 2 M-Pesa STK phone"
+pos test:     class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"
+pos test:     data-slot="input"
+pos test:     id="base-ui-_r_1k_"
+pos test:     placeholder="Customer M-Pesa phone (e.g. 0712345678)"
+pos test:     type="tel"
+pos test:     value="0712345678"
+pos test:   />
+pos test: 
+pos test:   --------------------------------------------------
+pos test: 
+pos test: Ignored nodes: comments, script, style
+pos test: <body
+pos test:   style="overflow: hidden;"
+pos test: >
+pos test:   <div
+pos test:     aria-hidden="true"
+pos test:     data-base-ui-inert=""
+pos test:   />
+pos test:   <div
+pos test:     data-base-ui-portal=""
+pos test:     data-slot="dialog-portal"
+pos test:     id="_r_17_"
+pos test:   >
+pos test:     <div
+pos test:       aria-hidden="true"
+pos test:       data-base-ui-inert=""
+pos test:       role="presentation"
+pos test:       style="position: fixed; inset: 0px; user-select: none;"
+pos test:     />
+pos test:     <div
+pos test:       aria-hidden="true"
+pos test:       class="fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+pos test:       data-base-ui-inert=""
+pos test:       data-open=""
+pos test:       data-slot="dialog-overlay"
+pos test:       role="presentation"
+pos test:       style="user-select: none;"
+pos test:     />
+pos test:     <span
+pos test:       aria-hidden="true"
+pos test:       data-base-ui-focus-guard=""
+pos test:       data-base-ui-inert=""
+pos test:       data-type="inside"
+pos test:       style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0px; padding: 0px; width: 1px; height: 1px; margin: 0px; position: fixed; top: 0px; left: 0px;"
+pos test:       tabindex="0"
+pos test:     />
+pos test:     <div
+pos test:       aria-describedby="base-ui-_r_19_"
+pos test:       aria-labelledby="base-ui-_r_18_"
+pos test:       class="fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 sm:max-w-xl p-4 gap-3"
+pos test:       data-base-ui-focusable=""
+pos test:       data-open=""
+pos test:       data-slot="dialog-content"
+pos test:       id="_r_16_"
+pos test:       role="dialog"
+pos test:       style="--nested-dialogs: 0;"
+pos test:       tabindex="-1"
+pos test:     >
+pos test:       <div
+pos test:         class="flex flex-col gap-1"
+pos test:         data-slot="dialog-header"
+pos test:       >
+pos test:         <h2
+pos test:           class="text-base leading-none font-medium"
+pos test:           data-slot="dialog-title"
+pos test:           id="base-ui-_r_18_"
+pos test:         >
+pos test:           Split Payment
+pos test:         </h2>
+pos test:         <p
+pos test:           class="text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground"
+pos test:           data-slot="dialog-description"
+pos test:           id="base-ui-_r_19_"
+pos test:         >
+pos test:           #POS-9002
+pos test:            · Total Due 
+pos test:           Ksh 1,000.00
+pos test:         </p>
+pos test:       </div>
+pos test:       <form
+pos test:         class="flex flex-col gap-3"
+pos test:       >
+pos test:         <div
+pos test:           class="flex flex-col gap-3 max-h-[65vh] overflow-y-auto pr-0.5"
+pos test:         >
+pos test:           <div
+pos test:             class="flex flex-wrap items-center gap-1.5"
+pos test:           >
+pos test:             <span
+pos test:               class="text-[11px] font-medium text-muted-foreground mr-1"
+pos test:             >
+pos test:               Quick split:
+pos test:             </span>
+pos test:             <button
+pos test:               class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/80 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"
+pos test:               data-slot="button"
+pos test:               tabindex="0"
+pos test:               type="button"
+pos test:             >
+pos test:               <svg
+pos test:                 aria-hidden="true"
+pos test:                 class="lucide lucide-smartphone w-3 h-3"
+pos test:                 fill="none"
+pos test:                 height="24"
+pos test:                 stroke="currentColor"
+pos test:                 stroke-linecap="round"
+pos test:                 stroke-linejoin="round"
+pos test:                 stroke-width="2"
+pos test:                 viewBox="0 0 24 24"
+pos test:                 width="24"
+pos test:                 xmlns="http://www.w3.org/2000/svg"
+pos test:               >
+pos test:                 <rect
+pos test:                   height="20"
+pos test:                   rx="2"
+pos test:                   ry="2"
+pos test:                   width="14"
+pos test:                   x="5"
+pos test:                   y="2"
+pos test:                 />
+pos test:                 <path
+pos test:                   d="M12 18h.01"
+pos test:                 />
+pos test:               </svg>
+pos test:               <span>
+pos test:                 Cash + M-Pesa STK
+pos test:               </span>
+pos test:             </button>
+pos test:             <button
+pos test:               class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input d...
+pos test:  ❯ Object.getElementError ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:37:19
+pos test:  ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+pos test:  ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+pos test:  ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+pos test:  ❯ src/test/splitDiscountsRefunds.test.tsx:294:28
+pos test:     292|     expect(screen.getByText(/sends an stk pin prompt for/i)).toBeInThe…
+pos test:     293|
+pos test:     294|     fireEvent.click(screen.getByRole('button', { name: /charge ksh 1,0…
+pos test:        |                            ^
+pos test:     295|
+pos test:     296|     await waitFor(() =>
+pos test: 
+pos test: ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+pos test: 
+pos test: 
+pos test:  Test Files  1 failed | 6 passed (7)
+pos test:       Tests  1 failed | 55 passed (56)
+pos test:    Start at  15:41:34
+pos test:    Duration  5.40s (tests 33%, environment 30%, import 15%, transform 12%, setup 10%)
+pos test: 
+pos test: Environment  jsdom was created 7 times · 4.39s total, 30% of tracked time
+pos test:              create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+pos test:              learn more: https://vitest.dev/guide/improving-performance#test-environments
+pos test: 
+pos test: 
+pos test: ::error file=/home/runner/work/erpm/erpm/apps/pos/src/test/splitDiscountsRefunds.test.tsx,title=src/test/splitDiscountsRefunds.test.tsx > POS split payments%2C discounts%2C overrides%2C and partial refunds > SplitPaymentDialog supports Cash + M-Pesa STK quick split and respects mpesaEnabled=false,line=294,column=28::TestingLibraryElementError: Unable to find an accessible element with the role "button" and name `/charge ksh 1,000/i`%0A%0AHere are the accessible roles:%0A%0A  dialog:%0A%0A  Name "Split Payment":%0A  <div%0A    aria-describedby="base-ui-_r_19_"%0A    aria-labelledby="base-ui-_r_18_"%0A    class="fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%25-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 sm:max-w-xl p-4 gap-3"%0A    data-base-ui-focusable=""%0A    data-open=""%0A    data-slot="dialog-content"%0A    id="_r_16_"%0A    role="dialog"%0A    style="--nested-dialogs: 0;"%0A    tabindex="-1"%0A  />%0A%0A  --------------------------------------------------%0A  heading:%0A%0A  Name "Split Payment":%0A  <h2%0A    class="text-base leading-none font-medium"%0A    data-slot="dialog-title"%0A    id="base-ui-_r_18_"%0A  />%0A%0A  --------------------------------------------------%0A  paragraph:%0A%0A  Name "":%0A  <p%0A    class="text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground"%0A    data-slot="dialog-description"%0A    id="base-ui-_r_19_"%0A  />%0A%0A  Name "":%0A  <p%0A    class="text-[11px] text-muted-foreground"%0A  />%0A%0A  Name "":%0A  <p%0A    class="text-[11px] text-muted-foreground rounded border border-primary/20 bg-primary/5 px-2.5 py-1.5"%0A  />%0A%0A  --------------------------------------------------%0A  button:%0A%0A  Name "Cash + M-Pesa STK":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/80 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Cash + M-Pesa Manual":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Cash + Card":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Fill":%0A  <button%0A    class="group/button inline-flex items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-8 px-2 text-[11px] shrink-0"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Fill":%0A  <button%0A    class="group/button inline-flex items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-8 px-2 text-[11px] shrink-0"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Add Payment Method":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 self-start h-8"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Cancel":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center rounded-lg border bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2"%0A    data-slot="button"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "Charge Split & Send STK":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground hover:bg-primary/80 h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2"%0A    data-slot="button"%0A    tabindex="0"%0A    type="submit"%0A  />%0A%0A  Name "Close":%0A  <button%0A    class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50 size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg absolute top-2 right-2"%0A    data-slot="dialog-close"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  --------------------------------------------------%0A  combobox:%0A%0A  Name "":%0A  <button%0A    aria-expanded="false"%0A    aria-haspopup="listbox"%0A    class="flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 h-8 text-xs"%0A    data-size="default"%0A    data-slot="select-trigger"%0A    id="base-ui-_r_1a_"%0A    role="combobox"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  Name "":%0A  <button%0A    aria-expanded="false"%0A    aria-haspopup="listbox"%0A    class="flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:rounded-[min(var(--radius-md),10px)] *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 h-8 text-xs"%0A    data-size="default"%0A    data-slot="select-trigger"%0A    id="base-ui-_r_1f_"%0A    role="combobox"%0A    tabindex="0"%0A    type="button"%0A  />%0A%0A  --------------------------------------------------%0A  spinbutton:%0A%0A  Name "Tender 1 amount":%0A  <input%0A    aria-label="Tender 1 amount"%0A    class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"%0A    data-slot="input"%0A    id="base-ui-_r_1d_"%0A    min="0.01"%0A    placeholder="Amount"%0A    step="0.01"%0A    type="number"%0A    value="500"%0A  />%0A%0A  Name "Tendered":%0A  <input%0A    class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-7 text-xs font-mono-tabular"%0A    data-slot="input"%0A    id="cash-t-t-1"%0A    min="0"%0A    placeholder="500"%0A    step="0.01"%0A    type="number"%0A    value="500"%0A  />%0A%0A  Name "Tender 2 amount":%0A  <input%0A    aria-label="Tender 2 amount"%0A    class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"%0A    data-slot="input"%0A    id="base-ui-_r_1i_"%0A    min="0.01"%0A    placeholder="Amount"%0A    step="0.01"%0A    type="number"%0A    value="500"%0A  />%0A%0A  --------------------------------------------------%0A  strong:%0A%0A  Name "":%0A  <strong%0A    class="text-foreground"%0A  />%0A%0A  Name "":%0A  <strong%0A    class="text-foreground font-mono-tabular"%0A  />%0A%0A  --------------------------------------------------%0A  textbox:%0A%0A  Name "Tender 2 M-Pesa STK phone":%0A  <input%0A    aria-label="Tender 2 M-Pesa STK phone"%0A    class="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 transition-colors outline-none file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 h-8 text-xs font-mono-tabular"%0A    data-slot="input"%0A    id="base-ui-_r_1k_"%0A    placeholder="Customer M-Pesa phone (e.g. 0712345678)"%0A    type="tel"%0A    value="0712345678"%0A  />%0A%0A  --------------------------------------------------%0A%0AIgnored nodes: comments, script, style%0A<body%0A  style="overflow: hidden;"%0A>%0A  <div%0A    aria-hidden="true"%0A    data-base-ui-inert=""%0A  />%0A  <div%0A    data-base-ui-portal=""%0A    data-slot="dialog-portal"%0A    id="_r_17_"%0A  >%0A    <div%0A      aria-hidden="true"%0A      data-base-ui-inert=""%0A      role="presentation"%0A      style="position: fixed; inset: 0px; user-select: none;"%0A    />%0A    <div%0A      aria-hidden="true"%0A      class="fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"%0A      data-base-ui-inert=""%0A      data-open=""%0A      data-slot="dialog-overlay"%0A      role="presentation"%0A      style="user-select: none;"%0A    />%0A    <span%0A      aria-hidden="true"%0A      data-base-ui-focus-guard=""%0A      data-base-ui-inert=""%0A      data-type="inside"%0A      style="clip-path: inset(50%25); overflow: hidden; white-space: nowrap; border: 0px; padding: 0px; width: 1px; height: 1px; margin: 0px; position: fixed; top: 0px; left: 0px;"%0A      tabindex="0"%0A    />%0A    <div%0A      aria-describedby="base-ui-_r_19_"%0A      aria-labelledby="base-ui-_r_18_"%0A      class="fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%25-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 sm:max-w-xl p-4 gap-3"%0A      data-base-ui-focusable=""%0A      data-open=""%0A      data-slot="dialog-content"%0A      id="_r_16_"%0A      role="dialog"%0A      style="--nested-dialogs: 0;"%0A      tabindex="-1"%0A    >%0A      <div%0A        class="flex flex-col gap-1"%0A        data-slot="dialog-header"%0A      >%0A        <h2%0A          class="text-base leading-none font-medium"%0A          data-slot="dialog-title"%0A          id="base-ui-_r_18_"%0A        >%0A          Split Payment%0A        </h2>%0A        <p%0A          class="text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground"%0A          data-slot="dialog-description"%0A          id="base-ui-_r_19_"%0A        >%0A          #POS-9002%0A           · Total Due %0A          Ksh 1,000.00%0A        </p>%0A      </div>%0A      <form%0A        class="flex flex-col gap-3"%0A      >%0A        <div%0A          class="flex flex-col gap-3 max-h-[65vh] overflow-y-auto pr-0.5"%0A        >%0A          <div%0A            class="flex flex-wrap items-center gap-1.5"%0A          >%0A            <span%0A              class="text-[11px] font-medium text-muted-foreground mr-1"%0A            >%0A              Quick split:%0A            </span>%0A            <button%0A              class="group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 bg-primary text-primary-foreground hover:bg-primary/80 gap-1 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 h-7 px-2.5 text-[11px]"%0A              data-slot="button"%0A              tabindex="0"%0A              type="button"%0A            >%0A              <svg%0A                aria-hidden="true"%0A                class="lucide lucide-smartphone w-3 h-3"%0A                fill="none"%0A                height="24"%0A                stroke="currentColor"%0A                stroke-linecap="round"%0A                stroke-linejoin="round"%0A                stroke-width="2"%0A                viewBox="0 0 24 24"%0A                width="24"%0A                xmlns="http://www.w3.org/2000/svg"%0A              >%0A                <rect%0A                  height="20"%0A                  rx="2"%0A                  ry="2"%0A                  width="14"%0A                  x="5"%0A                  y="2"%0A                />%0A                <path%0A                  d="M12 18h.01"%0A                />%0A              </svg>%0A              <span>%0A                Cash + M-Pesa STK%0A              </span>%0A            </button>%0A            <button%0A              class="group/button inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input d...%0A ❯ Object.getElementError ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:37:19%0A ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:76:38%0A ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:52:17%0A ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:95:19%0A ❯ src/test/splitDiscountsRefunds.test.tsx:294:28%0A%0A
+pos test: Exited with code 1
+Error: Process completed with exit code 1.

@@ -291,7 +291,7 @@ describe('POS split payments, discounts, overrides, and partial refunds', () => 
     expect(phoneInput).toHaveValue('0712345678');
     expect(screen.getByText(/sends an stk pin prompt for/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /charge ksh 1,000/i }));
+    fireEvent.click(screen.getByRole('button', { name: /charge split & send stk/i }));
 
     await waitFor(() =>
       expect(onConfirm).toHaveBeenCalledWith(
