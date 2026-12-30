@@ -189,7 +189,7 @@ function SignUpPage() {
                 2. Dedicated Organization Workspace
               </p>
               <p className="font-body text-body-sm text-light-on-primary-container">
-                Reserve your app.scace.io subdomain, currency &amp; modules
+                Configure your organization on app.scace.io, currency &amp; modules
               </p>
             </div>
           </div>

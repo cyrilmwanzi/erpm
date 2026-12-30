@@ -13,6 +13,7 @@ import {
   extractRedirectSearchParam,
   formatAuthError,
   getBrowserSdk,
+  getTenantAppDomain,
   sanitizeRedirectUrl,
   type FormattedAuthError,
   type MeProfile,
@@ -59,6 +60,7 @@ function CreateOrganizationPage() {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<FormattedAuthError | null>(null);
   const [summary, setSummary] = useState<OrganizationCreatorSummary | null>(null);
+  const tenantAppDomain = getTenantAppDomain();
 
   const handleSummaryChange = useCallback(
     (next: OrganizationCreatorSummary) => {
@@ -128,7 +130,7 @@ function CreateOrganizationPage() {
           : "Tenant Provisioning"
       }
       panelTitle="Launch your dedicated Scace organization workspace."
-      panelDescription="Reserve your unique app.scace.io subdomain, configure operational modules and regional defaults, and open your tenant app immediately."
+      panelDescription={`Create your organization, configure operational modules and regional defaults, and open your workspace on ${tenantAppDomain} immediately.`}
       panelFooterLeft="MULTI-TENANT ISOLATION · 14-DAY TRIAL"
       formMaxWidthClass="max-w-[540px]"
       panelBody={
@@ -146,7 +148,7 @@ function CreateOrganizationPage() {
               Workspace URL
             </span>
             <span className="font-mono text-mono-sm text-light-on-primary truncate">
-              {summary?.tenantUrl || "https://your-org.app.scace.io"}
+              {summary?.tenantUrl || `https://${tenantAppDomain}`}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
@@ -235,7 +237,7 @@ function CreateOrganizationPage() {
           Create your organization
         </h2>
         <p className="font-body text-body-md text-light-on-surface-variant">
-          Configure your workspace name, subdomain slug, modules, currency, and timezone.
+          Configure your workspace name, unique slug, modules, currency, and timezone.
         </p>
       </div>
 

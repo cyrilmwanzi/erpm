@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CURRENCY_OPTIONS,
-  TENANT_APP_DOMAIN,
   buildTenantAppUrl,
   detectBrowserTimezone,
   formatAuthError,
   getBrowserSdk,
+  getTenantAppDomain,
   getTimezoneOptions,
   sanitizeSlugInput,
   slugifyOrganizationName,
@@ -109,6 +109,7 @@ export function OrganizationCreatorForm({
     () => getTimezoneOptions(detectedTimezone),
     [detectedTimezone],
   );
+  const tenantAppDomain = useMemo(() => getTenantAppDomain(), []);
 
   const [name, setName] = useState(initialName);
   const [slug, setSlug] = useState(() => slugifyOrganizationName(initialName));
@@ -138,9 +139,7 @@ export function OrganizationCreatorForm({
 
   const cleanName = name.trim();
   const cleanSlug = slug.trim().toLowerCase();
-  const tenantUrl = cleanSlug
-    ? `https://${cleanSlug}.${TENANT_APP_DOMAIN}`
-    : `https://your-org.${TENANT_APP_DOMAIN}`;
+  const tenantUrl = buildTenantAppUrl(cleanSlug);
 
   useEffect(() => {
     onSummaryChange?.({
@@ -168,7 +167,7 @@ export function OrganizationCreatorForm({
 
     if (!cleanSlug) {
       setSlugStatus("idle");
-      setSlugFeedback("Choose a subdomain slug for your organization workspace.");
+      setSlugFeedback("Choose a unique slug for your organization workspace.");
       return;
     }
 
@@ -180,7 +179,7 @@ export function OrganizationCreatorForm({
     }
 
     setSlugStatus("checking");
-    setSlugFeedback(`Checking ${validation.cleanSlug}.${TENANT_APP_DOMAIN}...`);
+    setSlugFeedback(`Checking availability for "${validation.cleanSlug}"...`);
 
     const timer = window.setTimeout(async () => {
       try {
@@ -191,9 +190,7 @@ export function OrganizationCreatorForm({
         if (checkSeqRef.current !== seq) return;
         if (result?.status) {
           setSlugStatus("available");
-          setSlugFeedback(
-            `Available at https://${validation.cleanSlug}.${TENANT_APP_DOMAIN}`,
-          );
+          setSlugFeedback(`Slug "${validation.cleanSlug}" is available.`);
         } else {
           setSlugStatus("taken");
           setSlugFeedback("This workspace slug is already in use.");
@@ -294,7 +291,7 @@ export function OrganizationCreatorForm({
 
     if (slugStatus === "taken") {
       setError({
-        message: `The slug "${slugValidation.cleanSlug}" is already taken. Choose a different subdomain.`,
+        message: `The slug "${slugValidation.cleanSlug}" is already taken. Choose a different workspace slug.`,
         needsEmailVerification: false,
       });
       return;
@@ -408,7 +405,7 @@ export function OrganizationCreatorForm({
       setSubmitStep(
         redirectTo
           ? "Redirecting to destination..."
-          : `Launching ${resolvedSlug}.${TENANT_APP_DOMAIN}...`,
+          : `Launching ${tenantAppDomain}...`,
       );
       onSuccess?.(outcome);
 
@@ -488,7 +485,7 @@ export function OrganizationCreatorForm({
             <span>
               {redirectTo
                 ? "Continue to Workspace"
-                : `Open ${provisioned.organization.slug}.${TENANT_APP_DOMAIN}`}
+                : `Open ${tenantAppDomain}`}
             </span>
             <span
               className="material-symbols-outlined text-[18px]"
@@ -566,29 +563,21 @@ export function OrganizationCreatorForm({
           ) : null}
         </div>
 
-        <div className="flex items-stretch rounded border border-light-outline-variant bg-light-surface-container-low focus-within:bg-light-surface-container-lowest focus-within:border-light-primary transition-colors duration-100 overflow-hidden">
-          <span className="px-2.5 py-2 font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container border-r border-light-outline-variant select-none flex items-center shrink-0">
-            https://
-          </span>
-          <input
-            id="create-org-slug"
-            type="text"
-            value={slug}
-            onChange={(e) => handleSlugChange(e.target.value)}
-            placeholder="Scace-operations"
-            required
-            minLength={2}
-            maxLength={48}
-            spellCheck={false}
-            autoCapitalize="none"
-            autoComplete="off"
-            aria-describedby="create-org-slug-status"
-            className="flex-1 min-w-0 px-2.5 py-2 bg-transparent font-mono text-mono-sm text-light-on-surface focus:outline-none"
-          />
-          <span className="px-2.5 py-2 font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container border-l border-light-outline-variant select-none flex items-center shrink-0">
-            .{TENANT_APP_DOMAIN}
-          </span>
-        </div>
+        <input
+          id="create-org-slug"
+          type="text"
+          value={slug}
+          onChange={(e) => handleSlugChange(e.target.value)}
+          placeholder="scace-operations"
+          required
+          minLength={2}
+          maxLength={48}
+          spellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          aria-describedby="create-org-slug-status"
+          className="w-full px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-low font-mono text-mono-sm text-light-on-surface focus:bg-light-surface-container-lowest focus:border-light-primary focus:outline-none transition-colors duration-100"
+        />
 
         <div
           id="create-org-slug-status"
@@ -648,7 +637,7 @@ export function OrganizationCreatorForm({
           ) : (
             <span className="font-body text-body-sm text-light-on-surface-variant">
               {slugFeedback ||
-                `Your workspace opens at https://<slug>.${TENANT_APP_DOMAIN}`}
+                `Your workspace opens at https://${tenantAppDomain}`}
             </span>
           )}
         </div>

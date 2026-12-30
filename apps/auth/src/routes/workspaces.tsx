@@ -40,6 +40,7 @@ function WorkspacesPage() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
+  const [openingOrgId, setOpeningOrgId] = useState<string | null>(null);
   const [processingInviteId, setProcessingInviteId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -104,6 +105,23 @@ function WorkspacesPage() {
       setError(formatAuthError(err));
     } finally {
       setSwitchingOrgId(null);
+    }
+  }
+
+  async function handleOpenWorkspace(orgId: string, tenantUrl: string) {
+    setOpeningOrgId(orgId);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      if (profile?.activeOrganizationId !== orgId) {
+        const sdk = getBrowserSdk();
+        await sdk.auth.setActiveOrganization({ organizationId: orgId });
+        sdk.setOrganizationId(orgId);
+      }
+      window.location.assign(tenantUrl);
+    } catch (err) {
+      setError(formatAuthError(err));
+      setOpeningOrgId(null);
     }
   }
 
@@ -402,7 +420,7 @@ function WorkspacesPage() {
                 Create a new organization
               </h3>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Reserve your {getTenantAppDomain()} subdomain and launch your tenant workspace.
+                Create your organization and launch your workspace on {getTenantAppDomain()}.
               </p>
             </div>
             <Link
@@ -538,6 +556,7 @@ function WorkspacesPage() {
           {profile.organizations.map((org) => {
             const isActive = profile.activeOrganizationId === org.id;
             const isSwitching = switchingOrgId === org.id;
+            const isOpening = openingOrgId === org.id;
             const isProvisioningCrm = provisioningCrmOrgId === org.id;
             const isOrgAdmin =
               org.role.includes("owner") || org.role.includes("admin");
@@ -572,7 +591,7 @@ function WorkspacesPage() {
                     ) : null}
                   </div>
                   <p className="font-mono text-mono-sm text-light-on-surface-variant mt-0.5 truncate">
-                    {org.slug}.{getTenantAppDomain()} · role: {org.role}
+                    {org.slug} · role: {org.role}
                   </p>
                   {profile.crmPlatformConfigured || crmStatus !== "NOT_PROVISIONED" ? (
                     <p
@@ -613,12 +632,14 @@ function WorkspacesPage() {
                           : "Provision CRM"}
                     </button>
                   ) : null}
-                  <a
-                    href={tenantUrl}
-                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 transition-colors duration-100"
+                  <button
+                    type="button"
+                    disabled={isOpening || isSwitching}
+                    onClick={() => void handleOpenWorkspace(org.id, tenantUrl)}
+                    className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-md whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors duration-100"
                   >
-                    Open App
-                  </a>
+                    {isOpening ? "Opening..." : "Open App"}
+                  </button>
                   <button
                     type="button"
                     disabled={isSwitching}
@@ -648,7 +669,7 @@ function WorkspacesPage() {
             No organizations found
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Create your organization workspace with a custom {getTenantAppDomain()} subdomain or accept an invite to begin.
+            Create your organization workspace on {getTenantAppDomain()} or accept an invite to begin.
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Link

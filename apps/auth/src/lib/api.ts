@@ -587,13 +587,8 @@ export function validateTenantSlug(rawSlug: string): {
   return { valid: true, cleanSlug };
 }
 
-export function buildTenantAppUrl(slug: string): string {
-  const tenantDomain = getTenantAppDomain();
-  const validation = validateTenantSlug(slug);
-  if (!validation.valid) {
-    return `https://${tenantDomain}`;
-  }
-  return `https://${validation.cleanSlug}.${tenantDomain}`;
+export function buildTenantAppUrl(_slug?: string): string {
+  return `https://${getTenantAppDomain()}`;
 }
 
 export function buildCustomerPortalUrl(slug: string, path = ""): string {
