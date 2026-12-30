@@ -11,10 +11,16 @@ services:
       - path: ../.env
         required: false
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
-      HOST: ${HOST:-0.0.0.0}
-      PORT: 3000
-      SCACE_API_URL: ${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - NODE_ENV=${NODE_ENV:-production}
+      - HOST=${HOST:-0.0.0.0}
+      - PORT=3000
+      - SCACE_API_URL=${DOCKER_SCACE_API_URL:-${SCACE_API_URL:-${API_URL:-http://api:3000}}}
+      - SCACE_PUBLIC_API_URL
+      - PUBLIC_API_URL
+      - AUTH_PORTAL_URL
+      - SCACE_AUTH_PORTAL_URL
+      - DOCS_URL
+      - APP_URL
     expose:
       - "3000"
     networks:

@@ -83,7 +83,40 @@ function parseOriginEntries(raw) {
     .filter((v) => v.length > 0 && v !== "*");
 }
 
-function getRuntimeConfig() {
+function isInternalDockerUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "host.docker.internal" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return true;
+    }
+    if (!host.includes(".") && !host.includes(":")) {
+      return true;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getRuntimeConfig(requestOrigin) {
   const apiUrl = normalizeApiUrl(
     process.env.SCACE_API_URL || process.env.API_URL || process.env.VITE_API_URL,
   );
@@ -92,9 +125,12 @@ function getRuntimeConfig() {
     process.env.PUBLIC_API_URL ||
     process.env.VITE_API_URL ||
     "";
-  const publicApiUrl = publicApiRaw.trim()
+  const apiIsInternal = isInternalDockerUrl(apiUrl);
+  const explicitPublicApi = publicApiRaw.trim()
     ? normalizeApiUrl(publicApiRaw)
-    : apiUrl;
+    : "";
+  const publicApiUrl = explicitPublicApi || (apiIsInternal ? requestOrigin || "" : apiUrl);
+  const browserApiUrl = explicitPublicApi || (apiIsInternal ? requestOrigin || "" : apiUrl);
   const authPortalUrl = normalizeApiUrl(
     process.env.AUTH_PORTAL_URL || process.env.SCACE_AUTH_PORTAL_URL || "https://auth.scace.io",
   );
@@ -140,7 +176,7 @@ function getRuntimeConfig() {
   );
 
   return {
-    apiUrl,
+    apiUrl: requestOrigin ? browserApiUrl : apiUrl,
     publicApiUrl,
     authPortalUrl,
     tenantAppDomain,
@@ -293,7 +329,7 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      res.end(JSON.stringify(getRuntimeConfig()));
+      res.end(JSON.stringify(getRuntimeConfig(`${proto}://${effectiveHost}`)));
       return;
     }
 
@@ -301,7 +337,10 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/javascript; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, "\\u003c");
+      const serialized = JSON.stringify(getRuntimeConfig(`${proto}://${effectiveHost}`)).replace(
+        /</g,
+        "\\u003c",
+      );
       res.end(`window.__SCACE_RUNTIME_CONFIG__=${serialized};\n`);
       return;
     }

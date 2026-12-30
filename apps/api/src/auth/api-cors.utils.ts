@@ -89,6 +89,7 @@ export function isApiCorsOriginAllowed(
     isOriginAllowedByConfiguredCors(origin, env.BETTER_AUTH_TRUSTED_ORIGINS) ||
     origin === env.AUTH_PORTAL_URL ||
     origin === env.POS_APP_URL ||
+    origin === env.PRODUCTION_APP_URL ||
     origin === "https://app.scace.io" ||
     origin === "https://pos.scace.io" ||
     origin === "https://production.scace.io" ||

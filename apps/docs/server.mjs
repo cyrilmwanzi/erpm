@@ -48,7 +48,40 @@ for (const envCandidate of [
 const clientDir = path.resolve(__dirname, "dist/client");
 const serverEntryPath = path.resolve(__dirname, "dist/server/server.js");
 
-function getRuntimeConfig() {
+function isInternalDockerUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "host.docker.internal" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return true;
+    }
+    if (!host.includes(".") && !host.includes(":")) {
+      return true;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getRuntimeConfig(requestOrigin) {
   const apiUrl = (
     process.env.SCACE_API_URL?.trim() ||
     process.env.API_URL?.trim() ||
@@ -56,12 +89,16 @@ function getRuntimeConfig() {
     process.env.SCACE_DEFAULT_API_URL?.trim() ||
     "http://127.0.0.1:3002"
   ).replace(/\/+$/, "");
-  const publicApiUrl = (
+  const explicitPublicApiUrl = (
     process.env.SCACE_PUBLIC_API_URL?.trim() ||
     process.env.PUBLIC_API_URL?.trim() ||
+    process.env.VITE_SCACE_PUBLIC_API_URL?.trim() ||
     process.env.VITE_API_URL?.trim() ||
     ""
   ).replace(/\/+$/, "");
+  const apiIsInternal = isInternalDockerUrl(apiUrl);
+  const publicApiUrl = explicitPublicApiUrl || (apiIsInternal ? requestOrigin || "" : apiUrl);
+  const browserApiUrl = explicitPublicApiUrl || (apiIsInternal ? requestOrigin || "" : apiUrl);
   const authPortalUrl = (
     process.env.AUTH_PORTAL_URL?.trim() ||
     process.env.SCACE_AUTH_BASE_URL?.trim() ||
@@ -81,7 +118,7 @@ function getRuntimeConfig() {
   ).replace(/\/+$/, "");
 
   return {
-    apiUrl,
+    apiUrl: requestOrigin ? browserApiUrl : apiUrl,
     publicApiUrl,
     authPortalUrl,
     docsUrl,
@@ -168,13 +205,32 @@ async function sendWebResponse(res, webResponse) {
 const server = http.createServer(async (req, res) => {
   try {
     const method = req.method || "GET";
-    const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const forwardedProto = req.headers["x-forwarded-proto"];
+    const proto =
+      typeof forwardedProto === "string" && forwardedProto.trim().length > 0
+        ? forwardedProto.split(",")[0].trim()
+        : "http";
+    const forwardedHost = req.headers["x-forwarded-host"];
+    const effectiveHost =
+      typeof forwardedHost === "string" && forwardedHost.trim().length > 0
+        ? forwardedHost.split(",")[0].trim()
+        : req.headers.host || `localhost:${port}`;
+    const requestOrigin = `${proto}://${effectiveHost}`;
+    const reqUrl = new URL(req.url || "/", requestOrigin);
     const pathname = reqUrl.pathname;
 
     if (pathname === "/healthz") {
+      const cfg = getRuntimeConfig();
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
-      res.end(JSON.stringify({ status: "ok", service: "@scace/docs", apiTarget }));
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          service: "@scace/docs",
+          apiTarget,
+          publicApiUrl: cfg.publicApiUrl,
+        }),
+      );
       return;
     }
 
@@ -182,7 +238,7 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      res.end(JSON.stringify(getRuntimeConfig()));
+      res.end(JSON.stringify(getRuntimeConfig(requestOrigin)));
       return;
     }
 
@@ -190,7 +246,7 @@ const server = http.createServer(async (req, res) => {
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/javascript; charset=utf-8");
       res.setHeader("Cache-Control", "no-store");
-      const serialized = JSON.stringify(getRuntimeConfig()).replace(/</g, "\\u003c");
+      const serialized = JSON.stringify(getRuntimeConfig(requestOrigin)).replace(/</g, "\\u003c");
       res.end(`window.__SCACE_DOCS_RUNTIME_CONFIG__=${serialized};\n`);
       return;
     }
@@ -199,11 +255,19 @@ const server = http.createServer(async (req, res) => {
       const targetUrl = `${apiTarget}${reqUrl.pathname}${reqUrl.search}`;
       const forwardHeaders = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
-        if (!value || key.toLowerCase() === "host" || key.toLowerCase() === "connection") {
+        const lower = key.toLowerCase();
+        if (
+          !value ||
+          lower === "host" ||
+          lower === "connection" ||
+          lower === "content-length"
+        ) {
           continue;
         }
         forwardHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
       }
+      forwardHeaders.set("x-forwarded-host", effectiveHost);
+      forwardHeaders.set("x-forwarded-proto", proto);
 
       const body =
         method !== "GET" && method !== "HEAD"
