@@ -148,7 +148,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex h-full flex-col bg-card text-foreground">
       <div className="flex h-14 items-center gap-2.5 border-b border-border px-3.5 shrink-0">
         <img
-          src="/assets/aistudio/logo_bb241547.jpeg"
+          src="/android-chrome-512x512.png"
           alt="Scace Production"
           className="h-7 w-7 rounded-[5px] object-cover bg-black border border-border shrink-0 shadow-xs"
         />

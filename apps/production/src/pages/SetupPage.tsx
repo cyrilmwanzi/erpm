@@ -104,7 +104,7 @@ export function SetupPage() {
       <header className="flex h-14 items-center justify-between border-b border-border bg-card px-6">
         <div className="flex items-center gap-2.5">
           <img
-            src="/assets/aistudio/logo_bb241547.jpeg"
+            src="/logo.png"
             alt="Scace Production"
             className="h-7 w-7 rounded-[5px] object-cover bg-black border border-border shrink-0 shadow-xs"
           />

@@ -103,7 +103,7 @@ export function PrintDocumentModal({
             <div className="flex items-start justify-between gap-4 border-b-2 border-[#1a1b23] pb-3">
               <div className="flex items-start gap-3">
                 <img
-                  src="/assets/aistudio/logo_bb241547.jpeg"
+                  src="/logo.png"
                   alt="Scace"
                   className="h-8 w-8 rounded-[4px] object-cover bg-black shrink-0 mt-0.5 border border-black"
                 />
