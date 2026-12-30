@@ -88,7 +88,7 @@ export function CommandPalette() {
 
     const records: SearchItem[] = isBakery
       ? [
-          ...bakeryOrders.map((o) => ({ group: "Orders", label: `${o.id} · ${o.customer}`, meta: o.status, route: "b-order-detail" as RouteId, entityId: o.id })),
+          ...bakeryOrders.filter((o) => o.status !== "DISPATCHED").map((o) => ({ group: "Orders", label: `${o.id} · ${o.customer}`, meta: o.status, route: "b-order-detail" as RouteId, entityId: o.id })),
           ...bakeryBatches.map((b) => ({ group: "Batches", label: `${b.id} · ${b.product}`, meta: b.status, route: "b-batch-detail" as RouteId, entityId: b.id })),
           ...bakeryRecipes.map((r) => ({ group: "Recipes", label: `${r.id} · ${r.name}`, meta: `${r.hydrationPct}% hydr.`, route: "b-recipe-detail" as RouteId, entityId: r.id })),
           ...bakeryLots.map((l) => ({ group: "Ingredient Lots", label: `${l.id} · ${l.ingredient}`, meta: `${l.qtyOnHand} ${l.unit} · ${l.status}`, route: "b-inventory" as RouteId, entityId: l.id })),
@@ -96,7 +96,7 @@ export function CommandPalette() {
           ...workflows.map((w) => ({ group: "Workflows", label: `${w.id} · ${w.name}`, meta: w.enabled ? "ENABLED" : "PAUSED", route: "f-workflow-detail" as RouteId, entityId: w.id })),
         ]
       : [
-          ...factoryOrders.map((o) => ({ group: "Orders", label: `${o.id} · ${o.customer}`, meta: o.product, route: "f-order-detail" as RouteId, entityId: o.id })),
+          ...factoryOrders.filter((o) => o.status !== "DISPATCHED").map((o) => ({ group: "Orders", label: `${o.id} · ${o.customer}`, meta: o.product, route: "f-order-detail" as RouteId, entityId: o.id })),
           ...factoryBatches.map((b) => ({ group: "Batches", label: `${b.id} · ${b.product}`, meta: b.status, route: "f-batch-detail" as RouteId, entityId: b.id })),
           ...specs.map((s) => ({ group: "Specs & BOMs", label: `${s.id} · ${s.name}`, meta: s.revision, route: "f-spec-detail" as RouteId, entityId: s.id })),
           ...lots.map((l) => ({ group: "Material Lots", label: `${l.id} · ${l.material}`, meta: `${l.qtyOnHand} ${l.unit} · ${l.status}`, route: "f-lot-detail" as RouteId, entityId: l.id })),

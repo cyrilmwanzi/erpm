@@ -1,0 +1,249 @@
+Run mkdir -p release-artifacts
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.3.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+Calculating task graph as no cached configuration is available for tasks: :app:assembleDebug
+
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1797066288435.json
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+A problem occurred configuring root project 'Scace'.
+> Could not resolve all artifacts for configuration 'classpath'.
+   > Could not download symbol-processing-gradle-plugin-2.3.5.jar (com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/2.3.5/symbol-processing-gradle-plugin-2.3.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-gradle-plugin/2.3.5/symbol-processing-gradle-plugin-2.3.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download symbol-processing-api-2.3.5.jar (com.google.devtools.ksp:symbol-processing-api:2.3.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-api/2.3.5/symbol-processing-api-2.3.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-api/2.3.5/symbol-processing-api-2.3.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download symbol-processing-common-deps-2.3.5.jar (com.google.devtools.ksp:symbol-processing-common-deps:2.3.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-common-deps/2.3.5/symbol-processing-common-deps-2.3.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-common-deps/2.3.5/symbol-processing-common-deps-2.3.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-stdlib-jdk8-2.2.10.jar (org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.2.10)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.2.10/kotlin-stdlib-jdk8-2.2.10.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/2.2.10/kotlin-stdlib-jdk8-2.2.10.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-reflect-2.2.21.jar (org.jetbrains.kotlin:kotlin-reflect:2.2.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-reflect/2.2.21/kotlin-reflect-2.2.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-reflect/2.2.21/kotlin-reflect-2.2.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download fus-statistics-gradle-plugin-2.4.21-gradle813.jar (org.jetbrains.kotlin:fus-statistics-gradle-plugin:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.4.21/fus-statistics-gradle-plugin-2.4.21-gradle813.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.4.21/fus-statistics-gradle-plugin-2.4.21-gradle813.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-gradle-plugin-api-2.4.21-gradle813.jar (org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.4.21/kotlin-gradle-plugin-api-2.4.21-gradle813.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.4.21/kotlin-gradle-plugin-api-2.4.21-gradle813.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download compose-compiler-gradle-plugin-2.4.21-gradle813.jar (org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/compose-compiler-gradle-plugin/2.4.21/compose-compiler-gradle-plugin-2.4.21-gradle813.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/compose-compiler-gradle-plugin/2.4.21/compose-compiler-gradle-plugin-2.4.21-gradle813.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-gradle-plugin-2.4.21-gradle813.jar (org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.21/kotlin-gradle-plugin-2.4.21-gradle813.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.21/kotlin-gradle-plugin-2.4.21-gradle813.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-compiler-runner-2.4.21.jar (org.jetbrains.kotlin:kotlin-compiler-runner:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-runner/2.4.21/kotlin-compiler-runner-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-runner/2.4.21/kotlin-compiler-runner-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlinx-coroutines-core-jvm-1.9.0.jar (org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-stdlib-jdk7-2.2.10.jar (org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.2.10)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.2.10/kotlin-stdlib-jdk7-2.2.10.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk7/2.2.10/kotlin-stdlib-jdk7-2.2.10.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-stdlib-2.2.21.jar (org.jetbrains.kotlin:kotlin-stdlib:2.2.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download annotations-13.0.jar (org.jetbrains:annotations:13.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download httpmime-4.5.6.jar (org.apache.httpcomponents:httpmime:4.5.6)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpmime/4.5.6/httpmime-4.5.6.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpmime/4.5.6/httpmime-4.5.6.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download commons-compress-1.27.1.jar (org.apache.commons:commons-compress:1.27.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/apache/commons/commons-compress/1.27.1/commons-compress-1.27.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/apache/commons/commons-compress/1.27.1/commons-compress-1.27.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download commons-io-2.16.1.jar (commons-io:commons-io:2.16.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/commons-io/commons-io/2.16.1/commons-io-2.16.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/commons-io/commons-io/2.16.1/commons-io-2.16.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download asm-commons-9.9.jar (org.ow2.asm:asm-commons:9.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-commons/9.9/asm-commons-9.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-commons/9.9/asm-commons-9.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download asm-util-9.9.jar (org.ow2.asm:asm-util:9.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-util/9.9/asm-util-9.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-util/9.9/asm-util-9.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download asm-analysis-9.9.jar (org.ow2.asm:asm-analysis:9.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-analysis/9.9/asm-analysis-9.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-analysis/9.9/asm-analysis-9.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download asm-tree-9.9.jar (org.ow2.asm:asm-tree:9.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-tree/9.9/asm-tree-9.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm-tree/9.9/asm-tree-9.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download asm-9.9.jar (org.ow2.asm:asm:9.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.9/asm-9.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.9/asm-9.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jaxb-runtime-2.3.2.jar (org.glassfish.jaxb:jaxb-runtime:2.3.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/glassfish/jaxb/jaxb-runtime/2.3.2/jaxb-runtime-2.3.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/glassfish/jaxb/jaxb-runtime/2.3.2/jaxb-runtime-2.3.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jopt-simple-4.9.jar (net.sf.jopt-simple:jopt-simple:4.9)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/net/sf/jopt-simple/jopt-simple/4.9/jopt-simple-4.9.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/net/sf/jopt-simple/jopt-simple/4.9/jopt-simple-4.9.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download javapoet-1.13.0.jar (com.squareup:javapoet:1.13.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/squareup/javapoet/1.13.0/javapoet-1.13.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/squareup/javapoet/1.13.0/javapoet-1.13.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download protobuf-java-util-3.25.5.jar (com.google.protobuf:protobuf-java-util:3.25.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java-util/3.25.5/protobuf-java-util-3.25.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java-util/3.25.5/protobuf-java-util-3.25.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download tink-1.7.0.jar (com.google.crypto.tink:tink:1.7.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/crypto/tink/tink/1.7.0/tink-1.7.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/crypto/tink/tink/1.7.0/tink-1.7.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download protobuf-java-3.25.5.jar (com.google.protobuf:protobuf-java:3.25.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java/3.25.5/protobuf-java-3.25.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/protobuf/protobuf-java/3.25.5/protobuf-java-3.25.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-build-statistics-2.4.21.jar (org.jetbrains.kotlin:kotlin-build-statistics:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-build-statistics/2.4.21/kotlin-build-statistics-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-build-statistics/2.4.21/kotlin-build-statistics-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download gson-2.11.0.jar (com.google.code.gson:gson:2.11.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download tensorflow-lite-metadata-0.2.0.jar (org.tensorflow:tensorflow-lite-metadata:0.2.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/tensorflow/tensorflow-lite-metadata/0.2.0/tensorflow-lite-metadata-0.2.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/tensorflow/tensorflow-lite-metadata/0.2.0/tensorflow-lite-metadata-0.2.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jimfs-1.1.jar (com.google.jimfs:jimfs:1.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/jimfs/jimfs/1.1/jimfs-1.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/jimfs/jimfs/1.1/jimfs-1.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download guava-33.3.1-jre.jar (com.google.guava:guava:33.3.1-jre)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/guava/guava/33.3.1-jre/guava-33.3.1-jre.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/guava/guava/33.3.1-jre/guava-33.3.1-jre.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download dagger-2.28.3.jar (com.google.dagger:dagger:2.28.3)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/dagger/dagger/2.28.3/dagger-2.28.3.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/dagger/dagger/2.28.3/dagger-2.28.3.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download javax.inject-1.jar (javax.inject:javax.inject:1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/javax/inject/javax.inject/1/javax.inject-1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/javax/inject/javax.inject/1/javax.inject-1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kxml2-2.3.0.jar (net.sf.kxml:kxml2:2.3.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download bcpkix-jdk18on-1.79.jar (org.bouncycastle:bcpkix-jdk18on:1.79)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.79/bcpkix-jdk18on-1.79.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.79/bcpkix-jdk18on-1.79.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download bcutil-jdk18on-1.79.jar (org.bouncycastle:bcutil-jdk18on:1.79)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.79/bcutil-jdk18on-1.79.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.79/bcutil-jdk18on-1.79.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download bcprov-jdk18on-1.79.jar (org.bouncycastle:bcprov-jdk18on:1.79)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.79/bcprov-jdk18on-1.79.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.79/bcprov-jdk18on-1.79.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download httpclient-4.5.14.jar (org.apache.httpcomponents:httpclient:4.5.14)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpclient/4.5.14/httpclient-4.5.14.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpclient/4.5.14/httpclient-4.5.14.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download httpcore-4.4.16.jar (org.apache.httpcomponents:httpcore:4.4.16)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpcore/4.4.16/httpcore-4.4.16.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpcore/4.4.16/httpcore-4.4.16.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jna-platform-5.6.0.jar (net.java.dev.jna:jna-platform:5.6.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/net/java/dev/jna/jna-platform/5.6.0/jna-platform-5.6.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/net/java/dev/jna/jna-platform/5.6.0/jna-platform-5.6.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download juniversalchardet-1.0.3.jar (com.googlecode.juniversalchardet:juniversalchardet:1.0.3)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/googlecode/juniversalchardet/juniversalchardet/1.0.3/juniversalchardet-1.0.3.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/googlecode/juniversalchardet/juniversalchardet/1.0.3/juniversalchardet-1.0.3.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download stax-ex-1.8.1.jar (org.jvnet.staxex:stax-ex:1.8.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jvnet/staxex/stax-ex/1.8.1/stax-ex-1.8.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jvnet/staxex/stax-ex/1.8.1/stax-ex-1.8.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jakarta.xml.bind-api-2.3.2.jar (jakarta.xml.bind:jakarta.xml.bind-api:2.3.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/jakarta/xml/bind/jakarta.xml.bind-api/2.3.2/jakarta.xml.bind-api-2.3.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/jakarta/xml/bind/jakarta.xml.bind-api/2.3.2/jakarta.xml.bind-api-2.3.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download txw2-2.3.2.jar (org.glassfish.jaxb:txw2:2.3.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/glassfish/jaxb/txw2/2.3.2/txw2-2.3.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/glassfish/jaxb/txw2/2.3.2/txw2-2.3.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download istack-commons-runtime-3.0.8.jar (com.sun.istack:istack-commons-runtime:3.0.8)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/sun/istack/istack-commons-runtime/3.0.8/istack-commons-runtime-3.0.8.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/sun/istack/istack-commons-runtime/3.0.8/istack-commons-runtime-3.0.8.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download FastInfoset-1.2.16.jar (com.sun.xml.fastinfoset:FastInfoset:1.2.16)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/sun/xml/fastinfoset/FastInfoset/1.2.16/FastInfoset-1.2.16.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/sun/xml/fastinfoset/FastInfoset/1.2.16/FastInfoset-1.2.16.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jakarta.activation-api-1.2.1.jar (jakarta.activation:jakarta.activation-api:1.2.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/jakarta/activation/jakarta.activation-api/1.2.1/jakarta.activation-api-1.2.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/jakarta/activation/jakarta.activation-api/1.2.1/jakarta.activation-api-1.2.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download auto-value-annotations-1.6.2.jar (com.google.auto.value:auto-value-annotations:1.6.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/auto/value/auto-value-annotations/1.6.2/auto-value-annotations-1.6.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/auto/value/auto-value-annotations/1.6.2/auto-value-annotations-1.6.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download error_prone_annotations-2.28.0.jar (com.google.errorprone:error_prone_annotations:2.28.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.28.0/error_prone_annotations-2.28.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.28.0/error_prone_annotations-2.28.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jose4j-0.9.5.jar (org.bitbucket.b_c:jose4j:0.9.5)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/bitbucket/b_c/jose4j/0.9.5/jose4j-0.9.5.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/bitbucket/b_c/jose4j/0.9.5/jose4j-0.9.5.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download slf4j-api-1.7.30.jar (org.slf4j:slf4j-api:1.7.30)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.30/slf4j-api-1.7.30.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.30/slf4j-api-1.7.30.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jdom2-2.0.6.jar (org.jdom:jdom2:2.0.6)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jdom/jdom2/2.0.6/jdom2-2.0.6.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jdom/jdom2/2.0.6/jdom2-2.0.6.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jsr305-3.0.2.jar (com.google.code.findbugs:jsr305:3.0.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download j2objc-annotations-3.0.0.jar (com.google.j2objc:j2objc-annotations:3.0.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download checker-qual-3.43.0.jar (org.checkerframework:checker-qual:3.43.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/checkerframework/checker-qual/3.43.0/checker-qual-3.43.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/checkerframework/checker-qual/3.43.0/checker-qual-3.43.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download flatbuffers-java-1.12.0.jar (com.google.flatbuffers:flatbuffers-java:1.12.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/flatbuffers/flatbuffers-java/1.12.0/flatbuffers-java-1.12.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/flatbuffers/flatbuffers-java/1.12.0/flatbuffers-java-1.12.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download javawriter-2.5.0.jar (com.squareup:javawriter:2.5.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/squareup/javawriter/2.5.0/javawriter-2.5.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/squareup/javawriter/2.5.0/javawriter-2.5.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-gradle-plugin-idea-proto-2.4.21.jar (org.jetbrains.kotlin:kotlin-gradle-plugin-idea-proto:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.4.21/kotlin-gradle-plugin-idea-proto-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.4.21/kotlin-gradle-plugin-idea-proto-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-gradle-plugin-idea-2.4.21.jar (org.jetbrains.kotlin:kotlin-gradle-plugin-idea:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.4.21/kotlin-gradle-plugin-idea-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.4.21/kotlin-gradle-plugin-idea-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-klib-commonizer-api-2.4.21.jar (org.jetbrains.kotlin:kotlin-klib-commonizer-api:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.4.21/kotlin-klib-commonizer-api-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.4.21/kotlin-klib-commonizer-api-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-util-klib-metadata-2.4.21.jar (org.jetbrains.kotlin:kotlin-util-klib-metadata:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.4.21/kotlin-util-klib-metadata-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.4.21/kotlin-util-klib-metadata-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-gradle-plugin-annotations-2.4.21.jar (org.jetbrains.kotlin:kotlin-gradle-plugin-annotations:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.4.21/kotlin-gradle-plugin-annotations-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.4.21/kotlin-gradle-plugin-annotations-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-native-utils-2.4.21.jar (org.jetbrains.kotlin:kotlin-native-utils:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-native-utils/2.4.21/kotlin-native-utils-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-native-utils/2.4.21/kotlin-native-utils-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-tooling-core-2.4.21.jar (org.jetbrains.kotlin:kotlin-tooling-core:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-tooling-core/2.4.21/kotlin-tooling-core-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-tooling-core/2.4.21/kotlin-tooling-core-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-build-tools-api-2.4.21.jar (org.jetbrains.kotlin:kotlin-build-tools-api:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-build-tools-api/2.4.21/kotlin-build-tools-api-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-build-tools-api/2.4.21/kotlin-build-tools-api-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download failureaccess-1.0.2.jar (com.google.guava:failureaccess:1.0.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/guava/failureaccess/1.0.2/failureaccess-1.0.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/guava/failureaccess/1.0.2/failureaccess-1.0.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar (com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download commons-codec-1.17.1.jar (commons-codec:commons-codec:1.17.1)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/commons-codec/commons-codec/1.17.1/commons-codec-1.17.1.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/commons-codec/commons-codec/1.17.1/commons-codec-1.17.1.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download commons-lang3-3.16.0.jar (org.apache.commons:commons-lang3:3.16.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download commons-logging-1.2.jar (commons-logging:commons-logging:1.2)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/commons-logging/commons-logging/1.2/commons-logging-1.2.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/commons-logging/commons-logging/1.2/commons-logging-1.2.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download jna-5.6.0.jar (net.java.dev.jna:jna:5.6.0)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.6.0/jna-5.6.0.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.6.0/jna-5.6.0.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-util-klib-2.4.21.jar (org.jetbrains.kotlin:kotlin-util-klib:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-klib/2.4.21/kotlin-util-klib-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-klib/2.4.21/kotlin-util-klib-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-util-io-2.4.21.jar (org.jetbrains.kotlin:kotlin-util-io:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-io/2.4.21/kotlin-util-io-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-util-io/2.4.21/kotlin-util-io-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+   > Could not download kotlin-daemon-client-2.4.21.jar (org.jetbrains.kotlin:kotlin-daemon-client:2.4.21)
+      > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-daemon-client/2.4.21/kotlin-daemon-client-2.4.21.jar'.
+         > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-daemon-client/2.4.21/kotlin-daemon-client-2.4.21.jar'. Received status code 429 from server: Too Many Requests
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1m 6s
+Configuration cache entry stored.
+Error: Process completed with exit code 1.

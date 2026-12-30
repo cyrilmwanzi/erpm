@@ -37,19 +37,23 @@ export function FactoryOrdersPage() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
-  const pendingCount = factoryOrders.filter((o) => o.status === "PENDING_REVIEW").length;
-  const activeCount = factoryOrders.filter((o) => o.status === "IN_PRODUCTION").length;
-  const holdCount = factoryOrders.filter((o) => o.status === "QC_HOLD").length;
-  const totalUnits = factoryOrders.reduce((s, o) => s + o.qty, 0);
+  const openOrders = useMemo(
+    () => factoryOrders.filter((o) => o.status !== "DISPATCHED"),
+    [factoryOrders],
+  );
+  const pendingCount = openOrders.filter((o) => o.status === "PENDING_REVIEW").length;
+  const activeCount = openOrders.filter((o) => o.status === "IN_PRODUCTION").length;
+  const holdCount = openOrders.filter((o) => o.status === "QC_HOLD").length;
+  const totalUnits = openOrders.reduce((s, o) => s + o.qty, 0);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return factoryOrders.filter((o) => {
+    return openOrders.filter((o) => {
       if (statusFilter !== "ALL" && o.status !== statusFilter) return false;
       if (!q) return true;
       return `${o.id} ${o.customer} ${o.product} ${o.specId}`.toLowerCase().includes(q);
     });
-  }, [factoryOrders, query, statusFilter]);
+  }, [openOrders, query, statusFilter]);
 
   return (
     <div className="space-y-4">
@@ -67,7 +71,7 @@ export function FactoryOrdersPage() {
         <KpiCard
           label="Total Open Volume"
           value={`${totalUnits.toLocaleString()} u`}
-          statusTag={`${factoryOrders.length} ORDERS`}
+          statusTag={`${openOrders.length} ORDERS`}
           statusTone="info"
           subtext={connection.branchName ? `Active location: ${connection.branchName}` : "Across active work centers"}
         />
@@ -181,6 +185,7 @@ export function FactoryOrdersPage() {
 
 export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
   const {
+    connection,
     user,
     factoryOrders,
     factoryBatches,
@@ -197,7 +202,8 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
     dispatchOrderToPickup,
     navigate,
   } = useScace();
-  const order = factoryOrders.find((o) => o.id === orderId) ?? factoryOrders[0];
+  const openOrders = factoryOrders.filter((o) => o.status !== "DISPATCHED");
+  const order = openOrders.find((o) => o.id === orderId) ?? openOrders[0];
   const perms = resolveUserPermissions(user);
 
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -364,7 +370,7 @@ export function FactoryOrderDetailPage({ orderId }: { orderId?: string }) {
       type: "batch-traveler",
       title: `Production Order ${order.id} — ${order.customer}`,
       docCode: order.id,
-      facilityLabel: "SCACE PRODUCTION · NEWARK PLANT",
+      facilityLabel: connection.branchName || connection.orgName || "SCACE PRODUCTION",
       subtitle: `${order.product} · Spec ${order.specId}`,
       meta: [
         { label: "Customer", value: order.customer },

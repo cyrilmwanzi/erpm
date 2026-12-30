@@ -18,7 +18,8 @@ export function FactoryCommandPage() {
   const activeBatches = factoryBatches.filter((b) => b.status === "IN_PRODUCTION");
   const scheduledBatches = factoryBatches.filter((b) => b.status === "SCHEDULED");
   const qcHoldItems = qaInspections.filter((q) => q.status === "QA_HOLD" || q.status === "IN_REVIEW");
-  const pendingOrders = factoryOrders.filter((o) => o.status === "PENDING_REVIEW");
+  const openOrders = factoryOrders.filter((o) => o.status !== "DISPATCHED");
+  const pendingOrders = openOrders.filter((o) => o.status === "PENDING_REVIEW");
   const pendingApprovals = approvals.filter((a) => a.status === "PENDING");
   const criticalLots = lots.filter((l) => l.status === "EXPIRING" || l.status === "LOW_STOCK" || l.status === "QUARANTINE");
   const enabledWorkflows = workflows.filter((w) => w.enabled).length;
@@ -121,7 +122,7 @@ export function FactoryCommandPage() {
           value={pendingOrders.length}
           statusTag="REVIEW"
           statusTone="secondary"
-          subtext={`${factoryOrders.length} total orders`}
+          subtext={`${openOrders.length} open orders`}
           onClick={() => navigate("f-orders")}
         />
         <KpiCard

@@ -301,22 +301,28 @@ export function BakeryOrdersPage() {
   const [channelFilter, setChannelFilter] = useState("ALL");
   const [query, setQuery] = useState("");
 
+  const openOrders = useMemo(
+    () => bakeryOrders.filter((o) => o.status !== "DISPATCHED"),
+    [bakeryOrders],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return bakeryOrders.filter((o) => {
+    return openOrders.filter((o) => {
       if (channelFilter !== "ALL" && o.channel !== channelFilter) return false;
       if (!q) return true;
       return `${o.id} ${o.customer} ${o.routeId} ${o.summaryItems}`.toLowerCase().includes(q);
     });
-  }, [bakeryOrders, channelFilter, query]);
+  }, [openOrders, channelFilter, query]);
 
-  const morningUnits = bakeryOrders
-    .filter((o) => o.dropPeriod === "MORNING")
-    .reduce((sum, o) => sum + o.totalUnits, 0);
-  const middayUnits = bakeryOrders
+  const morningOrders = openOrders.filter((o) => o.dropPeriod === "MORNING");
+  const morningUnits = morningOrders.reduce((sum, o) => sum + o.totalUnits, 0);
+  const middayUnits = openOrders
     .filter((o) => o.dropPeriod !== "MORNING")
     .reduce((sum, o) => sum + o.totalUnits, 0);
-  const qaImpacted = bakeryOrders.filter((o) => o.status === "QA_PENDING").length;
+  const activeAccounts = new Set(openOrders.map((o) => o.customer)).size;
+  const activeRoutes = new Set(openOrders.map((o) => o.routeId).filter((r) => r && r !== "UNASSIGNED")).size;
+  const qaImpacted = openOrders.filter((o) => o.status === "QA_PENDING").length;
 
   return (
     <div className="space-y-4">
@@ -332,9 +338,17 @@ export function BakeryOrdersPage() {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <KpiCard label="Morning Drop (05:30)" value={`${morningUnits.toLocaleString()} units`} subtext="92% baked & cooling" />
+        <KpiCard
+          label="Morning Drop"
+          value={`${morningUnits.toLocaleString()} units`}
+          subtext={`${morningOrders.length} open order${morningOrders.length === 1 ? "" : "s"}`}
+        />
         <KpiCard label="Midday & Event Restock" value={`${middayUnits.toLocaleString()} units`} subtext="In cold retard / prep" />
-        <KpiCard label="Active Wholesale Accounts" value={14} subtext="3 route zones" />
+        <KpiCard
+          label="Active Wholesale Accounts"
+          value={activeAccounts}
+          subtext={`${activeRoutes} assigned route${activeRoutes === 1 ? "" : "s"}`}
+        />
         <KpiCard
           label="QA Hold Impacted"
           value={`${qaImpacted} order${qaImpacted === 1 ? "" : "s"}`}
@@ -349,7 +363,7 @@ export function BakeryOrdersPage() {
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Tabs value={channelFilter} onValueChange={setChannelFilter}>
             <TabsList>
-              <TabsTrigger value="ALL">All Preorders ({bakeryOrders.length})</TabsTrigger>
+              <TabsTrigger value="ALL">All Preorders ({openOrders.length})</TabsTrigger>
               <TabsTrigger value="WHOLESALE">Wholesale</TabsTrigger>
               <TabsTrigger value="CAFE">Café Drops</TabsTrigger>
               <TabsTrigger value="STANDING">Standing</TabsTrigger>
@@ -443,7 +457,8 @@ export function BakeryOrderDetailPage({ orderId }: { orderId?: string }) {
     dispatchOrderToPickup,
     navigate,
   } = useScace();
-  const order = bakeryOrders.find((o) => o.id === orderId) ?? bakeryOrders[0];
+  const openOrders = bakeryOrders.filter((o) => o.status !== "DISPATCHED");
+  const order = openOrders.find((o) => o.id === orderId) ?? openOrders[0];
   const perms = resolveUserPermissions(user);
 
   const [priority, setPriority] = useState<"STANDARD" | "RUSH">("STANDARD");

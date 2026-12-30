@@ -352,7 +352,7 @@ export function FactoryOperatorPage() {
 }
 
 export function FactoryTaskDetailPage({ taskId }: { taskId?: string }) {
-  const { user, operatorTasks, toggleTaskInstruction, updateTaskReading, updateTaskStatus, navigate } = useScace();
+  const { connection, user, operatorTasks, toggleTaskInstruction, updateTaskReading, updateTaskStatus, navigate } = useScace();
   const perms = resolveUserPermissions(user);
   const task = operatorTasks.find((t) => t.id === taskId) ?? operatorTasks[0];
   const [seconds, setSeconds] = useState(task?.elapsedSeconds ?? 0);
@@ -379,7 +379,7 @@ export function FactoryTaskDetailPage({ taskId }: { taskId?: string }) {
       type: "batch-traveler",
       title: `Work Traveler · ${task.id}`,
       docCode: task.batchId,
-      facilityLabel: "SCACE PRODUCTION · NEWARK PLANT",
+      facilityLabel: connection.branchName || connection.orgName || "SCACE PRODUCTION",
       subtitle: `${task.title} · ${task.station}`,
       meta: [
         { label: "Task ID", value: task.id },

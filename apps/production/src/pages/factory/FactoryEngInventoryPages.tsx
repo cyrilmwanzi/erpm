@@ -39,10 +39,10 @@ export function FactoryEngineeringPage() {
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
 
-  const [newId, setNewId] = useState("SPEC-PUMP-40");
+  const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
-  const [newCategory, setNewCategory] = useState("Hydraulic Assembly");
-  const [newOwner, setNewOwner] = useState("R. Patel");
+  const [newCategory, setNewCategory] = useState("");
+  const [newOwner, setNewOwner] = useState(user.name !== "Signed Out" ? user.name : "");
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -62,14 +62,10 @@ export function FactoryEngineeringPage() {
       revision: "Rev 1.0",
       category: newCategory.trim() || "Assembly",
       status: "DRAFT",
-      updatedAt: "Dec 21, 2026",
-      owner: newOwner.trim() || user.name,
-      tolerances: [
-        { param: "Primary Torque", nominal: "42.0 N·m", tol: "±1.5 N·m", method: "Digital Wrench" },
-      ],
-      bom: [
-        { sku: "CMP-1001", material: "Machined Housing Core", qtyPerUnit: "1 ea", lotClass: "CRITICAL" },
-      ],
+      updatedAt: new Date().toISOString().slice(0, 10),
+      owner: newOwner.trim() || (user.name !== "Signed Out" ? user.name : ""),
+      tolerances: [],
+      bom: [],
     });
     setCreateOpen(false);
     setNewName("");
@@ -219,7 +215,7 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
     updateSpec({
       ...draft,
       revision: bumpRevLabel(spec.revision),
-      updatedAt: "Dec 21, 2026",
+      updatedAt: new Date().toISOString().slice(0, 10),
     });
     setEditing(false);
   };
@@ -528,14 +524,14 @@ export function FactoryInventoryPage() {
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [scanningExpiry, setScanningExpiry] = useState(false);
 
-  const [newLotId, setNewLotId] = useState("LOT-9920");
+  const [newLotId, setNewLotId] = useState("");
   const [newMaterial, setNewMaterial] = useState("");
-  const [newSku, setNewSku] = useState("RM-AL-6061");
+  const [newSku, setNewSku] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
-  const [newQty, setNewQty] = useState(400);
+  const [newQty, setNewQty] = useState(0);
   const [newUnit, setNewUnit] = useState("pcs");
-  const [newLocation, setNewLocation] = useState("Rack B-04 · Zone 2");
-  const [newCoa, setNewCoa] = useState("COA-2026-9920");
+  const [newLocation, setNewLocation] = useState("");
+  const [newCoa, setNewCoa] = useState("");
 
   const totalOnHand = lots.reduce((s, l) => s + l.qtyOnHand, 0);
   const quarantineCount = lots.filter((l) => l.status === "QUARANTINE").length;
@@ -572,8 +568,8 @@ export function FactoryInventoryPage() {
       qtyReserved: 0,
       unit: newUnit.trim() || "pcs",
       location: newLocation.trim() || "Receiving Bay",
-      expiresIn: "180 days",
-      receivedAt: "Dec 21, 2026",
+      expiresIn: "—",
+      receivedAt: new Date().toISOString().slice(0, 10),
       status: "AVAILABLE",
       allocations: [],
       coaRef: newCoa.trim() || "COA-PENDING",
@@ -826,7 +822,7 @@ export function FactoryInventoryPage() {
 }
 
 export function FactoryLotDetailPage({ lotId }: { lotId?: string }) {
-  const { lots, navigate } = useScace();
+  const { connection, lots, navigate } = useScace();
   const lot = lots.find((l) => l.id === lotId) ?? lots[0];
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 
@@ -837,7 +833,7 @@ export function FactoryLotDetailPage({ lotId }: { lotId?: string }) {
       type: "lot-label",
       title: lot.material,
       docCode: lot.id,
-      facilityLabel: "SCACE PRODUCTION · NEWARK PLANT",
+      facilityLabel: connection.branchName || connection.orgName || "SCACE PRODUCTION",
       subtitle: `${lot.sku} · ${lot.supplier}`,
       meta: [
         { label: "On Hand", value: `${lot.qtyOnHand} ${lot.unit}` },

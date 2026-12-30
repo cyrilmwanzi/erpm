@@ -617,8 +617,15 @@ function mapOrderTypeValue(raw: unknown): "STANDARD" | "PREORDER" | "CUSTOM" {
   return "STANDARD";
 }
 
+function isCompletedOrderRecord(raw: unknown): boolean {
+  const o = asRec(raw);
+  const st = str(o.status).toUpperCase();
+  const fs = str(asRec(o.fulfillment).status).toUpperCase();
+  return st === "FULFILLED" || st === "COMPLETED" || fs === "COMPLETED";
+}
+
 export function mapOrdersToFactory(rawOrders: unknown[]): FactoryOrder[] {
-  return rawOrders.map((raw) => {
+  return rawOrders.filter((raw) => !isCompletedOrderRecord(raw)).map((raw) => {
     const o = asRec(raw);
     const customer = asRec(o.customer);
     const fulfillment = asRec(o.fulfillment);
@@ -698,7 +705,7 @@ export function mapOrdersToFactory(rawOrders: unknown[]): FactoryOrder[] {
 }
 
 export function mapOrdersToBakery(rawOrders: unknown[]): BakeryOrder[] {
-  return rawOrders.map((raw) => {
+  return rawOrders.filter((raw) => !isCompletedOrderRecord(raw)).map((raw) => {
     const o = asRec(raw);
     const customer = asRec(o.customer);
     const fulfillment = asRec(o.fulfillment);
@@ -797,7 +804,7 @@ export function mapFulfillmentsToFactory(rawFulfillments: unknown[]): Fulfillmen
       product: str(f.orderNumber, str(f.trackingCode, "Fulfillment")),
       qty: `${asArr(f.lines).length || 1} line(s)`,
       carrier: str(asRec(f.carrier).name, str(f.fulfillmentMethod, "Direct")),
-      dock: str(asRec(f.location).name, "Dock 1"),
+      dock: str(asRec(f.location).name, "Unassigned"),
       eta: shortDate(f.scheduledAt ?? f.updatedAt ?? f.createdAt),
       status:
         st === "DELIVERED" || st === "PICKED_UP"

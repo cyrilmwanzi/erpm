@@ -428,7 +428,6 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       branchId: initialPrefs.branchId ?? "",
       branchName: initialPrefs.branchName ?? "",
       tlsPinning: initialPrefs.tlsPinning ?? true,
-      mockMode: false,
     };
   });
 
@@ -1120,7 +1119,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const configureApiBaseUrl = useCallback(async (rawUrl: string): Promise<string> => {
     const normalized = await setDesktopApiBaseUrl(rawUrl);
     connectionRef.current = { ...connectionRef.current, baseUrl: normalized };
-    setConnection((prev) => ({ ...prev, baseUrl: normalized, mockMode: false }));
+    setConnection((prev) => ({ ...prev, baseUrl: normalized }));
     return normalized;
   }, []);
 
@@ -1405,7 +1404,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
 
   const updateConnection = useCallback((patch: Partial<ConnectionConfig>) => {
     setConnection((prev) => {
-      const next = { ...prev, ...patch, mockMode: false };
+      const next = { ...prev, ...patch };
       if (patch.baseUrl) next.baseUrl = normalizeApiBaseUrl(patch.baseUrl);
       connectionRef.current = next;
       return next;
@@ -1493,6 +1492,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             `Order dispatched — Ready for Pickup in POS`,
           );
         } else if (status === "DISPATCHED") {
+          setFactoryOrders((prev) => prev.filter((o) => o.id !== id));
           void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
         } else {
           setFactoryOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
@@ -2057,6 +2057,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         if (order?.orderType === "PREORDER" || order?.orderType === "CUSTOM") {
           void dispatchOrderToPickup(id, "Bakery production complete");
         } else {
+          setBakeryOrders((prev) => prev.filter((o) => o.id !== id));
           void runMutation(() => api.orders.fulfillB2bOrder(id, {}), `Order ${id} fulfilled`);
         }
       } else if (status === "QUEUED") {

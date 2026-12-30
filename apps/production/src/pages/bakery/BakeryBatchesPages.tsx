@@ -252,7 +252,7 @@ export function BakeryBatchesPage() {
                       >
                         {isReleased ? (
                           <span className="text-[11px] font-medium text-success">
-                            Signed · {b.qaSignedBy ?? "S. Chen"}
+                            Signed{b.qaSignedBy ? ` · ${b.qaSignedBy}` : ""}
                           </span>
                         ) : isHold ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-warning hover:underline">
@@ -1028,10 +1028,13 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
                 onChange={(e) => setSplitStation(e.target.value)}
                 className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
               >
-                {bakeryOvens.map((o) => (
-                  <option key={o.id} value={o.equipment}>{o.equipment}</option>
-                ))}
-                <option value="Deck Oven 02 · Hearth B">Deck Oven 02 · Hearth B</option>
+                {bakeryOvens.length === 0 ? (
+                  <option value="">No ovens configured</option>
+                ) : (
+                  bakeryOvens.map((o) => (
+                    <option key={o.id} value={o.equipment}>{o.equipment}</option>
+                  ))
+                )}
               </select>
             </div>
             <DialogFooter>
@@ -1217,12 +1220,15 @@ export function BakeryNewBatchPage() {
                   onChange={(e) => setStation(e.target.value)}
                   className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
                 >
-                  {bakeryOvens.map((o) => (
-                    <option key={o.id} value={o.equipment}>
-                      {o.equipment}
-                    </option>
-                  ))}
-                  <option value="Deck Oven 02 · Hearth B">Deck Oven 02 · Hearth B</option>
+                  {bakeryOvens.length === 0 ? (
+                    <option value="">No ovens configured</option>
+                  ) : (
+                    bakeryOvens.map((o) => (
+                      <option key={o.id} value={o.equipment}>
+                        {o.equipment}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
               <div className="space-y-1.5">

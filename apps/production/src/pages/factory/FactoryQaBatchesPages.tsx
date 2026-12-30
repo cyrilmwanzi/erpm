@@ -129,7 +129,9 @@ export function FactoryQaDetailPage({ batchId }: { batchId?: string }) {
   const qa = qaInspections.find((q) => q.batchId === batchId || q.id === batchId) ?? qaInspections[0];
   const [modalOpen, setModalOpen] = useState(false);
   const [decision, setDecision] = useState<QaInspection["status"]>("RELEASED");
-  const [inspector, setInspector] = useState(qa?.inspector ?? "K. Tanaka");
+  const [inspector, setInspector] = useState(
+    qa?.inspector ?? (user.name !== "Signed Out" ? user.name : ""),
+  );
   const [rationale, setRationale] = useState(qa?.notes ?? "");
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 
@@ -250,13 +252,10 @@ export function FactoryQaDetailPage({ batchId }: { batchId?: string }) {
             </CardHeader>
             <CardContent className="space-y-2 text-xs">
               <div className="rounded-[4px] border border-border bg-background p-2.5">
-                <div className="font-mono text-[10px] text-muted-foreground">PHOTO EVIDENCE · 07:52</div>
-                <div className="font-medium text-foreground mt-0.5">Torque Witness Mark Check (Flange A/B)</div>
-                <div className="text-[11px] text-muted-foreground">Verified by K. Tanaka · LOT-8829</div>
-              </div>
-              <div className="rounded-[4px] border border-border bg-background p-2.5">
                 <div className="font-mono text-[10px] text-muted-foreground">INSPECTOR NOTE</div>
-                <p className="text-[11px] text-foreground mt-0.5">{qa.notes}</p>
+                <p className="text-[11px] text-foreground mt-0.5">
+                  {qa.notes || "No inspection notes recorded yet."}
+                </p>
               </div>
               {!perms.signQa && (
                 <div className="rounded-[4px] border border-warning/40 bg-warning-bg/40 p-2.5 text-[11px] text-warning-fg">
@@ -292,16 +291,13 @@ export function FactoryQaDetailPage({ batchId }: { batchId?: string }) {
               ))}
             </div>
             <div className="space-y-1.5">
-              <Label>Signing Inspector</Label>
-              <select
+              <Label htmlFor="qa-inspector">Signing Inspector</Label>
+              <Input
+                id="qa-inspector"
                 value={inspector}
                 onChange={(e) => setInspector(e.target.value)}
-                className="flex h-8 w-full rounded-[4px] border border-border bg-card px-2.5 text-xs"
-              >
-                <option>K. Tanaka</option>
-                <option>S. Chen</option>
-                <option>M. Alvarez</option>
-              </select>
+                placeholder="Enter inspector name"
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="qa-rationale">Inspector Rationale</Label>
@@ -641,6 +637,7 @@ export function FactoryBatchesPage() {
 
 export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
   const {
+    connection,
     user,
     factoryBatches,
     specs,
@@ -666,7 +663,7 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
       type: "batch-traveler",
       title: `Electronic Batch Record · ${batch.id}`,
       docCode: batch.id,
-      facilityLabel: "SCACE PRODUCTION · NEWARK PLANT",
+      facilityLabel: connection.branchName || connection.orgName || "SCACE PRODUCTION",
       subtitle: `${batch.product} · Spec ${batch.specId} · ${batch.station}`,
       meta: [
         { label: "Order ID", value: batch.orderId },

@@ -816,26 +816,21 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
 export function BakeryCreateRecipeSheetPage() {
   const { createBakeryRecipe, navigate } = useScace();
   const [name, setName] = useState("");
-  const [subtitle, setSubtitle] = useState("Small-batch artisan production formula.");
-  const [id, setId] = useState("RCP-OLV-06");
+  const [subtitle, setSubtitle] = useState("");
+  const [id, setId] = useState("");
   const [category, setCategory] = useState<BakeryRecipe["category"]>("ARTISAN_BREAD");
-  const [hydrationPct, setHydrationPct] = useState(76);
-  const [unitWeightG, setUnitWeightG] = useState(850);
-  const [defaultYield, setDefaultYield] = useState(120);
-  const [yieldUnit, setYieldUnit] = useState("loaves");
-  const [shelfLifeHours, setShelfLifeHours] = useState(72);
-  const [bakeTempC, setBakeTempC] = useState(244);
-  const [bakeMinutes, setBakeMinutes] = useState(34);
-  const [steamSeconds, setSteamSeconds] = useState(12);
-  const [coldProofHours, setColdProofHours] = useState(18);
-  const [allergens, setAllergens] = useState<string[]>(["Wheat"]);
-  const [notes, setNotes] = useState("Score deeply and inject initial hearth steam pulse.");
-  const [ingredients, setIngredients] = useState<{ name: string; spec: string; bakersPct: number; allergen?: string }[]>([
-    { name: "Organic Bread Flour T65", spec: "12.5% protein", bakersPct: 100, allergen: "Wheat" },
-    { name: "Filtered Water", spec: "22 °C tempered", bakersPct: 76 },
-    { name: "Liquid Levain Mother", spec: "100% hydr · pH 4.1", bakersPct: 18, allergen: "Wheat" },
-    { name: "Sea Salt", spec: "Fine Atlantic", bakersPct: 2.1 },
-  ]);
+  const [hydrationPct, setHydrationPct] = useState(0);
+  const [unitWeightG, setUnitWeightG] = useState(0);
+  const [defaultYield, setDefaultYield] = useState(0);
+  const [yieldUnit, setYieldUnit] = useState("units");
+  const [shelfLifeHours, setShelfLifeHours] = useState(0);
+  const [bakeTempC, setBakeTempC] = useState(0);
+  const [bakeMinutes, setBakeMinutes] = useState(0);
+  const [steamSeconds, setSteamSeconds] = useState(0);
+  const [coldProofHours, setColdProofHours] = useState(0);
+  const [allergens, setAllergens] = useState<string[]>([]);
+  const [notes, setNotes] = useState("");
+  const [ingredients, setIngredients] = useState<{ name: string; spec: string; bakersPct: number; allergen?: string }[]>([]);
 
   const totalPct = ingredients.reduce((s, r) => s + (Number(r.bakersPct) || 0), 0);
   const totalDoughKg = (Math.max(1, defaultYield) * Math.max(1, unitWeightG)) / 1000;
@@ -1148,6 +1143,7 @@ export function BakeryCreateRecipeSheetPage() {
 
 export function BakeryInventoryPage() {
   const {
+    connection,
     bakeryLots,
     expiryPolicy,
     expiryLotBuckets,
@@ -1165,16 +1161,16 @@ export function BakeryInventoryPage() {
   const [printDoc, setPrintDoc] = useState<PrintableDocument | null>(null);
 
   // Receive new lot form state
-  const [newLotId, setNewLotId] = useState("LOT-FLR-890");
+  const [newLotId, setNewLotId] = useState("");
   const [newIngredient, setNewIngredient] = useState("");
   const [newCategory, setNewCategory] = useState<BakeryIngredientLot["category"]>("FLOUR");
   const [newSupplier, setNewSupplier] = useState("");
-  const [newLabSpec, setNewLabSpec] = useState("12.6% protein · W300");
-  const [newStorage, setNewStorage] = useState("Silo 01 (Ambient)");
-  const [newQty, setNewQty] = useState(250);
+  const [newLabSpec, setNewLabSpec] = useState("");
+  const [newStorage, setNewStorage] = useState("");
+  const [newQty, setNewQty] = useState(0);
   const [newUnit, setNewUnit] = useState("kg");
-  const [newBestBefore, setNewBestBefore] = useState("2027-03-15");
-  const [newAllergen, setNewAllergen] = useState("Wheat");
+  const [newBestBefore, setNewBestBefore] = useState("");
+  const [newAllergen, setNewAllergen] = useState("");
 
   const flourTotalKg = bakeryLots
     .filter((l) => l.category === "FLOUR")
@@ -1271,18 +1267,18 @@ export function BakeryInventoryPage() {
           subtext={`${bakeryLots.filter((l) => l.category === "FLOUR").length} active mill lots`}
         />
         <KpiCard
-          label="Walk-In Butter Cooler"
-          value="3.4 °C"
-          statusTag="COOLER A"
+          label="Total Ingredient Lots"
+          value={String(bakeryLots.length)}
+          statusTag="LIVE"
           statusTone="info"
-          subtext="Target 2.0 – 4.0 °C"
+          subtext={`${bakeryLots.filter((l) => l.status === "RELEASED").length} released`}
         />
         <KpiCard
-          label="Active Levain Mother"
-          value="pH 4.1"
-          statusTag="PEAK"
-          statusTone="tertiary"
-          subtext="Fed 04:00 · 100% hydr"
+          label="Quarantined / Hold"
+          value={String(bakeryLots.filter((l) => l.status === "QUARANTINE").length)}
+          statusTag={bakeryLots.some((l) => l.status === "QUARANTINE") ? "HOLD" : "CLEAR"}
+          statusTone={bakeryLots.some((l) => l.status === "QUARANTINE") ? "destructive" : "success"}
+          subtext="Blocked from production"
         />
         <KpiCard
           label="Expiring < 7 Days"
@@ -1440,7 +1436,7 @@ export function BakeryInventoryPage() {
                             type: "lot-label",
                             title: l.ingredient,
                             docCode: l.id,
-                            facilityLabel: "SCACE BAKERY · BROOKLYN HEARTH",
+                            facilityLabel: connection.branchName || connection.orgName || "SCACE BAKERY",
                             subtitle: `${l.supplier} · ${l.labSpec}`,
                             meta: [
                               { label: "On Hand", value: `${l.qtyOnHand} ${l.unit}` },
@@ -1577,6 +1573,7 @@ export function BakeryInventoryPage() {
 
 export function BakeryFulfillmentPage() {
   const {
+    connection,
     bakeryRoutes,
     bakeryQa,
     updateBakeryRouteOrderStatus,
@@ -1727,7 +1724,7 @@ export function BakeryFulfillmentPage() {
                       type: "manifest",
                       title: `${route.name} — Van Manifest`,
                       docCode: route.id,
-                      facilityLabel: "SCACE BAKERY · BROOKLYN HEARTH",
+                      facilityLabel: connection.branchName || connection.orgName || "SCACE BAKERY",
                       subtitle: `${route.van} · Driver ${route.driver} · ${route.departure}`,
                       meta: [
                         { label: "Route", value: route.id },

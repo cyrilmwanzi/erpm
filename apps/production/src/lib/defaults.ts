@@ -17,7 +17,6 @@ export const DEFAULT_CONNECTION: ConnectionConfig = {
   branchId: "",
   branchName: "",
   tlsPinning: true,
-  mockMode: false,
   schemaVersion: "v1",
   lastCheckedAt: "",
 };

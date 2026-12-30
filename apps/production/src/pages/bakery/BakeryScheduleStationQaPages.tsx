@@ -390,10 +390,12 @@ export function BakeryQaPage() {
 }
 
 export function BakeryQaDetailPage({ batchId }: { batchId?: string }) {
-  const { bakeryQa, toggleBakeryQaCheck, setBakeryQaDisposition, navigate } = useScace();
+  const { user, bakeryQa, toggleBakeryQaCheck, setBakeryQaDisposition, navigate } = useScace();
   const qa = bakeryQa.find((q) => q.batchId === batchId || q.id === batchId) ?? bakeryQa[0];
   const [notes, setNotes] = useState(qa?.notes ?? "");
-  const [inspector, setInspector] = useState(qa?.inspector ?? "S. Chen (QA Manager)");
+  const [inspector, setInspector] = useState(
+    qa?.inspector ?? (user.name !== "Signed Out" ? user.name : ""),
+  );
   const [releasedBanner, setReleasedBanner] = useState(false);
 
   if (!qa) return null;
@@ -439,7 +441,7 @@ export function BakeryQaDetailPage({ batchId }: { batchId?: string }) {
         <KpiCard label="Recipe & Batch Yield" value={qa.yieldLabel} subtext={`${qa.recipeId} · Controlled`} />
         <KpiCard label="Flour & Butter Lots" value={qa.flourLot} subtext={qa.butterLot ? `Butter: ${qa.butterLot}` : "Single mill lot"} />
         <KpiCard label="Oven & Cooling Time" value={qa.station} subtext={`Unloaded ${qa.unloadedAt} · Best Before ${qa.bestBefore}`} />
-        <KpiCard label="Baker Lead" value={qa.baker} subtext="Shift AM-01 · TERM-OVEN-01" />
+        <KpiCard label="Baker Lead" value={qa.baker} subtext={qa.station ? `Station: ${qa.station}` : "Production batch"} />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">

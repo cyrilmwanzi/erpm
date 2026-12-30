@@ -1,0 +1,319 @@
+1m 21s
+Run run_gradle_with_retry() ***
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.3.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+Calculating task graph as no cached configuration is available for tasks: :app:testDebugUnitTest
+> Task :app:preBuild UP-TO-DATE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:processDebugGoogleServices
+> Task :app:generateDebugResources
+> Task :app:generateDebugBuildConfig
+> Task :app:packageDebugResources
+> Task :app:javaPreCompileDebug
+> Task :app:mapDebugSourceSetPaths
+> Task :app:processDebugNavigationResources
+> Task :app:checkDebugAarMetadata
+> Task :app:compileDebugNavigationResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:mergeDebugResources
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:mergeDebugAssets
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:processDebugUnitTestManifest
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:kspDebugKotlin
+
+> Task :app:compileDebugKotlin
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3273:35 Cannot infer type for type parameter 'E'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3275:43 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3275:43 Candidate 'fun <T, R> T.let(block: (T) -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3278:29 Argument type mismatch: actual type is 'ShiftTemplateDto', but 'E (of fun <E> buildList)' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3279:38 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3280:40 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3281:40 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3282:45 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3282:72 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3283:43 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3283:68 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3284:48 Argument type mismatch: actual type is 'Int', but 'Int' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3285:46 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3286:48 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3287:48 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3288:50 Argument type mismatch: actual type is 'List<CharSequence>', but 'List<String>' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3288:55 Argument type mismatch: actual type is 'Int', but 'Int' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3288:75 Argument type mismatch: actual type is '(Int) -> String!', but '(Int) -> uninferred T (of fun <T> List)' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3288:103 Candidate 'fun <T> Iterable<T>.filter(predicate: (T) -> Boolean): List<T>' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3288:115 Candidate 'fun CharSequence.isNotBlank(): Boolean' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3289:44 Argument type mismatch: actual type is 'Boolean', but 'Boolean' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3510:35 Cannot infer type for type parameter 'E'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3512:43 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3512:43 Candidate 'fun <T, R> T.let(block: (T) -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3515:29 Argument type mismatch: actual type is 'AttendanceExceptionDto', but 'E (of fun <E> buildList)' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3516:38 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3516:58 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3517:43 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3518:43 Argument type mismatch: actual type is 'String?', but 'String?' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3519:45 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3520:40 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3520:62 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3520:103 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3521:43 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3521:68 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3522:44 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3522:70 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3546:35 Cannot infer type for type parameter 'E'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3548:43 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3548:43 Candidate 'fun <T, R> T.let(block: (T) -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3550:29 Argument type mismatch: actual type is 'TimesheetPeriodDto', but 'E (of fun <E> buildList)' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3551:38 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3552:40 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3552:62 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3553:45 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3554:43 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3555:42 Argument type mismatch: actual type is 'String!', but 'String' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3555:66 Candidate 'fun <C : CharSequence, R, R> C.ifBlank(defaultValue: () -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3556:48 Argument type mismatch: actual type is 'Int', but 'Int' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3557:46 Argument type mismatch: actual type is 'Int', but 'Int' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3626:35 Cannot infer type for type parameter 'E'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3628:43 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3628:43 Candidate 'fun <T, R> T.let(block: (T) -> R): R' is inapplicable because of a receiver type mismatch.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt:3630:29 Argument type mismatch: actual type is 'HolidayDto', but 'E (of fun <E> buildList)' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:966:34 Unresolved reference 'StaffNotificationDto'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:966:58 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1081:38 Unresolved reference 'StaffNotificationDto'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1082:31 Unresolved reference 'id'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1083:37 Unresolved reference 'createdAt'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1084:44 Unresolved reference 'uppercase' on receiver of type 'CharCategory'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1095:33 Unresolved reference 'severity'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1095:72 Unresolved reference 'severity'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1099:42 Unresolved reference 'targetType'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1112:31 Unresolved reference 'title'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1113:30 Unresolved reference 'body'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1114:37 Unresolved reference 'body'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1115:37 Unresolved reference 'readAt'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1117:37 Unresolved reference 'referenceId'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1117:54 Unresolved reference 'id'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/data/repository/ScaceRepository.kt:1121:34 Unresolved reference 'readAt'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/ui/screens/tasks/TaskDetailScreen.kt:549:56 Unresolved reference 'title' on receiver of type 'WorkItemDependencyDto'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/ui/screens/tasks/TaskDetailScreen.kt:549:62 Cannot infer type for type parameter 'C'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/ui/screens/tasks/TaskDetailScreen.kt:549:62 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/ui/screens/tasks/TaskDetailScreen.kt:553:59 Unresolved reference 'dependencyType' on receiver of type 'WorkItemDependencyDto'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/ui/screens/tasks/TaskDetailScreen.kt:553:83 Unresolved reference 'status' on receiver of type 'WorkItemDependencyDto'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/viewmodel/ScaceViewModel.kt:1873:54 Unresolved reference 'listHandovers' on receiver of type 'ScaceAuthCoordinator'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/viewmodel/ScaceViewModel.kt:1873:74 One type argument expected. Use 'ApiCallResult.Success<*>' if you do not intend to pass type arguments.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/viewmodel/ScaceViewModel.kt:1873:98 Unresolved reference 'data'.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/viewmodel/ScaceViewModel.kt:1877:33 Argument type mismatch: actual type is 'String', but 'List<ShiftHandoverDto>' was expected.
+e: file:///home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/viewmodel/ScaceViewModel.kt:1879:56 Unresolved reference 'staffId' on receiver of type 'ShiftWorkspaceDto'.
+
+> Task :app:compileDebugKotlin FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_5-1797765249541.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/erpm/erpm/apps/android/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: CANNOT_INFER_PARAMETER_TYPE
+       Kotlin compiler error
+         Cannot infer type for type parameter 'E'. Specify it explicitly.
+         Location: /home/runner/work/erpm/erpm/apps/android/app/src/main/java/android/scace/io/auth/ScaceAuthApi.kt line 3273
+
+* Try:
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+* Exception is:
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':app:compileDebugKotlin'.
+	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.lambda$executeIfValid$1(ExecuteActionsTaskExecuter.java:135)
+	at org.gradle.internal.Try$Failure.ifSuccessfulOrElse(Try.java:288)
+	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:133)
+	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.execute(ExecuteActionsTaskExecuter.java:121)
+	at org.gradle.api.internal.tasks.execution.ProblemsTaskPathTrackingTaskExecuter.execute(ProblemsTaskPathTrackingTaskExecuter.java:41)
+	at org.gradle.api.internal.tasks.execution.FinalizePropertiesTaskExecuter.execute(FinalizePropertiesTaskExecuter.java:46)
+	at org.gradle.api.internal.tasks.execution.ResolveTaskExecutionModeExecuter.execute(ResolveTaskExecutionModeExecuter.java:51)
+	at org.gradle.api.internal.tasks.execution.SkipTaskWithNoActionsExecuter.execute(SkipTaskWithNoActionsExecuter.java:57)
+	at org.gradle.api.internal.tasks.execution.SkipOnlyIfTaskExecuter.execute(SkipOnlyIfTaskExecuter.java:74)
+	at org.gradle.api.internal.tasks.execution.CatchExceptionTaskExecuter.execute(CatchExceptionTaskExecuter.java:36)
+	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.executeTask(EventFiringTaskExecuter.java:77)
+	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:55)
+	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter$1.call(EventFiringTaskExecuter.java:52)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.api.internal.tasks.execution.EventFiringTaskExecuter.execute(EventFiringTaskExecuter.java:52)
+	at org.gradle.execution.plan.DefaultNodeExecutor.executeLocalTaskNode(DefaultNodeExecutor.java:55)
+	at org.gradle.execution.plan.DefaultNodeExecutor.execute(DefaultNodeExecutor.java:34)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:355)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$InvokeNodeExecutorsAction.execute(DefaultTaskExecutionGraph.java:343)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.lambda$execute$0(DefaultTaskExecutionGraph.java:339)
+	at org.gradle.internal.operations.CurrentBuildOperationRef.with(CurrentBuildOperationRef.java:84)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:339)
+	at org.gradle.execution.taskgraph.DefaultTaskExecutionGraph$BuildOperationAwareExecutionAction.execute(DefaultTaskExecutionGraph.java:328)
+	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.execute(DefaultPlanExecutor.java:459)
+	at org.gradle.execution.plan.DefaultPlanExecutor$ExecutorWorker.run(DefaultPlanExecutor.java:376)
+	at org.gradle.internal.concurrent.ExecutorPolicy$CatchAndRecordFailures.onExecute(ExecutorPolicy.java:64)
+	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:47)
+Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException: A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+	at org.gradle.workers.internal.DefaultWorkerExecutor$WorkItemExecution.waitForCompletion(DefaultWorkerExecutor.java:289)
+	at org.gradle.internal.work.DefaultAsyncWorkTracker.lambda$waitForItemsAndGatherFailures$2(DefaultAsyncWorkTracker.java:130)
+	at org.gradle.internal.Factories$1.create(Factories.java:30)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.lambda$withoutLocks$2(DefaultWorkerLeaseService.java:344)
+	at org.gradle.internal.work.ResourceLockStatistics$1.measure(ResourceLockStatistics.java:42)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withoutLocks(DefaultWorkerLeaseService.java:342)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withoutLocks(DefaultWorkerLeaseService.java:326)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withoutLock(DefaultWorkerLeaseService.java:331)
+	at org.gradle.internal.work.DefaultAsyncWorkTracker.waitForItemsAndGatherFailures(DefaultAsyncWorkTracker.java:126)
+	at org.gradle.internal.work.DefaultAsyncWorkTracker.waitForItemsAndGatherFailures(DefaultAsyncWorkTracker.java:92)
+	at org.gradle.internal.work.DefaultAsyncWorkTracker.waitForAll(DefaultAsyncWorkTracker.java:78)
+	at org.gradle.internal.work.DefaultAsyncWorkTracker.waitForCompletion(DefaultAsyncWorkTracker.java:66)
+	at org.gradle.api.internal.tasks.execution.TaskExecution$3.run(TaskExecution.java:267)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:29)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$1.execute(DefaultBuildOperationRunner.java:26)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.run(DefaultBuildOperationRunner.java:47)
+	at org.gradle.api.internal.tasks.execution.TaskExecution.executeAction(TaskExecution.java:244)
+	at org.gradle.api.internal.tasks.execution.TaskExecution.executeActions(TaskExecution.java:227)
+	at org.gradle.api.internal.tasks.execution.TaskExecution.executeWithPreviousOutputFiles(TaskExecution.java:210)
+	at org.gradle.api.internal.tasks.execution.TaskExecution.execute(TaskExecution.java:176)
+	at org.gradle.internal.execution.steps.ExecuteStep.executeInternal(ExecuteStep.java:110)
+	at org.gradle.internal.execution.steps.ExecuteStep.access$000(ExecuteStep.java:47)
+	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:64)
+	at org.gradle.internal.execution.steps.ExecuteStep$1.call(ExecuteStep.java:61)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:61)
+	at org.gradle.internal.execution.steps.ExecuteStep.execute(ExecuteStep.java:47)
+	at org.gradle.internal.execution.steps.CancelExecutionStep.execute(CancelExecutionStep.java:42)
+	at org.gradle.internal.execution.steps.TimeoutStep.executeWithoutTimeout(TimeoutStep.java:75)
+	at org.gradle.internal.execution.steps.TimeoutStep.execute(TimeoutStep.java:55)
+	at org.gradle.internal.execution.steps.PreCreateOutputParentsStep.execute(PreCreateOutputParentsStep.java:51)
+	at org.gradle.internal.execution.steps.PreCreateOutputParentsStep.execute(PreCreateOutputParentsStep.java:29)
+	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.executeMutable(RemovePreviousOutputsStep.java:70)
+	at org.gradle.internal.execution.steps.RemovePreviousOutputsStep.executeMutable(RemovePreviousOutputsStep.java:40)
+	at org.gradle.internal.execution.steps.MutableStep.execute(MutableStep.java:25)
+	at org.gradle.internal.execution.steps.BroadcastChangingOutputsStep.execute(BroadcastChangingOutputsStep.java:62)
+	at org.gradle.internal.execution.steps.BroadcastChangingOutputsStep.execute(BroadcastChangingOutputsStep.java:27)
+	at org.gradle.internal.execution.steps.CaptureOutputsAfterExecutionStep.execute(CaptureOutputsAfterExecutionStep.java:69)
+	at org.gradle.internal.execution.steps.CaptureOutputsAfterExecutionStep.execute(CaptureOutputsAfterExecutionStep.java:46)
+	at org.gradle.internal.execution.steps.ResolveInputChangesStep.executeMutable(ResolveInputChangesStep.java:39)
+	at org.gradle.internal.execution.steps.ResolveInputChangesStep.executeMutable(ResolveInputChangesStep.java:28)
+	at org.gradle.internal.execution.steps.MutableStep.execute(MutableStep.java:25)
+	at org.gradle.internal.execution.steps.BuildCacheStep.executeWithoutCache(BuildCacheStep.java:192)
+	at org.gradle.internal.execution.steps.BuildCacheStep.executeAndStoreInCache(BuildCacheStep.java:148)
+	at org.gradle.internal.execution.steps.BuildCacheStep.lambda$executeWithCache$4(BuildCacheStep.java:104)
+	at org.gradle.internal.execution.steps.BuildCacheStep.lambda$executeWithCache$5(BuildCacheStep.java:104)
+	at org.gradle.internal.Try$Success.map(Try.java:170)
+	at org.gradle.internal.execution.steps.BuildCacheStep.executeWithCache(BuildCacheStep.java:88)
+	at org.gradle.internal.execution.steps.BuildCacheStep.lambda$execute$0(BuildCacheStep.java:75)
+	at org.gradle.internal.Either$Left.fold(Either.java:116)
+	at org.gradle.internal.execution.caching.CachingState.fold(CachingState.java:62)
+	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:74)
+	at org.gradle.internal.execution.steps.BuildCacheStep.execute(BuildCacheStep.java:49)
+	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:46)
+	at org.gradle.internal.execution.steps.StoreExecutionStateStep.execute(StoreExecutionStateStep.java:35)
+	at org.gradle.internal.execution.steps.SkipUpToDateStep.executeBecause(SkipUpToDateStep.java:75)
+	at org.gradle.internal.execution.steps.SkipUpToDateStep.lambda$execute$2(SkipUpToDateStep.java:53)
+	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:53)
+	at org.gradle.internal.execution.steps.SkipUpToDateStep.execute(SkipUpToDateStep.java:35)
+	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:37)
+	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsFinishedStep.execute(MarkSnapshottingInputsFinishedStep.java:27)
+	at org.gradle.internal.execution.steps.ResolveIncrementalCachingStateStep.executeDelegate(ResolveIncrementalCachingStateStep.java:49)
+	at org.gradle.internal.execution.steps.ResolveIncrementalCachingStateStep.executeDelegate(ResolveIncrementalCachingStateStep.java:27)
+	at org.gradle.internal.execution.steps.AbstractResolveCachingStateStep.execute(AbstractResolveCachingStateStep.java:71)
+	at org.gradle.internal.execution.steps.AbstractResolveCachingStateStep.execute(AbstractResolveCachingStateStep.java:39)
+	at org.gradle.internal.execution.steps.ResolveChangesStep.executeMutable(ResolveChangesStep.java:63)
+	at org.gradle.internal.execution.steps.ResolveChangesStep.executeMutable(ResolveChangesStep.java:34)
+	at org.gradle.internal.execution.steps.MutableStep.execute(MutableStep.java:25)
+	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:64)
+	at org.gradle.internal.execution.steps.ValidateStep.execute(ValidateStep.java:42)
+	at org.gradle.internal.execution.steps.AbstractCaptureStateBeforeExecutionStep.execute(AbstractCaptureStateBeforeExecutionStep.java:77)
+	at org.gradle.internal.execution.steps.AbstractCaptureStateBeforeExecutionStep.execute(AbstractCaptureStateBeforeExecutionStep.java:46)
+	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.executeWithNonEmptySources(AbstractSkipEmptyWorkStep.java:133)
+	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.execute(AbstractSkipEmptyWorkStep.java:64)
+	at org.gradle.internal.execution.steps.AbstractSkipEmptyWorkStep.execute(AbstractSkipEmptyWorkStep.java:36)
+	at org.gradle.internal.execution.steps.legacy.MarkSnapshottingInputsStartedStep.execute(MarkSnapshottingInputsStartedStep.java:38)
+	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:36)
+	at org.gradle.internal.execution.steps.LoadPreviousExecutionStateStep.execute(LoadPreviousExecutionStateStep.java:23)
+	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.executeMutable(HandleStaleOutputsStep.java:77)
+	at org.gradle.internal.execution.steps.HandleStaleOutputsStep.executeMutable(HandleStaleOutputsStep.java:43)
+	at org.gradle.internal.execution.steps.MutableStep.execute(MutableStep.java:25)
+	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.lambda$execute$0(AssignMutableWorkspaceStep.java:35)
+	at org.gradle.api.internal.tasks.execution.TaskExecution$4.withWorkspace(TaskExecution.java:305)
+	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:31)
+	at org.gradle.internal.execution.steps.AssignMutableWorkspaceStep.execute(AssignMutableWorkspaceStep.java:22)
+	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:40)
+	at org.gradle.internal.execution.steps.ChoosePipelineStep.execute(ChoosePipelineStep.java:23)
+	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.lambda$execute$2(ExecuteWorkBuildOperationFiringStep.java:67)
+	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:67)
+	at org.gradle.internal.execution.steps.ExecuteWorkBuildOperationFiringStep.execute(ExecuteWorkBuildOperationFiringStep.java:39)
+	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:46)
+	at org.gradle.internal.execution.steps.IdentityCacheStep.execute(IdentityCacheStep.java:34)
+	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:44)
+	at org.gradle.internal.execution.steps.IdentifyStep.execute(IdentifyStep.java:31)
+	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:68)
+	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:132)
+	... 30 more
+Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Cannot infer type for type parameter 'E'. Specify it explicitly.
+	at org.jetbrains.kotlin.gradle.plugin.diagnostics.DefaultCompilerDiagnosticsProblemsReporter.reportCompilerMessage(CompilerDiagnosticsProblemsReporter.kt:63)
+	at org.jetbrains.kotlin.compilerRunner.btapi.ProblemsApiCompilerMessageRenderer.replayTo(ProblemsApiCompilerMessageRenderer.kt:88)
+	at org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork.execute(BuildToolsApiCompilationWork.kt:251)
+	at org.gradle.workers.internal.DefaultWorkerServer.execute(DefaultWorkerServer.java:68)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:64)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1$1.create(NoIsolationWorkerFactory.java:61)
+	at org.gradle.internal.classloader.ClassLoaderUtils.executeInClassloader(ClassLoaderUtils.java:102)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.lambda$execute$0(NoIsolationWorkerFactory.java:61)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:44)
+	at org.gradle.workers.internal.AbstractWorker$1.call(AbstractWorker.java:41)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:209)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$CallableBuildOperationWorker.execute(DefaultBuildOperationRunner.java:204)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:66)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner$2.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:166)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.execute(DefaultBuildOperationRunner.java:59)
+	at org.gradle.internal.operations.DefaultBuildOperationRunner.call(DefaultBuildOperationRunner.java:53)
+	at org.gradle.workers.internal.AbstractWorker.executeWrappedInBuildOperation(AbstractWorker.java:41)
+	at org.gradle.workers.internal.NoIsolationWorkerFactory$1.execute(NoIsolationWorkerFactory.java:58)
+	at org.gradle.workers.internal.DefaultWorkerExecutor.lambda$submitWork$0(DefaultWorkerExecutor.java:176)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runExecution(DefaultConditionalExecutionQueue.java:194)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.access$700(DefaultConditionalExecutionQueue.java:127)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner$1.run(DefaultConditionalExecutionQueue.java:169)
+	at org.gradle.internal.Factories$1.create(Factories.java:30)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.lambda$withLocksAcquired$0(DefaultWorkerLeaseService.java:269)
+	at org.gradle.internal.work.ResourceLockStatistics$1.measure(ResourceLockStatistics.java:42)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocksAcquired(DefaultWorkerLeaseService.java:267)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.withLocks(DefaultWorkerLeaseService.java:259)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:127)
+	at org.gradle.internal.work.DefaultWorkerLeaseService.runAsWorkerThread(DefaultWorkerLeaseService.java:132)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.runBatch(DefaultConditionalExecutionQueue.java:164)
+	at org.gradle.internal.work.DefaultConditionalExecutionQueue$ExecutionRunner.run(DefaultConditionalExecutionQueue.java:133)
+	... 2 more
+
+
+BUILD FAILED in 1m 20s
+25 actionable tasks: 25 executed
+Configuration cache entry stored.
+Error: Process completed with exit code 1.

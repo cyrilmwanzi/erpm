@@ -84,7 +84,6 @@ export interface ConnectionConfig {
   branchId: string;
   branchName: string;
   tlsPinning: boolean;
-  mockMode: boolean;
   schemaVersion: string;
   lastCheckedAt: string;
 }

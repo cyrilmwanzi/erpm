@@ -1,0 +1,163 @@
+Run pnpm lint
+$ node scripts/run-workspace.mjs --seq @scace/db:build @scace/sdk:build @scace/db:lint @scace/sdk:lint @scace/api:lint @scace/docs:lint @scace/auth:lint
+$ prisma generate && tsc -p tsconfig.json
+◇ injected env (0) from ../../.env // tip: ⌘ suppress logs { quiet: true }
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+Loaded Prisma config from prisma.config.ts.
+
+Prisma schema loaded from prisma/schema.prisma.
+
+✔ Generated Prisma Client (7.10.1) to ./src/generated/prisma in 2.26s
+
+$ node scripts/generate-sdk.mjs
+[scace-sdk] Generated typed SDK from 62 controllers (697 endpoints) -> src/generated
+$ tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/write-dist-pkg.mjs
+$ tsc --noEmit
+$ node scripts/generate-sdk.mjs
+[scace-sdk] Generated typed SDK from 62 controllers (697 endpoints) -> src/generated
+$ tsc -p tsconfig.esm.json --noEmit
+$ tsc --noEmit
+Error: src/addons/addons.controller.ts(15,10): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/addons/addons.controller.ts(15,28): error TS2305: Module '"@scace/db"' has no exported member 'AddonSelectionMode'.
+Error: src/addons/addons.service.ts(9,3): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/addons/addons.service.ts(10,3): error TS2305: Module '"@scace/db"' has no exported member 'AddonSelectionMode'.
+Error: src/addons/addons.service.ts(86,20): error TS2694: Namespace '"/home/runner/work/erpm/erpm/packages/db/dist/generated/prisma/internal/prismaNamespace"' has no exported member 'AddonGroupInclude'.
+Error: src/addons/addons.service.ts(99,20): error TS2694: Namespace '"/home/runner/work/erpm/erpm/packages/db/dist/generated/prisma/internal/prismaNamespace"' has no exported member 'ItemAddonGroupInclude'.
+Error: src/addons/addons.service.ts(101,33): error TS2694: Namespace '"/home/runner/work/erpm/erpm/packages/db/dist/generated/prisma/internal/prismaNamespace"' has no exported member 'ItemAddonGroupGetPayload'.
+Error: src/addons/addons.service.ts(284,32): error TS2339: Property 'addonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(366,53): error TS2339: Property 'addonGroup' does not exist on type 'DynamicClientExtensionThis<TypeMap<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }, GlobalOmitConfig | undefined>, TypeMapCb<...>, { ...; }>'.
+Error: src/addons/addons.service.ts(394,51): error TS2339: Property 'addonGroup' does not exist on type 'DynamicClientExtensionThis<TypeMap<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }, GlobalOmitConfig | undefined>, TypeMapCb<...>, { ...; }>'.
+Error: src/addons/addons.service.ts(413,33): error TS2339: Property 'addonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(435,32): error TS2339: Property 'addonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(488,32): error TS2339: Property 'addonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(502,33): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(564,33): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(594,32): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(662,33): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(670,12): error TS2339: Property 'orderLineAddon' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(673,12): error TS2551: Property 'productionBatchAddon' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'. Did you mean 'productionBatch'?
+Error: src/addons/addons.service.ts(679,38): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(686,16): error TS2339: Property 'addonOption' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(715,28): error TS2339: Property 'addonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(751,57): error TS7006: Parameter 'o' implicitly has an 'any' type.
+Error: src/addons/addons.service.ts(768,31): error TS2339: Property 'itemAddonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(773,18): error TS2339: Property 'itemAddonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(798,18): error TS2339: Property 'itemAddonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(814,14): error TS2339: Property 'itemAddonOptionOverride' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(819,16): error TS2339: Property 'itemAddonOptionOverride' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(875,16): error TS2339: Property 'itemAddonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(988,32): error TS2339: Property 'itemAddonGroup' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/addons/addons.service.ts(1052,35): error TS2339: Property 'itemAddonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(1060,20): error TS2339: Property 'itemAddonGroup' does not exist on type 'TransactionClient'.
+Error: src/addons/addons.service.ts(1068,27): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/addons/addons.service.ts(1071,25): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/addons/addons.service.ts(1103,53): error TS7006: Parameter 'ov' implicitly has an 'any' type.
+Error: src/addons/addons.service.ts(1106,50): error TS7006: Parameter 'ov' implicitly has an 'any' type.
+Error: src/addons/addons.service.ts(1116,22): error TS2339: Property 'isEnabled' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1116,40): error TS2339: Property 'isEnabled' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1123,16): error TS2339: Property 'componentQuantityOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1124,16): error TS2339: Property 'componentQuantityOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1135,18): error TS2339: Property 'priceDeltaCentsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1136,18): error TS2339: Property 'priceDeltaCentsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1139,18): error TS2339: Property 'chargeScopeOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1140,18): error TS2339: Property 'chargeScopeOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1143,18): error TS2339: Property 'maxQuantityOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1144,18): error TS2339: Property 'maxQuantityOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1174,18): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1175,17): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1176,21): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1177,22): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1178,23): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1179,23): error TS2339: Property 'productionInstructionsOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1182,18): error TS2339: Property 'isDefaultOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1183,18): error TS2339: Property 'isDefaultOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1187,18): error TS2339: Property 'sortOrderOverride' does not exist on type '{}'.
+Error: src/addons/addons.service.ts(1187,44): error TS2339: Property 'sortOrderOverride' does not exist on type '{}'.
+Error: src/addons/addons.types.ts(1,10): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/addons/addons.types.ts(1,28): error TS2305: Module '"@scace/db"' has no exported member 'AddonSelectionMode'.
+Error: src/items/items.service.ts(395,45): error TS2353: Object literal may only specify known properties, and 'addonGroupBindings' does not exist in type 'ItemCountOutputTypeSelect<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }>'.
+Error: src/order-planning/order-planning.service.ts(64,10): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/order-planning/order-planning.service.ts(1975,41): error TS2551: Property 'productionBatchAddon' does not exist on type 'TransactionClient'. Did you mean 'productionBatch'?
+Error: src/order-planning/order-planning.service.ts(1995,37): error TS2551: Property 'productionBatchAddon' does not exist on type 'TransactionClient'. Did you mean 'productionBatch'?
+Error: src/order-planning/order-planning.service.ts(2333,15): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/order-planning/order-planning.service.ts(2470,35): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/order-planning/order-planning.service.ts(2470,47): error TS7006: Parameter 'l' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(3982,22): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/order-planning/order-planning.service.ts(4018,33): error TS2339: Property 'productionBatches' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/order-planning/order-planning.service.ts(4018,56): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4021,10): error TS7006: Parameter 'op' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4053,8): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4060,8): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4065,35): error TS7006: Parameter 's' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4065,38): error TS7006: Parameter 'b' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4088,25): error TS2551: Property 'location' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'locationId'?
+Error: src/order-planning/order-planning.service.ts(4089,25): error TS2551: Property 'customer' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'customerId'?
+Error: src/order-planning/order-planning.service.ts(4091,20): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/order-planning/order-planning.service.ts(4091,31): error TS7006: Parameter 'l' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4119,35): error TS2339: Property 'capacityReservations' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/order-planning/order-planning.service.ts(4119,61): error TS7006: Parameter 'r' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4136,26): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4138,23): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4139,38): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4140,25): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4141,27): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4142,34): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4143,33): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4144,41): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4145,34): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4146,43): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4147,28): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4148,32): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4149,32): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4150,30): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.service.ts(4150,57): error TS7006: Parameter 'j' implicitly has an 'any' type.
+Error: src/order-planning/order-planning.service.ts(4160,39): error TS2551: Property 'fulfillment' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'. Did you mean 'fulfilledAt'?
+Error: src/order-planning/order-planning.types.ts(2,3): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/orders/orders.service.ts(569,33): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(640,24): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/orders/orders.service.ts(640,35): error TS7006: Parameter 'l' implicitly has an 'any' type.
+Error: src/orders/orders.service.ts(708,36): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/orders/orders.service.ts(898,33): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(932,29): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/orders/orders.service.ts(957,38): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(995,16): error TS2339: Property 'lines' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/orders/orders.service.ts(995,27): error TS7006: Parameter 'l' implicitly has an 'any' type.
+Error: src/orders/orders.service.ts(1003,26): error TS7006: Parameter 'a' implicitly has an 'any' type.
+Error: src/orders/orders.service.ts(1145,31): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(1336,31): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(1369,36): error TS2339: Property 'invoices' does not exist on type '{ id: string; organizationId: string; orderNumber: string; channel: OrderChannel; orderType: OrderType; planningStatus: OrderPlanningStatus; ... 32 more ...; updatedAt: Date; }'.
+Error: src/orders/orders.service.ts(1506,46): error TS2339: Property 'addons' does not exist on type '{ item: { id: string; organizationId: string; sku: string; name: string; description: string | null; type: ItemType; status: ItemStatus; unitOfMeasure: string; currency: string; ... 25 more ...; updatedAt: Date; }; } & { ...; }'.
+Error: src/orders/orders.service.ts(1507,41): error TS2339: Property 'addons' does not exist on type '{ item: { id: string; organizationId: string; sku: string; name: string; description: string | null; type: ItemType; status: ItemStatus; unitOfMeasure: string; currency: string; ... 25 more ...; updatedAt: Date; }; } & { ...; }'.
+Error: src/orders/orders.service.ts(1577,31): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(1732,31): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<DefaultArgs>'.
+Error: src/orders/orders.service.ts(1838,29): error TS2353: Object literal may only specify known properties, and 'addons' does not exist in type 'OrderLineInclude<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }> | { ...; }'.
+Error: src/production/engineering.controller.ts(568,36): error TS2339: Property 'createWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/engineering.controller.ts(588,36): error TS2339: Property 'listWorkflowProfiles' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/engineering.controller.ts(597,36): error TS2339: Property 'getWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/engineering.controller.ts(615,36): error TS2339: Property 'updateWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/engineering.controller.ts(630,36): error TS2339: Property 'deleteWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/engineering.controller.ts(650,36): error TS2339: Property 'matchWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/production.service.ts(296,34): error TS2339: Property 'productWorkflowProfile' does not exist on type 'TransactionClient'.
+Error: src/production/production.service.ts(309,42): error TS2339: Property 'productWorkflowProfile' does not exist on type 'TransactionClient'.
+Error: src/production/production.service.ts(335,12): error TS7006: Parameter 'p' implicitly has an 'any' type.
+Error: src/production/production.service.ts(1767,40): error TS2339: Property 'workflowProfileId' does not exist on type '{ operations: { id: string; organizationId: string; productionBatchId: string; routingOperationId: string | null; workCenterId: string; assignedStaffId: string | null; sequence: number; ... 24 more ...; updatedAt: Date; }[]; qcCheckpoints: { ...; }[]; } & { ...; }'.
+Error: src/production/production.service.ts(1782,34): error TS2339: Property 'productWorkflowProfile' does not exist on type 'Omit<PrismaClient<never, GlobalOmitConfig | undefined, DefaultArgs>, "$connect" | "$disconnect" | "$extends" | "$on" | "$use">'.
+Error: src/production/production.service.ts(1795,53): error TS7006: Parameter 'op' implicitly has an 'any' type.
+Error: src/production/production.service.ts(2040,9): error TS2353: Object literal may only specify known properties, and 'workflowProfile' does not exist in type 'ProductionBatchInclude<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }>'.
+Error: src/production/production.service.ts(2069,55): error TS2339: Property 'productWorkflowProfile' does not exist on type 'DynamicClientExtensionThis<TypeMap<InternalArgs<{ [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: { [x: string]: unknown; }; }, { [x: string]: unknown; }> & { result: {}; model: {}; query: {}; client: {}; }, GlobalOmitConfig | undefined>, TypeMapCb<...>, { ...; }>'.
+Error: src/production/production.service.ts(2081,7): error TS2322: Type '{ id: any; code: any; name: any; version: any; }' is not assignable to type 'never'.
+Error: src/production/production.service.ts(2087,51): error TS7006: Parameter 'op' implicitly has an 'any' type.
+Error: src/production/workflow-customization.spec.ts(609,48): error TS2339: Property 'createWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/workflow-customization.spec.ts(668,49): error TS2339: Property 'matchWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/workflow-customization.spec.ts(688,24): error TS2551: Property 'workflowProfileId' does not exist on type '{ bom: { code: string; id: string; name: string; version: number; } | null; childBatches: { actualOutputQty: number; batchNumber: string; id: string; plannedOutputQty: number; status: ProductionBatchStatus; }[]; ... 10 more ...; workflowProfile: never; } & { ...; } & { ...; }'. Did you mean 'workflowProfile'?
+Error: src/production/workflow-customization.spec.ts(743,56): error TS2339: Property 'createWorkflowProfile' does not exist on type 'ProductionEngineeringService'.
+Error: src/production/workflow-customization.spec.ts(819,29): error TS2551: Property 'workflowProfileId' does not exist on type '{ bom: { code: string; id: string; name: string; version: number; } | null; childBatches: { actualOutputQty: number; batchNumber: string; id: string; plannedOutputQty: number; status: ProductionBatchStatus; }[]; ... 10 more ...; workflowProfile: never; } & { ...; } & { ...; }'. Did you mean 'workflowProfile'?
+Error: src/variants/variants-addons-production.spec.ts(9,3): error TS2305: Module '"@scace/db"' has no exported member 'AddonChargeScope'.
+Error: src/variants/variants-addons-production.spec.ts(10,3): error TS2305: Module '"@scace/db"' has no exported member 'AddonSelectionMode'.
+[ELIFECYCLE] Command failed with exit code 1.
+Error: ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL
+
+  × "pnpm recursive run" failed in /home/runner/work/erpm/erpm/apps/api
+
+[ELIFECYCLE] Command failed with exit code 1.
+Error: Process completed with exit code 1.
