@@ -182,4 +182,65 @@ describe("document-renderer.utils templates", () => {
     assert.ok(!html.includes("<img src=x onerror"));
     assert.ok(html.includes("&lt;script&gt;"));
   });
+
+  it("matches exact Editorial Bar and Modern Executive structure and conditional extras", () => {
+    const edHtml = renderInvoiceHtml(sampleInvoice, { template: "editorial_bar" });
+    assert.ok(edHtml.includes("ITEMS DESCRIPTION"));
+    assert.ok(edHtml.includes("NO# INV-2026-001"));
+    assert.ok(edHtml.includes("PAYMENT OPTIONS"));
+    assert.ok(edHtml.includes('<hr class="bottom-rule" />'));
+    // Unpaid invoice with 0 discount hides zero Discount / Paid / Balance rows
+    assert.ok(!edHtml.includes(">DISCOUNT<"));
+    assert.ok(!edHtml.includes("Paid:"));
+    assert.ok(!edHtml.includes("Balance Due:"));
+    // Bottom rule sits outside the .shell grid so terms span full width
+    assert.ok(edHtml.indexOf('<hr class="bottom-rule" />') > edHtml.indexOf("</div>\n    </div>"));
+
+    // No uploaded logo -> Editorial Bar renders rose-burgundy gem SVG and PDF draws vector diamond
+    const noLogoInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      branding: normalizeOrganizationDocumentSettings({
+        ...sampleBranding,
+        brand: { ...sampleBranding.brand, logoUrl: null },
+      }),
+    };
+    const edNoLogoHtml = renderInvoiceHtml(noLogoInvoice, { template: "editorial_bar" });
+    assert.ok(edNoLogoHtml.includes("#9b4b63"));
+    const edNoLogoPdf = renderInvoicePdf(noLogoInvoice, { template: "editorial_bar" });
+    assert.ok(edNoLogoPdf.toString("latin1").includes("0.61 0.29 0.39 RG"));
+
+    const execHtml = renderInvoiceHtml(sampleInvoice, { template: "modern_executive" });
+    // Keeps 4 columns with line Amount
+    assert.ok(execHtml.includes("<th>Description</th>"));
+    assert.ok(execHtml.includes('<th class="num">QTY</th>'));
+    assert.ok(execHtml.includes('<th class="num">Rate</th>'));
+    assert.ok(execHtml.includes('<th class="num">Amount</th>'));
+    assert.ok(execHtml.includes("Total Amount Due"));
+    assert.ok(execHtml.includes("Payment Method"));
+    assert.ok(execHtml.includes("Payment Terms"));
+    assert.ok(execHtml.includes('<div class="t-rule"></div>'));
+    // Unpaid invoice with 0 discount hides zero Discounts / Paid / Balance Due
+    assert.ok(!execHtml.includes(">Discounts<"));
+    assert.ok(!execHtml.includes(">Paid<"));
+    assert.ok(!execHtml.includes("Balance Due"));
+
+    // Partial payment + discount shows conditional extra rows in both designs
+    const partialInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      discountTotalCents: 10000,
+      totalCents: 166000,
+      paidAmountCents: 50000,
+      balanceDueCents: 116000,
+    };
+    const edPartial = renderInvoiceHtml(partialInvoice, { template: "editorial_bar" });
+    assert.ok(edPartial.includes(">DISCOUNT<"));
+    assert.ok(edPartial.includes("Paid:"));
+    assert.ok(edPartial.includes("Balance Due:"));
+
+    const execPartial = renderInvoiceHtml(partialInvoice, { template: "modern_executive" });
+    assert.ok(execPartial.includes(">Discounts<"));
+    assert.ok(execPartial.includes(">Paid<"));
+    assert.ok(execPartial.includes("Balance Due"));
+  });
 });
+

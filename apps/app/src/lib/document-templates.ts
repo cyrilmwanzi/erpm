@@ -270,6 +270,44 @@ export function buildSampleDocumentPreviewHtml(
         </div>`
       : '';
 
+  const sigBlockCentered = (fallbackTitle: string) =>
+    sigUrl || settings.signature.name || settings.signature.title
+      ? `<div style="min-width:165px;text-align:center;">
+          ${
+            sigUrl
+              ? `<img src="${esc(sigUrl)}" alt="Authorized Signature" style="max-height:40px;max-width:155px;object-fit:contain;margin:0 auto;display:block;" />`
+              : settings.signature.name
+                ? `<div style="font-family:'Brush Script MT','Segoe Script','Snell Roundhand','Apple Chancery',Georgia,serif;font-style:italic;font-size:21px;color:#333;line-height:1.15;padding-bottom:2px;">${esc(settings.signature.name)}</div>`
+                : `<div style="height:26px;"></div>`
+          }
+          <div style="border-top:1px solid #555;margin:4px 0 5px;"></div>
+          <div style="font-size:10px;color:#555;letter-spacing:0.01em;">${esc(settings.signature.title || fallbackTitle)}</div>
+        </div>`
+      : '';
+
+  const bankEntries: Array<[string, string]> = [];
+  if (settings.bankDetails.bankName) bankEntries.push(['Bank', settings.bankDetails.bankName]);
+  if (settings.bankDetails.accountName)
+    bankEntries.push(['Account Name', settings.bankDetails.accountName]);
+  if (settings.bankDetails.accountNumber)
+    bankEntries.push(['Account No', settings.bankDetails.accountNumber]);
+  if (settings.bankDetails.sortCode)
+    bankEntries.push(['Sort / Routing', settings.bankDetails.sortCode]);
+  if (settings.bankDetails.branchOrSwift)
+    bankEntries.push(['Branch / SWIFT', settings.bankDetails.branchOrSwift]);
+  if (settings.bankDetails.mpesaInstructions)
+    bankEntries.push(['M-Pesa', settings.bankDetails.mpesaInstructions]);
+
+  const orgMetaLines = [
+    ...settings.brand.addressLines,
+    settings.brand.phone ? `P: ${settings.brand.phone}` : null,
+    settings.brand.email || null,
+    settings.brand.website || null,
+    settings.brand.taxId ? `Tax ID: ${settings.brand.taxId}` : null,
+  ].filter((v): v is string => Boolean(v?.trim()));
+
+  const longDate = 'December 26, 2026';
+
   const bankBlock =
     bankLines.length > 0
       ? `<div style="font-size:10.5px;color:#334155;line-height:1.5;">
@@ -289,9 +327,9 @@ export function buildSampleDocumentPreviewHtml(
 
   const rowsHtml = sampleItems
     .map(
-      (item, idx) => `
-      <tr class="${template === 'modern_executive' && idx % 2 === 1 ? 'zebra' : ''}">
-        <td>${template === 'modern_executive' ? '<span style="color:#64748b;margin-right:6px;">&#8250;</span>' : ''}${esc(item.desc)}</td>
+      (item) => `
+      <tr>
+        <td>${esc(item.desc)}</td>
         <td class="num">${item.qty}</td>
         <td class="num">${fmtMoney(item.unit, currency)}</td>
         <td class="num strong">${fmtMoney(item.total, currency)}</td>
@@ -313,59 +351,243 @@ export function buildSampleDocumentPreviewHtml(
   `;
 
   if (template === 'editorial_bar') {
+    const editorialLogo = logoUrl
+      ? `<img src="${esc(logoUrl)}" alt="${orgName}" style="max-height:36px;max-width:155px;object-fit:contain;display:block;margin-bottom:8px;" />`
+      : `<svg width="26" height="24" viewBox="0 0 32 28" fill="none" aria-hidden="true" style="display:block;margin-bottom:8px;"><path d="M8 3H24L30 11L16 26L2 11L8 3Z" stroke="#9b4b63" stroke-width="1.8"/></svg>`;
+    const editorialRows = sampleItems
+      .map(
+        (item) => `
+        <tr>
+          <td class="qty"><strong>${item.qty}</strong></td>
+          <td><div class="item-desc">${esc(item.desc)}</div></td>
+          <td class="num">${fmtMoney(item.unit, currency)}</td>
+          <td class="num">${fmtMoney(item.total, currency)}</td>
+        </tr>`,
+      )
+      .join('');
+    const bankHtml =
+      bankEntries.length > 0
+        ? `<div class="pay-sub">BANK DETAILS</div>${bankEntries
+            .map(
+              ([k, v]) =>
+                `<div class="pay-line"><strong>${esc(k.toUpperCase())}: ${esc(v)}</strong></div>`,
+            )
+            .join('')}`
+        : '';
+    const receiptMetaHtml =
+      kind === 'receipt'
+        ? `<div class="pay-line"><strong>METHOD:</strong> M-Pesa / Card</div><div class="pay-line"><strong>PAYMENT #:</strong> PAY-2026-0892</div>`
+        : '';
+    const hasPaymentBlock = Boolean(bankHtml || receiptMetaHtml);
+    const edSig = sigBlockCentered('Authorized Signature');
+
     return `<!doctype html><html><head><meta charset="utf-8"/><style>
-      *{box-sizing:border-box} body{margin:0;padding:18px;background:#f1f5f9;font-family:Inter,Segoe UI,Arial,sans-serif;color:#111827;font-size:11.5px}
-      .sheet{display:flex;background:#fff;border:1px solid #e2e8f0;min-height:480px;overflow:hidden}
-      .bar{width:14px;background:#1f2937;flex-shrink:0}
-      .content{flex:1;padding:24px 26px}
-      table{width:100%;border-collapse:collapse;margin-top:14px}
-      th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#475569;padding:8px 6px;border-top:2px solid #1f2937;border-bottom:1px solid #1f2937}
-      td{padding:9px 6px;border-bottom:1px solid #e2e8f0}
-      .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} .strong{font-weight:700}
-    </style></head><body><div class="sheet"><div class="bar"></div><div class="content">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding-bottom:14px;border-bottom:1px solid #cbd5e1;">
-        <div>${logoBlock}<div style="font-size:15px;font-weight:800;letter-spacing:-.01em;">${orgName}</div>${slogan ? `<div style="font-size:10.5px;color:#64748b;margin-top:2px;">${slogan}</div>` : ''}${contactParts.length ? `<div style="font-size:10px;color:#475569;margin-top:4px;">${contactParts.join(' &bull; ')}</div>` : ''}${addressHtml ? `<div style="font-size:10px;color:#64748b;">${addressHtml}</div>` : ''}${taxHtml ? `<div style="font-size:10px;color:#64748b;">${taxHtml}</div>` : ''}</div>
-        <div style="text-align:right;"><div style="font-size:20px;font-weight:800;letter-spacing:.04em;color:#1f2937;">${docTitle}</div><div style="font-family:monospace;font-size:11.5px;color:#334155;margin-top:3px;">${docNumber}</div><div style="display:inline-block;margin-top:6px;padding:2px 8px;background:#1f2937;color:#fff;font-size:9.5px;font-weight:700;letter-spacing:.05em;">${statusBadge}</div><div style="font-size:10px;color:#64748b;margin-top:6px;">Issued: 2026-12-26</div></div>
+      *{box-sizing:border-box}
+      body{margin:0;padding:16px;background:#e9e9e9;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#2d2d2d;font-size:11px}
+      .sheet{max-width:780px;margin:0 auto;background:#fff;padding:34px 36px 32px}
+      .top{display:grid;grid-template-columns:1.15fr 0.85fr;gap:28px;align-items:start;margin-bottom:22px}
+      .brand-name{font-size:16px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#252525;line-height:1.15}
+      .brand-slogan{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:#6e6e6e;margin-top:4px}
+      .org-meta{margin-top:12px;font-size:9.5px;line-height:1.55;color:#363636}
+      .org-meta .org-addr{font-weight:700;text-transform:uppercase;letter-spacing:.01em;color:#2b2b2b}
+      .top-right{padding-top:46px;font-size:9.5px;line-height:1.55;color:#4a4a4a}
+      .date-line{color:#7a7a7a;margin-bottom:6px}
+      .doc-no{font-size:12px;font-weight:700;color:#252525;margin-bottom:10px;font-variant-numeric:tabular-nums}
+      .party-heading{font-weight:700;color:#252525;font-size:9.5px;letter-spacing:.03em;margin-bottom:2px}
+      .cust-name{font-weight:700;text-transform:uppercase;color:#252525}
+      .shell{display:grid;grid-template-columns:10px 1fr;gap:24px;align-items:stretch}
+      .accent-bar{background:#363636}
+      .main-col{padding-top:2px;padding-bottom:6px}
+      h1{margin:0 0 22px;font-size:32px;font-weight:800;letter-spacing:.03em;color:#303030;line-height:1}
+      table{width:100%;border-collapse:collapse;font-size:10px}
+      th{text-align:left;text-transform:uppercase;font-size:9px;letter-spacing:.05em;padding:7px 5px 8px;border-bottom:1.6px solid #2b2b2b;color:#2b2b2b}
+      td{padding:11px 5px;border-bottom:1px solid #d4d4d4;vertical-align:top}
+      tbody tr:last-child td{border-bottom:1.6px solid #2b2b2b}
+      .qty{white-space:nowrap;width:54px;color:#262626}
+      .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:#2b2b2b}
+      .item-desc{color:#333;line-height:1.45}
+      .summary-wrap{display:flex;justify-content:flex-end;margin-top:10px}
+      .summary-box{min-width:190px}
+      .summary-top{display:flex;justify-content:flex-end;gap:22px;padding:5px 4px 10px;border-bottom:1.6px solid #2b2b2b;font-size:9.5px;font-variant-numeric:tabular-nums}
+      .summary-col{text-align:center;min-width:60px}
+      .summary-label{font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#2b2b2b;margin-bottom:3px}
+      .grand{text-align:right;font-size:16px;font-weight:700;padding:12px 4px 2px;color:#222;font-variant-numeric:tabular-nums}
+      .sub-total{text-align:right;font-size:9.5px;color:#555;padding:2px 4px;font-variant-numeric:tabular-nums}
+      .foot-grid{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-top:34px;padding-bottom:8px}
+      .payment-block{font-size:9.5px;line-height:1.55;color:#3a3a3a}
+      .section-eyebrow{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#8c8c8c;margin-bottom:5px}
+      .pay-sub{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#2b2b2b;margin-bottom:2px}
+      .pay-line{color:#2d2d2d}
+      hr.bottom-rule{border:0;border-top:1.6px solid #363636;margin:12px 0 12px}
+      .terms-title{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#2b2b2b;margin-bottom:4px}
+      .terms-body{font-size:9.5px;color:#555;line-height:1.5}
+    </style></head><body><div class="sheet">
+      <div class="top">
+        <div>
+          ${editorialLogo}
+          <div class="brand-name">${orgName}</div>
+          ${slogan ? `<div class="brand-slogan">${slogan}</div>` : ''}
+          ${
+            orgMetaLines.length > 0
+              ? `<div class="org-meta">${orgMetaLines
+                  .map(
+                    (l, idx) =>
+                      `<div${idx < settings.brand.addressLines.length ? ' class="org-addr"' : ''}>${esc(l)}</div>`,
+                  )
+                  .join('')}</div>`
+              : ''
+          }
+        </div>
+        <div class="top-right">
+          <div class="date-line">${longDate}</div>
+          <div class="doc-no">NO# ${docNumber}</div>
+          <div>
+            <div class="party-heading">${kind === 'invoice' ? 'TO:' : 'RECEIVED FROM:'}</div>
+            <div class="cust-name">Northwind Hospitality Group</div>
+            <div>accounts@northwind.example</div>
+          </div>
+        </div>
       </div>
-      <div style="margin-top:12px;display:flex;justify-content:space-between;font-size:10.5px;">
-        <div><div style="text-transform:uppercase;font-size:9.5px;font-weight:700;color:#64748b;">Billed To</div><div style="font-weight:700;margin-top:2px;">Northwind Hospitality Group</div><div style="color:#475569;">accounts@northwind.example</div></div>
-        <div style="text-align:right;"><div style="text-transform:uppercase;font-size:9.5px;font-weight:700;color:#64748b;">${kind === 'invoice' ? 'Due Date' : 'Method'}</div><div style="font-weight:600;margin-top:2px;">${kind === 'invoice' ? '2027-01-09' : 'M-Pesa / Card'}</div></div>
+      <div class="shell">
+        <div class="accent-bar"></div>
+        <div class="main-col">
+          <h1>${kind === 'invoice' ? 'INVOICE' : 'RECEIPT'}</h1>
+          <table><thead><tr><th>QTY</th><th>ITEMS DESCRIPTION</th><th class="num">PRICE</th><th class="num">TOTAL</th></tr></thead><tbody>${editorialRows}</tbody></table>
+          <div class="summary-wrap"><div class="summary-box">
+            <div class="summary-top">
+              <div class="summary-col"><div class="summary-label">SUBTOTAL</div><div>${fmtMoney(subtotal, currency)}</div></div>
+              <div class="summary-col"><div class="summary-label">TAX</div><div>${fmtMoney(tax, currency)}</div></div>
+            </div>
+            <div class="grand">${fmtMoney(grandTotal, currency)}</div>
+            ${kind === 'receipt' ? `<div class="sub-total">Amount Applied: ${fmtMoney(grandTotal, currency)}</div>` : ''}
+          </div></div>
+          ${
+            hasPaymentBlock || edSig
+              ? `<div class="foot-grid">
+                  <div class="payment-block">${hasPaymentBlock ? `<div class="section-eyebrow">PAYMENT OPTIONS</div>${bankHtml}${receiptMetaHtml}` : ''}</div>
+                  ${edSig}
+                </div>`
+              : ''
+          }
+        </div>
       </div>
-      <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit</th><th class="num">Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-      <div style="margin-top:12px;margin-left:auto;width:210px;font-size:11px;">
-        <div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:#64748b;">Subtotal</span><span class="num">${fmtMoney(subtotal, currency)}</span></div>
-        <div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:#64748b;">Tax</span><span class="num">${fmtMoney(tax, currency)}</span></div>
-        <div style="display:flex;justify-content:space-between;padding:7px 0 2px;border-top:2px solid #1f2937;font-size:12.5px;font-weight:800;"><span>${kind === 'invoice' ? 'Total Due' : 'Total Paid'}</span><span class="num">${fmtMoney(grandTotal, currency)}</span></div>
-      </div>
-      ${sharedFooter}
-    </div></div></body></html>`;
+      <hr class="bottom-rule" />
+      <div class="terms-title">TERMS &amp; CONDITIONS</div>
+      <div class="terms-body">${termsHtml}</div>
+    </div></body></html>`;
   }
 
   if (template === 'modern_executive') {
+    const execLogo = logoUrl
+      ? `<img src="${esc(logoUrl)}" alt="${orgName}" style="max-height:36px;max-width:155px;object-fit:contain;display:block;margin-bottom:8px;" />`
+      : '';
+    const execRows = sampleItems
+      .map(
+        (item) => `
+        <tr>
+          <td><span class="chev" aria-hidden="true">&rsaquo;</span><span class="desc-body">${esc(item.desc)}</span></td>
+          <td class="num">${item.qty}</td>
+          <td class="num">${fmtMoney(item.unit, currency)}</td>
+          <td class="num">${fmtMoney(item.total, currency)}</td>
+        </tr>`,
+      )
+      .join('');
+    const methodEntries =
+      kind === 'receipt'
+        ? [
+            ...bankEntries,
+            ['Method', 'M-Pesa / Card'] as [string, string],
+            ['Payment #', 'PAY-2026-0892'] as [string, string],
+          ]
+        : bankEntries;
+    const methodRows = methodEntries.map(
+      ([k, v]) =>
+        `<div class="kv"><span>${esc(k)}</span><span>:</span><span>${esc(v)}</span></div>`,
+    );
+    const execSig = sigBlockCentered('Signature');
+
     return `<!doctype html><html><head><meta charset="utf-8"/><style>
-      *{box-sizing:border-box} body{margin:0;padding:18px;background:#f8fafc;font-family:Inter,Segoe UI,Arial,sans-serif;color:#0f172a;font-size:11.5px}
-      .sheet{background:#fff;border:1px solid #e2e8f0;padding:28px;position:relative}
-      table{width:100%;border-collapse:collapse;margin-top:16px}
-      th{text-align:left;font-size:9.5px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;padding:8px;border-bottom:1.5px solid #0f172a}
-      td{padding:9px 8px;border-bottom:1px solid #f1f5f9}
-      tr.zebra td{background:#f8fafc}
-      .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} .strong{font-weight:700}
+      *{box-sizing:border-box}
+      body{margin:0;padding:16px;background:#e8e8e8;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#333;font-size:11px}
+      .sheet{max-width:780px;margin:0 auto;background:#fbfbfb;padding:38px 40px 36px}
+      .head{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:28px;align-items:start}
+      .head-left{padding-top:20px;font-size:10.5px;line-height:1.6;color:#555}
+      .brand-name{font-size:12px;font-weight:500;color:#3a3a3a}
+      .slogan{font-size:9.5px;color:#777;margin-bottom:4px}
+      .inv-no{margin-top:12px;font-variant-numeric:tabular-nums;color:#3a3a3a;font-size:10.5px}
+      .date-bold{margin-top:12px;font-weight:700;color:#2b2b2b;font-size:10.5px}
+      .head-right{text-align:right}
+      h1{margin:0 0 22px;font-size:36px;font-weight:700;color:#353535;letter-spacing:-.02em;line-height:1}
+      .to-label{font-size:10.5px;font-weight:700;color:#2f2f2f;margin-bottom:2px}
+      .cust-lines{font-size:10px;line-height:1.55;color:#666}
+      .cust-name{font-weight:700;text-transform:uppercase;color:#2f2f2f;font-size:10.5px;margin-bottom:4px}
+      table{width:100%;border-collapse:collapse;font-size:10.5px}
+      th{padding:11px 5px;border-top:1px solid #9a9a9a;border-bottom:1px solid #9a9a9a;text-align:left;font-size:10.5px;font-weight:700;color:#2f2f2f}
+      td{padding:13px 5px;border-bottom:none;vertical-align:top;color:#4d4d4d}
+      tbody tr:first-child td{padding-top:16px}
+      tbody tr:last-child td{padding-bottom:18px;border-bottom:1px solid #9a9a9a}
+      .chev{color:#666;margin-right:10px;font-size:12px}
+      .desc-body{display:inline-block;max-width:88%;vertical-align:top;line-height:1.45}
+      .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+      .totals-band{padding:12px 5px 10px;font-size:10.5px}
+      .t-row{display:flex;justify-content:flex-end;align-items:baseline;gap:38px;padding:4px 0;font-variant-numeric:tabular-nums}
+      .t-row .t-label{text-align:right;min-width:120px}
+      .t-row .t-val{text-align:right;min-width:95px}
+      .t-rule{border-top:1px solid #9a9a9a;margin:2px 0 0}
+      .totals-grand-band{padding:10px 5px 4px;font-size:11px}
+      .t-grand{font-weight:700;color:#2b2b2b}
+      .foot{display:grid;grid-template-columns:1.35fr 0.65fr;gap:28px;align-items:end;margin-top:34px}
+      .accent-title{display:flex;align-items:center;gap:7px;font-size:10.5px;font-weight:700;color:#2f2f2f;margin-bottom:6px}
+      .accent-title::before{content:"";width:2px;height:13px;background:#444;display:inline-block}
+      .kv-sub{font-size:9.5px;color:#444;margin-bottom:3px}
+      .kv-wrap{font-size:9.5px;color:#555;line-height:1.6;margin-bottom:14px;padding-left:9px}
+      .kv{display:grid;grid-template-columns:92px 8px 1fr;gap:3px}
+      .terms-body{font-size:9.5px;color:#555;line-height:1.5;padding-left:9px}
+      .sig-wrap{display:flex;justify-content:flex-end;padding-bottom:12px}
     </style></head><body><div class="sheet">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;">
-        <div><div style="font-size:24px;font-weight:300;letter-spacing:.12em;color:#0f172a;">${docTitle}</div><div style="font-size:11px;color:#475569;margin-top:4px;font-family:monospace;">${docNumber} &middot; ${statusBadge}</div><div style="width:42px;height:3px;background:#0f172a;margin-top:10px;"></div></div>
-        <div style="text-align:right;">${logoUrl ? `<div style="display:flex;justify-content:flex-end;">${logoBlock}</div>` : ''}<div style="font-size:13.5px;font-weight:700;">${orgName}</div>${slogan ? `<div style="font-size:10px;color:#64748b;font-style:italic;">${slogan}</div>` : ''}${contactParts.length ? `<div style="font-size:10px;color:#475569;margin-top:3px;">${contactParts.join(' &middot; ')}</div>` : ''}${taxHtml ? `<div style="font-size:10px;color:#64748b;">${taxHtml}</div>` : ''}</div>
+      <div class="head">
+        <div class="head-left">
+          ${execLogo}
+          <div class="brand-name">${orgName}</div>
+          ${slogan ? `<div class="slogan">${slogan}</div>` : ''}
+          ${orgMetaLines
+            .slice(0, 3)
+            .map((l) => `<div>${esc(l)}</div>`)
+            .join('')}
+          <div class="inv-no">${kind === 'invoice' ? 'Invoice No' : 'Receipt No'} &nbsp;:&nbsp; ${docNumber}</div>
+          <div class="date-bold">${longDate}</div>
+        </div>
+        <div class="head-right">
+          <h1>${kind === 'invoice' ? 'Invoice' : 'Receipt'}</h1>
+          <div class="to-label">${kind === 'invoice' ? 'Invoice to' : 'Received from'}</div>
+          <div class="cust-lines">
+            <div class="cust-name">Northwind Hospitality Group</div>
+            <div>accounts@northwind.example</div>
+          </div>
+        </div>
       </div>
-      <div style="margin-top:18px;display:flex;justify-content:space-between;gap:14px;background:#f8fafc;padding:10px 14px;border-left:3px solid #0f172a;font-size:10.5px;">
-        <div><span style="text-transform:uppercase;font-size:9px;letter-spacing:.08em;color:#64748b;font-weight:700;">Client</span><div style="font-weight:700;margin-top:2px;">Northwind Hospitality Group</div></div>
-        <div style="text-align:right;"><span style="text-transform:uppercase;font-size:9px;letter-spacing:.08em;color:#64748b;font-weight:700;">Date</span><div style="font-weight:600;margin-top:2px;">2026-12-26</div></div>
+      <table><thead><tr><th>Description</th><th class="num">QTY</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>${execRows}</tbody></table>
+      <div class="totals-band">
+        <div class="t-row"><span class="t-label"><strong>${kind === 'invoice' ? 'Amount Due' : 'Order Subtotal'}</strong></span><span class="t-val"><strong>${fmtMoney(subtotal, currency)}</strong></span></div>
+        <div class="t-row" style="color:#4d4d4d;"><span class="t-label">Tax</span><span class="t-val">${fmtMoney(tax, currency)}</span></div>
       </div>
-      <table><thead><tr><th>Item / Service</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-      <div style="margin-top:14px;margin-left:auto;width:220px;font-size:11px;">
-        <div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:#64748b;">Subtotal</span><span class="num">${fmtMoney(subtotal, currency)}</span></div>
-        <div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:#64748b;">Tax</span><span class="num">${fmtMoney(tax, currency)}</span></div>
-        <div style="display:flex;justify-content:space-between;padding:8px 10px;margin-top:4px;background:#0f172a;color:#fff;font-weight:700;"><span>${kind === 'invoice' ? 'Balance Due' : 'Amount Paid'}</span><span class="num">${fmtMoney(grandTotal, currency)}</span></div>
+      <div class="t-rule"></div>
+      <div class="totals-grand-band">
+        <div class="t-row t-grand"><span class="t-label">${kind === 'invoice' ? 'Total Amount Due' : 'Total Paid'}</span><span class="t-val">${fmtMoney(grandTotal, currency)}</span></div>
+        ${kind === 'receipt' ? `<div class="t-row" style="color:#666;font-size:9.5px;"><span class="t-label">Amount Applied</span><span class="t-val">${fmtMoney(grandTotal, currency)}</span></div>` : ''}
       </div>
-      ${sharedFooter}
+      <div class="foot">
+        <div>
+          ${
+            methodRows.length > 0
+              ? `<div class="accent-title">Payment Method</div><div class="kv-wrap">${bankEntries.length > 0 ? '<div class="kv-sub">Bank Details</div>' : ''}${methodRows.join('')}</div>`
+              : ''
+          }
+          <div class="accent-title">Payment Terms</div>
+          <div class="terms-body">${termsHtml}</div>
+        </div>
+        <div class="sig-wrap">${execSig}</div>
+      </div>
     </div></body></html>`;
   }
 

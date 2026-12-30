@@ -31,23 +31,32 @@ const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'im
 function TemplateWireframe({ id }: { id: DocumentTemplateId }) {
   if (id === 'editorial_bar') {
     return (
-      <div className="h-20 w-full rounded-[4px] border border-border bg-card overflow-hidden flex">
-        <div className="w-2.5 bg-foreground/85 shrink-0" />
-        <div className="flex-1 p-2 flex flex-col justify-between">
-          <div className="flex justify-between items-start gap-2">
-            <div className="space-y-1 flex-1">
-              <div className="h-2 w-12 rounded-[1px] bg-foreground/80" />
-              <div className="h-1 w-16 rounded-[1px] bg-muted-foreground/35" />
+      <div className="h-20 w-full rounded-[4px] border border-border bg-card p-2 flex flex-col justify-between gap-1">
+        <div className="flex justify-between items-start gap-2">
+          <div className="space-y-0.5">
+            <div className="h-1.5 w-1.5 rotate-45 border border-[#9b4b63]/80" />
+            <div className="h-1.5 w-11 rounded-[1px] bg-foreground/80" />
+          </div>
+          <div className="space-y-0.5 pt-1 text-right">
+            <div className="h-1 w-9 rounded-[1px] bg-foreground/60 ml-auto" />
+            <div className="h-0.5 w-7 rounded-[1px] bg-muted-foreground/35 ml-auto" />
+          </div>
+        </div>
+        <div className="flex-1 flex gap-1.5 items-stretch min-h-0">
+          <div className="w-1.5 bg-foreground/85 shrink-0" />
+          <div className="flex-1 flex flex-col justify-between py-0.5">
+            <div className="h-1.5 w-9 rounded-[1px] bg-foreground/80" />
+            <div className="space-y-0.5 border-t border-b border-foreground/45 py-1">
+              <div className="h-0.5 w-full bg-muted-foreground/30" />
+              <div className="h-0.5 w-4/5 bg-muted-foreground/25" />
             </div>
-            <div className="h-2.5 w-8 rounded-[1px] bg-foreground/75" />
+            <div className="flex justify-end">
+              <div className="h-1 w-7 rounded-[1px] bg-foreground/75" />
+            </div>
           </div>
-          <div className="space-y-1 border-t border-b border-foreground/40 py-1.5">
-            <div className="h-1 w-full bg-muted-foreground/25" />
-            <div className="h-1 w-4/5 bg-muted-foreground/25" />
-          </div>
-          <div className="flex justify-end">
-            <div className="h-1.5 w-10 rounded-[1px] bg-foreground/70" />
-          </div>
+        </div>
+        <div className="border-t border-foreground/60 pt-0.5">
+          <div className="h-0.5 w-12 bg-muted-foreground/35" />
         </div>
       </div>
     );
@@ -57,20 +66,29 @@ function TemplateWireframe({ id }: { id: DocumentTemplateId }) {
     return (
       <div className="h-20 w-full rounded-[4px] border border-border bg-card p-2 flex flex-col justify-between">
         <div className="flex justify-between items-start gap-2">
-          <div className="space-y-1">
-            <div className="h-2 w-14 rounded-[1px] bg-foreground/50" />
-            <div className="h-0.5 w-6 bg-foreground/80" />
+          <div className="space-y-0.5 pt-1">
+            <div className="h-1 w-9 rounded-[1px] bg-muted-foreground/45" />
+            <div className="h-0.5 w-11 rounded-[1px] bg-muted-foreground/30" />
           </div>
-          <div className="h-3 w-3 rounded-[2px] bg-muted-foreground/25" />
+          <div className="space-y-0.5">
+            <div className="h-2 w-10 rounded-[1px] bg-foreground/75 ml-auto" />
+            <div className="h-0.5 w-7 rounded-[1px] bg-muted-foreground/40 ml-auto" />
+          </div>
         </div>
-        <div className="space-y-1">
-          <div className="h-2 w-full bg-muted/80 border-l-2 border-foreground/70" />
-          <div className="h-1 w-full bg-muted-foreground/20" />
-          <div className="h-1 w-full bg-muted/70" />
+        <div className="border-t border-b border-foreground/40 py-1.5 space-y-1">
+          <div className="h-0.5 w-full bg-foreground/35" />
+          <div className="h-0.5 w-4/5 bg-muted-foreground/25" />
+          <div className="h-0.5 w-3/4 bg-muted-foreground/25" />
         </div>
-        <div className="flex justify-between items-center">
-          <div className="h-1 w-9 bg-muted-foreground/30" />
-          <div className="h-2 w-10 rounded-[1px] bg-foreground/80" />
+        <div className="border-t border-foreground/35 pt-1 flex justify-between items-end">
+          <div className="flex items-center gap-1">
+            <div className="w-0.5 h-2 bg-foreground/65" />
+            <div className="h-0.5 w-8 bg-muted-foreground/35" />
+          </div>
+          <div className="flex flex-col items-center gap-0.5">
+            <div className="h-1 w-6 rounded-full bg-foreground/45" />
+            <div className="h-px w-8 bg-foreground/55" />
+          </div>
         </div>
       </div>
     );

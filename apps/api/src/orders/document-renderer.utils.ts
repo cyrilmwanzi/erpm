@@ -211,20 +211,24 @@ function renderLogoHtml(
 
 function renderSignatureHtml(
   branding: NormalizedOrganizationDocumentSettings,
+  options?: { centered?: boolean; fallbackTitle?: string },
 ): string {
   const sig = branding.signature;
   if (!sig.name && !sig.title && !sig.imageUrl) return "";
   const safeSigImg = sanitizeDocumentAssetUrl(sig.imageUrl);
-  return `<div style="min-width:170px;text-align:right;">
+  const align = options?.centered ? "center" : "right";
+  const imgMargin = options?.centered ? "0 auto" : "0 0 0 auto";
+  const label = sig.title || options?.fallbackTitle || "Signature";
+  return `<div style="min-width:170px;text-align:${align};">
     ${
       safeSigImg
-        ? `<img src="${escapeHtml(safeSigImg)}" alt="Authorized Signature" style="max-height:42px;max-width:160px;object-fit:contain;margin-left:auto;display:block;" />`
+        ? `<img src="${escapeHtml(safeSigImg)}" alt="Authorized Signature" style="max-height:42px;max-width:160px;object-fit:contain;margin:${imgMargin};display:block;" />`
         : sig.name
-          ? `<div style="font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:20px;color:#2f2f2f;line-height:1.1;">${escapeHtml(sig.name)}</div>`
+          ? `<div style="font-family:'Brush Script MT','Segoe Script','Snell Roundhand','Apple Chancery',Georgia,serif;font-style:italic;font-size:22px;color:#333;line-height:1.15;padding-bottom:2px;">${escapeHtml(sig.name)}</div>`
           : `<div style="height:26px;"></div>`
     }
-    <div style="border-top:1px solid #555;margin:6px 0 4px;"></div>
-    <div style="font-size:11px;color:#555;">${escapeHtml(sig.title || "Authorized Signature")}</div>
+    <div style="border-top:1px solid #555;margin:4px 0 5px;"></div>
+    <div style="font-size:10.5px;color:#555;letter-spacing:0.01em;">${escapeHtml(label)}</div>
   </div>`;
 }
 
@@ -349,8 +353,18 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
   const custLines = buildCustomerLines(doc.customer);
   const bankEntries = getBankEntries(doc.branding);
   const terms = doc.branding.termsAndConditions || (doc.notes ? doc.notes : null);
-  const logoHtml = renderLogoHtml(doc.branding, brandName, 38, true);
-  const sigHtml = renderSignatureHtml(doc.branding);
+  const logoHtml = renderLogoHtml(doc.branding, brandName, 36, true);
+  const sigHtml = renderSignatureHtml(doc.branding, {
+    centered: true,
+    fallbackTitle: "Authorized Signature",
+  });
+  const showPaid = doc.kind === "receipt" || doc.amountPaidCents > 0;
+  const showBalance =
+    doc.balanceLabel !== undefined &&
+    doc.balanceCents !== undefined &&
+    (doc.kind === "receipt"
+      ? doc.balanceCents > 0
+      : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
   const rowsHtml = doc.lines
     .map(
@@ -367,10 +381,22 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
     )
     .join("\n");
 
-  const paymentLines: string[] = [
-    ...bankEntries.map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`),
-    ...doc.paymentMeta.map(([k, v]) => `<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</div>`),
-  ];
+  const bankHtml =
+    bankEntries.length > 0
+      ? `<div class="pay-sub">BANK DETAILS</div>${bankEntries
+          .map(
+            ([k, v]) =>
+              `<div class="pay-line"><strong>${escapeHtml(k.toUpperCase())}: ${escapeHtml(v)}</strong></div>`,
+          )
+          .join("")}`
+      : "";
+  const metaPayHtml = doc.paymentMeta
+    .map(
+      ([k, v]) =>
+        `<div class="pay-line"><strong>${escapeHtml(k.toUpperCase())}:</strong> ${escapeHtml(v)}</div>`,
+    )
+    .join("");
+  const hasPaymentBlock = Boolean(bankHtml || metaPayHtml);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -380,40 +406,47 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
   <title>${escapeHtml(doc.title)} ${escapeHtml(doc.documentNumber)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 28px; background: #ebebeb; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #2d2d2d; }
-    .sheet { max-width: 820px; margin: 0 auto; background: #ffffff; padding: 48px 52px; box-shadow: 0 8px 28px rgba(0,0,0,0.06); }
-    .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 28px; margin-bottom: 30px; }
-    .brand-name { font-size: 18px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #1f1f1f; }
-    .brand-slogan { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #6e6e6e; margin-top: 3px; }
-    .org-meta { margin-top: 14px; font-size: 11px; line-height: 1.6; color: #3a3a3a; }
-    .top-right { min-width: 220px; padding-top: 40px; font-size: 11px; line-height: 1.55; color: #4a4a4a; }
-    .date-line { color: #757575; margin-bottom: 6px; }
-    .doc-no { font-size: 14px; font-weight: 700; color: #1f1f1f; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
-    .party-heading { font-weight: 700; color: #1f1f1f; font-size: 11px; letter-spacing: 0.04em; margin-bottom: 3px; }
-    .shell { display: grid; grid-template-columns: 12px 1fr; gap: 28px; margin-bottom: 26px; }
-    .accent-bar { background: #383838; min-height: 280px; }
-    h1 { margin: 0 0 24px; font-size: 38px; font-weight: 800; letter-spacing: 0.03em; color: #2b2b2b; line-height: 1; }
-    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-    th { text-align: left; text-transform: uppercase; font-size: 10px; letter-spacing: 0.06em; padding: 9px 6px; border-bottom: 2px solid #2b2b2b; color: #2b2b2b; }
-    td { padding: 13px 6px; border-bottom: 1px solid #d9d9d9; vertical-align: top; }
-    tbody tr:last-child td { border-bottom: 2px solid #2b2b2b; }
-    .qty { white-space: nowrap; width: 78px; }
-    .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .item-desc { color: #2d2d2d; line-height: 1.45; }
-    .item-sku { font-size: 10px; color: #757575; margin-top: 2px; }
-    .summary-wrap { display: flex; justify-content: flex-end; margin-top: 10px; }
-    .summary-box { min-width: 240px; text-align: right; }
-    .summary-top { display: flex; justify-content: flex-end; gap: 24px; padding: 8px 6px 10px; border-bottom: 2px solid #2b2b2b; font-size: 10.5px; font-variant-numeric: tabular-nums; }
-    .summary-label { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #2b2b2b; margin-bottom: 3px; }
-    .grand { font-size: 20px; font-weight: 700; padding: 10px 6px 4px; color: #1f1f1f; font-variant-numeric: tabular-nums; }
-    .sub-total { font-size: 11px; color: #555; padding: 2px 6px; font-variant-numeric: tabular-nums; }
-    .foot-grid { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 30px; }
-    .payment-block { font-size: 11px; line-height: 1.6; color: #3d3d3d; }
-    .section-eyebrow { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #888; margin-bottom: 5px; }
-    hr.bottom-rule { border: 0; border-top: 2px solid #383838; margin: 22px 0 14px; }
-    .terms-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #2b2b2b; margin-bottom: 6px; }
-    .terms-body { font-size: 11px; color: #555; line-height: 1.55; white-space: pre-wrap; }
-    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; padding: 24px; max-width: none; } }
+    body { margin: 0; padding: 28px; background: #e9e9e9; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #2d2d2d; }
+    .sheet { max-width: 820px; margin: 0 auto; background: #ffffff; padding: 52px 58px 48px; }
+    .top { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: start; margin-bottom: 26px; }
+    .brand-name { font-size: 19px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #252525; line-height: 1.15; }
+    .brand-slogan { font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: #6e6e6e; margin-top: 4px; }
+    .org-meta { margin-top: 16px; font-size: 10.5px; line-height: 1.6; color: #363636; }
+    .org-meta .org-addr { font-weight: 700; text-transform: uppercase; letter-spacing: 0.01em; color: #2b2b2b; }
+    .top-right { padding-top: 64px; font-size: 10.5px; line-height: 1.55; color: #4a4a4a; }
+    .date-line { color: #7a7a7a; margin-bottom: 8px; }
+    .doc-no { font-size: 13.5px; font-weight: 700; color: #252525; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
+    .secondary-meta { font-size: 10px; color: #5c5c5c; line-height: 1.5; margin-bottom: 10px; }
+    .party-heading { font-weight: 700; color: #252525; font-size: 10.5px; letter-spacing: 0.03em; margin-bottom: 3px; }
+    .cust-name { font-weight: 700; text-transform: uppercase; color: #252525; }
+    .shell { display: grid; grid-template-columns: 11px 1fr; gap: 30px; align-items: stretch; }
+    .accent-bar { background: #363636; }
+    .main-col { padding-top: 2px; padding-bottom: 8px; }
+    h1 { margin: 0 0 28px; font-size: 38px; font-weight: 800; letter-spacing: 0.03em; color: #303030; line-height: 1; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    th { text-align: left; text-transform: uppercase; font-size: 9.5px; letter-spacing: 0.05em; padding: 8px 6px 9px; border-bottom: 1.6px solid #2b2b2b; color: #2b2b2b; }
+    td { padding: 14px 6px; border-bottom: 1px solid #d4d4d4; vertical-align: top; }
+    tbody tr:last-child td { border-bottom: 1.6px solid #2b2b2b; }
+    .qty { white-space: nowrap; width: 78px; color: #262626; }
+    .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: #2b2b2b; }
+    .item-desc { color: #333333; line-height: 1.5; }
+    .item-sku { font-size: 9.5px; color: #7a7a7a; margin-top: 2px; }
+    .summary-wrap { display: flex; justify-content: flex-end; margin-top: 12px; }
+    .summary-box { min-width: 220px; }
+    .summary-top { display: flex; justify-content: flex-end; gap: 28px; padding: 6px 4px 12px; border-bottom: 1.6px solid #2b2b2b; font-size: 10px; font-variant-numeric: tabular-nums; }
+    .summary-col { text-align: center; min-width: 68px; }
+    .summary-label { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #2b2b2b; margin-bottom: 4px; }
+    .grand { text-align: right; font-size: 18px; font-weight: 700; padding: 14px 4px 4px; color: #222222; font-variant-numeric: tabular-nums; }
+    .sub-total { text-align: right; font-size: 10.5px; color: #555; padding: 2px 4px; font-variant-numeric: tabular-nums; }
+    .foot-grid { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 46px; padding-bottom: 10px; }
+    .payment-block { font-size: 10px; line-height: 1.6; color: #3a3a3a; }
+    .section-eyebrow { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #8c8c8c; margin-bottom: 6px; }
+    .pay-sub { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #2b2b2b; margin-bottom: 2px; }
+    .pay-line { color: #2d2d2d; }
+    hr.bottom-rule { border: 0; border-top: 1.6px solid #363636; margin: 14px 0 14px; }
+    .terms-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #2b2b2b; margin-bottom: 6px; }
+    .terms-body { font-size: 10px; color: #555555; line-height: 1.55; white-space: pre-wrap; max-width: 68ch; }
+    @media print { body { background: #ffffff; padding: 0; } .sheet { padding: 28px 32px; max-width: none; } }
   </style>
 </head>
 <body>
@@ -423,22 +456,31 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
         ${logoHtml}
         <div class="brand-name">${escapeHtml(brandName)}</div>
         ${doc.branding.brand.slogan ? `<div class="brand-slogan">${escapeHtml(doc.branding.brand.slogan)}</div>` : ""}
-        <div class="org-meta">${orgMetaLines.map((l) => `<div>${escapeHtml(l)}</div>`).join("")}</div>
+        ${
+          orgMetaLines.length > 0
+            ? `<div class="org-meta">${orgMetaLines
+                .map(
+                  (l, idx) =>
+                    `<div${idx < doc.branding.brand.addressLines.length ? ' class="org-addr"' : ""}>${escapeHtml(l)}</div>`,
+                )
+                .join("")}</div>`
+            : ""
+        }
       </div>
       <div class="top-right">
         <div class="date-line">${escapeHtml(formatLongDate(doc.dateIso))}</div>
         <div class="doc-no">NO# ${escapeHtml(doc.documentNumber)}</div>
-        ${doc.secondaryMeta.map((m) => `<div>${escapeHtml(m)}</div>`).join("")}
-        <div style="margin-top:10px;">
+        ${doc.secondaryMeta.length > 0 ? `<div class="secondary-meta">${doc.secondaryMeta.map((m) => `<div>${escapeHtml(m)}</div>`).join("")}</div>` : ""}
+        <div>
           <div class="party-heading">${escapeHtml(doc.partyHeading)}</div>
-          ${custLines.map((l, idx) => `<div${idx === 0 ? ' style="font-weight:700;color:#1f1f1f;"' : ""}>${escapeHtml(l)}</div>`).join("")}
+          ${custLines.map((l, idx) => `<div${idx === 0 ? ' class="cust-name"' : ""}>${escapeHtml(l)}</div>`).join("")}
         </div>
       </div>
     </div>
 
     <div class="shell">
       <div class="accent-bar"></div>
-      <div>
+      <div class="main-col">
         <h1>${escapeHtml(doc.title)}</h1>
         <table>
           <thead>
@@ -457,34 +499,37 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
         <div class="summary-wrap">
           <div class="summary-box">
             <div class="summary-top">
-              <div>
+              <div class="summary-col">
                 <div class="summary-label">SUBTOTAL</div>
                 <div>${escapeHtml(formatMoney(doc.subtotalCents, doc.currency))}</div>
               </div>
-              ${doc.discountTotalCents > 0 ? `<div><div class="summary-label">DISCOUNT</div><div>-${escapeHtml(formatMoney(doc.discountTotalCents, doc.currency))}</div></div>` : ""}
-              <div>
+              ${doc.discountTotalCents > 0 ? `<div class="summary-col"><div class="summary-label">DISCOUNT</div><div>-${escapeHtml(formatMoney(doc.discountTotalCents, doc.currency))}</div></div>` : ""}
+              <div class="summary-col">
                 <div class="summary-label">TAX</div>
                 <div>${escapeHtml(formatMoney(doc.taxCents, doc.currency))}</div>
               </div>
             </div>
             <div class="grand">${escapeHtml(formatMoney(doc.totalCents, doc.currency))}</div>
-            <div class="sub-total">${escapeHtml(doc.amountPaidLabel)}: ${escapeHtml(formatMoney(doc.amountPaidCents, doc.currency))}</div>
-            ${doc.balanceLabel && doc.balanceCents !== undefined ? `<div class="sub-total"><strong>${escapeHtml(doc.balanceLabel)}:</strong> ${escapeHtml(formatMoney(doc.balanceCents, doc.currency))}</div>` : ""}
+            ${showPaid ? `<div class="sub-total">${escapeHtml(doc.amountPaidLabel)}: ${escapeHtml(formatMoney(doc.amountPaidCents, doc.currency))}</div>` : ""}
+            ${showBalance ? `<div class="sub-total"><strong>${escapeHtml(doc.balanceLabel!)}:</strong> ${escapeHtml(formatMoney(doc.balanceCents!, doc.currency))}</div>` : ""}
           </div>
         </div>
 
-        <div class="foot-grid">
-          <div class="payment-block">
-            ${paymentLines.length > 0 ? `<div class="section-eyebrow">PAYMENT OPTIONS</div>${paymentLines.join("")}` : `<div class="section-eyebrow">STATUS</div><div>${escapeHtml(doc.status)}</div>`}
-          </div>
-          ${sigHtml}
-        </div>
+        ${
+          hasPaymentBlock || sigHtml
+            ? `<div class="foot-grid">
+                <div class="payment-block">
+                  ${hasPaymentBlock ? `<div class="section-eyebrow">PAYMENT OPTIONS</div>${bankHtml}${metaPayHtml}` : ""}
+                </div>
+                ${sigHtml}
+              </div>`
+            : ""
+        }
       </div>
     </div>
 
-    ${terms || (doc.notes && doc.branding.termsAndConditions) ? `<hr class="bottom-rule" />` : ""}
-    ${terms ? `<div class="terms-title">TERMS &amp; CONDITIONS</div><div class="terms-body">${escapeHtml(terms)}</div>` : ""}
-    ${doc.notes && doc.branding.termsAndConditions ? `<div class="terms-body" style="margin-top:10px;"><strong>Notes:</strong> ${escapeHtml(doc.notes)}</div>` : ""}
+    ${terms ? `<hr class="bottom-rule" /><div class="terms-title">TERMS &amp; CONDITIONS</div><div class="terms-body">${escapeHtml(terms)}</div>` : ""}
+    ${doc.notes && doc.branding.termsAndConditions ? `<div class="terms-body" style="margin-top:8px;"><strong>Notes:</strong> ${escapeHtml(doc.notes)}</div>` : ""}
   </div>
 </body>
 </html>`;
@@ -497,7 +542,17 @@ function renderModernExecutiveHtml(doc: NormalizedEditorialDoc): string {
   const bankEntries = getBankEntries(doc.branding);
   const terms = doc.branding.termsAndConditions || (doc.notes ? doc.notes : null);
   const logoHtml = renderLogoHtml(doc.branding, brandName, 36, false);
-  const sigHtml = renderSignatureHtml(doc.branding);
+  const sigHtml = renderSignatureHtml(doc.branding, {
+    centered: true,
+    fallbackTitle: "Signature",
+  });
+  const showPaid = doc.kind === "receipt" || doc.amountPaidCents > 0;
+  const showBalance =
+    doc.balanceLabel !== undefined &&
+    doc.balanceCents !== undefined &&
+    (doc.kind === "receipt"
+      ? doc.balanceCents > 0
+      : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
   const rowsHtml = doc.lines
     .map(
@@ -530,37 +585,45 @@ function renderModernExecutiveHtml(doc: NormalizedEditorialDoc): string {
   <title>${escapeHtml(doc.title)} ${escapeHtml(doc.documentNumber)}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 28px; background: #e8e8e8; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #2f2f2f; }
-    .sheet { max-width: 820px; margin: 0 auto; background: #fcfcfc; padding: 52px 54px; box-shadow: 0 8px 28px rgba(0,0,0,0.06); }
-    .head { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 34px; }
-    .head-left { padding-top: 12px; font-size: 12px; line-height: 1.65; color: #555; }
-    .brand-name { font-size: 14px; font-weight: 700; color: #222; }
-    .slogan { font-size: 11px; color: #777; margin-bottom: 10px; }
-    .inv-no { margin-top: 10px; font-variant-numeric: tabular-nums; color: #3a3a3a; }
-    .date-bold { margin-top: 8px; font-weight: 700; color: #222; }
+    body { margin: 0; padding: 28px; background: #e8e8e8; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #333333; }
+    .sheet { max-width: 820px; margin: 0 auto; background: #fbfbfb; padding: 56px 58px 52px; }
+    .head { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 38px; align-items: start; }
+    .head-left { padding-top: 28px; font-size: 11.5px; line-height: 1.65; color: #555555; }
+    .brand-name { font-size: 13px; font-weight: 500; color: #3a3a3a; }
+    .slogan { font-size: 10.5px; color: #777777; margin-bottom: 6px; }
+    .inv-no { margin-top: 16px; font-variant-numeric: tabular-nums; color: #3a3a3a; font-size: 11.5px; }
+    .secondary-meta { margin-top: 4px; font-size: 10.5px; color: #666666; line-height: 1.5; }
+    .date-bold { margin-top: 16px; font-weight: 700; color: #2b2b2b; font-size: 11.5px; }
     .head-right { text-align: right; }
-    h1 { margin: 0 0 22px; font-size: 40px; font-weight: 700; color: #353535; letter-spacing: -0.02em; line-height: 1; }
+    h1 { margin: 0 0 28px; font-size: 42px; font-weight: 700; color: #353535; letter-spacing: -0.02em; line-height: 1; }
     .to-label { font-size: 11.5px; font-weight: 700; color: #2f2f2f; margin-bottom: 2px; }
-    .cust-lines { font-size: 11.5px; line-height: 1.55; color: #666; }
-    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-    th { padding: 12px 6px; border-top: 1px solid #999; border-bottom: 1px solid #999; text-align: left; font-size: 11.5px; font-weight: 700; color: #2f2f2f; }
-    td { padding: 15px 6px; border-bottom: 1px solid #e5e5e5; vertical-align: top; color: #444; }
-    tbody tr:last-child td { border-bottom: 1px solid #999; }
-    .chev { color: #777; margin-right: 10px; font-size: 13px; }
-    .desc-body { display: inline-block; max-width: 90%; vertical-align: top; line-height: 1.45; }
-    .item-sku { display: block; font-size: 10px; color: #888; margin-top: 2px; }
+    .cust-lines { font-size: 11px; line-height: 1.6; color: #666666; }
+    .cust-name { font-weight: 700; text-transform: uppercase; color: #2f2f2f; font-size: 11.5px; margin-bottom: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th { padding: 13px 6px; border-top: 1px solid #9a9a9a; border-bottom: 1px solid #9a9a9a; text-align: left; font-size: 11.5px; font-weight: 700; color: #2f2f2f; }
+    td { padding: 16px 6px; border-bottom: none; vertical-align: top; color: #4d4d4d; }
+    tbody tr:first-child td { padding-top: 20px; }
+    tbody tr:last-child td { padding-bottom: 22px; border-bottom: 1px solid #9a9a9a; }
+    .chev { color: #666666; margin-right: 12px; font-size: 13px; }
+    .desc-body { display: inline-block; max-width: 90%; vertical-align: top; line-height: 1.5; }
+    .item-sku { display: block; font-size: 9.5px; color: #888888; margin-top: 2px; }
     .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .totals { width: 290px; margin-left: auto; margin-top: 14px; font-size: 11.5px; }
-    .t-row { display: flex; justify-content: space-between; padding: 6px 4px; font-variant-numeric: tabular-nums; }
-    .t-rule { border-top: 1px solid #999; margin: 8px 0; }
-    .t-grand { font-size: 13.5px; font-weight: 700; color: #222; padding-top: 6px; }
-    .foot { display: grid; grid-template-columns: 1.3fr 0.7fr; gap: 28px; align-items: end; margin-top: 38px; }
-    .accent-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #2f2f2f; margin-bottom: 8px; }
-    .accent-title::before { content: ""; width: 2px; height: 14px; background: #444; display: inline-block; }
-    .kv-wrap { font-size: 11px; color: #555; line-height: 1.65; margin-bottom: 18px; }
+    .totals-band { padding: 14px 6px 12px; font-size: 11.5px; }
+    .t-row { display: flex; justify-content: flex-end; align-items: baseline; gap: 48px; padding: 5px 0; font-variant-numeric: tabular-nums; }
+    .t-row .t-label { text-align: right; min-width: 140px; }
+    .t-row .t-val { text-align: right; min-width: 105px; }
+    .t-rule { border-top: 1px solid #9a9a9a; margin: 2px 0 0; }
+    .totals-grand-band { padding: 12px 6px 6px; font-size: 12px; }
+    .t-grand { font-weight: 700; color: #2b2b2b; }
+    .foot { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 36px; align-items: end; margin-top: 48px; }
+    .accent-title { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 700; color: #2f2f2f; margin-bottom: 8px; }
+    .accent-title::before { content: ""; width: 2px; height: 14px; background: #444444; display: inline-block; }
+    .kv-sub { font-size: 10.5px; color: #444444; margin-bottom: 4px; }
+    .kv-wrap { font-size: 10.5px; color: #555555; line-height: 1.65; margin-bottom: 20px; padding-left: 10px; }
     .kv { display: grid; grid-template-columns: 108px 10px 1fr; gap: 4px; }
-    .terms-body { font-size: 11px; color: #555; line-height: 1.55; white-space: pre-wrap; }
-    @media print { body { background: #fff; padding: 0; } .sheet { box-shadow: none; padding: 24px; max-width: none; } }
+    .terms-body { font-size: 10.5px; color: #555555; line-height: 1.55; white-space: pre-wrap; padding-left: 10px; }
+    .sig-wrap { display: flex; justify-content: flex-end; padding-bottom: 18px; }
+    @media print { body { background: #ffffff; padding: 0; } .sheet { background: #ffffff; padding: 28px 32px; max-width: none; } }
   </style>
 </head>
 <body>
@@ -571,15 +634,15 @@ function renderModernExecutiveHtml(doc: NormalizedEditorialDoc): string {
         <div class="brand-name">${escapeHtml(brandName)}</div>
         ${doc.branding.brand.slogan ? `<div class="slogan">${escapeHtml(doc.branding.brand.slogan)}</div>` : ""}
         ${orgMetaLines.slice(0, 3).map((l) => `<div>${escapeHtml(l)}</div>`).join("")}
-        <div class="inv-no">${escapeHtml(doc.numberLabel)} : <strong>${escapeHtml(doc.documentNumber)}</strong></div>
-        ${doc.secondaryMeta.map((m) => `<div>${escapeHtml(m)}</div>`).join("")}
+        <div class="inv-no">${escapeHtml(doc.numberLabel)} &nbsp;:&nbsp; ${escapeHtml(doc.documentNumber)}</div>
+        ${doc.secondaryMeta.length > 0 ? `<div class="secondary-meta">${doc.secondaryMeta.map((m) => `<div>${escapeHtml(m)}</div>`).join("")}</div>` : ""}
         <div class="date-bold">${escapeHtml(formatLongDate(doc.dateIso))}</div>
       </div>
       <div class="head-right">
         <h1>${doc.kind === "invoice" ? "Invoice" : "Receipt"}</h1>
         <div class="to-label">${doc.kind === "invoice" ? "Invoice to" : "Received from"}</div>
         <div class="cust-lines">
-          ${custLines.map((l, idx) => `<div${idx === 0 ? ' style="font-weight:700;color:#222;"' : ""}>${escapeHtml(l)}</div>`).join("")}
+          ${custLines.map((l, idx) => `<div${idx === 0 ? ' class="cust-name"' : ""}>${escapeHtml(l)}</div>`).join("")}
         </div>
       </div>
     </div>
@@ -598,24 +661,34 @@ function renderModernExecutiveHtml(doc: NormalizedEditorialDoc): string {
       </tbody>
     </table>
 
-    <div class="totals">
-      <div class="t-row"><strong>${doc.kind === "invoice" ? "Subtotal" : "Order Subtotal"}</strong><span>${escapeHtml(formatMoney(doc.subtotalCents, doc.currency))}</span></div>
-      ${doc.discountTotalCents > 0 ? `<div class="t-row" style="color:#666;"><span>Discounts</span><span>-${escapeHtml(formatMoney(doc.discountTotalCents, doc.currency))}</span></div>` : ""}
-      <div class="t-row" style="color:#666;"><span>Tax</span><span>${escapeHtml(formatMoney(doc.taxCents, doc.currency))}</span></div>
-      <div class="t-rule"></div>
-      <div class="t-row t-grand"><span>${doc.kind === "invoice" ? "Total Amount" : "Total Paid"}</span><span>${escapeHtml(formatMoney(doc.totalCents, doc.currency))}</span></div>
-      <div class="t-row" style="color:#555;"><span>${escapeHtml(doc.amountPaidLabel)}</span><span>${escapeHtml(formatMoney(doc.amountPaidCents, doc.currency))}</span></div>
-      ${doc.balanceLabel && doc.balanceCents !== undefined ? `<div class="t-row"><strong>${escapeHtml(doc.balanceLabel)}</strong><strong>${escapeHtml(formatMoney(doc.balanceCents, doc.currency))}</strong></div>` : ""}
+    <div class="totals-band">
+      <div class="t-row"><span class="t-label"><strong>${doc.kind === "invoice" ? "Amount Due" : "Order Subtotal"}</strong></span><span class="t-val"><strong>${escapeHtml(formatMoney(doc.subtotalCents, doc.currency))}</strong></span></div>
+      ${doc.discountTotalCents > 0 ? `<div class="t-row" style="color:#666;"><span class="t-label">Discounts</span><span class="t-val">-${escapeHtml(formatMoney(doc.discountTotalCents, doc.currency))}</span></div>` : ""}
+      <div class="t-row" style="color:#4d4d4d;"><span class="t-label">Tax</span><span class="t-val">${escapeHtml(formatMoney(doc.taxCents, doc.currency))}</span></div>
+    </div>
+    <div class="t-rule"></div>
+    <div class="totals-grand-band">
+      <div class="t-row t-grand"><span class="t-label">${doc.kind === "invoice" ? "Total Amount Due" : "Total Paid"}</span><span class="t-val">${escapeHtml(formatMoney(doc.totalCents, doc.currency))}</span></div>
+      ${showPaid ? `<div class="t-row" style="color:#666;font-size:10.5px;"><span class="t-label">${escapeHtml(doc.amountPaidLabel)}</span><span class="t-val">${escapeHtml(formatMoney(doc.amountPaidCents, doc.currency))}</span></div>` : ""}
+      ${showBalance ? `<div class="t-row" style="font-size:11px;"><span class="t-label"><strong>${escapeHtml(doc.balanceLabel!)}</strong></span><span class="t-val"><strong>${escapeHtml(formatMoney(doc.balanceCents!, doc.currency))}</strong></span></div>` : ""}
     </div>
 
-    <div class="foot">
-      <div>
-        ${methodRows.length > 0 ? `<div class="accent-title">Payment Method</div><div class="kv-wrap">${methodRows.join("")}</div>` : ""}
-        ${terms ? `<div class="accent-title">Payment Terms</div><div class="terms-body">${escapeHtml(terms)}</div>` : ""}
-        ${doc.notes && doc.branding.termsAndConditions ? `<div class="terms-body" style="margin-top:8px;"><strong>Notes:</strong> ${escapeHtml(doc.notes)}</div>` : ""}
-      </div>
-      <div>${sigHtml}</div>
-    </div>
+    ${
+      methodRows.length > 0 || terms || sigHtml
+        ? `<div class="foot">
+            <div>
+              ${
+                methodRows.length > 0
+                  ? `<div class="accent-title">Payment Method</div><div class="kv-wrap">${bankEntries.length > 0 ? `<div class="kv-sub">Bank Details</div>` : ""}${methodRows.join("")}</div>`
+                  : ""
+              }
+              ${terms ? `<div class="accent-title">Payment Terms</div><div class="terms-body">${escapeHtml(terms)}</div>` : ""}
+              ${doc.notes && doc.branding.termsAndConditions ? `<div class="terms-body" style="margin-top:8px;"><strong>Notes:</strong> ${escapeHtml(doc.notes)}</div>` : ""}
+            </div>
+            <div class="sig-wrap">${sigHtml}</div>
+          </div>`
+        : ""
+    }
   </div>
 </body>
 </html>`;
@@ -998,6 +1071,18 @@ class PdfPageBuilder {
     this.text(x, y, content, opts);
   }
 
+  centerText(
+    centerX: number,
+    y: number,
+    content: string,
+    opts?: { size?: number; bold?: boolean; italic?: boolean; gray?: number },
+  ): void {
+    const size = opts?.size ?? 10;
+    const approxWidth = content.length * size * 0.5;
+    const x = Math.max(this.margin, Math.round(centerX - approxWidth / 2));
+    this.text(x, y, content, opts);
+  }
+
   line(
     x1: number,
     y1: number,
@@ -1010,6 +1095,37 @@ class PdfPageBuilder {
     this.currentOps().push(`${g} G ${width} w ${x1} ${y1} m ${x2} ${y2} l S 0 G`);
   }
 
+  colorLine(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    rgb: [number, number, number],
+    width = 1.1,
+  ): void {
+    const [r, g, b] = rgb.map((c) => Math.max(0, Math.min(1, c)).toFixed(2));
+    this.currentOps().push(`${r} ${g} ${b} RG ${width} w ${x1} ${y1} m ${x2} ${y2} l S 0 G`);
+  }
+
+  gemIcon(x: number, topY: number, size = 18): void {
+    const rgb: [number, number, number] = [0.61, 0.29, 0.39];
+    const w = size;
+    const h = size * 0.88;
+    const midY = topY - h * 0.34;
+    const botY = topY - h;
+    const tl: [number, number] = [x + w * 0.22, topY];
+    const tr: [number, number] = [x + w * 0.78, topY];
+    const mr: [number, number] = [x + w, midY];
+    const ml: [number, number] = [x, midY];
+    const b: [number, number] = [x + w * 0.5, botY];
+    this.colorLine(tl[0], tl[1], tr[0], tr[1], rgb, 1);
+    this.colorLine(tr[0], tr[1], mr[0], mr[1], rgb, 1);
+    this.colorLine(mr[0], mr[1], b[0], b[1], rgb, 1);
+    this.colorLine(b[0], b[1], ml[0], ml[1], rgb, 1);
+    this.colorLine(ml[0], ml[1], tl[0], tl[1], rgb, 1);
+    this.colorLine(ml[0], ml[1], mr[0], mr[1], rgb, 0.65);
+  }
+
   rect(
     x: number,
     y: number,
@@ -1019,6 +1135,24 @@ class PdfPageBuilder {
   ): void {
     const g = Math.max(0, Math.min(1, gray)).toFixed(2);
     this.currentOps().push(`${g} g ${x} ${y} ${width} ${height} re f 0 g`);
+  }
+
+  rectOnPage(
+    pageIndex: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    gray = 0.22,
+  ): void {
+    const target = this.pages[pageIndex];
+    if (!target) return;
+    const g = Math.max(0, Math.min(1, gray)).toFixed(2);
+    target.unshift(`${g} g ${x} ${y} ${width} ${height} re f 0 g`);
+  }
+
+  currentPageIndex(): number {
+    return this.pages.length - 1;
   }
 
   cursorY(): number {
@@ -1149,67 +1283,85 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
   const orgMeta = buildOrgMetaLines(doc.organization, doc.branding);
   const custLines = buildCustomerLines(doc.customer);
   const bankEntries = getBankEntries(doc.branding);
+  const showPaid = doc.kind === "receipt" || doc.amountPaidCents > 0;
+  const showBalance =
+    doc.balanceLabel !== undefined &&
+    doc.balanceCents !== undefined &&
+    (doc.kind === "receipt"
+      ? doc.balanceCents > 0
+      : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
-  pdf.text(44, 772, truncateText(brandName.toUpperCase(), 34), {
+  // Default geometric rose-burgundy gem mark above brand name
+  pdf.gemIcon(44, 790, 20);
+  pdf.text(44, 756, truncateText(brandName.toUpperCase(), 34), {
     size: 14,
     bold: true,
-    gray: 0.12,
+    gray: 0.14,
   });
-  let leftY = 758;
+  let leftY = 742;
   if (doc.branding.brand.slogan) {
     pdf.text(44, leftY, truncateText(doc.branding.brand.slogan.toUpperCase(), 42), {
-      size: 7.5,
-      gray: 0.42,
+      size: 7,
+      gray: 0.43,
     });
     leftY -= 14;
   }
-  for (const line of orgMeta.slice(0, 5)) {
-    pdf.text(44, leftY, truncateText(line, 44), { size: 8.5, gray: 0.25 });
-    leftY -= 12;
-  }
+  const addrCount = doc.branding.brand.addressLines.length;
+  orgMeta.slice(0, 5).forEach((line, idx) => {
+    pdf.text(44, leftY, truncateText(line, 44), {
+      size: 8,
+      bold: idx < addrCount,
+      gray: idx < addrCount ? 0.17 : 0.28,
+    });
+    leftY -= 11;
+  });
 
-  let rightY = 740;
-  pdf.text(350, rightY, formatLongDate(doc.dateIso), { size: 8.5, gray: 0.45 });
-  rightY -= 14;
+  // Top-right metadata sits alongside the lower contact block
+  let rightY = 720;
+  pdf.text(350, rightY, formatLongDate(doc.dateIso), { size: 8, gray: 0.48 });
+  rightY -= 13;
   pdf.text(350, rightY, `NO# ${doc.documentNumber}`, {
     size: 10.5,
     bold: true,
-    gray: 0.12,
+    gray: 0.14,
   });
-  rightY -= 14;
+  rightY -= 13;
   for (const m of doc.secondaryMeta.slice(0, 3)) {
-    pdf.text(350, rightY, truncateText(m, 34), { size: 8.5, gray: 0.35 });
-    rightY -= 11;
+    pdf.text(350, rightY, truncateText(m, 34), { size: 8, gray: 0.36 });
+    rightY -= 10;
   }
   rightY -= 4;
-  pdf.text(350, rightY, doc.partyHeading, { size: 8.5, bold: true, gray: 0.15 });
-  rightY -= 12;
-  for (const line of custLines.slice(0, 4)) {
-    pdf.text(350, rightY, truncateText(line, 34), { size: 8.5, gray: 0.3 });
-    rightY -= 11;
-  }
+  pdf.text(350, rightY, doc.partyHeading, { size: 8, bold: true, gray: 0.15 });
+  rightY -= 11;
+  custLines.slice(0, 4).forEach((line, idx) => {
+    pdf.text(350, rightY, truncateText(idx === 0 ? line.toUpperCase() : line, 34), {
+      size: 8,
+      bold: idx === 0,
+      gray: idx === 0 ? 0.15 : 0.32,
+    });
+    rightY -= 10.5;
+  });
 
+  const barPage = pdf.currentPageIndex();
   const barTop = Math.min(leftY, rightY) - 18;
-  const barHeight = Math.max(240, Math.min(440, barTop - 150));
-  pdf.rect(44, barTop - barHeight, 10, barHeight, 0.22);
 
-  pdf.setCursorY(barTop - 26);
-  pdf.text(72, pdf.cursorY(), doc.title, { size: 28, bold: true, gray: 0.17 });
+  pdf.setCursorY(barTop - 28);
+  pdf.text(72, pdf.cursorY(), doc.title, { size: 28, bold: true, gray: 0.18 });
   pdf.advance(28);
 
   pdf.tableRow(
     [
       { text: "QTY", x: 72 },
-      { text: "DESCRIPTION", x: 132 },
+      { text: "ITEMS DESCRIPTION", x: 132 },
       { text: "PRICE", x: 455, align: "right" },
       { text: "TOTAL", x: 551, align: "right" },
     ],
-    { size: 8, bold: true, gap: 10, gray: 0.15 },
+    { size: 7.5, bold: true, gap: 9, gray: 0.17 },
   );
-  pdf.line(72, pdf.cursorY(), 551, pdf.cursorY(), 1.5, 0.18);
-  pdf.advance(14);
+  pdf.line(72, pdf.cursorY(), 551, pdf.cursorY(), 1.2, 0.17);
+  pdf.advance(15);
 
-  for (const line of doc.lines) {
+  doc.lines.forEach((line, idx) => {
     pdf.tableRow(
       [
         {
@@ -1221,91 +1373,114 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
         { text: formatMoney(line.unitPriceCents, doc.currency), x: 455, align: "right" },
         { text: formatMoney(line.lineTotalCents, doc.currency), x: 551, align: "right" },
       ],
-      { size: 9, gap: 18, gray: 0.2 },
+      { size: 8.5, gap: 14, gray: 0.2 },
     );
-  }
-  pdf.line(72, pdf.cursorY() + 6, 551, pdf.cursorY() + 6, 1.5, 0.18);
-  pdf.advance(12);
+    if (idx < doc.lines.length - 1) {
+      pdf.line(72, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.5, 0.83);
+    }
+    pdf.advance(6);
+  });
+  pdf.line(72, pdf.cursorY() + 4, 551, pdf.cursorY() + 4, 1.2, 0.17);
+  pdf.advance(14);
 
-  pdf.tableRow(
-    [
-      { text: "SUBTOTAL", x: 350, bold: true },
-      { text: "TAX", x: 465, bold: true },
-    ],
-    { size: 7.5, gap: 11, gray: 0.18 },
-  );
-  pdf.tableRow(
-    [
-      { text: formatMoney(doc.subtotalCents, doc.currency), x: 350 },
-      { text: formatMoney(doc.taxCents, doc.currency), x: 465 },
-    ],
-    { size: 8.5, gap: 10, gray: 0.25 },
-  );
-  pdf.line(340, pdf.cursorY(), 551, pdf.cursorY(), 1.5, 0.18);
+  const summaryCols =
+    doc.discountTotalCents > 0
+      ? [
+          { label: "SUBTOTAL", val: formatMoney(doc.subtotalCents, doc.currency), cx: 368 },
+          { label: "DISCOUNT", val: `-${formatMoney(doc.discountTotalCents, doc.currency)}`, cx: 446 },
+          { label: "TAX", val: formatMoney(doc.taxCents, doc.currency), cx: 520 },
+        ]
+      : [
+          { label: "SUBTOTAL", val: formatMoney(doc.subtotalCents, doc.currency), cx: 422 },
+          { label: "TAX", val: formatMoney(doc.taxCents, doc.currency), cx: 515 },
+        ];
+  const ruleLeft = doc.discountTotalCents > 0 ? 330 : 378;
+  for (const sc of summaryCols) {
+    pdf.centerText(sc.cx, pdf.cursorY(), sc.label, { size: 7, bold: true, gray: 0.18 });
+    pdf.centerText(sc.cx, pdf.cursorY() - 10, sc.val, { size: 8, gray: 0.25 });
+  }
+  pdf.advance(18);
+  pdf.line(ruleLeft, pdf.cursorY(), 551, pdf.cursorY(), 1.2, 0.17);
   pdf.advance(18);
   pdf.rightText(551, pdf.cursorY(), formatMoney(doc.totalCents, doc.currency), {
-    size: 14,
+    size: 13.5,
     bold: true,
-    gray: 0.12,
+    gray: 0.14,
   });
-  pdf.advance(14);
-  pdf.rightText(
-    551,
-    pdf.cursorY(),
-    `${doc.amountPaidLabel}: ${formatMoney(doc.amountPaidCents, doc.currency)}`,
-    { size: 8.5, gray: 0.35 },
-  );
-  if (doc.balanceLabel && doc.balanceCents !== undefined) {
-    pdf.advance(12);
+  if (showPaid) {
+    pdf.advance(13);
     pdf.rightText(
       551,
       pdf.cursorY(),
-      `${doc.balanceLabel}: ${formatMoney(doc.balanceCents, doc.currency)}`,
-      { size: 8.5, bold: true, gray: 0.2 },
+      `${doc.amountPaidLabel}: ${formatMoney(doc.amountPaidCents, doc.currency)}`,
+      { size: 8, gray: 0.35 },
     );
   }
-
-  pdf.advance(24);
-  const footY = pdf.cursorY();
-  const paymentRows = [
-    ...bankEntries.map(([k, v]) => `${k}: ${v}`),
-    ...doc.paymentMeta.map(([k, v]) => `${k}: ${v}`),
-  ];
-  if (paymentRows.length > 0) {
-    pdf.text(72, footY, "PAYMENT OPTIONS", { size: 7.5, bold: true, gray: 0.5 });
-    let py = footY - 12;
-    for (const r of paymentRows.slice(0, 5)) {
-      pdf.text(72, py, truncateText(r, 48), { size: 8.5, gray: 0.2 });
-      py -= 12;
-    }
-    pdf.setCursorY(Math.min(pdf.cursorY(), py));
-  }
-
-  if (doc.branding.signature.name || doc.branding.signature.title) {
-    if (doc.branding.signature.name) {
-      pdf.rightText(551, footY - 6, doc.branding.signature.name, {
-        size: 13,
-        italic: true,
-        gray: 0.2,
-      });
-    }
-    pdf.line(415, footY - 12, 551, footY - 12, 0.75, 0.35);
+  if (showBalance) {
+    pdf.advance(11);
     pdf.rightText(
       551,
-      footY - 23,
-      doc.branding.signature.title || "Authorized Signature",
-      { size: 8, gray: 0.4 },
+      pdf.cursorY(),
+      `${doc.balanceLabel!}: ${formatMoney(doc.balanceCents!, doc.currency)}`,
+      { size: 8, bold: true, gray: 0.2 },
     );
+  }
+
+  const paymentRows = [
+    ...bankEntries.map(([k, v]) => `${k.toUpperCase()}: ${v}`),
+    ...doc.paymentMeta.map(([k, v]) => `${k.toUpperCase()}: ${v}`),
+  ];
+  const hasSig = Boolean(doc.branding.signature.name || doc.branding.signature.title);
+  if (paymentRows.length > 0 || hasSig) {
+    pdf.advance(34);
+    const footY = pdf.cursorY();
+    if (paymentRows.length > 0) {
+      pdf.text(72, footY, "PAYMENT OPTIONS", { size: 7.5, bold: true, gray: 0.54 });
+      let py = footY - 12;
+      if (bankEntries.length > 0) {
+        pdf.text(72, py, "BANK DETAILS", { size: 7.5, bold: true, gray: 0.17 });
+        py -= 11;
+      }
+      for (const r of paymentRows.slice(0, 5)) {
+        pdf.text(72, py, truncateText(r, 48), { size: 8, bold: true, gray: 0.2 });
+        py -= 11;
+      }
+      pdf.setCursorY(Math.min(pdf.cursorY(), py));
+    }
+    if (hasSig) {
+      const sigCenter = 483;
+      if (doc.branding.signature.name) {
+        pdf.centerText(sigCenter, footY - 8, doc.branding.signature.name, {
+          size: 13,
+          italic: true,
+          gray: 0.2,
+        });
+      }
+      pdf.line(415, footY - 14, 551, footY - 14, 0.75, 0.35);
+      pdf.centerText(
+        sigCenter,
+        footY - 25,
+        doc.branding.signature.title || "Authorized Signature",
+        { size: 7.5, gray: 0.4 },
+      );
+      pdf.setCursorY(Math.min(pdf.cursorY(), footY - 30));
+    }
+  }
+
+  // Draw the charcoal vertical accent bar ending cleanly above the full-width bottom rule
+  const barBottom = pdf.cursorY() - 10;
+  if (pdf.currentPageIndex() === barPage && barTop > barBottom) {
+    pdf.rectOnPage(barPage, 44, barBottom, 9.5, barTop - barBottom, 0.21);
   }
 
   const terms = doc.branding.termsAndConditions || doc.notes;
   if (terms) {
-    pdf.advance(24);
-    pdf.line(44, pdf.cursorY(), 551, pdf.cursorY(), 1.5, 0.22);
-    pdf.advance(14);
-    pdf.nextLine("TERMS & CONDITIONS", { size: 8.5, bold: true, gap: 12, gray: 0.18 });
-    for (const tLine of wrapText(terms, 96).slice(0, 6)) {
-      pdf.nextLine(tLine, { size: 8, gap: 11, gray: 0.35 });
+    pdf.advance(18);
+    pdf.line(44, pdf.cursorY(), 551, pdf.cursorY(), 1.3, 0.21);
+    pdf.advance(15);
+    pdf.nextLine("TERMS & CONDITIONS", { size: 8, bold: true, gap: 11, gray: 0.17 });
+    for (const tLine of wrapText(terms, 98).slice(0, 6)) {
+      pdf.nextLine(tLine, { size: 7.5, gap: 10.5, gray: 0.36 });
     }
   }
 
@@ -1318,42 +1493,59 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
   const orgMeta = buildOrgMetaLines(doc.organization, doc.branding);
   const custLines = buildCustomerLines(doc.customer);
   const bankEntries = getBankEntries(doc.branding);
+  const showPaid = doc.kind === "receipt" || doc.amountPaidCents > 0;
+  const showBalance =
+    doc.balanceLabel !== undefined &&
+    doc.balanceCents !== undefined &&
+    (doc.kind === "receipt"
+      ? doc.balanceCents > 0
+      : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
-  pdf.text(44, 766, truncateText(brandName, 36), { size: 10.5, bold: true, gray: 0.15 });
-  let ly = 753;
+  pdf.text(44, 756, truncateText(brandName, 36), { size: 10, gray: 0.22 });
+  let ly = 743;
   if (doc.branding.brand.slogan) {
-    pdf.text(44, ly, truncateText(doc.branding.brand.slogan, 42), { size: 8.5, gray: 0.45 });
-    ly -= 12;
-  }
-  for (const l of orgMeta.slice(0, 2)) {
-    pdf.text(44, ly, truncateText(l, 42), { size: 8.5, gray: 0.4 });
+    pdf.text(44, ly, truncateText(doc.branding.brand.slogan, 42), { size: 8, gray: 0.48 });
     ly -= 11;
   }
-  ly -= 6;
-  pdf.text(44, ly, `${doc.numberLabel} : ${doc.documentNumber}`, { size: 9, gray: 0.25 });
-  ly -= 13;
-  pdf.text(44, ly, formatLongDate(doc.dateIso), { size: 9, bold: true, gray: 0.15 });
+  for (const l of orgMeta.slice(0, 2)) {
+    pdf.text(44, ly, truncateText(l, 42), { size: 8, gray: 0.42 });
+    ly -= 10.5;
+  }
+  ly -= 8;
+  pdf.text(44, ly, `${doc.numberLabel}  :  ${doc.documentNumber}`, { size: 8.5, gray: 0.28 });
+  ly -= 12;
+  for (const m of doc.secondaryMeta.slice(0, 2)) {
+    pdf.text(44, ly, truncateText(m, 38), { size: 7.5, gray: 0.44 });
+    ly -= 10;
+  }
+  ly -= 4;
+  pdf.text(44, ly, formatLongDate(doc.dateIso), { size: 8.5, bold: true, gray: 0.17 });
   ly -= 12;
 
-  pdf.rightText(551, 760, doc.kind === "invoice" ? "Invoice" : "Receipt", {
-    size: 26,
+  pdf.rightText(551, 764, doc.kind === "invoice" ? "Invoice" : "Receipt", {
+    size: 28,
     bold: true,
-    gray: 0.2,
+    gray: 0.21,
   });
-  let ry = 736;
+  let ry = 735;
   pdf.rightText(551, ry, doc.kind === "invoice" ? "Invoice to" : "Received from", {
     size: 8.5,
     bold: true,
-    gray: 0.2,
+    gray: 0.19,
   });
-  ry -= 12;
-  for (const c of custLines.slice(0, 4)) {
-    pdf.rightText(551, ry, truncateText(c, 36), { size: 8.5, gray: 0.4 });
-    ry -= 11;
-  }
+  ry -= 11.5;
+  custLines.slice(0, 4).forEach((c, idx) => {
+    pdf.rightText(551, ry, truncateText(idx === 0 ? c.toUpperCase() : c, 36), {
+      size: 8.5,
+      bold: idx === 0,
+      gray: idx === 0 ? 0.18 : 0.42,
+    });
+    ry -= idx === 0 ? 14 : 10.5;
+  });
 
+  // Table header with hairline rules top & bottom
   pdf.setCursorY(Math.min(ly, ry) - 24);
-  pdf.line(44, pdf.cursorY() + 10, 551, pdf.cursorY() + 10, 0.75, 0.6);
+  pdf.line(44, pdf.cursorY() + 12, 551, pdf.cursorY() + 12, 0.65, 0.6);
   pdf.tableRow(
     [
       { text: "Description", x: 44 },
@@ -1361,66 +1553,79 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
       { text: "Rate", x: 455, align: "right" },
       { text: "Amount", x: 551, align: "right" },
     ],
-    { size: 9, bold: true, gap: 12, gray: 0.18 },
+    { size: 8.5, bold: true, gap: 10, gray: 0.19 },
   );
-  pdf.line(44, pdf.cursorY() + 6, 551, pdf.cursorY() + 6, 0.75, 0.6);
-  pdf.advance(12);
+  pdf.line(44, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.65, 0.6);
+  pdf.advance(16);
 
+  // Borderless airy line items with subtle chevron prefix
   for (const line of doc.lines) {
     pdf.tableRow(
       [
-        { text: `>  ${line.description || line.sku || "Item"}`, x: 44, maxChars: 48 },
-        { text: String(line.quantity ?? 0), x: 355, align: "right" },
+        { text: `>   ${line.description || line.sku || "Item"}`, x: 44, maxChars: 48 },
+        { text: `${line.quantity}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`, x: 355, align: "right" },
         { text: formatMoney(line.unitPriceCents, doc.currency), x: 455, align: "right" },
         { text: formatMoney(line.lineTotalCents, doc.currency), x: 551, align: "right" },
       ],
-      { size: 9, gap: 19, gray: 0.28 },
+      { size: 8.5, gap: 22, gray: 0.3 },
     );
   }
-  pdf.line(44, pdf.cursorY() + 6, 551, pdf.cursorY() + 6, 0.75, 0.6);
-  pdf.advance(14);
+  pdf.line(44, pdf.cursorY() + 6, 551, pdf.cursorY() + 6, 0.65, 0.6);
+  pdf.advance(16);
 
   pdf.tableRow(
     [
-      { text: doc.kind === "invoice" ? "Subtotal" : "Order Subtotal", x: 345, bold: true },
-      { text: formatMoney(doc.subtotalCents, doc.currency), x: 551, align: "right" },
+      { text: doc.kind === "invoice" ? "Amount Due" : "Order Subtotal", x: 455, align: "right", bold: true },
+      { text: formatMoney(doc.subtotalCents, doc.currency), x: 551, align: "right", bold: true },
     ],
-    { size: 9, gap: 14, gray: 0.25 },
+    { size: 8.5, gap: 14, gray: 0.22 },
   );
+  if (doc.discountTotalCents > 0) {
+    pdf.tableRow(
+      [
+        { text: "Discounts", x: 455, align: "right" },
+        { text: `-${formatMoney(doc.discountTotalCents, doc.currency)}`, x: 551, align: "right" },
+      ],
+      { size: 8.5, gap: 13, gray: 0.4 },
+    );
+  }
   pdf.tableRow(
     [
-      { text: "Tax", x: 345 },
+      { text: "Tax", x: 455, align: "right" },
       { text: formatMoney(doc.taxCents, doc.currency), x: 551, align: "right" },
     ],
-    { size: 9, gap: 12, gray: 0.4 },
+    { size: 8.5, gap: 12, gray: 0.32 },
   );
-  pdf.line(345, pdf.cursorY(), 551, pdf.cursorY(), 0.75, 0.6);
+  // Full-width horizontal rule spanning edge-to-edge above Total Amount Due
+  pdf.line(44, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.65, 0.6);
   pdf.advance(15);
   pdf.tableRow(
     [
-      { text: doc.kind === "invoice" ? "Total Amount" : "Total Paid", x: 345, bold: true },
+      { text: doc.kind === "invoice" ? "Total Amount Due" : "Total Paid", x: 455, align: "right", bold: true },
       { text: formatMoney(doc.totalCents, doc.currency), x: 551, align: "right", bold: true },
     ],
-    { size: 10.5, gap: 15, gray: 0.14 },
+    { size: 9.5, gap: 14, gray: 0.17 },
   );
-  pdf.tableRow(
-    [
-      { text: doc.amountPaidLabel, x: 345 },
-      { text: formatMoney(doc.amountPaidCents, doc.currency), x: 551, align: "right" },
-    ],
-    { size: 8.5, gap: 12, gray: 0.4 },
-  );
-  if (doc.balanceLabel && doc.balanceCents !== undefined) {
+  if (showPaid) {
     pdf.tableRow(
       [
-        { text: doc.balanceLabel, x: 345, bold: true },
-        { text: formatMoney(doc.balanceCents, doc.currency), x: 551, align: "right", bold: true },
+        { text: doc.amountPaidLabel, x: 455, align: "right" },
+        { text: formatMoney(doc.amountPaidCents, doc.currency), x: 551, align: "right" },
       ],
-      { size: 9, gap: 14, gray: 0.2 },
+      { size: 8, gap: 11, gray: 0.4 },
+    );
+  }
+  if (showBalance) {
+    pdf.tableRow(
+      [
+        { text: doc.balanceLabel!, x: 455, align: "right", bold: true },
+        { text: formatMoney(doc.balanceCents!, doc.currency), x: 551, align: "right", bold: true },
+      ],
+      { size: 8.5, gap: 13, gray: 0.2 },
     );
   }
 
-  pdf.advance(28);
+  pdf.advance(34);
   const footY = pdf.cursorY();
   const methodRows = [
     ...bankEntries.map(([k, v]) => `${k} : ${v}`),
@@ -1428,41 +1633,46 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
   ];
   let py = footY;
   if (methodRows.length > 0) {
-    pdf.rect(44, py - 2, 2, 11, 0.25);
-    pdf.text(51, py, "Payment Method", { size: 9, bold: true, gray: 0.18 });
-    py -= 14;
-    for (const r of methodRows.slice(0, 5)) {
-      pdf.text(44, py, truncateText(r, 50), { size: 8.5, gray: 0.35 });
-      py -= 12;
+    pdf.rect(44, py - 2, 1.8, 11, 0.26);
+    pdf.text(51, py, "Payment Method", { size: 8.5, bold: true, gray: 0.19 });
+    py -= 13;
+    if (bankEntries.length > 0) {
+      pdf.text(51, py, "Bank Details", { size: 8, gray: 0.3 });
+      py -= 11;
     }
-    py -= 8;
+    for (const r of methodRows.slice(0, 5)) {
+      pdf.text(51, py, truncateText(r, 48), { size: 8, gray: 0.35 });
+      py -= 11;
+    }
+    py -= 10;
   }
 
   const terms = doc.branding.termsAndConditions || doc.notes;
   if (terms) {
-    pdf.rect(44, py - 2, 2, 11, 0.25);
-    pdf.text(51, py, "Payment Terms", { size: 9, bold: true, gray: 0.18 });
-    py -= 14;
+    pdf.rect(44, py - 2, 1.8, 11, 0.26);
+    pdf.text(51, py, "Payment Terms", { size: 8.5, bold: true, gray: 0.19 });
+    py -= 13;
     for (const t of wrapText(terms, 58).slice(0, 5)) {
-      pdf.text(44, py, t, { size: 8, gray: 0.38 });
-      py -= 11;
+      pdf.text(51, py, t, { size: 7.5, gray: 0.38 });
+      py -= 10.5;
     }
   }
 
   if (doc.branding.signature.name || doc.branding.signature.title) {
+    const sigCenter = 483;
     if (doc.branding.signature.name) {
-      pdf.rightText(551, footY - 8, doc.branding.signature.name, {
-        size: 13,
+      pdf.centerText(sigCenter, footY - 12, doc.branding.signature.name, {
+        size: 13.5,
         italic: true,
-        gray: 0.2,
+        gray: 0.22,
       });
     }
-    pdf.line(415, footY - 14, 551, footY - 14, 0.75, 0.35);
-    pdf.rightText(
-      551,
-      footY - 25,
+    pdf.line(415, footY - 18, 551, footY - 18, 0.75, 0.38);
+    pdf.centerText(
+      sigCenter,
+      footY - 29,
       doc.branding.signature.title || "Signature",
-      { size: 8, gray: 0.4 },
+      { size: 7.5, gray: 0.42 },
     );
   }
 
