@@ -1093,7 +1093,11 @@ function StaffDetailPage() {
                     <Label className="text-xs text-muted-foreground">Reporting Manager</Label>
                     <Select value={managerStaffId} onValueChange={(v) => v && setManagerStaffId(v)}>
                       <SelectTrigger className="h-9 rounded-[4px] text-xs w-full bg-card">
-                        <SelectValue />
+                        <SelectValue placeholder="No Manager">
+                          {managerStaffId === 'NONE'
+                            ? 'No Manager'
+                            : allStaff.find((s) => s.id === managerStaffId)?.displayName}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="NONE">No Manager</SelectItem>

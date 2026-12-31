@@ -1,0 +1,502 @@
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test:  ✓ src/routes/-inventory-reception-routes.test.tsx (5 tests) 1436ms
+app test:    ✓ Inventory, Manifest, and Goods Reception API routes (5)
+app test:      ✓ loads live balances & valuations on /inventory and commits stock adjustment 493ms
+app test:      ✓ creates and issues a Purchase Order via /purchase-orders/new 307ms
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/items/-catalog-routes.test.tsx > Items & Services API-connected ERP routes > loads org references and creates a new catalog entry on /items/new
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at CreateItemPage (/home/runner/work/erpm/erpm/apps/app/src/routes/items/new.tsx:438:66)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/items/-catalog-routes.test.tsx > Items & Services API-connected ERP routes > loads org references and creates a new catalog entry on /items/new
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ItemDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/items/$itemId.tsx:526:66)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:201:44)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at updateMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ItemDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/items/$itemId.tsx:674:56)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:201:44)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at updateMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9179:19)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:29154:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/items/-catalog-routes.test.tsx > Items & Services API-connected ERP routes > renders item detail, edits item, adds volume tier, and adjusts branch stock on /items/$itemId
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ItemDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/items/$itemId.tsx:526:66)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:201:44)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ItemDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/items/$itemId.tsx:674:56)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:201:44)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/items/-catalog-routes.test.tsx > Items & Services API-connected ERP routes > renders service detail, saves updates, toggles archive, and adds rate tier on /services/$serviceId
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ServiceDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/services/$serviceId.tsx:462:66)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:213:44)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/items/-catalog-routes.test.tsx:154:360)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test:  ✓ src/lib/branches-api.test.ts (4 tests) 22ms
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/items/-catalog-routes.test.tsx > Items & Services API-connected ERP routes > edits SKU, SLA, and blocks saving edits on an archived service unless restored
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at ServiceDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/services/$serviceId.tsx:462:66)
+app test: 
+app test:  ✓ src/routes/items/-catalog-routes.test.tsx (7 tests) 3362ms
+app test:    ✓ Items & Services API-connected ERP routes (7)
+app test:      ✓ loads organization items and submits CSV batch import on /items 769ms
+app test:      ✓ loads org references and creates a new catalog entry on /items/new 506ms
+app test:      ✓ renders item detail, edits item, adds volume tier, and adjusts branch stock on /items/$itemId 562ms
+app test:      ✓ renders service detail, saves updates, toggles archive, and adds rate tier on /services/$serviceId 491ms
+app test:      ✓ edits SKU and clears optional barcode on /items/$itemId 402ms
+app test:      ✓ edits SKU, SLA, and blocks saving edits on an archived service unless restored 347ms
+app test: Not implemented: Window's scrollTo() method
+app test:  ❯ src/routes/suppliers/-supplier-detail.test.tsx (4 tests | 1 failed) 4768ms
+app test:    ❯ Suppliers directory and detail routes (live Scace API) (4)
+app test:      × loads suppliers directory from API and creates a new supplier 1049ms
+app test:      ✓ shows not-found view when API returns null for supplier detail 115ms
+app test:      ✓ renders live supplier detail, submits POs, manages SKU matrix, contacts, docs, and notes 3116ms
+app test:      ✓ shows archived banner and restores archived supplier 483ms
+app test: stderr | src/lib/auth-context.test.tsx > AuthProvider session verification and org switching > hydrates live profile on startup and triggers PKCE re-auth when switching organizations
+app test: In-place OAuth2 organization switch failed on apex host, falling back to OAuth re-authorization: Error: Re-authorization required
+app test:     at /home/runner/work/erpm/erpm/apps/app/src/lib/auth-context.test.tsx:66:30
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20
+app test:     at new Promise (<anonymous>)
+app test:     at runWithCancel (file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3397:10)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20
+app test:     at new Promise (<anonymous>)
+app test:     at runWithTimeout (file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3339:10)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3989:64
+app test: 
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/lib/auth-context.test.tsx > AuthProvider session verification and org switching > clears stored session on startup when /api/v1/me responds 401 and refresh fails
+app test: Session refresh & retry failed after 401 on startup: Error: Refresh token revoked
+app test:     at /home/runner/work/erpm/erpm/apps/app/src/lib/auth-context.test.tsx:190:63
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20
+app test:     at new Promise (<anonymous>)
+app test:     at runWithCancel (file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3397:10)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20
+app test:     at new Promise (<anonymous>)
+app test:     at runWithTimeout (file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3339:10)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/vitest@5.1.2+6055e77885b0165f/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3989:64
+app test: 
+app test:  ✓ src/lib/auth-context.test.tsx (8 tests) 299ms
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test:  ✓ src/routes/-branches-routes.test.tsx (3 tests) 2103ms
+app test:    ✓ Branches & Branch Detail live API routes (3)
+app test:      ✓ renders live branches directory, filters, and creates a new branch via API 919ms
+app test:      ✓ supports zones CRUD, inventory, inbound/transfers, staff assignment, and settings updates on branch detail 1143ms
+app test:  ✓ src/routes/-workflows.test.tsx (3 tests) 1219ms
+app test:    ✓ WorkflowsPage (3)
+app test:      ✓ renders workflows overview, KPI metrics, built-in catalog, custom rules, and execution runs 523ms
+app test:      ✓ opens policy customization drawer and saves customized policy configuration 376ms
+app test:      ✓ supports one-click bundle provisioning and reset to defaults 317ms
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/staff/-staff-routes.test.tsx > Staff Directory and Detail API-connected routes > loads real staff detail, saves profile updates, and offboards staff on /staff/$staffId
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at StaffDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/$staffId.tsx:697:66)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/-staff-routes.test.tsx:293:43)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/-staff-routes.test.tsx:253:356)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at StaffDetailPage (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/$staffId.tsx:976:83)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/-staff-routes.test.tsx:293:43)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/staff/-staff-routes.test.tsx:253:356)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test:  ✓ src/routes/staff/-staff-routes.test.tsx (3 tests) 2009ms
+app test:    ✓ Staff Directory and Detail API-connected routes (3)
+app test:      ✓ loads real organization staff on /staff without static seed records and creates a new member with invite 1077ms
+app test:      ✓ triggers bulk member sync and renders empty/error recovery cleanly on /staff 405ms
+app test:      ✓ loads real staff detail, saves profile updates, and offboards staff on /staff/$staffId 525ms
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: stderr | src/routes/-remaining-routes.test.tsx > Remaining API-connected ERP routes > renders live orders on OrdersListPage
+app test: Base UI: A component that acts as a button expected a native <button> because the `nativeButton` prop is true. Rendering a non-<button> removes native button semantics, which can impact forms and accessibility. Use a real <button> in the `render` prop, or set `nativeButton` to `false`.
+app test:     at Button (/home/runner/work/erpm/erpm/packages/ui/src/button.tsx:39:57)
+app test:     at OrdersListPage (/home/runner/work/erpm/erpm/apps/app/src/routes/orders/index.tsx:135:83)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at OutletImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:159:36)
+app test:     at component (/home/runner/work/erpm/erpm/apps/app/src/routes/-remaining-routes.test.tsx:75:359)
+app test:     at file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:101:33
+app test:     at mountMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:9161:23)
+app test:     at Object.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react-dom@19.3.1+0441d6f8f57aca1e/node_modules/react-dom/cjs/react-dom-client.development.js:28886:18)
+app test:     at process.env.NODE_ENV.exports.useMemo (/home/runner/work/erpm/erpm/node_modules/.bun/react@19.3.1/node_modules/react/cjs/react.development.js:1297:34)
+app test:     at MatchInnerImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:99:22)
+app test:     at matchView (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:38:32)
+app test:     at MatchImpl (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Match.js:28:9)
+app test:     at MatchesInner (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:38:51)
+app test:     at Matches (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/Matches.js:25:29)
+app test:     at RouterProvider (file:///home/runner/work/erpm/erpm/node_modules/.bun/@tanstack+react-router@1.171.0+cf05c1ac9dcb59e4/node_modules/@tanstack/react-router/dist/esm/RouterProvider.js:41:29)
+app test: 
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test: Not implemented: Window's scrollTo() method
+app test:  ✓ src/routes/-tasks-shifts.test.tsx (2 tests) 2088ms
+app test:    ✓ Tasks Kanban, Editing & Timeline UI (API-backed) (1)
+app test:      ✓ supports switching to Kanban board, moving cards across columns, Timeline view, and editing tasks via API 1537ms
+app test:    ✓ Shifts Custom Time Periods & Timeline UI (API-backed) (1)
+app test:      ✓ supports Timeline View, 24-Hour Shift Timeline, and Shift Templates customization via API 547ms
+app test:  ✓ src/routes/-transfers.test.tsx (2 tests) 1509ms
+app test:    ✓ API-connected Stock Transfers Hub (2)
+app test:      ✓ supports adding/removing multiple SKU lines, creates API transfer, dispatches, and downloads packing list 1259ms
+app test: Not implemented: Window's scrollTo() method
+app test:  ✓ src/routes/-remaining-routes.test.tsx (5 tests) 1302ms
+app test:    ✓ Remaining API-connected ERP routes (5)
+app test:      ✓ loads and saves organization settings on WorkspaceSettingsPage 351ms
+app test:  ✓ src/lib/suppliers-api.test.ts (5 tests) 20ms
+app test:  ✓ src/lib/staff-api.test.ts (4 tests) 19ms
+app test:  ✓ src/lib/permissions.test.ts (11 tests) 15ms
+app test:  ✓ src/routes/-sign-in.test.tsx (4 tests) 687ms
+app test:    ✓ ERP /sign-in Route (4)
+app test:      ✓ defaults to Password + OTP sign-in and completes two-step verification 309ms
+app test:  ✓ src/lib/workflows-api.test.ts (3 tests) 13ms
+app test:  ✓ src/lib/erp-logic.test.ts (8 tests) 16ms
+app test:  ✓ src/lib/categories-api.test.ts (5 tests) 17ms
+app test: stderr | src/components/erp/AuthGatewayScreen.test.tsx > AuthGatewayScreen Component > displays tenant subdomain context and checks portal cookie session on click
+app test: An update to AuthGatewayScreen inside a test was not wrapped in act(...).
+app test: 
+app test: When testing, code that causes React state updates should be wrapped into act(...):
+app test: 
+app test: act(() => {
+app test:   /* fire events that update state */
+app test: });
+app test: /* assert on the output */
+app test: 
+app test: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+app test: An update to AuthGatewayScreen inside a test was not wrapped in act(...).
+app test: 
+app test: When testing, code that causes React state updates should be wrapped into act(...):
+app test: 
+app test: act(() => {
+app test:   /* fire events that update state */
+app test: });
+app test: /* assert on the output */
+app test: 
+app test: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+app test: 
+app test: stderr | src/components/erp/AuthGatewayScreen.test.tsx > AuthGatewayScreen Component > switches authorized workspaces in-place on apex app.scace.io instead of linking to subdomains
+app test: An update to AuthGatewayScreen inside a test was not wrapped in act(...).
+app test: 
+app test: When testing, code that causes React state updates should be wrapped into act(...):
+app test: 
+app test: act(() => {
+app test:   /* fire events that update state */
+app test: });
+app test: /* assert on the output */
+app test: 
+app test: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+app test: 
+app test: stderr | src/components/erp/AuthGatewayScreen.test.tsx > AuthGatewayScreen Component > shows real profile load error and Retry button instead of Create Organization
+app test: An update to AuthGatewayScreen inside a test was not wrapped in act(...).
+app test: 
+app test: When testing, code that causes React state updates should be wrapped into act(...):
+app test: 
+app test: act(() => {
+app test:   /* fire events that update state */
+app test: });
+app test: /* assert on the output */
+app test: 
+app test: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+app test: An update to AuthGatewayScreen inside a test was not wrapped in act(...).
+app test: 
+app test: When testing, code that causes React state updates should be wrapped into act(...):
+app test: 
+app test: act(() => {
+app test:   /* fire events that update state */
+app test: });
+app test: /* assert on the output */
+app test: 
+app test: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+app test: 
+app test:  ✓ src/components/erp/AuthGatewayScreen.test.tsx (6 tests) 338ms
+app test:  ✓ src/lib/orders-api.test.ts (3 tests) 12ms
+app test:  ✓ src/lib/document-utils.test.ts (8 tests) 21ms
+app test:  ✓ src/lib/telemetry.test.tsx (4 tests) 67ms
+app test:  ✓ src/lib/units-api.test.ts (3 tests) 6ms
+app test:  ✓ src/lib/store.test.ts (4 tests) 32ms
+app test:  ✓ src/components/erp/StatusBadge.test.tsx (2 tests) 43ms
+app test:  ✓ src/routes/-callback.test.tsx (2 tests) 520ms
+app test:    ✓ OAuth Callback Route (2)
+app test:      ✓ renders processing state and completes callback redirect on valid credentials 448ms
+app test: 
+app test: ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+app test: 
+app test:  FAIL  src/routes/suppliers/-supplier-detail.test.tsx > Suppliers directory and detail routes (live Scace API) > loads suppliers directory from API and creates a new supplier
+app test: TestingLibraryElementError: Unable to find an element with the text: Apex Textile Group. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+app test: 
+app test: Ignored nodes: comments, script, style
+app test: <body>
+app test:   <div>
+app test:     <div
+app test:       style="padding: 0.5rem; max-width: 100%;"
+app test:     >
+app test:       <div
+app test:         style="display: flex; align-items: center; gap: 0.5rem;"
+app test:       >
+app test:         <strong
+app test:           style="font-size: 1rem;"
+app test:         >
+app test:           Something went wrong!
+app test:         </strong>
+app test:         <button
+app test:           style="appearance: none; font-size: 0.6em; border: 1px solid; padding: 0.1rem 0.2rem; font-weight: bold; border-radius: 0.25rem;"
+app test:         >
+app test:           Hide Error
+app test:         </button>
+app test:       </div>
+app test:       <div
+app test:         style="height: 0.25rem;"
+app test:       />
+app test:       <div>
+app test:         <pre
+app test:           style="font-size: 0.7em; border: 1px solid red; border-radius: 0.25rem; padding: 0.3rem; color: red; overflow: auto;"
+app test:         >
+app test:           <code>
+app test:             useWorkspace must be used within WorkspaceProvider
+app test:           </code>
+app test:         </pre>
+app test:       </div>
+app test:     </div>
+app test:   </div>
+app test: </body>
+app test: 
+app test: Ignored nodes: comments, script, style
+app test: <body>
+app test:   <div>
+app test:     <div
+app test:       style="padding: 0.5rem; max-width: 100%;"
+app test:     >
+app test:       <div
+app test:         style="display: flex; align-items: center; gap: 0.5rem;"
+app test:       >
+app test:         <strong
+app test:           style="font-size: 1rem;"
+app test:         >
+app test:           Something went wrong!
+app test:         </strong>
+app test:         <button
+app test:           style="appearance: none; font-size: 0.6em; border: 1px solid; padding: 0.1rem 0.2rem; font-weight: bold; border-radius: 0.25rem;"
+app test:         >
+app test:           Hide Error
+app test:         </button>
+app test:       </div>
+app test:       <div
+app test:         style="height: 0.25rem;"
+app test:       />
+app test:       <div>
+app test:         <pre
+app test:           style="font-size: 0.7em; border: 1px solid red; border-radius: 0.25rem; padding: 0.3rem; color: red; overflow: auto;"
+app test:         >
+app test:           <code>
+app test:             useWorkspace must be used within WorkspaceProvider
+app test:           </code>
+app test:         </pre>
+app test:       </div>
+app test:     </div>
+app test:   </div>
+app test: </body>
+app test:  ❯ waitForWrapper ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27
+app test:  ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33
+app test:  ❯ src/routes/suppliers/-supplier-detail.test.tsx:346:25
+app test:     344|     renderSupplierRoute('/suppliers');
+app test:     345|
+app test:     346|     expect(await screen.findByText('Apex Textile Group')).toBeInTheDoc…
+app test:        |                         ^
+app test:     347|     expect(screen.getByText('APEX-TX')).toBeInTheDocument();
+app test:     348|     expect(fetchDirSpy).toHaveBeenCalledWith(mockSession);
+app test: 
+app test: ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+app test: 
+app test: 
+app test:  Test Files  1 failed | 27 passed (28)
+app test:       Tests  1 failed | 154 passed (155)
+app test:    Start at  14:10:34
+app test:    Duration  27.15s (environment 30%, tests 29%, import 28%, setup 6%, transform 6%)
+app test: 
+app test: Environment  jsdom was created 28 times · 22.73s total, 30% of tracked time
+app test:              create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+app test:              learn more: https://vitest.dev/guide/improving-performance#test-environments
+app test: 
+app test: 
+app test: ::error file=/home/runner/work/erpm/erpm/apps/app/src/routes/suppliers/-supplier-detail.test.tsx,title=src/routes/suppliers/-supplier-detail.test.tsx > Suppliers directory and detail routes (live Scace API) > loads suppliers directory from API and creates a new supplier,line=346,column=25::TestingLibraryElementError: Unable to find an element with the text: Apex Textile Group. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.%0A%0AIgnored nodes: comments, script, style%0A<body>%0A  <div>%0A    <div%0A      style="padding: 0.5rem; max-width: 100%25;"%0A    >%0A      <div%0A        style="display: flex; align-items: center; gap: 0.5rem;"%0A      >%0A        <strong%0A          style="font-size: 1rem;"%0A        >%0A          Something went wrong!%0A        </strong>%0A        <button%0A          style="appearance: none; font-size: 0.6em; border: 1px solid; padding: 0.1rem 0.2rem; font-weight: bold; border-radius: 0.25rem;"%0A        >%0A          Hide Error%0A        </button>%0A      </div>%0A      <div%0A        style="height: 0.25rem;"%0A      />%0A      <div>%0A        <pre%0A          style="font-size: 0.7em; border: 1px solid red; border-radius: 0.25rem; padding: 0.3rem; color: red; overflow: auto;"%0A        >%0A          <code>%0A            useWorkspace must be used within WorkspaceProvider%0A          </code>%0A        </pre>%0A      </div>%0A    </div>%0A  </div>%0A</body>%0A%0AIgnored nodes: comments, script, style%0A<body>%0A  <div>%0A    <div%0A      style="padding: 0.5rem; max-width: 100%25;"%0A    >%0A      <div%0A        style="display: flex; align-items: center; gap: 0.5rem;"%0A      >%0A        <strong%0A          style="font-size: 1rem;"%0A        >%0A          Something went wrong!%0A        </strong>%0A        <button%0A          style="appearance: none; font-size: 0.6em; border: 1px solid; padding: 0.1rem 0.2rem; font-weight: bold; border-radius: 0.25rem;"%0A        >%0A          Hide Error%0A        </button>%0A      </div>%0A      <div%0A        style="height: 0.25rem;"%0A      />%0A      <div>%0A        <pre%0A          style="font-size: 0.7em; border: 1px solid red; border-radius: 0.25rem; padding: 0.3rem; color: red; overflow: auto;"%0A        >%0A          <code>%0A            useWorkspace must be used within WorkspaceProvider%0A          </code>%0A        </pre>%0A      </div>%0A    </div>%0A  </div>%0A</body>%0A ❯ waitForWrapper ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:163:27%0A ❯ ../../node_modules/.bun/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-helpers.js:86:33%0A ❯ src/routes/suppliers/-supplier-detail.test.tsx:346:25%0A%0A
+app test: Exited with code 1
+Error: Process completed with exit code 1.

@@ -1359,7 +1359,11 @@ export function BranchDetailPage() {
                     disabled={isArchived}
                   >
                     <SelectTrigger id="br-manager" className="h-9 rounded-[4px] text-xs w-full">
-                      <SelectValue />
+                      <SelectValue placeholder="Unassigned">
+                        {settingsManagerId === 'NONE'
+                          ? 'Unassigned'
+                          : allAssignableStaff.find((s) => s.id === settingsManagerId)?.displayName}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="NONE">Unassigned</SelectItem>
@@ -1815,7 +1819,9 @@ export function BranchDetailPage() {
                   id="assign-staff-member"
                   className="h-9 rounded-[4px] text-xs w-full"
                 >
-                  <SelectValue />
+                  <SelectValue placeholder="Select team member">
+                    {detail.unassignedStaff.find((s) => s.id === selectedStaffId)?.displayName}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {detail.unassignedStaff.map((s) => (

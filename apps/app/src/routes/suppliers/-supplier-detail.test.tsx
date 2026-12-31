@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-router';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceProvider } from '@/lib/store';
 import type {
   ErpSupplierRecord,
   SupplierDetailData,
@@ -246,10 +247,12 @@ function renderSupplierRoute(initialEntry: string) {
   const rootRoute = createRootRoute({
     component: () => (
       <ThemeProvider>
-        <TooltipProvider>
-          <Outlet />
-          <Toaster />
-        </TooltipProvider>
+        <WorkspaceProvider>
+          <TooltipProvider>
+            <Outlet />
+            <Toaster />
+          </TooltipProvider>
+        </WorkspaceProvider>
       </ThemeProvider>
     ),
   });

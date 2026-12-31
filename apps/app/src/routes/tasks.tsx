@@ -996,7 +996,11 @@ export function StaffTasksPage() {
 
           <Select value={assigneeFilter} onValueChange={(v) => v && setAssigneeFilter(v)}>
             <SelectTrigger className="h-8 w-36 rounded-[4px] text-xs">
-              <SelectValue placeholder="Assignee" />
+              <SelectValue placeholder="Assignee">
+                {assigneeFilter === 'All'
+                  ? 'All Assignees'
+                  : staff.find((m) => m.id === assigneeFilter)?.name}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="All">All Assignees</SelectItem>
@@ -1994,7 +1998,11 @@ export function StaffTasksPage() {
                         id="edit-task-assignee"
                         className="h-8 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue placeholder="Unassigned">
+                          {!editAssignees[0]
+                            ? 'Unassigned'
+                            : staff.find((m) => m.id === editAssignees[0])?.name}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="__unassigned__">Unassigned</SelectItem>
@@ -2510,7 +2518,11 @@ export function StaffTasksPage() {
                 onValueChange={(v) => setNewAssignees(v === '__unassigned__' || !v ? [] : [v])}
               >
                 <SelectTrigger id="new-task-assignee" className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue />
+                  <SelectValue placeholder="Unassigned">
+                    {!newAssignees[0]
+                      ? 'Unassigned'
+                      : staff.find((m) => m.id === newAssignees[0])?.name}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__unassigned__">Unassigned</SelectItem>

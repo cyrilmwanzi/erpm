@@ -1625,7 +1625,9 @@ export function StaffShiftsPage() {
                     id="shift-staff-select"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue placeholder="Select staff member" />
+                    <SelectValue placeholder="Select staff member">
+                      {staff.find((m) => m.id === staffId)?.name}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {staff.map((m) => (

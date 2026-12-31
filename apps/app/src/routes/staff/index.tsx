@@ -1114,7 +1114,11 @@ function StaffDirectoryPage() {
                 <Label className="text-xs">Reporting Manager</Label>
                 <Select value={managerStaffId} onValueChange={(v) => v && setManagerStaffId(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="No manager" />
+                    <SelectValue placeholder="No manager">
+                      {managerStaffId === 'NONE'
+                        ? 'None'
+                        : staff.find((s) => s.id === managerStaffId)?.displayName}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">None</SelectItem>
