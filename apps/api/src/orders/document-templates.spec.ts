@@ -258,5 +258,80 @@ describe("document-renderer.utils templates", () => {
     assert.ok(kesHtml.includes("Ksh 1760.00"));
     assert.ok(!kesHtml.includes("KES 1760.00"));
   });
+
+  it("keeps PDF outputs in parity with HTML across all templates", () => {
+    // Editorial Bar PDF omits gem icon when logoUrl is present, includes SKU, Terms, and separate Notes
+    const edLogoPdfText = renderInvoicePdf(sampleInvoice, { template: "editorial_bar" }).toString("latin1");
+    assert.ok(!edLogoPdfText.includes("0.61 0.29 0.39 RG"));
+    assert.ok(edLogoPdfText.includes("SKU: SKU-1"));
+    assert.ok(edLogoPdfText.includes("ITEMS DESCRIPTION"));
+    assert.ok(edLogoPdfText.includes("NO# INV-2026-001"));
+    assert.ok(edLogoPdfText.includes("PAYMENT OPTIONS"));
+    assert.ok(edLogoPdfText.includes("TERMS & CONDITIONS"));
+    assert.ok(edLogoPdfText.includes("Notes: Thank you"));
+    assert.ok(!edLogoPdfText.includes("(DISCOUNT)"));
+    assert.ok(!edLogoPdfText.includes("Balance Due:"));
+
+    // Modern Executive PDF includes SKU, Terms, separate Notes, Payment Method/Terms, and Ksh for KES
+    const execPdfText = renderInvoicePdf(
+      { ...sampleInvoice, currency: "KES" },
+      { template: "modern_executive" },
+    ).toString("latin1");
+    assert.ok(execPdfText.includes("SKU: SKU-1"));
+    assert.ok(execPdfText.includes("Total Amount Due"));
+    assert.ok(execPdfText.includes("Payment Method"));
+    assert.ok(execPdfText.includes("Payment Terms"));
+    assert.ok(execPdfText.includes("Notes: Thank you"));
+    assert.ok(execPdfText.includes("Ksh 1760.00"));
+    assert.ok(!execPdfText.includes("KES 1760.00"));
+    assert.ok(!execPdfText.includes("(Discounts)"));
+    assert.ok(!execPdfText.includes("(Balance Due)"));
+
+    // Partial payment + discount displays conditional rows in both Editorial Bar and Modern Executive PDFs
+    const partialInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      discountTotalCents: 10000,
+      totalCents: 166000,
+      paidAmountCents: 50000,
+      balanceDueCents: 116000,
+    };
+    const edPartialPdf = renderInvoicePdf(partialInvoice, { template: "editorial_bar" }).toString("latin1");
+    assert.ok(edPartialPdf.includes("(DISCOUNT)"));
+    assert.ok(edPartialPdf.includes("Paid:"));
+    assert.ok(edPartialPdf.includes("Balance Due:"));
+
+    const execPartialPdf = renderInvoicePdf(partialInvoice, { template: "modern_executive" }).toString("latin1");
+    assert.ok(execPartialPdf.includes("(Discounts)"));
+    assert.ok(execPartialPdf.includes("(Paid)"));
+    assert.ok(execPartialPdf.includes("(Balance Due)"));
+
+    // Classic Invoice PDF uses bordered status badge, separate SKU line, Total label, and footer headings
+    const classicInvPdf = renderInvoicePdf(sampleInvoice, { template: "classic" }).toString("latin1");
+    assert.ok(classicInvPdf.includes("re B")); // Filled + bordered badge box
+    assert.ok(classicInvPdf.includes("(ISSUED)"));
+    assert.ok(!classicInvPdf.includes("Status: ISSUED"));
+    assert.ok(classicInvPdf.includes("SKU: SKU-1"));
+    assert.ok(!classicInvPdf.includes("[SKU-1]"));
+    assert.ok(classicInvPdf.includes("(Total)"));
+    assert.ok(!classicInvPdf.includes("Invoice Total"));
+    assert.ok(classicInvPdf.includes("Payment Details:"));
+    assert.ok(classicInvPdf.includes("Terms & Conditions:"));
+    assert.ok(classicInvPdf.includes("Notes:"));
+
+    // Classic Receipt PDF renders centered thermal ticket with dashed borders/dividers, Tel, qty x unitPrice, and default footer
+    const defaultTermsReceipt: PrintableReceiptDocument = {
+      ...sampleReceipt,
+      branding: normalizeOrganizationDocumentSettings({
+        ...sampleBranding,
+        termsAndConditions: null,
+      }),
+    };
+    const classicRcpPdf = renderReceiptPdf(defaultTermsReceipt, { template: "classic" }).toString("latin1");
+    assert.ok(classicRcpPdf.includes("[2.5 2.5] 0 d"));
+    assert.ok(classicRcpPdf.includes("Tel: +254 700 123 456"));
+    assert.ok(classicRcpPdf.includes("1 x $1600.00 - SKU-1"));
+    assert.ok(classicRcpPdf.includes("M-Pesa Receipt #"));
+    assert.ok(classicRcpPdf.includes("Thank you for your business"));
+  });
 });
 

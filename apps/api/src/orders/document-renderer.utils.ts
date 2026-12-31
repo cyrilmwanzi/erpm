@@ -974,11 +974,39 @@ export function renderReceiptHtml(
 function toPdfAscii(text: string): string {
   const normalized = String(text ?? "")
     .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/[\u00B7\u2022]/g, "-")
     .replace(/[^\x20-\x7E]/g, "?");
   return normalized
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
     .replace(/\)/g, "\\)");
+}
+
+function measureHelveticaWidth(text: string, size: number, bold = false): number {
+  const str = String(text ?? "");
+  let units = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i]!;
+    if ("ilI.,:;!|'".includes(ch)) {
+      units += 0.27;
+    } else if ("fjrt()[]- ".includes(ch)) {
+      units += 0.33;
+    } else if ("mwMW".includes(ch)) {
+      units += 0.8;
+    } else if (ch >= "A" && ch <= "Z") {
+      units += 0.67;
+    } else if (ch >= "0" && ch <= "9") {
+      units += 0.556;
+    } else if (ch === "%" || ch === "@" || ch === "&") {
+      units += 0.78;
+    } else {
+      units += 0.51;
+    }
+  }
+  return units * size * (bold ? 1.05 : 1);
 }
 
 function truncateText(text: string, maxChars: number): string {
@@ -987,42 +1015,50 @@ function truncateText(text: string, maxChars: number): string {
   return `${safe.slice(0, Math.max(0, maxChars - 3))}...`;
 }
 
-function wrapText(text: string, maxChars: number): string[] {
-  const normalized = String(text ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!normalized) return [];
-  const words = normalized.split(" ");
+function wrapTextByWidth(
+  text: string,
+  maxWidthPt: number,
+  size: number,
+  bold = false,
+): string[] {
+  const rawParagraphs = String(text ?? "").split(/\r?\n/);
   const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    if (!current) {
-      current = word.length > maxChars ? word.slice(0, maxChars) : word;
-      let rest = word.length > maxChars ? word.slice(maxChars) : "";
-      while (rest.length > 0) {
-        lines.push(current);
-        current = rest.slice(0, maxChars);
-        rest = rest.slice(maxChars);
+
+  for (const para of rawParagraphs) {
+    const normalized = para.replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+    const words = normalized.split(" ");
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (measureHelveticaWidth(candidate, size, bold) <= maxWidthPt) {
+        current = candidate;
+        continue;
       }
-      continue;
-    }
-    if (current.length + 1 + word.length <= maxChars) {
-      current = `${current} ${word}`;
-    } else {
-      lines.push(current);
-      if (word.length <= maxChars) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      if (measureHelveticaWidth(word, size, bold) <= maxWidthPt) {
         current = word;
       } else {
-        let rest = word;
-        while (rest.length > maxChars) {
-          lines.push(rest.slice(0, maxChars));
-          rest = rest.slice(maxChars);
+        // Hard-break a single overlong token
+        let chunk = "";
+        for (const ch of word) {
+          const next = chunk + ch;
+          if (chunk && measureHelveticaWidth(next, size, bold) > maxWidthPt) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = next;
+          }
         }
-        current = rest;
+        current = chunk;
       }
     }
+    if (current) lines.push(current);
   }
-  if (current) lines.push(current);
+
   return lines;
 }
 
@@ -1036,11 +1072,13 @@ class PdfPageBuilder {
     return this.pages[this.pages.length - 1]!;
   }
 
-  private ensureSpace(neededHeight: number): void {
+  ensureSpace(neededHeight: number): boolean {
     if (this.y - neededHeight < 52) {
       this.pages.push([]);
       this.y = 760;
+      return true;
     }
+    return false;
   }
 
   text(
@@ -1067,8 +1105,8 @@ class PdfPageBuilder {
     opts?: { size?: number; bold?: boolean; italic?: boolean; gray?: number },
   ): void {
     const size = opts?.size ?? 10;
-    const approxWidth = content.length * size * 0.52;
-    const x = Math.max(this.margin, Math.round(rightX - approxWidth));
+    const width = measureHelveticaWidth(content, size, Boolean(opts?.bold));
+    const x = Math.max(8, Math.round((rightX - width) * 100) / 100);
     this.text(x, y, content, opts);
   }
 
@@ -1079,8 +1117,8 @@ class PdfPageBuilder {
     opts?: { size?: number; bold?: boolean; italic?: boolean; gray?: number },
   ): void {
     const size = opts?.size ?? 10;
-    const approxWidth = content.length * size * 0.5;
-    const x = Math.max(this.margin, Math.round(centerX - approxWidth / 2));
+    const width = measureHelveticaWidth(content, size, Boolean(opts?.bold));
+    const x = Math.max(8, Math.round((centerX - width / 2) * 100) / 100);
     this.text(x, y, content, opts);
   }
 
@@ -1094,6 +1132,22 @@ class PdfPageBuilder {
   ): void {
     const g = Math.max(0, Math.min(1, gray)).toFixed(2);
     this.currentOps().push(`${g} G ${width} w ${x1} ${y1} m ${x2} ${y2} l S 0 G`);
+  }
+
+  dashedLine(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    width = 0.75,
+    gray = 0.61,
+    dash = 2.5,
+    gap = 2.5,
+  ): void {
+    const g = Math.max(0, Math.min(1, gray)).toFixed(2);
+    this.currentOps().push(
+      `${g} G ${width} w [${dash} ${gap}] 0 d ${x1} ${y1} m ${x2} ${y2} l S [] 0 d 0 G`,
+    );
   }
 
   colorLine(
@@ -1136,6 +1190,40 @@ class PdfPageBuilder {
   ): void {
     const g = Math.max(0, Math.min(1, gray)).toFixed(2);
     this.currentOps().push(`${g} g ${x} ${y} ${width} ${height} re f 0 g`);
+  }
+
+  strokeRect(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    opts?: {
+      lineWidth?: number;
+      strokeGray?: number;
+      fillGray?: number;
+      dashed?: [number, number];
+      pageIndex?: number;
+      prepend?: boolean;
+    },
+  ): void {
+    const target =
+      typeof opts?.pageIndex === "number"
+        ? this.pages[opts.pageIndex]
+        : this.currentOps();
+    if (!target) return;
+    const lw = opts?.lineWidth ?? 0.75;
+    const sg = Math.max(0, Math.min(1, opts?.strokeGray ?? 0.61)).toFixed(2);
+    const dashOpen = opts?.dashed ? `[${opts.dashed[0]} ${opts.dashed[1]}] 0 d ` : "";
+    const dashClose = opts?.dashed ? " [] 0 d" : "";
+    const op =
+      typeof opts?.fillGray === "number"
+        ? `${Math.max(0, Math.min(1, opts.fillGray)).toFixed(2)} g ${sg} G ${lw} w ${dashOpen}${x} ${y} ${width} ${height} re B${dashClose} 0 g 0 G`
+        : `${sg} G ${lw} w ${dashOpen}${x} ${y} ${width} ${height} re S${dashClose} 0 G`;
+    if (opts?.prepend) {
+      target.unshift(op);
+    } else {
+      target.push(op);
+    }
   }
 
   rectOnPage(
@@ -1284,6 +1372,7 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
   const orgMeta = buildOrgMetaLines(doc.organization, doc.branding);
   const custLines = buildCustomerLines(doc.customer);
   const bankEntries = getBankEntries(doc.branding);
+  const safeLogo = sanitizeDocumentAssetUrl(doc.branding.brand.logoUrl);
   const showPaid = doc.kind === "receipt" || doc.amountPaidCents > 0;
   const showBalance =
     doc.balanceLabel !== undefined &&
@@ -1292,58 +1381,84 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
       ? doc.balanceCents > 0
       : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
-  // Default geometric rose-burgundy gem mark above brand name
-  pdf.gemIcon(44, 790, 20);
-  pdf.text(44, 756, truncateText(brandName.toUpperCase(), 34), {
-    size: 14,
-    bold: true,
-    gray: 0.14,
-  });
-  let leftY = 742;
-  if (doc.branding.brand.slogan) {
-    pdf.text(44, leftY, truncateText(doc.branding.brand.slogan.toUpperCase(), 42), {
-      size: 7,
-      gray: 0.43,
+  // Match HTML renderLogoHtml(..., editorialFallback = true): only draw the rose-burgundy gem when no logo URL is set
+  let leftY = 768;
+  if (!safeLogo) {
+    pdf.gemIcon(44, 792, 20);
+    leftY = 758;
+  }
+  for (const nameLine of wrapTextByWidth(brandName.toUpperCase(), 265, 14, true)) {
+    pdf.text(44, leftY, nameLine, {
+      size: 14,
+      bold: true,
+      gray: 0.14,
     });
-    leftY -= 14;
+    leftY -= 16;
+  }
+  if (doc.branding.brand.slogan) {
+    for (const sLine of wrapTextByWidth(doc.branding.brand.slogan.toUpperCase(), 265, 7, false)) {
+      pdf.text(44, leftY + 2, sLine, {
+        size: 7,
+        gray: 0.43,
+      });
+      leftY -= 10;
+    }
+    leftY -= 6;
+  } else {
+    leftY -= 4;
   }
   const addrCount = doc.branding.brand.addressLines.length;
-  orgMeta.slice(0, 5).forEach((line, idx) => {
-    pdf.text(44, leftY, truncateText(line, 44), {
-      size: 8,
-      bold: idx < addrCount,
-      gray: idx < addrCount ? 0.17 : 0.28,
-    });
-    leftY -= 11;
+  orgMeta.forEach((line, idx) => {
+    const isAddr = idx < addrCount;
+    const textVal = isAddr ? line.toUpperCase() : line;
+    for (const wrapped of wrapTextByWidth(textVal, 265, 8, isAddr)) {
+      pdf.text(44, leftY, wrapped, {
+        size: 8,
+        bold: isAddr,
+        gray: isAddr ? 0.17 : 0.25,
+      });
+      leftY -= 11;
+    }
   });
 
-  // Top-right metadata sits alongside the lower contact block
-  let rightY = 720;
+  // Top-right metadata sits alongside the lower contact block (padding-top: 64px in HTML)
+  let rightY = 724;
   pdf.text(350, rightY, formatLongDate(doc.dateIso), { size: 8, gray: 0.48 });
-  rightY -= 13;
-  pdf.text(350, rightY, `NO# ${doc.documentNumber}`, {
-    size: 10.5,
-    bold: true,
-    gray: 0.14,
-  });
-  rightY -= 13;
-  for (const m of doc.secondaryMeta.slice(0, 3)) {
-    pdf.text(350, rightY, truncateText(m, 34), { size: 8, gray: 0.36 });
-    rightY -= 10;
+  rightY -= 14;
+  for (const noLine of wrapTextByWidth(`NO# ${doc.documentNumber}`, 201, 10.5, true)) {
+    pdf.text(350, rightY, noLine, {
+      size: 10.5,
+      bold: true,
+      gray: 0.14,
+    });
+    rightY -= 13;
   }
-  rightY -= 4;
+  if (doc.secondaryMeta.length > 0) {
+    rightY -= 2;
+    for (const m of doc.secondaryMeta) {
+      for (const wrapped of wrapTextByWidth(m, 201, 7.8, false)) {
+        pdf.text(350, rightY, wrapped, { size: 7.8, gray: 0.36 });
+        rightY -= 10.5;
+      }
+    }
+  }
+  rightY -= 5;
   pdf.text(350, rightY, doc.partyHeading, { size: 8, bold: true, gray: 0.15 });
   rightY -= 11;
-  custLines.slice(0, 4).forEach((line, idx) => {
-    pdf.text(350, rightY, truncateText(idx === 0 ? line.toUpperCase() : line, 34), {
-      size: 8,
-      bold: idx === 0,
-      gray: idx === 0 ? 0.15 : 0.32,
-    });
-    rightY -= 10.5;
+  custLines.forEach((line, idx) => {
+    const isFirst = idx === 0;
+    const textVal = isFirst ? line.toUpperCase() : line;
+    for (const wrapped of wrapTextByWidth(textVal, 201, 8, isFirst)) {
+      pdf.text(350, rightY, wrapped, {
+        size: 8,
+        bold: isFirst,
+        gray: isFirst ? 0.15 : 0.3,
+      });
+      rightY -= 10.5;
+    }
   });
 
-  const barPage = pdf.currentPageIndex();
+  const barStartPage = pdf.currentPageIndex();
   const barTop = Math.min(leftY, rightY) - 18;
 
   pdf.setCursorY(barTop - 28);
@@ -1354,7 +1469,7 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
     [
       { text: "QTY", x: 72 },
       { text: "ITEMS DESCRIPTION", x: 132 },
-      { text: "PRICE", x: 455, align: "right" },
+      { text: "PRICE", x: 460, align: "right" },
       { text: "TOTAL", x: 551, align: "right" },
     ],
     { size: 7.5, bold: true, gap: 9, gray: 0.17 },
@@ -1363,26 +1478,41 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
   pdf.advance(15);
 
   doc.lines.forEach((line, idx) => {
-    pdf.tableRow(
-      [
-        {
-          text: `${line.quantity}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
-          x: 72,
-          bold: true,
-        },
-        { text: line.description || line.sku || "Item", x: 132, maxChars: 42 },
-        { text: formatMoney(line.unitPriceCents, doc.currency), x: 455, align: "right" },
-        { text: formatMoney(line.lineTotalCents, doc.currency), x: 551, align: "right" },
-      ],
-      { size: 8.5, gap: 14, gray: 0.2 },
+    const descLines = wrapTextByWidth(line.description || line.sku || "Item", 242, 8.5, false);
+    const skuText = line.sku ? `SKU: ${line.sku}` : null;
+    const rowHeight = Math.max(14, descLines.length * 11.5 + (skuText ? 10 : 0) + 6);
+    pdf.ensureSpace(rowHeight + 6);
+    const rowY = pdf.cursorY();
+    pdf.text(
+      72,
+      rowY,
+      `${line.quantity}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
+      { size: 8.5, bold: true, gray: 0.15 },
     );
-    if (idx < doc.lines.length - 1) {
-      pdf.line(72, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.5, 0.83);
+    let dy = rowY;
+    for (const dLine of descLines) {
+      pdf.text(132, dy, dLine, { size: 8.5, gray: 0.2 });
+      dy -= 11.5;
     }
-    pdf.advance(6);
+    if (skuText) {
+      pdf.text(132, dy + 1, skuText, { size: 7.2, gray: 0.48 });
+    }
+    pdf.rightText(460, rowY, formatMoney(line.unitPriceCents, doc.currency), {
+      size: 8.5,
+      gray: 0.18,
+    });
+    pdf.rightText(551, rowY, formatMoney(line.lineTotalCents, doc.currency), {
+      size: 8.5,
+      gray: 0.18,
+    });
+    pdf.advance(rowHeight);
+    if (idx < doc.lines.length - 1) {
+      pdf.line(72, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.55, 0.83);
+      pdf.advance(9);
+    }
   });
-  pdf.line(72, pdf.cursorY() + 4, 551, pdf.cursorY() + 4, 1.2, 0.17);
-  pdf.advance(14);
+  pdf.line(72, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 1.2, 0.17);
+  pdf.advance(16);
 
   const summaryCols =
     doc.discountTotalCents > 0
@@ -1396,6 +1526,7 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
           { label: "TAX", val: formatMoney(doc.taxCents, doc.currency), cx: 515 },
         ];
   const ruleLeft = doc.discountTotalCents > 0 ? 330 : 378;
+  pdf.ensureSpace(64);
   for (const sc of summaryCols) {
     pdf.centerText(sc.cx, pdf.cursorY(), sc.label, { size: 7, bold: true, gray: 0.18 });
     pdf.centerText(sc.cx, pdf.cursorY() - 10, sc.val, { size: 8, gray: 0.25 });
@@ -1427,61 +1558,91 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
     );
   }
 
-  const paymentRows = [
-    ...bankEntries.map(([k, v]) => `${k.toUpperCase()}: ${v}`),
-    ...doc.paymentMeta.map(([k, v]) => `${k.toUpperCase()}: ${v}`),
+  const paymentLines: Array<{ text: string; boldPrefix?: string }> = [
+    ...bankEntries.map(([k, v]) => ({ text: `${k.toUpperCase()}: ${v}` })),
+    ...doc.paymentMeta.map(([k, v]) => ({ text: `${k.toUpperCase()}: ${v}` })),
   ];
-  const hasSig = Boolean(doc.branding.signature.name || doc.branding.signature.title);
-  if (paymentRows.length > 0 || hasSig) {
+  const hasSig = Boolean(
+    doc.branding.signature.name ||
+      doc.branding.signature.title ||
+      sanitizeDocumentAssetUrl(doc.branding.signature.imageUrl),
+  );
+  if (paymentLines.length > 0 || hasSig) {
+    const estimatedPayHeight =
+      paymentLines.length > 0
+        ? 24 + (bankEntries.length > 0 ? 11 : 0) + paymentLines.length * 11
+        : 0;
+    const neededFoot = Math.max(estimatedPayHeight, hasSig ? 44 : 0) + 36;
+    pdf.ensureSpace(neededFoot);
     pdf.advance(34);
     const footY = pdf.cursorY();
-    if (paymentRows.length > 0) {
+    if (paymentLines.length > 0) {
       pdf.text(72, footY, "PAYMENT OPTIONS", { size: 7.5, bold: true, gray: 0.54 });
       let py = footY - 12;
       if (bankEntries.length > 0) {
         pdf.text(72, py, "BANK DETAILS", { size: 7.5, bold: true, gray: 0.17 });
         py -= 11;
       }
-      for (const r of paymentRows.slice(0, 5)) {
-        pdf.text(72, py, truncateText(r, 48), { size: 8, bold: true, gray: 0.2 });
-        py -= 11;
+      for (const r of paymentLines) {
+        for (const wrapped of wrapTextByWidth(r.text, 315, 8, true)) {
+          pdf.text(72, py, wrapped, { size: 8, bold: true, gray: 0.2 });
+          py -= 11;
+        }
       }
       pdf.setCursorY(Math.min(pdf.cursorY(), py));
     }
     if (hasSig) {
       const sigCenter = 483;
+      const sigBaseY = paymentLines.length > 0 ? Math.min(footY - 8, pdf.cursorY() + 26) : footY - 8;
       if (doc.branding.signature.name) {
-        pdf.centerText(sigCenter, footY - 8, doc.branding.signature.name, {
+        pdf.centerText(sigCenter, sigBaseY, doc.branding.signature.name, {
           size: 13,
           italic: true,
           gray: 0.2,
         });
       }
-      pdf.line(415, footY - 14, 551, footY - 14, 0.75, 0.35);
+      pdf.line(415, sigBaseY - 6, 551, sigBaseY - 6, 0.75, 0.35);
       pdf.centerText(
         sigCenter,
-        footY - 25,
+        sigBaseY - 17,
         doc.branding.signature.title || "Authorized Signature",
         { size: 7.5, gray: 0.4 },
       );
-      pdf.setCursorY(Math.min(pdf.cursorY(), footY - 30));
+      pdf.setCursorY(Math.min(pdf.cursorY(), sigBaseY - 22));
     }
   }
 
-  // Draw the charcoal vertical accent bar ending cleanly above the full-width bottom rule
+  // Draw the charcoal vertical accent bar across every page spanned by the main body
+  const barEndPage = pdf.currentPageIndex();
   const barBottom = pdf.cursorY() - 10;
-  if (pdf.currentPageIndex() === barPage && barTop > barBottom) {
-    pdf.rectOnPage(barPage, 44, barBottom, 9.5, barTop - barBottom, 0.21);
+  for (let p = barStartPage; p <= barEndPage; p += 1) {
+    const top = p === barStartPage ? barTop : 760;
+    const bottom = p === barEndPage ? barBottom : 52;
+    if (top > bottom) {
+      pdf.rectOnPage(p, 44, bottom, 9.5, top - bottom, 0.21);
+    }
   }
 
-  const terms = doc.branding.termsAndConditions || doc.notes;
+  const terms = doc.branding.termsAndConditions || (doc.notes ? doc.notes : null);
+  const separateNotes = doc.notes && doc.branding.termsAndConditions ? doc.notes : null;
   if (terms) {
+    const termLines = wrapTextByWidth(terms, 495, 7.5, false);
+    const noteLines = separateNotes
+      ? wrapTextByWidth(`Notes: ${separateNotes}`, 495, 7.5, false)
+      : [];
+    pdf.ensureSpace(34 + Math.min(termLines.length, 2) * 10.5);
     pdf.advance(18);
     pdf.line(44, pdf.cursorY(), 551, pdf.cursorY(), 1.3, 0.21);
     pdf.advance(15);
     pdf.nextLine("TERMS & CONDITIONS", { size: 8, bold: true, gap: 11, gray: 0.17 });
-    for (const tLine of wrapText(terms, 98).slice(0, 6)) {
+    for (const tLine of termLines) {
       pdf.nextLine(tLine, { size: 7.5, gap: 10.5, gray: 0.36 });
+    }
+    if (noteLines.length > 0) {
+      pdf.advance(6);
+      for (const nLine of noteLines) {
+        pdf.nextLine(nLine, { size: 7.5, gap: 10.5, gray: 0.36 });
+      }
     }
   }
 
@@ -1502,29 +1663,40 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
       ? doc.balanceCents > 0
       : doc.amountPaidCents > 0 && doc.balanceCents !== doc.totalCents);
 
-  pdf.text(44, 756, truncateText(brandName, 36), { size: 10, gray: 0.22 });
-  let ly = 743;
-  if (doc.branding.brand.slogan) {
-    pdf.text(44, ly, truncateText(doc.branding.brand.slogan, 42), { size: 8, gray: 0.48 });
-    ly -= 11;
+  let ly = 756;
+  for (const bLine of wrapTextByWidth(brandName, 260, 10, false)) {
+    pdf.text(44, ly, bLine, { size: 10, gray: 0.22 });
+    ly -= 13;
   }
-  for (const l of orgMeta.slice(0, 2)) {
-    pdf.text(44, ly, truncateText(l, 42), { size: 8, gray: 0.42 });
-    ly -= 10.5;
+  if (doc.branding.brand.slogan) {
+    for (const sLine of wrapTextByWidth(doc.branding.brand.slogan, 260, 8, false)) {
+      pdf.text(44, ly, sLine, { size: 8, gray: 0.48 });
+      ly -= 11;
+    }
+    ly -= 3;
+  }
+  // Matches HTML slice(0, 3)
+  for (const l of orgMeta.slice(0, 3)) {
+    for (const wrapped of wrapTextByWidth(l, 260, 8, false)) {
+      pdf.text(44, ly, wrapped, { size: 8, gray: 0.4 });
+      ly -= 10.5;
+    }
   }
   ly -= 8;
-  pdf.text(44, ly, `${doc.numberLabel}  :  ${doc.documentNumber}`, { size: 8.5, gray: 0.28 });
+  pdf.text(44, ly, `${doc.numberLabel}  :  ${doc.documentNumber}`, { size: 8.5, gray: 0.25 });
   ly -= 12;
-  for (const m of doc.secondaryMeta.slice(0, 2)) {
-    pdf.text(44, ly, truncateText(m, 38), { size: 7.5, gray: 0.44 });
-    ly -= 10;
+  for (const m of doc.secondaryMeta) {
+    for (const wrapped of wrapTextByWidth(m, 260, 7.8, false)) {
+      pdf.text(44, ly, wrapped, { size: 7.8, gray: 0.44 });
+      ly -= 10.5;
+    }
   }
-  ly -= 4;
+  ly -= 5;
   pdf.text(44, ly, formatLongDate(doc.dateIso), { size: 8.5, bold: true, gray: 0.17 });
   ly -= 12;
 
   pdf.rightText(551, 764, doc.kind === "invoice" ? "Invoice" : "Receipt", {
-    size: 28,
+    size: 30,
     bold: true,
     gray: 0.21,
   });
@@ -1534,14 +1706,18 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
     bold: true,
     gray: 0.19,
   });
-  ry -= 11.5;
-  custLines.slice(0, 4).forEach((c, idx) => {
-    pdf.rightText(551, ry, truncateText(idx === 0 ? c.toUpperCase() : c, 36), {
-      size: 8.5,
-      bold: idx === 0,
-      gray: idx === 0 ? 0.18 : 0.42,
-    });
-    ry -= idx === 0 ? 14 : 10.5;
+  ry -= 12;
+  custLines.forEach((c, idx) => {
+    const isFirst = idx === 0;
+    const textVal = isFirst ? c.toUpperCase() : c;
+    for (const wrapped of wrapTextByWidth(textVal, 230, 8.5, isFirst)) {
+      pdf.rightText(551, ry, wrapped, {
+        size: 8.5,
+        bold: isFirst,
+        gray: isFirst ? 0.18 : 0.42,
+      });
+      ry -= isFirst ? 13 : 10.5;
+    }
   });
 
   // Table header with hairline rules top & bottom
@@ -1559,21 +1735,42 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
   pdf.line(44, pdf.cursorY() + 3, 551, pdf.cursorY() + 3, 0.65, 0.6);
   pdf.advance(16);
 
-  // Borderless airy line items with subtle chevron prefix
+  // Borderless airy line items with subtle chevron prefix and SKU subtitle
   for (const line of doc.lines) {
-    pdf.tableRow(
-      [
-        { text: `>   ${line.description || line.sku || "Item"}`, x: 44, maxChars: 48 },
-        { text: `${line.quantity}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`, x: 355, align: "right" },
-        { text: formatMoney(line.unitPriceCents, doc.currency), x: 455, align: "right" },
-        { text: formatMoney(line.lineTotalCents, doc.currency), x: 551, align: "right" },
-      ],
-      { size: 8.5, gap: 22, gray: 0.3 },
+    const descLines = wrapTextByWidth(line.description || line.sku || "Item", 252, 8.5, false);
+    const skuText = line.sku ? `SKU: ${line.sku}` : null;
+    const rowHeight = Math.max(20, descLines.length * 11.5 + (skuText ? 10 : 0) + 10);
+    pdf.ensureSpace(rowHeight);
+    const rowY = pdf.cursorY();
+    pdf.text(44, rowY, ">", { size: 9.5, gray: 0.4 });
+    let dy = rowY;
+    for (const dLine of descLines) {
+      pdf.text(58, dy, dLine, { size: 8.5, gray: 0.3 });
+      dy -= 11.5;
+    }
+    if (skuText) {
+      pdf.text(58, dy + 1, skuText, { size: 7.2, gray: 0.53 });
+    }
+    pdf.rightText(
+      355,
+      rowY,
+      `${line.quantity}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
+      { size: 8.5, gray: 0.3 },
     );
+    pdf.rightText(455, rowY, formatMoney(line.unitPriceCents, doc.currency), {
+      size: 8.5,
+      gray: 0.3,
+    });
+    pdf.rightText(551, rowY, formatMoney(line.lineTotalCents, doc.currency), {
+      size: 8.5,
+      gray: 0.3,
+    });
+    pdf.advance(rowHeight);
   }
   pdf.line(44, pdf.cursorY() + 6, 551, pdf.cursorY() + 6, 0.65, 0.6);
   pdf.advance(16);
 
+  pdf.ensureSpace(80);
   pdf.tableRow(
     [
       { text: doc.kind === "invoice" ? "Amount Due" : "Order Subtotal", x: 455, align: "right", bold: true },
@@ -1626,55 +1823,103 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
     );
   }
 
-  pdf.advance(34);
-  const footY = pdf.cursorY();
-  const methodRows = [
-    ...bankEntries.map(([k, v]) => `${k} : ${v}`),
-    ...doc.paymentMeta.map(([k, v]) => `${k} : ${v}`),
-  ];
-  let py = footY;
-  if (methodRows.length > 0) {
-    pdf.rect(44, py - 2, 1.8, 11, 0.26);
-    pdf.text(51, py, "Payment Method", { size: 8.5, bold: true, gray: 0.19 });
-    py -= 13;
-    if (bankEntries.length > 0) {
-      pdf.text(51, py, "Bank Details", { size: 8, gray: 0.3 });
-      py -= 11;
-    }
-    for (const r of methodRows.slice(0, 5)) {
-      pdf.text(51, py, truncateText(r, 48), { size: 8, gray: 0.35 });
-      py -= 11;
-    }
-    py -= 10;
-  }
+  const methodPairs: Array<[string, string]> = [...bankEntries, ...doc.paymentMeta];
+  const terms = doc.branding.termsAndConditions || (doc.notes ? doc.notes : null);
+  const separateNotes = doc.notes && doc.branding.termsAndConditions ? doc.notes : null;
+  const hasSig = Boolean(
+    doc.branding.signature.name ||
+      doc.branding.signature.title ||
+      sanitizeDocumentAssetUrl(doc.branding.signature.imageUrl),
+  );
 
-  const terms = doc.branding.termsAndConditions || doc.notes;
-  if (terms) {
-    pdf.rect(44, py - 2, 1.8, 11, 0.26);
-    pdf.text(51, py, "Payment Terms", { size: 8.5, bold: true, gray: 0.19 });
-    py -= 13;
-    for (const t of wrapText(terms, 58).slice(0, 5)) {
-      pdf.text(51, py, t, { size: 7.5, gray: 0.38 });
-      py -= 10.5;
-    }
-  }
+  if (methodPairs.length > 0 || terms || hasSig) {
+    const estMethodH =
+      methodPairs.length > 0
+        ? 22 + (bankEntries.length > 0 ? 11 : 0) + methodPairs.length * 11.5
+        : 0;
+    const estTermLines = terms ? wrapTextByWidth(terms, 325, 7.8, false).length : 0;
+    const estNoteLines = separateNotes
+      ? wrapTextByWidth(`Notes: ${separateNotes}`, 325, 7.8, false).length
+      : 0;
+    const estTermH = terms ? 22 + estTermLines * 10.5 + estNoteLines * 10.5 : 0;
+    pdf.ensureSpace(Math.max(estMethodH + estTermH, hasSig ? 48 : 0) + 34);
+    pdf.advance(34);
+    const footY = pdf.cursorY();
+    let py = footY;
 
-  if (doc.branding.signature.name || doc.branding.signature.title) {
-    const sigCenter = 483;
-    if (doc.branding.signature.name) {
-      pdf.centerText(sigCenter, footY - 12, doc.branding.signature.name, {
-        size: 13.5,
-        italic: true,
-        gray: 0.22,
-      });
+    if (methodPairs.length > 0) {
+      pdf.rect(44, py - 2, 1.8, 11, 0.26);
+      pdf.text(51, py, "Payment Method", { size: 8.5, bold: true, gray: 0.19 });
+      py -= 13;
+      if (bankEntries.length > 0) {
+        pdf.text(51, py, "Bank Details", { size: 7.8, gray: 0.28 });
+        py -= 11;
+      }
+      // 3-column aligned grid matching HTML `108px 10px 1fr`
+      for (const [k, v] of methodPairs) {
+        const keyLine = truncateText(k, 22);
+        const valLines = wrapTextByWidth(v, 225, 7.8, false);
+        if (py < 60) {
+          pdf.ensureSpace(40);
+          py = pdf.cursorY();
+        }
+        pdf.text(51, py, keyLine, { size: 7.8, gray: 0.35 });
+        pdf.text(142, py, ":", { size: 7.8, gray: 0.35 });
+        for (const vLine of valLines.length > 0 ? valLines : [""]) {
+          pdf.text(150, py, vLine, { size: 7.8, gray: 0.35 });
+          py -= 11;
+        }
+      }
+      py -= 10;
     }
-    pdf.line(415, footY - 18, 551, footY - 18, 0.75, 0.38);
-    pdf.centerText(
-      sigCenter,
-      footY - 29,
-      doc.branding.signature.title || "Signature",
-      { size: 7.5, gray: 0.42 },
-    );
+
+    if (terms) {
+      if (py < 70) {
+        pdf.ensureSpace(50);
+        py = pdf.cursorY();
+      }
+      pdf.rect(44, py - 2, 1.8, 11, 0.26);
+      pdf.text(51, py, "Payment Terms", { size: 8.5, bold: true, gray: 0.19 });
+      py -= 13;
+      for (const t of wrapTextByWidth(terms, 325, 7.8, false)) {
+        if (py < 54) {
+          pdf.ensureSpace(20);
+          py = pdf.cursorY();
+        }
+        pdf.text(51, py, t, { size: 7.8, gray: 0.38 });
+        py -= 10.5;
+      }
+      if (separateNotes) {
+        py -= 4;
+        for (const n of wrapTextByWidth(`Notes: ${separateNotes}`, 325, 7.8, false)) {
+          if (py < 54) {
+            pdf.ensureSpace(20);
+            py = pdf.cursorY();
+          }
+          pdf.text(51, py, n, { size: 7.8, gray: 0.38 });
+          py -= 10.5;
+        }
+      }
+    }
+
+    if (hasSig) {
+      const sigCenter = 483;
+      const sigBaseY = Math.max(68, Math.min(footY - 12, py + 24));
+      if (doc.branding.signature.name) {
+        pdf.centerText(sigCenter, sigBaseY, doc.branding.signature.name, {
+          size: 13.5,
+          italic: true,
+          gray: 0.22,
+        });
+      }
+      pdf.line(415, sigBaseY - 6, 551, sigBaseY - 6, 0.75, 0.38);
+      pdf.centerText(
+        sigCenter,
+        sigBaseY - 17,
+        doc.branding.signature.title || "Signature",
+        { size: 7.5, gray: 0.42 },
+      );
+    }
   }
 
   return pdf.toBuffer();
@@ -1703,139 +1948,245 @@ export function renderInvoicePdf(
   const currency = doc.currency || "USD";
   const lines = Array.isArray(doc.lines) ? doc.lines : [];
 
-  pdf.text(44, 770, "INVOICE", { size: 20, bold: true });
-  pdf.text(44, 750, `Status: ${doc.status || "DRAFT"}`, { size: 10, bold: true });
+  // Header matches HTML `.header`: bold INVOICE + bordered gray status badge on left, meta block on right
+  pdf.text(44, 768, "INVOICE", { size: 21, bold: true, gray: 0.07 });
+  const badgeText = String(doc.status || "DRAFT");
+  const badgeWidth = Math.max(46, Math.ceil(measureHelveticaWidth(badgeText, 8.2, true)) + 16);
+  pdf.strokeRect(44, 740, badgeWidth, 18, {
+    fillGray: 0.95,
+    strokeGray: 0.82,
+    lineWidth: 0.75,
+  });
+  pdf.centerText(44 + badgeWidth / 2, 746, badgeText, {
+    size: 8.2,
+    bold: true,
+    gray: 0.07,
+  });
 
-  pdf.rightText(551, 772, `Invoice #: ${doc.invoiceNumber || "-"}`, { size: 10, bold: true });
+  pdf.rightText(551, 772, `Invoice #: ${doc.invoiceNumber || "-"}`, {
+    size: 9.5,
+    bold: true,
+    gray: 0.2,
+  });
   let topY = 758;
   if (doc.orderNumber) {
-    pdf.rightText(551, topY, `Order #: ${doc.orderNumber}`, { size: 9.5 });
-    topY -= 14;
+    pdf.rightText(551, topY, `Order #: ${doc.orderNumber}`, { size: 9, gray: 0.22 });
+    topY -= 13;
   }
   if (doc.customerPoNumber) {
-    pdf.rightText(551, topY, `PO #: ${doc.customerPoNumber}`, { size: 9.5 });
-    topY -= 14;
+    pdf.rightText(551, topY, `Customer PO #: ${doc.customerPoNumber}`, { size: 9, gray: 0.22 });
+    topY -= 13;
   }
   if (doc.paymentTermsDays !== undefined && doc.paymentTermsDays !== null && doc.paymentTermsDays > 0) {
-    pdf.rightText(551, topY, `Terms: Net ${doc.paymentTermsDays} Days`, { size: 9.5 });
-    topY -= 14;
+    pdf.rightText(551, topY, `Terms: Net ${doc.paymentTermsDays} Days`, { size: 9, gray: 0.22 });
+    topY -= 13;
   }
-  pdf.rightText(551, topY, `Issued: ${formatDateLabel(doc.issuedAt)}`, { size: 9.5 });
-  topY -= 14;
-  pdf.rightText(551, topY, `Due: ${formatDateLabel(doc.dueAt)}`, { size: 9.5 });
-  topY -= 14;
+  pdf.rightText(551, topY, `Issued: ${formatDateLabel(doc.issuedAt)}`, { size: 9, gray: 0.22 });
+  topY -= 13;
+  pdf.rightText(551, topY, `Due: ${formatDateLabel(doc.dueAt)}`, { size: 9, gray: 0.22 });
+  topY -= 13;
   if (doc.paidAt) {
-    pdf.rightText(551, topY, `Paid: ${formatDateLabel(doc.paidAt)}`, { size: 9.5 });
-    topY -= 14;
+    pdf.rightText(551, topY, `Paid: ${formatDateLabel(doc.paidAt)}`, { size: 9, gray: 0.22 });
+    topY -= 13;
   }
 
-  pdf.advance(Math.max(46, pdf.cursorY() - topY + 2));
-  pdf.divider(4, 14, 1.2);
+  pdf.setCursorY(Math.min(726, topY - 4));
+  pdf.divider(2, 16, 1.5, 0.07);
+
+  // Parties (`FROM` / `BILL TO` muted uppercase labels)
+  const fromRaw = [
+    orgName,
+    branding.brand.slogan || null,
+    ...buildOrgMetaLines(org, branding),
+  ].filter((v): v is string => Boolean(v));
+  const billRaw = buildCustomerLines(doc.customer);
+  const fromWrapped = fromRaw.flatMap((line) => wrapTextByWidth(line, 240, 9, false));
+  const billWrapped = billRaw.flatMap((line) => wrapTextByWidth(line, 240, 9, false));
 
   pdf.tableRow(
     [
       { text: "FROM", x: 44 },
       { text: "BILL TO", x: 310 },
     ],
-    { size: 8.5, bold: true, gap: 13 },
+    { size: 7.8, bold: true, gap: 13, gray: 0.42 },
   );
-
-  const fromLines = [
-    orgName,
-    branding.brand.slogan || null,
-    ...buildOrgMetaLines(org, branding),
-  ].filter((v): v is string => Boolean(v));
-  const billLines = buildCustomerLines(doc.customer);
-
-  const maxPartyLines = Math.max(fromLines.length, billLines.length);
+  const maxPartyLines = Math.max(fromWrapped.length, billWrapped.length);
   for (let i = 0; i < maxPartyLines; i += 1) {
     pdf.tableRow(
       [
-        { text: fromLines[i] ?? "", x: 44, maxChars: 42 },
-        { text: billLines[i] ?? "", x: 310, maxChars: 42 },
+        { text: fromWrapped[i] ?? "", x: 44 },
+        { text: billWrapped[i] ?? "", x: 310 },
       ],
-      { size: 9.5, gap: 13 },
+      { size: 9, gap: 12.5, gray: 0.14 },
     );
   }
 
-  pdf.divider(6, 12, 0.75);
+  // 5-column table matching HTML
+  pdf.advance(10);
   pdf.tableRow(
     [
-      { text: "DESCRIPTION", x: 44 },
-      { text: "QTY", x: 315, align: "right" },
-      { text: "UNIT PRICE", x: 400, align: "right" },
-      { text: "DISC", x: 470, align: "right" },
-      { text: "TOTAL", x: 551, align: "right" },
+      { text: "ITEM / DESCRIPTION", x: 44 },
+      { text: "QTY", x: 332, align: "right" },
+      { text: "UNIT PRICE", x: 405, align: "right" },
+      { text: "DISCOUNT", x: 476, align: "right" },
+      { text: "LINE TOTAL", x: 551, align: "right" },
     ],
-    { size: 8.5, bold: true, gap: 12 },
+    { size: 7.8, bold: true, gap: 10, gray: 0.42 },
   );
-  pdf.divider(0, 10, 0.5);
+  pdf.line(44, pdf.cursorY(), 551, pdf.cursorY(), 0.75, 0.82);
+  pdf.advance(14);
 
   for (const line of lines) {
     const desc = line?.description || line?.sku || "Item";
-    const label = line?.sku ? `${desc} [${line.sku}]` : desc;
-    pdf.tableRow(
-      [
-        { text: label, x: 44, maxChars: 42 },
-        { text: String(line?.quantity ?? 0), x: 315, align: "right" },
-        { text: formatMoney(line?.unitPriceCents ?? 0, currency), x: 400, align: "right" },
-        { text: formatMoney(line?.discountCents ?? 0, currency), x: 470, align: "right" },
-        { text: formatMoney(line?.lineTotalCents ?? 0, currency), x: 551, align: "right" },
-      ],
-      { size: 9.5, gap: 16 },
-    );
+    const descLines = wrapTextByWidth(desc, 228, 9, true);
+    const skuText = line?.sku ? `SKU: ${line.sku}` : null;
+    const qtyText = `${line?.quantity ?? 0}${line?.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`;
+    const rowHeight = Math.max(18, descLines.length * 11.5 + (skuText ? 10 : 0) + 8);
+    pdf.ensureSpace(rowHeight);
+    const rowY = pdf.cursorY();
+    let dy = rowY;
+    for (const dLine of descLines) {
+      pdf.text(44, dy, dLine, { size: 9, bold: true, gray: 0.07 });
+      dy -= 11.5;
+    }
+    if (skuText) {
+      pdf.text(44, dy + 1, skuText, { size: 8, gray: 0.42 });
+    }
+    pdf.rightText(332, rowY, qtyText, { size: 9, gray: 0.15 });
+    pdf.rightText(405, rowY, formatMoney(line?.unitPriceCents ?? 0, currency), {
+      size: 9,
+      gray: 0.15,
+    });
+    pdf.rightText(476, rowY, formatMoney(line?.discountCents ?? 0, currency), {
+      size: 9,
+      gray: 0.15,
+    });
+    pdf.rightText(551, rowY, formatMoney(line?.lineTotalCents ?? 0, currency), {
+      size: 9,
+      gray: 0.15,
+    });
+    pdf.advance(rowHeight);
+    pdf.line(44, pdf.cursorY() + 4, 551, pdf.cursorY() + 4, 0.5, 0.94);
   }
 
-  pdf.divider(6, 14, 0.75);
-  const summaryRows: Array<[string, string, boolean?]> = [
-    ["Subtotal", formatMoney(doc.subtotalCents, currency)],
-    ["Discounts", `-${formatMoney(doc.discountTotalCents, currency)}`],
-    ["Tax", formatMoney(doc.taxCents, currency)],
-    ["Invoice Total", formatMoney(doc.totalCents, currency), true],
-    ["Cash Paid", formatMoney(doc.paidAmountCents, currency)],
-    ["Balance Due", formatMoney(doc.balanceDueCents, currency), true],
-  ];
+  // Right-aligned totals box matching HTML `.totals`
+  pdf.advance(10);
+  pdf.ensureSpace(105);
+  pdf.tableRow(
+    [
+      { text: "Subtotal", x: 340, gray: 0.22 },
+      { text: formatMoney(doc.subtotalCents, currency), x: 551, align: "right", gray: 0.22 },
+    ],
+    { size: 9.2, gap: 15 },
+  );
+  pdf.tableRow(
+    [
+      { text: "Discounts", x: 340, gray: 0.22 },
+      { text: `-${formatMoney(doc.discountTotalCents, currency)}`, x: 551, align: "right", gray: 0.22 },
+    ],
+    { size: 9.2, gap: 15 },
+  );
+  pdf.tableRow(
+    [
+      { text: "Tax", x: 340, gray: 0.22 },
+      { text: formatMoney(doc.taxCents, currency), x: 551, align: "right", gray: 0.22 },
+    ],
+    { size: 9.2, gap: 10 },
+  );
+  pdf.line(340, pdf.cursorY() + 2, 551, pdf.cursorY() + 2, 1.5, 0.07);
+  pdf.advance(15);
+  pdf.tableRow(
+    [
+      { text: "Total", x: 340, bold: true, gray: 0.07 },
+      { text: formatMoney(doc.totalCents, currency), x: 551, align: "right", bold: true, gray: 0.07 },
+    ],
+    { size: 11, gap: 10 },
+  );
+  pdf.line(340, pdf.cursorY() + 2, 551, pdf.cursorY() + 2, 0.75, 0.9);
+  pdf.advance(13);
+  pdf.tableRow(
+    [
+      { text: "Cash Paid", x: 340, gray: 0.22 },
+      { text: formatMoney(doc.paidAmountCents, currency), x: 551, align: "right", gray: 0.22 },
+    ],
+    { size: 9.2, gap: 15 },
+  );
+  pdf.tableRow(
+    [
+      { text: "Balance Due", x: 340, bold: true, gray: 0.07 },
+      { text: formatMoney(doc.balanceDueCents, currency), x: 551, align: "right", bold: true, gray: 0.07 },
+    ],
+    { size: 9.5, gap: 15 },
+  );
 
-  for (const [label, val, bold] of summaryRows) {
-    pdf.tableRow(
-      [
-        { text: label, x: 350 },
-        { text: val, x: 551, align: "right" },
-      ],
-      { size: bold ? 10.5 : 9.5, bold, gap: 16 },
-    );
-  }
-
+  // Two-column footer matching HTML `.notes`
   const bankEntries = getBankEntries(branding);
+  const hasSig = Boolean(
+    branding.signature.name ||
+      branding.signature.title ||
+      sanitizeDocumentAssetUrl(branding.signature.imageUrl),
+  );
   if (
     bankEntries.length > 0 ||
     branding.termsAndConditions ||
     doc.notes ||
-    branding.signature.name
+    hasSig
   ) {
-    pdf.divider(8, 12, 0.5);
-    for (const [k, v] of bankEntries) {
-      pdf.nextLine(`${k}: ${v}`, { size: 8.5, gap: 12 });
+    const leftWidth = hasSig ? 345 : 507;
+    const footerBlocks: Array<{ heading: string; lines: string[] }> = [];
+    if (bankEntries.length > 0) {
+      footerBlocks.push({
+        heading: "Payment Details:",
+        lines: bankEntries.flatMap(([k, v]) => wrapTextByWidth(`${k}: ${v}`, leftWidth, 8.2, false)),
+      });
     }
     if (branding.termsAndConditions) {
-      for (const tLine of wrapText(`Terms: ${branding.termsAndConditions}`, 92)) {
-        pdf.nextLine(tLine, { size: 8.5, gap: 12 });
-      }
+      footerBlocks.push({
+        heading: "Terms & Conditions:",
+        lines: wrapTextByWidth(branding.termsAndConditions, leftWidth, 8.2, false),
+      });
     }
     if (doc.notes) {
-      for (const noteLine of wrapText(`Notes: ${doc.notes}`, 90)) {
-        pdf.nextLine(noteLine, { size: 9, gap: 12 });
-      }
+      footerBlocks.push({
+        heading: "Notes:",
+        lines: wrapTextByWidth(doc.notes, leftWidth, 8.2, false),
+      });
     }
-    if (branding.signature.name || branding.signature.title) {
-      pdf.advance(10);
-      if (branding.signature.name) {
-        pdf.rightText(551, pdf.cursorY(), branding.signature.name, { size: 12, italic: true });
+    const leftHeight = footerBlocks.reduce((acc, b) => acc + 12 + b.lines.length * 11 + 6, 0);
+    pdf.ensureSpace(Math.max(leftHeight, hasSig ? 42 : 0) + 28);
+    pdf.divider(10, 14, 0.75, 0.9);
+    const footStartY = pdf.cursorY();
+    let fy = footStartY;
+    for (const block of footerBlocks) {
+      if (fy < 60) {
+        pdf.ensureSpace(30);
+        fy = pdf.cursorY();
       }
-      pdf.line(420, pdf.cursorY() - 5, 551, pdf.cursorY() - 5, 0.75, 0.35);
+      pdf.text(44, fy, block.heading, { size: 8.5, bold: true, gray: 0.2 });
+      fy -= 11.5;
+      for (const line of block.lines) {
+        if (fy < 54) {
+          pdf.ensureSpace(16);
+          fy = pdf.cursorY();
+        }
+        pdf.text(44, fy, line, { size: 8.2, gray: 0.3 });
+        fy -= 11;
+      }
+      fy -= 5;
+    }
+    if (hasSig) {
+      const sigBaseY = Math.max(66, Math.min(footStartY - 8, fy + 22));
+      if (branding.signature.name) {
+        pdf.rightText(551, sigBaseY, branding.signature.name, {
+          size: 12,
+          italic: true,
+          gray: 0.14,
+        });
+      }
+      pdf.line(420, sigBaseY - 5, 551, sigBaseY - 5, 0.75, 0.35);
       pdf.rightText(
         551,
-        pdf.cursorY() - 16,
+        sigBaseY - 16,
         branding.signature.title || "Authorized Signature",
         { size: 8, gray: 0.4 },
       );
@@ -1862,6 +2213,7 @@ export function renderReceiptPdf(
     return renderModernExecutivePdf(toNormalizedReceipt(doc));
   }
 
+  // Classic Receipt: centered thermal-ticket layout matching `renderReceiptHtml`
   const pdf = new PdfPageBuilder();
   const org = doc.organization ?? { name: "Organization" };
   const orgName = org.companyName || org.name || "Organization";
@@ -1874,131 +2226,202 @@ export function renderReceiptPdf(
       : doc.customer.name
     : "Walk-in Customer";
 
-  pdf.nextLine("PAYMENT RECEIPT", { size: 18, bold: true, gap: 20 });
-  pdf.nextLine(orgName, { size: 11, bold: true, gap: 14 });
+  const ticketLeft = 138;
+  const ticketWidth = 319;
+  const innerLeft = 158;
+  const innerRight = 437;
+  const innerWidth = innerRight - innerLeft;
+  const centerX = ticketLeft + ticketWidth / 2;
+  const topBorderY = 786;
+
+  pdf.setCursorY(topBorderY - 22);
+  const pageBounds = new Map<number, { top: number; bottom: number }>();
+  const touchPage = (y: number) => {
+    const p = pdf.currentPageIndex();
+    const existing = pageBounds.get(p);
+    if (!existing) {
+      pageBounds.set(p, { top: topBorderY, bottom: y });
+    } else if (y < existing.bottom) {
+      existing.bottom = y;
+    }
+  };
+  const checkSpace = (needed: number) => {
+    if (pdf.cursorY() - needed < 82) {
+      touchPage(pdf.cursorY() - 10);
+      pdf.ensureSpace(1000); // Force new page cleanly
+      pdf.setCursorY(topBorderY - 22);
+    }
+  };
+  const dashedDiv = (gapBefore = 6, gapAfter = 12) => {
+    checkSpace(gapBefore + gapAfter + 4);
+    pdf.advance(gapBefore);
+    pdf.dashedLine(innerLeft, pdf.cursorY(), innerRight, pdf.cursorY(), 0.75, 0.61, 2.5, 2.5);
+    pdf.advance(gapAfter);
+    touchPage(pdf.cursorY());
+  };
+  const kvRow = (label: string, value: string, opts?: { bold?: boolean; boldValue?: boolean; size?: number }) => {
+    const size = opts?.size ?? 8.2;
+    const gap = opts?.bold ? 14 : 12;
+    checkSpace(gap);
+    const valText = truncateText(value, 32);
+    pdf.text(innerLeft, pdf.cursorY(), label, {
+      size,
+      bold: opts?.bold,
+      gray: opts?.bold ? 0.07 : 0.2,
+    });
+    pdf.rightText(innerRight, pdf.cursorY(), valText, {
+      size,
+      bold: opts?.bold || opts?.boldValue,
+      gray: opts?.bold || opts?.boldValue ? 0.07 : 0.2,
+    });
+    pdf.advance(gap);
+    touchPage(pdf.cursorY());
+  };
+
+  // Centered organization header
+  for (const nameLine of wrapTextByWidth(orgName, innerWidth, 12, true)) {
+    checkSpace(15);
+    pdf.centerText(centerX, pdf.cursorY(), nameLine, { size: 12, bold: true, gray: 0.07 });
+    pdf.advance(14);
+  }
   if (branding.brand.slogan) {
-    pdf.nextLine(branding.brand.slogan, { size: 8.5, gray: 0.4, gap: 12 });
+    for (const sLine of wrapTextByWidth(branding.brand.slogan, innerWidth, 8.2, false)) {
+      checkSpace(12);
+      pdf.centerText(centerX, pdf.cursorY(), sLine, { size: 8.2, gray: 0.3 });
+      pdf.advance(11);
+    }
   }
   if (doc.locationName) {
-    pdf.nextLine(
-      `Location: ${doc.locationName}${doc.locationCode ? ` (${doc.locationCode})` : ""}`,
-      { size: 9.5, gap: 13 },
-    );
+    const loc = `${doc.locationName}${doc.locationCode ? ` (${doc.locationCode})` : ""}`;
+    for (const lLine of wrapTextByWidth(loc, innerWidth, 8.2, false)) {
+      checkSpace(12);
+      pdf.centerText(centerX, pdf.cursorY(), lLine, { size: 8.2, gray: 0.3 });
+      pdf.advance(11);
+    }
   }
-  if (branding.brand.taxId || org.taxId) {
-    pdf.nextLine(`Tax ID: ${branding.brand.taxId || org.taxId}`, { size: 9, gap: 13 });
+  const phone = branding.brand.phone || org.phone;
+  if (phone) {
+    checkSpace(12);
+    pdf.centerText(centerX, pdf.cursorY(), `Tel: ${phone}`, { size: 8.2, gray: 0.3 });
+    pdf.advance(11);
   }
+  const taxId = branding.brand.taxId || org.taxId;
+  if (taxId) {
+    checkSpace(12);
+    pdf.centerText(centerX, pdf.cursorY(), `Tax ID: ${taxId}`, { size: 8.2, gray: 0.3 });
+    pdf.advance(11);
+  }
+  touchPage(pdf.cursorY());
 
-  pdf.divider(4, 12, 1);
-  pdf.tableRow(
-    [
-      { text: `Receipt #: ${doc.receiptNumber || "-"}`, x: 44 },
-      { text: `Issued: ${formatDateTimeLabel(doc.issuedAt)}`, x: 551, align: "right" },
-    ],
-    { size: 9.5, bold: true, gap: 14 },
-  );
-  pdf.tableRow(
-    [
-      { text: `Payment #: ${doc.paymentNumber || "-"}`, x: 44 },
-      { text: `Method: ${doc.paymentMethod || "-"}`, x: 551, align: "right" },
-    ],
-    { size: 9.5, gap: 14 },
-  );
-  pdf.tableRow(
-    [
-      { text: `Order #: ${doc.orderNumber || "-"} (${doc.channel || "POS"})`, x: 44 },
-      { text: doc.invoiceNumber ? `Invoice #: ${doc.invoiceNumber}` : "", x: 551, align: "right" },
-    ],
-    { size: 9.5, gap: 14 },
-  );
-  pdf.nextLine(`Customer: ${truncateText(customerName, 75)}`, { size: 9.5, gap: 14 });
+  dashedDiv(4, 12);
 
-  pdf.divider(4, 12, 0.75);
-  pdf.tableRow(
-    [
-      { text: "ITEM", x: 44 },
-      { text: "QTY", x: 340, align: "right" },
-      { text: "UNIT PRICE", x: 445, align: "right" },
-      { text: "TOTAL", x: 551, align: "right" },
-    ],
-    { size: 8.5, bold: true, gap: 12 },
-  );
-  pdf.divider(0, 10, 0.5);
+  // Metadata rows
+  kvRow("Receipt #:", doc.receiptNumber || "-", { boldValue: true });
+  kvRow("Payment #:", doc.paymentNumber || "-");
+  kvRow("Order #:", doc.orderNumber || "-");
+  if (doc.invoiceNumber) {
+    kvRow("Invoice #:", doc.invoiceNumber);
+  }
+  kvRow("Channel:", doc.channel || "POS");
+  kvRow("Customer:", customerName);
+  kvRow("Issued:", formatDateTimeLabel(doc.issuedAt));
 
+  dashedDiv(4, 12);
+
+  // 2-column item list matching HTML receipt ticket
   for (const line of lines) {
     const desc = line?.description || line?.sku || "Item";
-    const label = line?.sku ? `${desc} [${line.sku}]` : desc;
-    pdf.tableRow(
-      [
-        { text: label, x: 44, maxChars: 48 },
-        { text: String(line?.quantity ?? 0), x: 340, align: "right" },
-        { text: formatMoney(line?.unitPriceCents ?? 0, currency), x: 445, align: "right" },
-        { text: formatMoney(line?.lineTotalCents ?? 0, currency), x: 551, align: "right" },
-      ],
-      { size: 9.5, gap: 15 },
-    );
+    const descLines = wrapTextByWidth(desc, innerWidth - 88, 8.5, true);
+    const subLine = `${line?.quantity ?? 0} x ${formatMoney(line?.unitPriceCents ?? 0, currency)}${line?.sku ? ` - ${line.sku}` : ""}`;
+    const needed = descLines.length * 10.5 + 14;
+    checkSpace(needed);
+    const rowY = pdf.cursorY();
+    let dy = rowY;
+    for (const dLine of descLines) {
+      pdf.text(innerLeft, dy, dLine, { size: 8.5, bold: true, gray: 0.07 });
+      dy -= 10.5;
+    }
+    pdf.text(innerLeft, dy, truncateText(subLine, 42), { size: 7.5, gray: 0.42 });
+    pdf.rightText(innerRight, rowY, formatMoney(line?.lineTotalCents ?? 0, currency), {
+      size: 8.5,
+      gray: 0.07,
+    });
+    pdf.setCursorY(dy - 12);
+    touchPage(pdf.cursorY());
   }
 
-  pdf.divider(6, 12, 0.75);
-  const totals: Array<[string, string, boolean?]> = [
-    ["Order Subtotal", formatMoney(doc.subtotalCents, currency)],
-    ["Discounts", `-${formatMoney(doc.discountTotalCents, currency)}`],
-    ["Tax", formatMoney(doc.taxCents, currency)],
-    ["Order Total", formatMoney(doc.totalCents, currency), true],
-    ...(tenders.length > 1
-      ? tenders.map(
-          (t) =>
-            [
-              `${t?.label || "Tender"}${t?.reference ? ` (${t.reference})` : ""}`,
-              formatMoney(t?.amountCents ?? 0, currency),
-            ] as [string, string],
-        )
-      : []),
-    ...(doc.mpesaReceiptNumber
-      ? [["M-Pesa Receipt #", doc.mpesaReceiptNumber] as [string, string]]
-      : doc.reference
-        ? [["Reference", doc.reference] as [string, string]]
-        : []),
-    ...(doc.phoneNumber ? [["Phone", doc.phoneNumber] as [string, string]] : []),
-    ["Amount Applied", formatMoney(doc.amountAppliedCents, currency)],
-    ["Cash Tendered", formatMoney(doc.cashTenderedCents, currency)],
-    ["Change Given", formatMoney(doc.changeGivenCents, currency), true],
-    ...(doc.refundedAmountCents && doc.refundedAmountCents > 0
-      ? [
-          [
-            `Refunded (${doc.refundStatus ?? "PARTIALLY_REFUNDED"})`,
-            `-${formatMoney(doc.refundedAmountCents, currency)}`,
-          ] as [string, string],
-        ]
-      : []),
-  ];
+  dashedDiv(2, 12);
 
-  for (const [label, val, bold] of totals) {
-    pdf.tableRow(
-      [
-        { text: label, x: 340 },
-        { text: val, x: 551, align: "right" },
-      ],
-      { size: bold ? 10.5 : 9.5, bold, gap: 15 },
+  // Totals summary
+  kvRow("Order Subtotal", formatMoney(doc.subtotalCents, currency));
+  kvRow("Discounts", `-${formatMoney(doc.discountTotalCents, currency)}`);
+  kvRow("Tax", formatMoney(doc.taxCents, currency));
+  pdf.advance(2);
+  kvRow("Order Total", formatMoney(doc.totalCents, currency), { bold: true, size: 9.5 });
+
+  dashedDiv(2, 12);
+
+  kvRow("Payment Method", doc.paymentMethod || "-");
+  if (tenders.length > 1) {
+    for (const t of tenders) {
+      kvRow(
+        `${t?.label || "Tender"}${t?.reference ? ` (${t.reference})` : ""}`,
+        formatMoney(t?.amountCents ?? 0, currency),
+      );
+    }
+  }
+  if (doc.mpesaReceiptNumber) {
+    kvRow("M-Pesa Receipt #", doc.mpesaReceiptNumber, { boldValue: true });
+  } else if (doc.reference) {
+    kvRow("Reference", doc.reference);
+  }
+  if (doc.phoneNumber) {
+    kvRow("Phone", doc.phoneNumber);
+  }
+  kvRow("Amount Applied", formatMoney(doc.amountAppliedCents, currency));
+  kvRow("Cash Tendered", formatMoney(doc.cashTenderedCents, currency));
+  kvRow("Change Given", formatMoney(doc.changeGivenCents, currency), { bold: true, size: 9.2 });
+
+  if (doc.refundedAmountCents && doc.refundedAmountCents > 0) {
+    dashedDiv(2, 12);
+    kvRow(
+      `Refunded (${doc.refundStatus ?? "PARTIALLY_REFUNDED"})`,
+      `-${formatMoney(doc.refundedAmountCents, currency)}`,
     );
   }
 
   if (doc.notes) {
-    const noteLines = wrapText(`Notes: ${doc.notes}`, 90);
-    if (noteLines.length > 0) {
-      pdf.divider(8, 12, 0.5);
-      for (const noteLine of noteLines) {
-        pdf.nextLine(noteLine, { size: 9, gap: 12 });
-      }
+    dashedDiv(4, 10);
+    for (const noteLine of wrapTextByWidth(doc.notes, innerWidth, 8, false)) {
+      checkSpace(11);
+      pdf.text(innerLeft, pdf.cursorY(), noteLine, { size: 8, gray: 0.3 });
+      pdf.advance(11);
     }
+    touchPage(pdf.cursorY());
   }
 
-  if (branding.termsAndConditions) {
-    pdf.divider(6, 10, 0.5);
-    for (const tLine of wrapText(branding.termsAndConditions, 92)) {
-      pdf.nextLine(tLine, { size: 8.5, gray: 0.35, gap: 11 });
-    }
+  const footerText = branding.termsAndConditions || "Thank you for your business";
+  pdf.advance(8);
+  for (const fLine of wrapTextByWidth(footerText, innerWidth, 7.8, false)) {
+    checkSpace(11);
+    pdf.centerText(centerX, pdf.cursorY(), fLine, { size: 7.8, gray: 0.42 });
+    pdf.advance(10.5);
+  }
+  const bottomBorderY = pdf.cursorY() - 10;
+  touchPage(bottomBorderY);
+
+  // Draw dashed outer ticket border on every page used
+  for (const [pageIndex, bounds] of pageBounds.entries()) {
+    const height = Math.max(40, bounds.top - bounds.bottom);
+    pdf.strokeRect(ticketLeft, bounds.bottom, ticketWidth, height, {
+      strokeGray: 0.61,
+      lineWidth: 0.8,
+      dashed: [2.5, 2.5],
+      pageIndex,
+      prepend: true,
+    });
   }
 
   return pdf.toBuffer();
 }
+

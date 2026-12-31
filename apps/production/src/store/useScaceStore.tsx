@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { ScaceSdk } from "@scace/sdk";
+import { isScaceApiError, type ScaceSdk } from "@scace/sdk";
 import {
   clearWebSessionToken,
   createScaceApiClient,
@@ -1052,11 +1052,21 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
           if (hasTok && !cancelled) {
             try {
               const resolvedOrgId = await hydrateSession(api, connectionRef.current.orgId || undefined);
-              if (!cancelled && !resolvedOrgId) {
-                navigate("setup");
+              if (!cancelled) {
+                if (!resolvedOrgId) {
+                  navigate("setup");
+                } else if (nav.route === "signin") {
+                  const target =
+                    pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
+                  setPendingDeepLink(null);
+                  navigate(target.route, target.entityId);
+                }
               }
-            } catch {
-              clearWebSessionToken();
+            } catch (err) {
+              const status = isScaceApiError(err) ? err.statusCode : undefined;
+              if (status === 401 || status === 403) {
+                clearWebSessionToken();
+              }
               setIsAuthenticated(false);
               if (!isPublicRoute(nav.route)) navigate("signin");
             }
@@ -1283,7 +1293,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         rememberMe,
       });
       if (!isTauriDesktop() && res.token && res.token !== "[stored-in-os-keyring]") {
-        setWebSessionToken(res.token);
+        setWebSessionToken(res.token, rememberMe);
       }
       const resolvedOrgId = await hydrateSession(api, res.activeOrganizationId ?? undefined);
       if (!resolvedOrgId) {

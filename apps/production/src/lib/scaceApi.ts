@@ -7,28 +7,88 @@ import {
 } from "@/src/lib/tauriBridge";
 import type { ConnectionConfig } from "@/src/types/scace";
 
+export const WEB_SESSION_TOKEN_KEY = "scace_production_web_session_token_v1";
+
 /**
- * In-memory Bearer token used exclusively in web preview builds.
- * Never persisted to localStorage or sessionStorage.
+ * Web preview Bearer token cache backed by Web Storage:
+ * - Persists to `localStorage` when `rememberMe` is true (survives tab close and reload).
+ * - Persists to `sessionStorage` when `rememberMe` is false (survives reload in the same tab).
  * On Tauri desktop builds, the token is captured, stored, and injected directly
- * by the Rust OS keyring proxy and never held in JavaScript memory.
+ * by the Rust OS keyring proxy and is never read from or written to Web Storage.
  */
 let webMemorySessionToken: string | null = null;
 
-export function setWebSessionToken(token: string | null): void {
-  webMemorySessionToken = token && token.trim() ? token.trim() : null;
+function getSafeStorage(kind: "local" | "session"): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return kind === "local" ? window.localStorage : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredWebToken(): string | null {
+  if (isTauriDesktop()) return null;
+  for (const kind of ["local", "session"] as const) {
+    try {
+      const val = getSafeStorage(kind)?.getItem(WEB_SESSION_TOKEN_KEY);
+      if (val && val.trim()) {
+        return val.trim();
+      }
+    } catch {
+      // Ignore storage access errors (e.g., restricted iframes / private mode)
+    }
+  }
+  return null;
+}
+
+function removeStoredWebToken(kind: "local" | "session"): void {
+  try {
+    getSafeStorage(kind)?.removeItem(WEB_SESSION_TOKEN_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function setWebSessionToken(token: string | null, rememberMe = true): void {
+  const normalized = token && token.trim() ? token.trim() : null;
+  webMemorySessionToken = normalized;
+  if (isTauriDesktop()) return;
+
+  if (!normalized) {
+    removeStoredWebToken("local");
+    removeStoredWebToken("session");
+    return;
+  }
+
+  const primary: "local" | "session" = rememberMe ? "local" : "session";
+  const secondary: "local" | "session" = rememberMe ? "session" : "local";
+  removeStoredWebToken(secondary);
+  try {
+    getSafeStorage(primary)?.setItem(WEB_SESSION_TOKEN_KEY, normalized);
+  } catch {
+    // Keep in-memory token active even if Web Storage is unavailable
+  }
 }
 
 export function getWebSessionToken(): string | null {
+  if (isTauriDesktop()) return null;
+  if (webMemorySessionToken) return webMemorySessionToken;
+  const stored = readStoredWebToken();
+  if (stored) {
+    webMemorySessionToken = stored;
+  }
   return webMemorySessionToken;
 }
 
 export function hasWebSessionToken(): boolean {
-  return Boolean(webMemorySessionToken);
+  return Boolean(getWebSessionToken());
 }
 
 export function clearWebSessionToken(): void {
   webMemorySessionToken = null;
+  removeStoredWebToken("local");
+  removeStoredWebToken("session");
 }
 
 export function extractApiErrorMessage(err: unknown, fallback = "API request failed."): string {
@@ -54,7 +114,7 @@ export interface LiveScaceClientOptions {
 /**
  * Creates a live, typed `@scace/sdk` client routed transparently through:
  * - Tauri v2 Rust `api_proxy` with OS keyring session injection on desktop.
- * - Standard `fetch` with in-memory Bearer token on web preview.
+ * - Standard `fetch` with persisted web Bearer token on web preview.
  */
 export function createScaceApiClient(
   getConfig: () => ConnectionConfig,
@@ -92,8 +152,9 @@ export function createScaceApiClient(
       : {
           type: "custom",
           getHeaders: (): Record<string, string> => {
-            if (!webMemorySessionToken) return {};
-            return { Authorization: `Bearer ${webMemorySessionToken}` };
+            const token = getWebSessionToken();
+            if (!token) return {};
+            return { Authorization: `Bearer ${token}` };
           },
         },
     onError: (err) => {
