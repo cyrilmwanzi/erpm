@@ -33,6 +33,12 @@ interface PreordersPanelProps {
   onLoadItemAddons?: (
     itemId: string,
   ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
+  onCreateCustomer?: (input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    accountType: 'Retail' | 'Corporate';
+  }) => Promise<Customer>;
   onCreatePreorder: (req: NewPreorderRequest) => Promise<void>;
   onUpdatePreorder: (req: UpdatePreorderRequest) => Promise<void>;
   onRecordPayment: (req: RecordPreorderPaymentRequest) => Promise<void>;
@@ -49,6 +55,7 @@ export function PreordersPanel({
   searchQuery,
   requireFullPaymentForPickup = true,
   onLoadItemAddons,
+  onCreateCustomer,
   onCreatePreorder,
   onUpdatePreorder,
   onRecordPayment,
@@ -293,6 +300,7 @@ export function PreordersPanel({
         customers={customers}
         products={products}
         onLoadItemAddons={onLoadItemAddons}
+        onCreateCustomer={onCreateCustomer}
         onSubmit={onCreatePreorder}
       />
 

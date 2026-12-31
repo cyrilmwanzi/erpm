@@ -496,7 +496,15 @@ export function CreateOrderPage() {
                     id="order-customer-select"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue placeholder="Select customer..." />
+                    <SelectValue placeholder="Select customer...">
+                      {selectedCustomerId === 'NEW'
+                        ? 'Register New Customer'
+                        : selectedCustomerId === 'WALKIN'
+                          ? 'Walk-in / Anonymous POS'
+                          : activeCustomer
+                            ? activeCustomer.companyName || activeCustomer.name
+                            : undefined}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {customers.map((c) => (

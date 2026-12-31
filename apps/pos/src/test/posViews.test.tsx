@@ -461,4 +461,83 @@ describe('Scace POS UI views', () => {
     fireEvent.click(screen.getByRole('button', { name: /test print & diagnostics/i }));
     await waitFor(() => expect(onRunPrinterDiagnostics).toHaveBeenCalledTimes(1));
   });
+
+  it('creates and attaches a new customer inline from the preorder form', async () => {
+    const onCreatePreorder = vi.fn().mockResolvedValue(undefined);
+    const onCreateCustomer = vi.fn().mockResolvedValue({
+      id: 'cust-inline-999',
+      accountId: 'CUST-999',
+      name: 'Rift Valley Furnishings',
+      phone: '+254 700 123 456',
+      email: 'orders@riftvalley.example',
+      accountType: 'Corporate',
+      priceTier: 'Corporate',
+      creditLimit: 0,
+      balanceDue: 0,
+      lastVisit: 'Today',
+    });
+
+    render(
+      <ReceiptsView
+        shift={SEED_SHIFT}
+        receipts={SEED_RECEIPTS}
+        preorders={SEED_PREORDERS}
+        customers={SEED_CUSTOMERS}
+        products={SEED_PRODUCTS}
+        heldCount={0}
+        requireManagerPin={false}
+        onOpenHeldOrders={vi.fn()}
+        onReprintReceipt={vi.fn().mockResolvedValue(undefined)}
+        onRefundReceipt={vi.fn().mockResolvedValue(undefined)}
+        onPrintZReport={vi.fn().mockResolvedValue(undefined)}
+        onCreatePreorder={onCreatePreorder}
+        onCreateCustomer={onCreateCustomer}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /preorders & custom orders/i }));
+    fireEvent.click(screen.getByRole('button', { name: /new preorder \/ custom order/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /new customer/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^corporate$/i }));
+    fireEvent.change(screen.getByLabelText(/customer \/ company name/i), {
+      target: { value: 'Rift Valley Furnishings' },
+    });
+    fireEvent.change(screen.getByLabelText(/^phone$/i), {
+      target: { value: '+254 700 123 456' },
+    });
+    fireEvent.change(screen.getByLabelText(/email \(optional\)/i), {
+      target: { value: 'orders@riftvalley.example' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /create & attach/i }));
+    await waitFor(() =>
+      expect(onCreateCustomer).toHaveBeenCalledWith({
+        name: 'Rift Valley Furnishings',
+        phone: '+254 700 123 456',
+        email: 'orders@riftvalley.example',
+        accountType: 'Corporate',
+      }),
+    );
+
+    const customerTrigger = screen.getByRole('combobox', { name: /customer account/i });
+    await waitFor(() => {
+      expect(customerTrigger).toHaveTextContent('Rift Valley Furnishings');
+      expect(customerTrigger).not.toHaveTextContent('cust-inline-999');
+    });
+
+    fireEvent.change(screen.getByRole('combobox', { name: /item \/ custom description/i }), {
+      target: { value: 'Custom Oak Reception Desk' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create order/i }));
+
+    await waitFor(() =>
+      expect(onCreatePreorder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerId: 'cust-inline-999',
+          customerName: 'Rift Valley Furnishings',
+        }),
+      ),
+    );
+  });
 });

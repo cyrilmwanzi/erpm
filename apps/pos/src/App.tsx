@@ -1395,6 +1395,24 @@ export default function App() {
     toast.success(`Added and attached ${created.name}`);
   };
 
+  const handleCreateCustomerForPreorder = async (input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    accountType: 'Retail' | 'Corporate';
+  }): Promise<Customer> => {
+    const created = await scaceBridge.createCustomer({
+      name: input.name,
+      phone: input.phone,
+      email: input.email,
+      type: input.accountType === 'Corporate' ? 'BUSINESS' : 'INDIVIDUAL',
+      customerSegment: input.accountType === 'Corporate' ? 'Corporate' : 'Standard',
+    });
+    setCustomers((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+    toast.success(`Customer ${created.name} created and attached`);
+    return created;
+  };
+
   const handleApplyPromoCode = async (promoCode: string) => {
     const existing = cart.promoCodes ?? [];
     if (existing.includes(promoCode)) return;
@@ -2455,6 +2473,7 @@ export default function App() {
               onRefundReceipt={handleRefundReceipt}
               onPrintZReport={handlePrintZReport}
               onCreatePreorder={handleCreatePreorder}
+              onCreateCustomer={handleCreateCustomerForPreorder}
               onUpdatePreorder={handleUpdatePreorder}
               onRecordPreorderPayment={handleRecordPreorderPayment}
               onSendPreorderToProduction={handleSendPreorderToProduction}

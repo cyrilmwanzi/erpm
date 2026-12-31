@@ -264,7 +264,14 @@ export function CreateInvoicePage() {
                   }}
                 >
                   <SelectTrigger className="w-full h-9 text-xs rounded-[4px]">
-                    <SelectValue placeholder="Select customer..." />
+                    <SelectValue placeholder="Select customer...">
+                      {(() => {
+                        const selectedCustomer = customers.find((c) => c.id === customerId);
+                        return selectedCustomer
+                          ? selectedCustomer.companyName || selectedCustomer.name
+                          : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {customers.map((c) => (

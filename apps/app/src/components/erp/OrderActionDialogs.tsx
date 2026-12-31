@@ -604,7 +604,16 @@ export function EditDraftOrderDialog({
                 <Label className="text-xs">Customer</Label>
                 <Select value={customerId} onValueChange={(v) => v && setCustomerId(v)}>
                   <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue placeholder="Select customer">
+                      {customerId === 'WALKIN'
+                        ? 'Walk-in Customer'
+                        : (() => {
+                            const selectedCustomer = customers.find((c) => c.id === customerId);
+                            return selectedCustomer
+                              ? selectedCustomer.companyName || selectedCustomer.name
+                              : undefined;
+                          })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {isPos ? <SelectItem value="WALKIN">Walk-in Customer</SelectItem> : null}

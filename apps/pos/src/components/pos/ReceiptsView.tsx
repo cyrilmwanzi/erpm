@@ -64,6 +64,12 @@ interface ReceiptsViewProps {
   ) => Promise<void>;
   onPrintZReport: () => Promise<void>;
   onCreatePreorder?: (req: NewPreorderRequest) => Promise<void>;
+  onCreateCustomer?: (input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    accountType: 'Retail' | 'Corporate';
+  }) => Promise<Customer>;
   onUpdatePreorder?: (req: UpdatePreorderRequest) => Promise<void>;
   onRecordPreorderPayment?: (req: RecordPreorderPaymentRequest) => Promise<void>;
   onSendPreorderToProduction?: (preorder: Preorder) => Promise<void>;
@@ -94,6 +100,7 @@ export function ReceiptsView({
   onRefundReceipt,
   onPrintZReport,
   onCreatePreorder,
+  onCreateCustomer,
   onUpdatePreorder,
   onRecordPreorderPayment,
   onSendPreorderToProduction,
@@ -332,6 +339,7 @@ export function ReceiptsView({
             searchQuery={searchQuery}
             requireFullPaymentForPickup={requireFullPaymentForPickup}
             onLoadItemAddons={onLoadItemAddons}
+            onCreateCustomer={onCreateCustomer}
             onCreatePreorder={onCreatePreorder ?? (async () => undefined)}
             onUpdatePreorder={onUpdatePreorder ?? (async () => undefined)}
             onRecordPayment={onRecordPreorderPayment ?? (async () => undefined)}

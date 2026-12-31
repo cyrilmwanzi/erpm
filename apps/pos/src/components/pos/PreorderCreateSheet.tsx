@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PackagePlus, Plus, Trash2 } from 'lucide-react';
+import { PackagePlus, Plus, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@scace/ui/button';
 import { Input } from '@scace/ui/input';
 import { Label } from '@scace/ui/label';
@@ -48,6 +48,12 @@ interface PreorderCreateSheetProps {
   onLoadItemAddons?: (
     itemId: string,
   ) => Promise<{ addonGroups: ScaceAddonGroup[]; addons: ProductAddon[] }>;
+  onCreateCustomer?: (input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    accountType: 'Retail' | 'Corporate';
+  }) => Promise<Customer>;
   onSubmit: (req: NewPreorderRequest) => Promise<void>;
 }
 
@@ -62,11 +68,19 @@ export function PreorderCreateSheet({
   customers,
   products,
   onLoadItemAddons,
+  onCreateCustomer,
   onSubmit,
 }: PreorderCreateSheetProps) {
+  const [createdCustomers, setCreatedCustomers] = useState<Customer[]>([]);
+
+  const availableCustomers = useMemo(() => {
+    const seen = new Set(customers.map((c) => c.id));
+    return [...createdCustomers.filter((c) => !seen.has(c.id)), ...customers];
+  }, [customers, createdCustomers]);
+
   const defaultCustomer = useMemo(
-    () => customers.find((c) => c.id !== 'c-000') ?? customers[0],
-    [customers],
+    () => availableCustomers.find((c) => c.id !== 'c-000') ?? availableCustomers[0],
+    [availableCustomers],
   );
 
   const [orderType, setOrderType] = useState<PreorderType>('Custom Order');
@@ -94,16 +108,61 @@ export function PreorderCreateSheet({
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const [showNewCustomerForm, setShowNewCustomerForm] = useState(false);
+  const [newCustomerType, setNewCustomerType] = useState<'Retail' | 'Corporate'>('Retail');
+  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newCustomerPhone, setNewCustomerPhone] = useState('');
+  const [newCustomerEmail, setNewCustomerEmail] = useState('');
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
+  const [newCustomerError, setNewCustomerError] = useState('');
+
   useEffect(() => {
     if (open) {
       setCustomerId((prev) => prev || defaultCustomer?.id || '');
       setDueDate(DEFAULT_DUE_DATE());
       setDepositPaymentCode('');
+      setShowNewCustomerForm(false);
+      setNewCustomerError('');
       setError('');
     }
   }, [open, defaultCustomer]);
 
-  const selectedCustomer = customers.find((c) => c.id === customerId) ?? defaultCustomer;
+  const selectedCustomer = availableCustomers.find((c) => c.id === customerId) ?? defaultCustomer;
+
+  const resetNewCustomerForm = () => {
+    setNewCustomerType('Retail');
+    setNewCustomerName('');
+    setNewCustomerPhone('');
+    setNewCustomerEmail('');
+    setNewCustomerError('');
+  };
+
+  const handleCreateAndAttachCustomer = async () => {
+    if (!onCreateCustomer) return;
+    const trimmedName = newCustomerName.trim();
+    if (!trimmedName) {
+      setNewCustomerError('Customer or company name is required.');
+      return;
+    }
+    setCreatingCustomer(true);
+    setNewCustomerError('');
+    try {
+      const created = await onCreateCustomer({
+        name: trimmedName,
+        phone: newCustomerPhone.trim() || undefined,
+        email: newCustomerEmail.trim() || undefined,
+        accountType: newCustomerType,
+      });
+      setCreatedCustomers((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+      setCustomerId(created.id);
+      resetNewCustomerForm();
+      setShowNewCustomerForm(false);
+    } catch (err) {
+      setNewCustomerError(err instanceof Error ? err.message : 'Unable to create customer.');
+    } finally {
+      setCreatingCustomer(false);
+    }
+  };
 
   const orderTotal = useMemo(
     () =>
@@ -302,6 +361,8 @@ export function PreorderCreateSheet({
     setInitialDeposit('0');
     setDepositTenderMethod('M-Pesa STK');
     setDepositPaymentCode('');
+    resetNewCustomerForm();
+    setShowNewCustomerForm(false);
     setError('');
   };
 
@@ -385,7 +446,7 @@ export function PreorderCreateSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-[540px]">
+      <SheetContent className="w-[620px] max-w-full data-[side=right]:sm:max-w-[620px]">
         <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <SheetHeader>
             <SheetTitle>New Preorder / Custom Order</SheetTitle>
@@ -434,15 +495,34 @@ export function PreorderCreateSheet({
 
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2 space-y-1">
-                  <Label htmlFor="preorder-customer" className="text-xs text-muted-foreground">
-                    Customer Account
-                  </Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="preorder-customer" className="text-xs text-muted-foreground">
+                      Customer Account
+                    </Label>
+                    {onCreateCustomer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowNewCustomerForm((prev) => !prev);
+                          setNewCustomerError('');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        <UserPlus className="w-3 h-3" aria-hidden="true" />
+                        <span>{showNewCustomerForm ? 'Cancel' : 'New customer'}</span>
+                      </button>
+                    )}
+                  </div>
                   <Select value={customerId} onValueChange={(v) => v !== null && setCustomerId(v)}>
                     <SelectTrigger id="preorder-customer" className="h-8 text-xs">
-                      <SelectValue placeholder="Select customer..." />
+                      <SelectValue placeholder="Select customer...">
+                        {customerId
+                          ? availableCustomers.find((c) => c.id === customerId)?.name
+                          : undefined}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
-                      {customers.map((c) => (
+                      {availableCustomers.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
                           {c.name} ({c.accountId})
                         </SelectItem>
@@ -465,6 +545,130 @@ export function PreorderCreateSheet({
                   />
                 </div>
               </div>
+
+              {onCreateCustomer && showNewCustomerForm && (
+                <div className="rounded border border-border bg-surface-low p-3.5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Create &amp; Attach Customer
+                    </span>
+                    <div className="inline-flex items-center border border-border bg-card p-0.5">
+                      {(['Retail', 'Corporate'] as const).map((typeOption) => (
+                        <button
+                          key={typeOption}
+                          type="button"
+                          onClick={() => setNewCustomerType(typeOption)}
+                          className={cn(
+                            'px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                            newCustomerType === typeOption
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {typeOption}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="sm:col-span-2 space-y-1">
+                      <Label
+                        htmlFor="preorder-new-customer-name"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Customer / Company Name *
+                      </Label>
+                      <Input
+                        id="preorder-new-customer-name"
+                        value={newCustomerName}
+                        onChange={(e) => setNewCustomerName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCreateAndAttachCustomer();
+                          }
+                        }}
+                        placeholder="e.g. Savanna Logistics Ltd"
+                        className="h-8 text-xs bg-card"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="preorder-new-customer-phone"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Phone
+                      </Label>
+                      <Input
+                        id="preorder-new-customer-phone"
+                        value={newCustomerPhone}
+                        onChange={(e) => setNewCustomerPhone(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCreateAndAttachCustomer();
+                          }
+                        }}
+                        placeholder="+254 712 345 678"
+                        className="h-8 text-xs bg-card font-mono-tabular"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="preorder-new-customer-email"
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Email (optional)
+                      </Label>
+                      <Input
+                        id="preorder-new-customer-email"
+                        type="email"
+                        value={newCustomerEmail}
+                        onChange={(e) => setNewCustomerEmail(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCreateAndAttachCustomer();
+                          }
+                        }}
+                        placeholder="orders@customer.com"
+                        className="h-8 text-xs bg-card"
+                      />
+                    </div>
+                  </div>
+
+                  {newCustomerError && (
+                    <p className="text-[11px] text-destructive">{newCustomerError}</p>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={creatingCustomer}
+                      onClick={() => {
+                        resetNewCustomerForm();
+                        setShowNewCustomerForm(false);
+                      }}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={creatingCustomer || !newCustomerName.trim()}
+                      onClick={() => void handleCreateAndAttachCustomer()}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      <UserPlus className="w-3 h-3" aria-hidden="true" />
+                      <span>{creatingCustomer ? 'Saving...' : 'Create & Attach'}</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Customization Specs */}
