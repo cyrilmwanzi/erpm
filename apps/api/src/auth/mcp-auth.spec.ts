@@ -269,14 +269,46 @@ function createInMemoryAuthStore() {
     personalAccessToken: makeMapDelegate("personalAccessToken", pats),
     registeredDevice: makeMapDelegate("registeredDevice", devices),
     authSigningKey: {
-      findFirst: async ({ where }: any) =>
-        authSigningKeys.find((k) => matchWhere(k, where)) ?? null,
-      findMany: async ({ where }: any) =>
-        authSigningKeys.filter((k) => matchWhere(k, where)),
+      findFirst: async ({ where, orderBy }: any) => {
+        const matches = authSigningKeys.filter((k) => matchWhere(k, where));
+        if (orderBy?.createdAt === "desc") {
+          matches.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        }
+        return matches[0] ?? null;
+      },
+      findMany: async ({ where, orderBy }: any = {}) => {
+        const matches = authSigningKeys.filter((k) => matchWhere(k, where));
+        if (orderBy?.createdAt === "desc") {
+          matches.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        }
+        return matches;
+      },
       create: async ({ data }: any) => {
-        const rec = { id: nextId("sig"), createdAt: new Date(), ...data };
+        const rec = {
+          id: nextId("sig"),
+          createdAt: new Date(),
+          expiresAt: null,
+          ...data,
+        };
         authSigningKeys.push(rec);
         return rec;
+      },
+      update: async ({ where, data }: any) => {
+        const idx = authSigningKeys.findIndex((k) => matchWhere(k, where));
+        if (idx === -1) throw new Error("Not found in authSigningKey");
+        const updated = { ...authSigningKeys[idx], ...data };
+        authSigningKeys[idx] = updated;
+        return updated;
+      },
+      updateMany: async ({ where, data }: any) => {
+        let count = 0;
+        for (let i = 0; i < authSigningKeys.length; i++) {
+          if (matchWhere(authSigningKeys[i], where)) {
+            authSigningKeys[i] = { ...authSigningKeys[i], ...data };
+            count++;
+          }
+        }
+        return { count };
       },
     },
     auditLog: {
@@ -326,7 +358,7 @@ function createInMemoryAuthStore() {
     },
   } as unknown as PrismaClient);
 
-  return { rawClient, scopedClient, auditLogs };
+  return { rawClient, scopedClient, auditLogs, authSigningKeys };
 }
 
 const activeStore = createInMemoryAuthStore();
@@ -1288,6 +1320,147 @@ describe("MCP & Agent Authentication End-to-End Pipeline", () => {
       if (prevTenantDomain === undefined) delete process.env.TENANT_APP_DOMAIN;
       else process.env.TENANT_APP_DOMAIN = prevTenantDomain;
       resetEnvCacheForTesting();
+    }
+  });
+
+  it("recovers from undecryptable or expired primary signing keys, merges fallback keys into JWKS, and sends clean 302 HTML authorize redirects", async () => {
+    // 1. HTML GET /api/v1/oauth/authorize sends a single clean 302 redirect to consent UI
+    const htmlAuthRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/oauth/authorize?response_type=code&client_id=scace_dcr_test123&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&prompt=consent",
+      headers: {
+        accept: "text/html,application/xhtml+xml",
+      },
+    });
+    assert.equal(htmlAuthRes.statusCode, 302);
+    const consentLocation = String(htmlAuthRes.headers.location ?? "");
+    assert.ok(consentLocation.includes("/oauth/consent?"));
+    assert.ok(consentLocation.includes("client_id=scace_dcr_test123"));
+
+    // Register an M2M client to exercise token minting & immediate verification
+    const clientRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/oauth-clients",
+      headers: {
+        authorization: "Bearer sess_owner_token",
+        "content-type": "application/json",
+      },
+      payload: {
+        name: "Key Rotation Regression Client",
+        clientType: "M2M_SERVICE",
+        allowedScopes: ["item:read"],
+        serviceRole: "member",
+      },
+    });
+    assert.equal(clientRes.statusCode, 201);
+    const m2m = clientRes.json();
+
+    const mintAndVerify = async () => {
+      const tokenRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/oauth/token",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        payload: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: m2m.clientId,
+          client_secret: m2m.clientSecret,
+          scope: "item:read",
+        }).toString(),
+      });
+      assert.equal(tokenRes.statusCode, 200);
+      const accessToken = tokenRes.json().access_token;
+      const decoded = decodeJwt(accessToken)!;
+      const probeRes = await app.inject({
+        method: "GET",
+        url: "/api/v1/mcp-test-items",
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+      assert.equal(probeRes.statusCode, 200);
+      return { accessToken, kid: String(decoded.header.kid) };
+    };
+
+    // 2. Undecryptable DB primary signing key (simulates rotated/ephemeral encryption secret)
+    const staleKp = generateAsymmetricKeyPair("ES256", "scace-stale-undecryptable");
+    activeStore.authSigningKeys.splice(
+      0,
+      activeStore.authSigningKeys.length,
+      {
+        id: "sig_stale_undecryptable",
+        kid: staleKp.kid,
+        algorithm: "ES256",
+        publicJwk: staleKp.publicJwk,
+        encryptedPrivateKeyPem: "corrupted:not-decryptable-with-current-secret",
+        isPrimary: true,
+        isActive: true,
+        expiresAt: null,
+        createdAt: new Date(Date.now() + 60_000),
+      },
+    );
+
+    const afterCorrupt = await mintAndVerify();
+    assert.notEqual(afterCorrupt.kid, staleKp.kid);
+    const demotedRow = activeStore.authSigningKeys.find(
+      (k: any) => k.id === "sig_stale_undecryptable",
+    );
+    assert.equal(demotedRow.isPrimary, false);
+    const jwksAfterCorrupt = (
+      await app.inject({ method: "GET", url: "/.well-known/jwks.json" })
+    ).json();
+    assert.ok(jwksAfterCorrupt.keys.some((k: any) => k.kid === afterCorrupt.kid));
+
+    // 3. Expired DB primary signing key is skipped and rotated
+    const expiredKp = generateAsymmetricKeyPair("ES256", "scace-expired-primary");
+    activeStore.authSigningKeys.splice(
+      0,
+      activeStore.authSigningKeys.length,
+      {
+        id: "sig_expired_primary",
+        kid: expiredKp.kid,
+        algorithm: "ES256",
+        publicJwk: expiredKp.publicJwk,
+        encryptedPrivateKeyPem: "irrelevant-expired",
+        isPrimary: true,
+        isActive: true,
+        expiresAt: new Date(Date.now() - 60_000),
+        createdAt: new Date(Date.now() + 120_000),
+      },
+    );
+
+    const afterExpired = await mintAndVerify();
+    assert.notEqual(afterExpired.kid, expiredKp.kid);
+
+    // 4. Fallback in-memory key is advertised in JWKS even when another active DB row exists
+    const legacyKp = generateAsymmetricKeyPair("ES256", "scace-legacy-other");
+    activeStore.authSigningKeys.splice(
+      0,
+      activeStore.authSigningKeys.length,
+      {
+        id: "sig_legacy_other",
+        kid: legacyKp.kid,
+        algorithm: "ES256",
+        publicJwk: legacyKp.publicJwk,
+        encryptedPrivateKeyPem: "corrupted:triggers-rotation",
+        isPrimary: true,
+        isActive: true,
+        expiresAt: null,
+        createdAt: new Date(Date.now() + 180_000),
+      },
+    );
+
+    const originalCreate = activeStore.rawClient.authSigningKey.create;
+    activeStore.rawClient.authSigningKey.create = async () => {
+      throw new Error("Simulated DB write failure");
+    };
+    try {
+      const afterFallback = await mintAndVerify();
+      assert.ok(afterFallback.kid.startsWith("scace-ephem-"));
+      const jwksAfterFallback = (
+        await app.inject({ method: "GET", url: "/.well-known/jwks.json" })
+      ).json();
+      assert.ok(jwksAfterFallback.keys.some((k: any) => k.kid === afterFallback.kid));
+      assert.ok(jwksAfterFallback.keys.some((k: any) => k.kid === legacyKp.kid));
+    } finally {
+      activeStore.rawClient.authSigningKey.create = originalCreate;
     }
   });
 });

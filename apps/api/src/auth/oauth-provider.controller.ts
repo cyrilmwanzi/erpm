@@ -218,7 +218,7 @@ export class OAuthProviderController {
   async authorizeGet(
     @Req() req: OrganizationScopedRequest,
     @Query() query: unknown,
-    @Res({ passthrough: true }) reply: FastifyReply,
+    @Res() reply: FastifyReply,
   ) {
     const acceptHeader = String(req.headers.accept ?? "").toLowerCase();
     const hasBearerHeader = typeof req.headers.authorization === "string";
@@ -317,7 +317,7 @@ export class OAuthProviderController {
     @Req() req: FastifyRequest,
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
-    @Res({ passthrough: true }) reply: FastifyReply,
+    @Res() reply: FastifyReply,
   ) {
     return this.handleAuthorize(
       tenant,
@@ -380,7 +380,7 @@ export class OAuthProviderController {
       return;
     }
 
-    return result;
+    reply.status(defaultResponseMode === "json" ? 201 : 200).send(result);
   }
 
   @Post("api/v1/oauth/device/code")

@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -192,7 +193,14 @@ interface DynamicOAuthClientRecord {
 
 @Injectable()
 export class OAuthProviderService {
+  private readonly logger = new Logger(OAuthProviderService.name);
   private fallbackSigningKey: EphemeralSigningKey | null = null;
+  private pendingPrimarySigningKey: Promise<{
+    kid: string;
+    algorithm: "ES256" | "RS256" | "EDDSA";
+    privateKeyPem: string;
+    publicJwk: Record<string, unknown>;
+  }> | null = null;
   private readonly fallbackJtiReplay = new Map<string, number>();
   private readonly fallbackRevokedJti = new Map<string, number>();
   private readonly fallbackDynamicClients = new Map<string, DynamicOAuthClientRecord>();
@@ -238,54 +246,7 @@ export class OAuthProviderService {
     }
   }
 
-  private async getOrCreatePrimarySigningKey(): Promise<{
-    kid: string;
-    algorithm: "ES256" | "RS256" | "EDDSA";
-    privateKeyPem: string;
-    publicJwk: Record<string, unknown>;
-  }> {
-    try {
-      const existing = await this.prismaService.raw.authSigningKey.findFirst({
-        where: { isActive: true, isPrimary: true },
-        orderBy: { createdAt: "desc" },
-      });
-
-      if (existing?.kid && existing.encryptedPrivateKeyPem) {
-        return {
-          kid: existing.kid,
-          algorithm: existing.algorithm,
-          privateKeyPem: decryptAuthSecret(existing.encryptedPrivateKeyPem),
-          publicJwk: existing.publicJwk as Record<string, unknown>,
-        };
-      }
-
-      const kid = `scace-sig-${generateRandomToken(8).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12)}`;
-      const generated = generateAsymmetricKeyPair("ES256", kid);
-      const encryptedPrivateKeyPem = encryptAuthSecret(generated.privateKeyPem);
-
-      const created = await this.prismaService.raw.authSigningKey.create({
-        data: {
-          kid: generated.kid,
-          algorithm: generated.algorithm,
-          publicJwk: generated.publicJwk as Prisma.InputJsonValue,
-          encryptedPrivateKeyPem,
-          isPrimary: true,
-          isActive: true,
-        },
-      });
-
-      if (created?.kid) {
-        return {
-          kid: generated.kid,
-          algorithm: generated.algorithm,
-          privateKeyPem: generated.privateKeyPem,
-          publicJwk: generated.publicJwk,
-        };
-      }
-    } catch {
-      // Fall back to process-local ephemeral key if DB unavailable
-    }
-
+  private getOrCreateFallbackSigningKey(): EphemeralSigningKey {
     if (!this.fallbackSigningKey) {
       const kid = `scace-ephem-${generateRandomToken(6).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
       this.fallbackSigningKey = generateAsymmetricKeyPair("ES256", kid);
@@ -293,7 +254,139 @@ export class OAuthProviderService {
     return this.fallbackSigningKey;
   }
 
+  private async getOrCreatePrimarySigningKey(): Promise<{
+    kid: string;
+    algorithm: "ES256" | "RS256" | "EDDSA";
+    privateKeyPem: string;
+    publicJwk: Record<string, unknown>;
+  }> {
+    if (this.pendingPrimarySigningKey) {
+      return this.pendingPrimarySigningKey;
+    }
+
+    const run = async (): Promise<{
+      kid: string;
+      algorithm: "ES256" | "RS256" | "EDDSA";
+      privateKeyPem: string;
+      publicJwk: Record<string, unknown>;
+    }> => {
+      try {
+        const now = new Date();
+        const existing = await this.prismaService.raw.authSigningKey.findFirst({
+          where: {
+            isActive: true,
+            isPrimary: true,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+          orderBy: { createdAt: "desc" },
+        });
+
+        if (existing?.kid && existing.encryptedPrivateKeyPem) {
+          try {
+            const privateKeyPem = decryptAuthSecret(existing.encryptedPrivateKeyPem);
+            return {
+              kid: existing.kid,
+              algorithm: existing.algorithm,
+              privateKeyPem,
+              publicJwk: existing.publicJwk as Record<string, unknown>,
+            };
+          } catch {
+            // Secret/key material changed or row is corrupted — demote the stale primary key
+            // and rotate to a fresh key encrypted with the active secret so minting & JWKS stay in sync.
+            this.logger.warn(
+              `Primary OAuth signing key ${existing.kid} could not be decrypted with current key material; rotating to a fresh primary key.`,
+            );
+            try {
+              const updateMany = (
+                this.prismaService.raw.authSigningKey as {
+                  updateMany?: (args: {
+                    where: { kid: string };
+                    data: { isPrimary: boolean };
+                  }) => Promise<unknown>;
+                }
+              ).updateMany;
+              if (typeof updateMany === "function") {
+                await updateMany.call(this.prismaService.raw.authSigningKey, {
+                  where: { kid: existing.kid },
+                  data: { isPrimary: false },
+                });
+              } else {
+                const update = (
+                  this.prismaService.raw.authSigningKey as {
+                    update?: (args: {
+                      where: { id: string };
+                      data: { isPrimary: boolean };
+                    }) => Promise<unknown>;
+                  }
+                ).update;
+                if (typeof update === "function" && existing.id) {
+                  await update.call(this.prismaService.raw.authSigningKey, {
+                    where: { id: existing.id },
+                    data: { isPrimary: false },
+                  });
+                }
+              }
+            } catch {
+              // Non-fatal: still create a fresh primary key or fall back cleanly.
+            }
+          }
+        }
+
+        const kid = `scace-sig-${generateRandomToken(8).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12)}`;
+        const generated = generateAsymmetricKeyPair("ES256", kid);
+        const encryptedPrivateKeyPem = encryptAuthSecret(generated.privateKeyPem);
+
+        const created = await this.prismaService.raw.authSigningKey.create({
+          data: {
+            kid: generated.kid,
+            algorithm: generated.algorithm,
+            publicJwk: generated.publicJwk as Prisma.InputJsonValue,
+            encryptedPrivateKeyPem,
+            isPrimary: true,
+            isActive: true,
+          },
+        });
+
+        if (created?.kid) {
+          return {
+            kid: generated.kid,
+            algorithm: generated.algorithm,
+            privateKeyPem: generated.privateKeyPem,
+            publicJwk: generated.publicJwk,
+          };
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Unable to load or persist OAuth primary signing key (${err instanceof Error ? err.name : "error"}); using process-local fallback key advertised via JWKS.`,
+        );
+      }
+
+      return this.getOrCreateFallbackSigningKey();
+    };
+
+    this.pendingPrimarySigningKey = run().finally(() => {
+      this.pendingPrimarySigningKey = null;
+    });
+    return this.pendingPrimarySigningKey;
+  }
+
   async getJwks(): Promise<{ keys: Record<string, unknown>[] }> {
+    const resultKeys: Record<string, unknown>[] = [];
+    const seenKids = new Set<string>();
+    const pushUnique = (jwk: Record<string, unknown> | null | undefined) => {
+      if (!jwk || typeof jwk !== "object") {
+        return;
+      }
+      const kid = typeof jwk.kid === "string" ? jwk.kid : "";
+      if (kid && seenKids.has(kid)) {
+        return;
+      }
+      if (kid) {
+        seenKids.add(kid);
+      }
+      resultKeys.push(jwk);
+    };
+
     try {
       const keys = await this.prismaService.raw.authSigningKey.findMany({
         where: {
@@ -303,12 +396,23 @@ export class OAuthProviderService {
         select: { publicJwk: true },
         orderBy: { createdAt: "desc" },
       });
-      if (keys.length > 0) {
-        return { keys: keys.map((k) => k.publicJwk as Record<string, unknown>) };
+      for (const k of keys) {
+        pushUnique(k.publicJwk as Record<string, unknown>);
       }
     } catch {
       // ignore and fall back
     }
+
+    // Always advertise the in-memory fallback key if this process minted tokens with it,
+    // even when unrelated/legacy rows exist in auth_signing_key.
+    if (this.fallbackSigningKey) {
+      pushUnique(this.fallbackSigningKey.publicJwk);
+    }
+
+    if (resultKeys.length > 0) {
+      return { keys: resultKeys };
+    }
+
     const primary = await this.getOrCreatePrimarySigningKey();
     return { keys: [primary.publicJwk] };
   }
@@ -2870,6 +2974,7 @@ export class OAuthProviderService {
       !rawIss ||
       (!allowedIssuers.has(rawIss) && !isOriginAllowedByTrustedEnv(rawIss, env))
     ) {
+      this.logger.warn(`Rejected OAuth2 access token: issuer_mismatch (iss=${rawIss || "missing"}).`);
       return null;
     }
 
@@ -2901,6 +3006,7 @@ export class OAuthProviderService {
     });
 
     if (!isAudAllowed) {
+      this.logger.warn("Rejected OAuth2 access token: audience_mismatch.");
       return null;
     }
 
@@ -2908,7 +3014,12 @@ export class OAuthProviderService {
     const jwks = await this.getJwks();
     const matchingKey =
       (kid ? jwks.keys.find((k) => k.kid === kid) : jwks.keys[0]) ?? null;
-    if (!matchingKey || !verifyJwtSignature(decoded, matchingKey)) {
+    if (!matchingKey) {
+      this.logger.warn(`Rejected OAuth2 access token: kid_not_found (kid=${kid || "missing"}).`);
+      return null;
+    }
+    if (!verifyJwtSignature(decoded, matchingKey)) {
+      this.logger.warn(`Rejected OAuth2 access token: signature_invalid (kid=${kid || "missing"}).`);
       return null;
     }
 
@@ -2933,6 +3044,7 @@ export class OAuthProviderService {
       typeof decoded.payload.client_id === "string" ? decoded.payload.client_id : "";
     const sub = typeof decoded.payload.sub === "string" ? decoded.payload.sub : "";
     if (!organizationId || !clientId || !sub) {
+      this.logger.warn("Rejected OAuth2 access token: missing_required_claims.");
       return null;
     }
 
@@ -2948,9 +3060,15 @@ export class OAuthProviderService {
       },
     });
     if (!client || client.status !== "ACTIVE" || client.organizationId !== organizationId) {
+      this.logger.warn(
+        `Rejected OAuth2 access token: client_invalid_or_org_mismatch (clientId=${clientId}).`,
+      );
       return null;
     }
     if (!matchesIpAllowlist(clientIp, client.ipAllowlist)) {
+      this.logger.warn(
+        `Rejected OAuth2 access token: ip_not_allowed (clientId=${clientId}).`,
+      );
       return null;
     }
 
