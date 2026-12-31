@@ -1,5 +1,13 @@
 # @scace/auth
 
+## 1.2.20
+
+### Patch Changes
+
+- 5c77677: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [5c77677]
+  - @scace/sdk@1.2.20
+
 ## 1.2.19
 
 ### Patch Changes
