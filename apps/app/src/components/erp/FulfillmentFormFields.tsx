@@ -14,6 +14,7 @@ import {
   toDateTimeLocalValue,
   toIsoOrNull,
 } from '@/lib/document-utils';
+import { formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import type { ApiFulfillmentRecord } from '@/lib/orders-api';
 
 export type FulfillmentTypeOption = 'DELIVERY' | 'PICKUP' | 'PREORDER';
@@ -210,7 +211,7 @@ export function FulfillmentFormFields({
           />
         </div>
         <div className="space-y-1.5">
-          <Label className="text-xs">Deposit Required ({currency})</Label>
+          <Label className="text-xs">Deposit Required ({formatCurrencyCodeLabel(currency)})</Label>
           <Input
             type="number"
             step="0.01"
@@ -340,7 +341,7 @@ export function FulfillmentFormFields({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label className="text-xs">Delivery Fee ({currency})</Label>
+              <Label className="text-xs">Delivery Fee ({formatCurrencyCodeLabel(currency)})</Label>
               <Input
                 type="number"
                 step="0.01"
@@ -352,7 +353,7 @@ export function FulfillmentFormFields({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">COD Expected ({currency})</Label>
+              <Label className="text-xs">COD Expected ({formatCurrencyCodeLabel(currency)})</Label>
               <Input
                 type="number"
                 step="0.01"

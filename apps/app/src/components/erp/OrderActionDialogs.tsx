@@ -14,7 +14,7 @@ import { Textarea } from '@scace/ui/textarea';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { formatMoneyInputFromCents, parseMoneyToCents, toIsoOrNull } from '@/lib/document-utils';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import type { ApiCustomerRecord, ApiOrderDetail } from '@/lib/orders-api';
 import type { Branch, CatalogItem } from '@/types/erp';
 
@@ -304,7 +304,7 @@ export function CreateOrderInvoiceDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Tax ({currency})</Label>
+                <Label className="text-xs">Tax ({formatCurrencyCodeLabel(currency)})</Label>
                 <Input
                   type="number"
                   step="0.01"
@@ -626,7 +626,7 @@ export function EditDraftOrderDialog({
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Tax ({currency})</Label>
+                <Label className="text-xs">Tax ({formatCurrencyCodeLabel(currency)})</Label>
                 <Input
                   type="number"
                   step="0.01"

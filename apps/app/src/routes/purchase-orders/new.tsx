@@ -11,7 +11,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { useAuth } from '@/lib/auth-context';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import {
   createPurchaseOrder,
@@ -65,7 +65,7 @@ export function CreatePurchaseOrderPage() {
   const [items, setItems] = React.useState<CatalogItem[]>([]);
   const [units, setUnits] = React.useState<UnitRecord[]>([]);
   const [itemUnitsCache, setItemUnitsCache] = React.useState<Record<string, ItemUnitsDetail>>({});
-  const [currency, setCurrency] = React.useState('USD');
+  const [currency, setCurrency] = React.useState<string>(state.settings.currency || 'USD');
 
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -446,7 +446,7 @@ export function CreatePurchaseOrderPage() {
                 <div>
                   <h3 className="text-sm font-semibold">SKU Line Items</h3>
                   <p className="text-[11px] text-muted-foreground">
-                    Add catalog SKUs and confirm unit costs ({currency})
+                    Add catalog SKUs and confirm unit costs ({formatCurrencyCodeLabel(currency)})
                   </p>
                 </div>
                 <Button
@@ -641,7 +641,9 @@ export function CreatePurchaseOrderPage() {
 
               <div className="p-4 border-t border-border bg-surface-subtle/50 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Estimated Tax ({currency})</Label>
+                  <Label className="text-xs">
+                    Estimated Tax ({formatCurrencyCodeLabel(currency)})
+                  </Label>
                   <Input
                     type="number"
                     min={0}

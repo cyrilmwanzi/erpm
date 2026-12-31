@@ -106,10 +106,11 @@ export function escapeHtml(value: string): string {
 
 export function formatMoney(cents: number, currency: string): string {
   const code = (currency || "USD").toUpperCase();
+  const displayCode = code === "KES" ? "Ksh" : code;
   const safeCents =
     typeof cents === "number" && Number.isFinite(cents) ? cents : 0;
   const amount = (safeCents / 100).toFixed(2);
-  return `${code} ${amount}`;
+  return `${displayCode} ${amount}`;
 }
 
 function formatDateLabel(iso: string | null | undefined): string {

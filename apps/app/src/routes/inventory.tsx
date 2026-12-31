@@ -184,7 +184,7 @@ export function InventoryOverviewPage() {
       setItems(data.items);
       setBranches(data.branches);
       setBalances(data.balances);
-      setCurrency(data.currency || 'USD');
+      setCurrency(data.currency || state.settings.currency || 'USD');
       setBranchFilter((prev) => {
         if (prev !== 'ALL' && data.branches.some((b) => b.id === prev)) {
           return prev;
@@ -202,7 +202,7 @@ export function InventoryOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, organization?.id, state.activeBranchId]);
+  }, [session, organization?.id, state.activeBranchId, state.settings.currency]);
 
   React.useEffect(() => {
     void loadInventory();

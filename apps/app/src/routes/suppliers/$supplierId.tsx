@@ -2459,6 +2459,7 @@ export function SupplierDetailPage() {
                   maxLength={3}
                   value={editCurrency}
                   onChange={(e) => setEditCurrency(e.target.value.toUpperCase())}
+                  placeholder={displayCurrency}
                   className="h-9 rounded-[4px] font-mono text-xs uppercase"
                 />
               </div>

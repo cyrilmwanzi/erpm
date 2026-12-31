@@ -285,7 +285,7 @@ function ItemDetailPage() {
     );
   }
 
-  const currency = (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency;
+  const currency = item.currency || state.settings.currency;
   const supplier = suppliers.find((s) => s.id === item.supplierId);
   const totalStock = getItemStock(item, 'ALL');
   const margin = calculateItemMarginPct(item.costBasis, item.unitPrice);

@@ -207,7 +207,8 @@ function esc(value: string): string {
 
 function fmtMoney(cents: number, currency: string): string {
   const code = (currency || 'USD').toUpperCase();
-  return `${code} ${(cents / 100).toFixed(2)}`;
+  const displayCode = code === 'KES' ? 'Ksh' : code;
+  return `${displayCode} ${(cents / 100).toFixed(2)}`;
 }
 
 /**

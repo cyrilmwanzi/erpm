@@ -380,7 +380,7 @@ export function BatchYieldCostPanel({
             </div>
             <div className="space-y-1">
               <Label htmlFor="sr-cost" className="text-xs">
-                Cost Impact USD (leave blank to auto-calc)
+                Cost Impact (leave blank to auto-calc)
               </Label>
               <Input
                 id="sr-cost"

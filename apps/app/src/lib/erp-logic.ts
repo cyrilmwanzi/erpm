@@ -4,6 +4,7 @@ import type {
   OrderLineItem,
   ScaceWorkspaceState,
   ShiftAssignment,
+  SupportedCurrency,
   TaskPriority,
   TaskStatus,
 } from '@/types/erp';
@@ -240,20 +241,47 @@ export function resolveTaskDateSpan(task: ErpTask): { startIso: string; endIso: 
   return { startIso: `${y}-${m}-${d}`, endIso };
 }
 
+export const SUPPORTED_CURRENCY_OPTIONS: ReadonlyArray<{
+  value: SupportedCurrency;
+  label: string;
+  symbol: string;
+}> = [
+  { value: 'USD', label: 'USD ($)', symbol: '$' },
+  { value: 'EUR', label: 'EUR (€)', symbol: '€' },
+  { value: 'GBP', label: 'GBP (£)', symbol: '£' },
+  { value: 'KES', label: 'KES (Ksh)', symbol: 'Ksh' },
+];
+
+export function normalizeSupportedCurrency(currency?: string | null): SupportedCurrency {
+  const code = currency?.trim().toUpperCase();
+  if (code === 'EUR' || code === 'GBP' || code === 'KES' || code === 'USD') {
+    return code;
+  }
+  return 'USD';
+}
+
+export function formatCurrencyCodeLabel(currency?: string | null): string {
+  const code = currency?.trim().toUpperCase();
+  if (!code) return 'USD';
+  return code === 'KES' ? 'Ksh' : code;
+}
+
 export function formatCurrency(amount: number, currency = 'USD'): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
   const safeCode = currency && /^[A-Z]{3}$/i.test(currency) ? currency.toUpperCase() : 'USD';
+  const locale = safeCode === 'KES' ? 'en-KE' : 'en-US';
   try {
-    return new Intl.NumberFormat('en-US', {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: safeCode,
-      maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    }).format(amount);
+      maximumFractionDigits: safeAmount % 1 === 0 ? 0 : 2,
+    }).format(safeAmount);
   } catch {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: 'USD',
-      maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    }).format(amount);
+      maximumFractionDigits: safeAmount % 1 === 0 ? 0 : 2,
+    }).format(safeAmount);
   }
 }
 

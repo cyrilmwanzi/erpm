@@ -32,7 +32,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { VariantInspectorDrawer } from '@/components/erp/variants/VariantInspectorDrawer';
 import type { AuthSession } from '@/lib/auth';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import { cn } from '@/lib/utils';
 import {
   type BulkPriceAdjustmentMode,
@@ -1227,7 +1227,7 @@ export function VariantMatrixStudio({
                         <TableHead className="text-[11px] uppercase">Generated SKU</TableHead>
                         <TableHead className="text-[11px] uppercase">Barcode</TableHead>
                         <TableHead className="text-[11px] uppercase text-right">
-                          Calc Price ({currency})
+                          Calc Price ({formatCurrencyCodeLabel(currency)})
                         </TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1501,8 +1501,12 @@ export function VariantMatrixStudio({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
-                    <SelectItem value="SET_FIXED">Set fixed ({currency})</SelectItem>
-                    <SelectItem value="FLAT_DELTA">Add/subtract ({currency})</SelectItem>
+                    <SelectItem value="SET_FIXED">
+                      Set fixed ({formatCurrencyCodeLabel(currency)})
+                    </SelectItem>
+                    <SelectItem value="FLAT_DELTA">
+                      Add/subtract ({formatCurrencyCodeLabel(currency)})
+                    </SelectItem>
                     <SelectItem value="PERCENT_DELTA">Adjust by %</SelectItem>
                     <SelectItem value="RESET_TO_DELTA_CALC">Reset to delta calc</SelectItem>
                   </SelectContent>
@@ -1533,8 +1537,12 @@ export function VariantMatrixStudio({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
-                    <SelectItem value="SET_FIXED">Set fixed ({currency})</SelectItem>
-                    <SelectItem value="FLAT_DELTA">Add/subtract ({currency})</SelectItem>
+                    <SelectItem value="SET_FIXED">
+                      Set fixed ({formatCurrencyCodeLabel(currency)})
+                    </SelectItem>
+                    <SelectItem value="FLAT_DELTA">
+                      Add/subtract ({formatCurrencyCodeLabel(currency)})
+                    </SelectItem>
                     <SelectItem value="PERCENT_DELTA">Adjust by %</SelectItem>
                     <SelectItem value="RESET_TO_DELTA_CALC">Reset to delta calc</SelectItem>
                   </SelectContent>

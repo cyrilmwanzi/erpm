@@ -16,7 +16,13 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth-context';
-import { calculateItemMarginPct, downloadCsv, formatCurrency, getItemStock } from '@/lib/erp-logic';
+import {
+  calculateItemMarginPct,
+  downloadCsv,
+  formatCurrency,
+  formatCurrencyCodeLabel,
+  getItemStock,
+} from '@/lib/erp-logic';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import {
@@ -249,7 +255,7 @@ export function StockValuationPage() {
           <span>
             {valuationMethod} valuation snapshot captured on {lastSnapshot}.
           </span>
-          <span className="font-mono text-[11px]">{currency} Ledger</span>
+          <span className="font-mono text-[11px]">{formatCurrencyCodeLabel(currency)} Ledger</span>
         </div>
       ) : null}
 

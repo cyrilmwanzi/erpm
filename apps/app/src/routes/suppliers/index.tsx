@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { useAuth } from '@/lib/auth-context';
 import { downloadCsv, formatCurrency } from '@/lib/erp-logic';
+import { useWorkspace } from '@/lib/store';
 import {
   type ApiSupplierStatus,
   archiveSupplierRecord,
@@ -46,10 +47,12 @@ export const Route = createFileRoute('/suppliers/')({
 
 export function SuppliersPage() {
   const { session, organization } = useAuth();
+  const { state } = useWorkspace();
+  const fallbackCurrency = state.settings.currency || 'USD';
 
   const [suppliers, setSuppliers] = React.useState<SupplierListSummaryRow[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
-  const [defaultCurrency, setDefaultCurrency] = React.useState('USD');
+  const [defaultCurrency, setDefaultCurrency] = React.useState<string>(fallbackCurrency);
   const [totalOpenPoCount, setTotalOpenPoCount] = React.useState(0);
   const [totalOpenApBalance, setTotalOpenApBalance] = React.useState(0);
   const [totalYtdSpend, setTotalYtdSpend] = React.useState(0);
@@ -77,7 +80,7 @@ export function SuppliersPage() {
   const [website, setWebsite] = React.useState('');
   const [taxId, setTaxId] = React.useState('');
   const [paymentTermsDays, setPaymentTermsDays] = React.useState('30');
-  const [currency, setCurrency] = React.useState('USD');
+  const [currency, setCurrency] = React.useState<string>(fallbackCurrency);
   const [leadTimeDays, setLeadTimeDays] = React.useState('7');
   const [addressLine1, setAddressLine1] = React.useState('');
   const [city, setCity] = React.useState('');
@@ -101,8 +104,8 @@ export function SuppliersPage() {
       const data = await fetchSuppliersDirectoryData(session);
       setSuppliers(data.suppliers);
       setBranches(data.branches);
-      setDefaultCurrency(data.defaultCurrency || 'USD');
-      setCurrency((cur) => cur || data.defaultCurrency || 'USD');
+      setDefaultCurrency(data.defaultCurrency || fallbackCurrency);
+      setCurrency((cur) => cur || data.defaultCurrency || fallbackCurrency);
       setTotalOpenPoCount(data.totalOpenPoCount);
       setTotalOpenApBalance(data.totalOpenApBalance);
       setTotalYtdSpend(data.totalYtdSpend);
@@ -111,7 +114,7 @@ export function SuppliersPage() {
     } finally {
       setLoading(false);
     }
-  }, [session, organization?.id]);
+  }, [session, organization?.id, fallbackCurrency]);
 
   React.useEffect(() => {
     void loadSuppliers();
@@ -151,7 +154,7 @@ export function SuppliersPage() {
     setWebsite('');
     setTaxId('');
     setPaymentTermsDays('30');
-    setCurrency(defaultCurrency || 'USD');
+    setCurrency(defaultCurrency || fallbackCurrency);
     setLeadTimeDays('7');
     setAddressLine1('');
     setCity('');
@@ -747,7 +750,7 @@ export function SuppliersPage() {
                   maxLength={3}
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                  placeholder="USD"
+                  placeholder={defaultCurrency || 'KES'}
                   className="h-9 rounded-[4px] font-mono text-xs uppercase"
                 />
               </div>

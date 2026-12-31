@@ -97,9 +97,20 @@ export function defaultBakeryUnitCost(
   return 9.5;
 }
 
-export function formatCurrency(amount: number): string {
+export function formatCurrency(amount: number, currency = "USD"): string {
   const safe = Number.isFinite(amount) ? amount : 0;
-  return `$${safe.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const safeCode = currency && /^[A-Z]{3}$/i.test(currency) ? currency.toUpperCase() : "USD";
+  const locale = safeCode === "KES" ? "en-KE" : "en-US";
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: safeCode,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(safe);
+  } catch {
+    return `$${safe.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
 }
 
 export function computeFactoryBatchCosting(

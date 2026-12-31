@@ -28,6 +28,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { useAuth } from '@/lib/auth-context';
+import { formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -943,7 +944,9 @@ export function VariantsLibraryPage() {
                     </div>
                     <div className="grid grid-cols-5 gap-2">
                       <div>
-                        <span className="text-[10px] text-muted-foreground">Sale ({currency})</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          Sale ({formatCurrencyCodeLabel(currency)})
+                        </span>
                         <Input
                           type="number"
                           step="0.01"
@@ -977,7 +980,9 @@ export function VariantsLibraryPage() {
                         />
                       </div>
                       <div>
-                        <span className="text-[10px] text-muted-foreground">Cost ({currency})</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          Cost ({formatCurrencyCodeLabel(currency)})
+                        </span>
                         <Input
                           type="number"
                           step="0.01"
@@ -1203,7 +1208,7 @@ export function VariantsLibraryPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="val-price-flat" className="text-xs">
-                  Sale Price Delta ({currency})
+                  Sale Price Delta ({formatCurrencyCodeLabel(currency)})
                 </Label>
                 <Input
                   id="val-price-flat"
@@ -1229,7 +1234,7 @@ export function VariantsLibraryPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="val-cost-flat" className="text-xs">
-                  Cost Delta ({currency})
+                  Cost Delta ({formatCurrencyCodeLabel(currency)})
                 </Label>
                 <Input
                   id="val-cost-flat"

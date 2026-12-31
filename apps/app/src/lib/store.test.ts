@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Branch } from '@/types/erp';
-import { calculateOrderTotals } from './erp-logic';
+import {
+  calculateOrderTotals,
+  formatCurrency,
+  formatCurrencyCodeLabel,
+  normalizeSupportedCurrency,
+  SUPPORTED_CURRENCY_OPTIONS,
+} from './erp-logic';
 import { INITIAL_WORKSPACE_STATE, workspaceReducer } from './store';
 
 const sampleBranch: Branch = {
@@ -90,5 +96,24 @@ describe('workspaceReducer session & UI state', () => {
       50,
     );
     expect(totals).toEqual({ subtotal: 1000, tax: 76, total: 1211 });
+  });
+
+  it('supports KES/Ksh currency normalization, labels, options, and formatting', () => {
+    expect(
+      SUPPORTED_CURRENCY_OPTIONS.some((o) => o.value === 'KES' && o.label === 'KES (Ksh)'),
+    ).toBe(true);
+    expect(normalizeSupportedCurrency('kes')).toBe('KES');
+    expect(normalizeSupportedCurrency('EUR')).toBe('EUR');
+    expect(normalizeSupportedCurrency('XYZ')).toBe('USD');
+    expect(formatCurrencyCodeLabel('KES')).toBe('Ksh');
+    expect(formatCurrencyCodeLabel('USD')).toBe('USD');
+    expect(formatCurrency(1250.5, 'KES')).toContain('Ksh');
+    expect(formatCurrency(1250.5, 'KES')).toContain('1,250.5');
+
+    const next = workspaceReducer(INITIAL_WORKSPACE_STATE, {
+      type: 'UPDATE_SETTINGS',
+      settings: { currency: 'KES' },
+    });
+    expect(next.settings.currency).toBe('KES');
   });
 });

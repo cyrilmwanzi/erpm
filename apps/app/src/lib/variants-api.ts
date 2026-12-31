@@ -300,8 +300,9 @@ export function formatDeltaSummary(flatCents: number, bps: number, currency: str
   if (flatCents !== 0) {
     const sign = flatCents > 0 ? '+' : '-';
     const abs = Math.abs(flatCents) / 100;
+    const displayCurrency = currency?.trim().toUpperCase() === 'KES' ? 'Ksh' : currency;
     parts.push(
-      `${sign}${currency} ${abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      `${sign}${displayCurrency} ${abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     );
   }
   if (bps !== 0) {

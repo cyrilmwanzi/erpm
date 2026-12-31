@@ -48,7 +48,7 @@ import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { DEFAULT_DOCUMENT_SETTINGS, type DocumentTemplateId } from '@/lib/document-templates';
 import { formatShortDateTime, humanizeEnum, triggerBinaryPdfDownload } from '@/lib/document-utils';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import {
   createOrderErpInvoice,
   fetchInvoiceHtmlPreview,
@@ -581,7 +581,9 @@ export function OrderDetailPage() {
         <article className="bg-card border border-border rounded-[6px] p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">Order Total</span>
-            <span className="font-mono text-[11px] text-primary">{currency}</span>
+            <span className="font-mono text-[11px] text-primary">
+              {formatCurrencyCodeLabel(currency)}
+            </span>
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <p className="font-headline text-2xl font-bold tabular-nums">

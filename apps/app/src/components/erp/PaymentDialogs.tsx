@@ -13,7 +13,7 @@ import { Textarea } from '@scace/ui/textarea';
 import { CheckCircle2, Loader2, Smartphone, Wallet } from 'lucide-react';
 import * as React from 'react';
 import { formatMoneyInputFromCents, parseMoneyToCents } from '@/lib/document-utils';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 
 export interface CashPaymentDialogProps {
   open: boolean;
@@ -116,7 +116,7 @@ export function CashPaymentDialog({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="cash-amount" className="text-xs">
-                  Amount ({currency})
+                  Amount ({formatCurrencyCodeLabel(currency)})
                 </Label>
                 <Input
                   id="cash-amount"
@@ -362,7 +362,7 @@ export function MpesaStkDialog({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="mpesa-amount" className="text-xs">
-                    Amount ({currency})
+                    Amount ({formatCurrencyCodeLabel(currency)})
                   </Label>
                   <Input
                     id="mpesa-amount"

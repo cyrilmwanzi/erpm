@@ -249,6 +249,14 @@ describe("document-renderer.utils templates", () => {
     assert.ok(execPartial.includes(">Discounts<"));
     assert.ok(execPartial.includes(">Paid<"));
     assert.ok(execPartial.includes("Balance Due"));
+
+    const kesInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      currency: "KES",
+    };
+    const kesHtml = renderInvoiceHtml(kesInvoice, { template: "modern_executive" });
+    assert.ok(kesHtml.includes("Ksh 1760.00"));
+    assert.ok(!kesHtml.includes("KES 1760.00"));
   });
 });
 

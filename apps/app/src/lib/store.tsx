@@ -6,6 +6,7 @@ import {
   isSessionAuthenticated,
 } from '@/lib/auth';
 import { mapLocationToBranch } from '@/lib/catalog-api';
+import { normalizeSupportedCurrency } from '@/lib/erp-logic';
 import { addTelemetryBreadcrumb, captureAppError, setTelemetryContext } from '@/lib/telemetry';
 import {
   DEFAULT_ERP_PREFS,
@@ -188,10 +189,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (orgData) {
-        const currencyCode =
-          orgData.defaultCurrency === 'EUR' || orgData.defaultCurrency === 'GBP'
-            ? orgData.defaultCurrency
-            : 'USD';
+        const currencyCode = normalizeSupportedCurrency(orgData.defaultCurrency);
         dispatch({
           type: 'UPDATE_SETTINGS',
           settings: {

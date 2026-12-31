@@ -484,13 +484,15 @@ export interface AuditEntry {
   severity?: 'operations' | 'security';
 }
 
+export type SupportedCurrency = 'USD' | 'EUR' | 'GBP' | 'KES';
+
 export interface WorkspaceSettings {
   companyName: string;
   workspaceCode: string;
   taxId?: string;
   timezone?: string;
   fiscalYearStart?: string;
-  currency: 'USD' | 'EUR' | 'GBP';
+  currency: SupportedCurrency;
   taxRatePct: number;
   defaultTaxClass?: string;
   defaultPaymentTerms?: string;

@@ -524,16 +524,10 @@ function ItemsServicesPage() {
                     <TableCell className="text-xs text-muted-foreground">{meta.usage}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{item.category}</TableCell>
                     <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
-                      {formatCurrency(
-                        item.unitPrice,
-                        (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency,
-                      )}
+                      {formatCurrency(item.unitPrice, item.currency || state.settings.currency)}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {formatCurrency(
-                        item.costBasis,
-                        (item.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency,
-                      )}
+                      {formatCurrency(item.costBasis, item.currency || state.settings.currency)}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-status-success-fg">
                       {margin}%

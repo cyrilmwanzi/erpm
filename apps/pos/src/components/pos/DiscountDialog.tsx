@@ -185,14 +185,14 @@ export function DiscountDialog({
                     : 'border border-border bg-card text-muted-foreground hover:text-foreground',
                 )}
               >
-                Fixed (KES)
+                Fixed (Ksh)
               </button>
             </div>
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="discount-value">
-              {discountType === 'PERCENT' ? 'Discount Percentage (%)' : 'Discount Amount (KES)'}
+              {discountType === 'PERCENT' ? 'Discount Percentage (%)' : 'Discount Amount (Ksh)'}
             </Label>
             <Input
               id="discount-value"

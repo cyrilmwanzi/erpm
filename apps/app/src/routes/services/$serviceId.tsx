@@ -225,7 +225,7 @@ function ServiceDetailPage() {
     );
   }
 
-  const currency = (service.currency as 'USD' | 'EUR' | 'GBP') || state.settings.currency;
+  const currency = service.currency || state.settings.currency;
   const margin = calculateItemMarginPct(service.costBasis, service.unitPrice);
   const flags = service.channelFlags ?? {
     posCheckout: true,

@@ -88,7 +88,7 @@ export function GoodsReceptionPage() {
   const [quarantineHolds, setQuarantineHolds] = React.useState<ApiQuarantineHold[]>([]);
   const [supplierClaims, setSupplierClaims] = React.useState<ApiSupplierClaim[]>([]);
   const [branches, setBranches] = React.useState<Branch[]>([]);
-  const [currency, setCurrency] = React.useState('USD');
+  const [currency, setCurrency] = React.useState<string>(state.settings.currency || 'USD');
 
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);

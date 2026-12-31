@@ -15,7 +15,7 @@ import { AlertCircle, ImageOff, Loader2, Plus, Trash2, Upload, X } from 'lucide-
 import * as React from 'react';
 import { toast } from 'sonner';
 import type { AuthSession } from '@/lib/auth';
-import { formatCurrency } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel } from '@/lib/erp-logic';
 import { uploadPublicImageAsset } from '@/lib/storage-api';
 import {
   createVariantPriceBookRule,
@@ -527,7 +527,7 @@ export function VariantInspectorDrawer({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="var-sale-ovr" className="text-xs">
-                  Fixed Sale Override ({currency})
+                  Fixed Sale Override ({formatCurrencyCodeLabel(currency)})
                 </Label>
                 <Input
                   id="var-sale-ovr"
@@ -543,7 +543,7 @@ export function VariantInspectorDrawer({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="var-cost-ovr" className="text-xs">
-                  Fixed Cost Override ({currency})
+                  Fixed Cost Override ({formatCurrencyCodeLabel(currency)})
                 </Label>
                 <Input
                   id="var-cost-ovr"
@@ -621,7 +621,7 @@ export function VariantInspectorDrawer({
                         step="0.01"
                         value={newRulePriceMajor}
                         onChange={(e) => setNewRulePriceMajor(e.target.value)}
-                        placeholder={`Unit price (${currency})`}
+                        placeholder={`Unit price (${formatCurrencyCodeLabel(currency)})`}
                         className="h-8 text-xs font-mono rounded-[4px] bg-background"
                       />
                       <Input

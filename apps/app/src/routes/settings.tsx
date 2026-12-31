@@ -34,6 +34,7 @@ import {
   DEFAULT_DOCUMENT_SETTINGS,
   type OrganizationDocumentSettings,
 } from '@/lib/document-templates';
+import { normalizeSupportedCurrency, SUPPORTED_CURRENCY_OPTIONS } from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
@@ -45,6 +46,7 @@ import {
   saveOrganizationSettingsData,
   saveOrgOperationalPrefs,
 } from '@/lib/workspace-api';
+import type { SupportedCurrency } from '@/types/erp';
 
 export const Route = createFileRoute('/settings')({
   component: WorkspaceSettingsPage,
@@ -74,7 +76,7 @@ export function WorkspaceSettingsPage() {
   const [timezone, setTimezone] = React.useState('UTC');
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = React.useState('1');
 
-  const [currency, setCurrency] = React.useState<'USD' | 'EUR' | 'GBP'>(state.settings.currency);
+  const [currency, setCurrency] = React.useState<SupportedCurrency>(state.settings.currency);
   const [taxRatePct, setTaxRatePct] = React.useState(String(state.settings.taxRatePct));
   const [defaultTaxClass, setDefaultTaxClass] = React.useState(DEFAULT_ERP_PREFS.defaultTaxClass);
   const [defaultPaymentTerms, setDefaultPaymentTerms] = React.useState(
@@ -136,11 +138,7 @@ export function WorkspaceSettingsPage() {
       setTimezone(data.timezone || 'UTC');
       setFiscalYearStartMonth(String(data.fiscalYearStartMonth || 1));
 
-      const normalizedCurrency =
-        data.defaultCurrency === 'EUR' || data.defaultCurrency === 'GBP'
-          ? data.defaultCurrency
-          : 'USD';
-      setCurrency(normalizedCurrency);
+      setCurrency(normalizeSupportedCurrency(data.defaultCurrency));
       setTaxRatePct(String(data.prefs.taxRatePct));
       setDefaultTaxClass(data.prefs.defaultTaxClass);
       setDefaultPaymentTerms(data.prefs.defaultPaymentTerms);
@@ -600,18 +598,23 @@ export function WorkspaceSettingsPage() {
                   </Label>
                   <Select
                     value={currency}
-                    onValueChange={(v) => v && setCurrency(v as 'USD' | 'EUR' | 'GBP')}
+                    onValueChange={(v) => v && setCurrency(normalizeSupportedCurrency(v))}
                   >
                     <SelectTrigger
                       id="settings-currency"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {SUPPORTED_CURRENCY_OPTIONS.find((opt) => opt.value === currency)?.label ??
+                          currency}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="USD">USD ($)</SelectItem>
-                      <SelectItem value="EUR">EUR (€)</SelectItem>
-                      <SelectItem value="GBP">GBP (£)</SelectItem>
+                      {SUPPORTED_CURRENCY_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>

@@ -33,7 +33,12 @@ import {
   isValidCatalogSku,
 } from '@/lib/catalog-api';
 import { getCategoryOptionNames } from '@/lib/categories-api';
-import { calculateItemMarginPct, formatCurrency, getItemStock } from '@/lib/erp-logic';
+import {
+  calculateItemMarginPct,
+  formatCurrency,
+  formatCurrencyCodeLabel,
+  getItemStock,
+} from '@/lib/erp-logic';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -941,7 +946,9 @@ function CreateItemPage() {
                 </div>
                 <div>
                   <span className="block text-[10px] text-muted-foreground">Currency</span>
-                  <span className="font-mono font-medium">{state.settings.currency}</span>
+                  <span className="font-mono font-medium">
+                    {formatCurrencyCodeLabel(state.settings.currency)}
+                  </span>
                 </div>
                 <div>
                   <span className="block text-[10px] text-muted-foreground">Initial Rev</span>

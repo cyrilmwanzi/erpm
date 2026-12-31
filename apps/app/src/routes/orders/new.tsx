@@ -33,7 +33,7 @@ import {
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
 import { parseMoneyToCents, toIsoOrNull } from '@/lib/document-utils';
-import { formatCurrency, getItemStock } from '@/lib/erp-logic';
+import { formatCurrency, formatCurrencyCodeLabel, getItemStock } from '@/lib/erp-logic';
 import {
   type ApiCustomerRecord,
   createCustomerAccount,
@@ -579,7 +579,7 @@ export function CreateOrderPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div className="space-y-1">
                       <Label htmlFor="pos-tendered" className="text-xs">
-                        Cash Tendered ({currency})
+                        Cash Tendered ({formatCurrencyCodeLabel(currency)})
                       </Label>
                       <Input
                         id="pos-tendered"
@@ -1053,7 +1053,9 @@ export function CreateOrderPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Tax Override ({currency})</Label>
+                      <Label className="text-xs">
+                        Tax Override ({formatCurrencyCodeLabel(currency)})
+                      </Label>
                       <Input
                         type="number"
                         step="0.01"
