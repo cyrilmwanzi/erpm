@@ -329,7 +329,7 @@ describe("document-renderer.utils templates", () => {
     const classicRcpPdf = renderReceiptPdf(defaultTermsReceipt, { template: "classic" }).toString("latin1");
     assert.ok(classicRcpPdf.includes("[2.5 2.5] 0 d"));
     assert.ok(classicRcpPdf.includes("Tel: +254 700 123 456"));
-    assert.ok(classicRcpPdf.includes("1 x $1600.00 - SKU-1"));
+    assert.ok(classicRcpPdf.includes("1 x USD 1600.00 - SKU-1"));
     assert.ok(classicRcpPdf.includes("M-Pesa Receipt #"));
     assert.ok(classicRcpPdf.includes("Thank you for your business"));
   });

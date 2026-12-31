@@ -40,10 +40,17 @@ function installFakeBrowserWindow(opts?: { tauri?: boolean }) {
   return { localStorage, sessionStorage };
 }
 
+type ScaceApiModule = typeof import("../src/lib/scaceApi");
+
+function loadFreshScaceApi(tag: string): Promise<ScaceApiModule> {
+  const url = `../src/lib/scaceApi.ts?reload=${tag}`;
+  return import(url) as Promise<ScaceApiModule>;
+}
+
 describe("production web session persistence", () => {
   it("persists token in localStorage when rememberMe=true and survives simulated reload", async () => {
     const { localStorage, sessionStorage } = installFakeBrowserWindow();
-    const mod1 = await import(`../src/lib/scaceApi.ts?reload=remember1`);
+    const mod1 = await loadFreshScaceApi("remember1");
     mod1.setWebSessionToken("tok_remember_123", true);
 
     assert.equal(localStorage.getItem(mod1.WEB_SESSION_TOKEN_KEY), "tok_remember_123");
@@ -51,7 +58,7 @@ describe("production web session persistence", () => {
     assert.equal(mod1.hasWebSessionToken(), true);
 
     // Simulate full page reload by importing a fresh module instance with empty in-memory cache
-    const mod2 = await import(`../src/lib/scaceApi.ts?reload=remember2`);
+    const mod2 = await loadFreshScaceApi("remember2");
     assert.equal(mod2.hasWebSessionToken(), true);
     assert.equal(mod2.getWebSessionToken(), "tok_remember_123");
 
@@ -62,7 +69,7 @@ describe("production web session persistence", () => {
 
   it("persists token in sessionStorage when rememberMe=false and clears opposite storage", async () => {
     const { localStorage, sessionStorage } = installFakeBrowserWindow();
-    const mod1 = await import(`../src/lib/scaceApi.ts?reload=session1`);
+    const mod1 = await loadFreshScaceApi("session1");
     mod1.setWebSessionToken("tok_old", true);
     assert.equal(localStorage.getItem(mod1.WEB_SESSION_TOKEN_KEY), "tok_old");
 
@@ -71,7 +78,7 @@ describe("production web session persistence", () => {
     assert.equal(sessionStorage.getItem(mod1.WEB_SESSION_TOKEN_KEY), "tok_session_456");
 
     // Simulate same-tab page reload
-    const mod2 = await import(`../src/lib/scaceApi.ts?reload=session2`);
+    const mod2 = await loadFreshScaceApi("session2");
     assert.equal(mod2.getWebSessionToken(), "tok_session_456");
 
     mod2.clearWebSessionToken();
@@ -80,7 +87,7 @@ describe("production web session persistence", () => {
 
   it("does not read from or write to Web Storage on Tauri desktop builds", async () => {
     const { localStorage, sessionStorage } = installFakeBrowserWindow({ tauri: true });
-    const mod = await import(`../src/lib/scaceApi.ts?reload=tauri1`);
+    const mod = await loadFreshScaceApi("tauri1");
     mod.setWebSessionToken("tok_should_not_persist", true);
 
     assert.equal(localStorage.getItem(mod.WEB_SESSION_TOKEN_KEY), null);
