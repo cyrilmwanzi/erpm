@@ -297,34 +297,20 @@ export class OAuthProviderService {
               `Primary OAuth signing key ${existing.kid} could not be decrypted with current key material; rotating to a fresh primary key.`,
             );
             try {
-              const updateMany = (
-                this.prismaService.raw.authSigningKey as {
-                  updateMany?: (args: {
-                    where: { kid: string };
-                    data: { isPrimary: boolean };
-                  }) => Promise<unknown>;
-                }
-              ).updateMany;
-              if (typeof updateMany === "function") {
-                await updateMany.call(this.prismaService.raw.authSigningKey, {
+              const authSigningKey = this.prismaService.raw.authSigningKey;
+              if (typeof authSigningKey.updateMany === "function") {
+                await authSigningKey.updateMany({
                   where: { kid: existing.kid },
                   data: { isPrimary: false },
                 });
-              } else {
-                const update = (
-                  this.prismaService.raw.authSigningKey as {
-                    update?: (args: {
-                      where: { id: string };
-                      data: { isPrimary: boolean };
-                    }) => Promise<unknown>;
-                  }
-                ).update;
-                if (typeof update === "function" && existing.id) {
-                  await update.call(this.prismaService.raw.authSigningKey, {
-                    where: { id: existing.id },
-                    data: { isPrimary: false },
-                  });
-                }
+              } else if (
+                typeof authSigningKey.update === "function" &&
+                existing.id
+              ) {
+                await authSigningKey.update({
+                  where: { id: existing.id },
+                  data: { isPrimary: false },
+                });
               }
             } catch {
               // Non-fatal: still create a fresh primary key or fall back cleanly.
