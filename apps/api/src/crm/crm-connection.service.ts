@@ -548,6 +548,7 @@ export class CrmConnectionService {
       );
     }
 
+    const stalePendingCutoff = new Date(Date.now() - 5 * 60 * 1000);
     const candidateOrgs = await this.prismaService.raw.organization.findMany({
       where: {
         OR: [
@@ -562,6 +563,15 @@ export class CrmConnectionService {
                     CrmProvisioningStatus.FAILED,
                   ],
                 },
+              },
+            },
+          },
+          {
+            crmConnection: {
+              is: {
+                connectionMode: CrmConnectionMode.PLATFORM_MANAGED,
+                provisioningStatus: CrmProvisioningStatus.PENDING,
+                lastProvisionAttemptAt: { lt: stalePendingCutoff },
               },
             },
           },

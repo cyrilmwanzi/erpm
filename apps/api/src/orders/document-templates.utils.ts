@@ -16,28 +16,36 @@ export const DOCUMENT_TEMPLATE_LABELS: Record<DocumentTemplateId, string> = {
 
 /**
  * Restricts inline HTML previews so external scripts, frames, and arbitrary
- * resources cannot execute while allowing safe HTTPS or raster data-URI logos
- * and signatures.
+ * resources cannot execute while allowing safe RustFS / HTTPS image assets.
  */
 export const DOCUMENT_HTML_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:";
+  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: http:";
 
-export const MAX_DOCUMENT_ASSET_DATA_URI_LENGTH = 260_000;
+const MAX_DOCUMENT_ASSET_URL_LENGTH = 1024;
+const RUSTFS_ASSET_PATH_REGEX = /^\/api\/v1\/storage\/assets\/[A-Za-z0-9_-]{6,128}$/;
 
 export function sanitizeDocumentAssetUrl(
   raw: string | null | undefined,
 ): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (
-    /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
-  ) {
-    return trimmed.length <= MAX_DOCUMENT_ASSET_DATA_URI_LENGTH ? trimmed : null;
+  if (!trimmed || trimmed.length > MAX_DOCUMENT_ASSET_URL_LENGTH) return null;
+  if (trimmed.toLowerCase().startsWith("data:")) return null;
+  if (RUSTFS_ASSET_PATH_REGEX.test(trimmed)) {
+    return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" ? parsed.toString() : null;
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    if (
+      parsed.protocol === "http:" &&
+      RUSTFS_ASSET_PATH_REGEX.test(parsed.pathname)
+    ) {
+      return parsed.toString();
+    }
+    return null;
   } catch {
     return null;
   }
@@ -56,10 +64,17 @@ export function isValidDocumentTemplateId(
 const optionalTrimmedString = (max: number) =>
   z.string().trim().max(max).nullable().optional();
 
+const safeObjectIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{6,128}$/)
+  .nullable()
+  .optional();
+
 const safeAssetUrlSchema = z
   .string()
   .trim()
-  .max(MAX_DOCUMENT_ASSET_DATA_URI_LENGTH)
+  .max(MAX_DOCUMENT_ASSET_URL_LENGTH)
   .nullable()
   .optional()
   .refine(
@@ -69,7 +84,7 @@ const safeAssetUrlSchema = z
     },
     {
       message:
-        "Asset URL must use https:// or a PNG/JPEG/WEBP/GIF base64 data URI within 260 KB.",
+        "Asset must be uploaded via RustFS storage (base64 data URIs are not permitted).",
     },
   );
 
@@ -85,6 +100,7 @@ export const organizationDocumentSettingsSchema = z.object({
   brand: z
     .object({
       logoUrl: safeAssetUrlSchema,
+      logoObjectId: safeObjectIdSchema,
       slogan: optionalTrimmedString(200),
       website: optionalTrimmedString(200),
       phone: optionalTrimmedString(64),
@@ -109,6 +125,7 @@ export const organizationDocumentSettingsSchema = z.object({
       name: optionalTrimmedString(120),
       title: optionalTrimmedString(120),
       imageUrl: safeAssetUrlSchema,
+      imageObjectId: safeObjectIdSchema,
     })
     .optional(),
 });
@@ -122,6 +139,7 @@ export interface NormalizedOrganizationDocumentSettings {
   defaultReceiptTemplate: DocumentTemplateId;
   brand: {
     logoUrl: string | null;
+    logoObjectId: string | null;
     slogan: string | null;
     website: string | null;
     phone: string | null;
@@ -142,6 +160,7 @@ export interface NormalizedOrganizationDocumentSettings {
     name: string | null;
     title: string | null;
     imageUrl: string | null;
+    imageObjectId: string | null;
   };
 }
 
@@ -151,6 +170,7 @@ export const DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS: NormalizedOrganizationDocum
     defaultReceiptTemplate: "classic",
     brand: {
       logoUrl: null,
+      logoObjectId: null,
       slogan: null,
       website: null,
       phone: null,
@@ -171,6 +191,7 @@ export const DEFAULT_ORGANIZATION_DOCUMENT_SETTINGS: NormalizedOrganizationDocum
       name: null,
       title: null,
       imageUrl: null,
+      imageObjectId: null,
     },
   };
 
@@ -205,9 +226,15 @@ export function normalizeOrganizationDocumentSettings(
       ? (obj.signature as Record<string, unknown>)
       : {};
 
+  const logoObjectId = cleanStr(b.logoObjectId);
   const safeLogo =
     sanitizeDocumentAssetUrl(cleanStr(b.logoUrl)) ??
+    (logoObjectId ? `/api/v1/storage/assets/${logoObjectId}` : null) ??
     sanitizeDocumentAssetUrl(fallbackLogoUrl ?? null);
+  const signatureObjectId = cleanStr(sig.imageObjectId);
+  const safeSignatureUrl =
+    sanitizeDocumentAssetUrl(cleanStr(sig.imageUrl)) ??
+    (signatureObjectId ? `/api/v1/storage/assets/${signatureObjectId}` : null);
 
   return {
     defaultInvoiceTemplate: isValidDocumentTemplateId(
@@ -222,6 +249,7 @@ export function normalizeOrganizationDocumentSettings(
       : "classic",
     brand: {
       logoUrl: safeLogo,
+      logoObjectId,
       slogan: cleanStr(b.slogan),
       website: cleanStr(b.website),
       phone: cleanStr(b.phone),
@@ -247,7 +275,8 @@ export function normalizeOrganizationDocumentSettings(
     signature: {
       name: cleanStr(sig.name),
       title: cleanStr(sig.title),
-      imageUrl: sanitizeDocumentAssetUrl(cleanStr(sig.imageUrl)),
+      imageUrl: safeSignatureUrl,
+      imageObjectId: signatureObjectId,
     },
   };
 }
@@ -267,6 +296,10 @@ export function mergeOrganizationDocumentSettings(
         patch.brand?.logoUrl !== undefined
           ? sanitizeDocumentAssetUrl(cleanStr(patch.brand.logoUrl))
           : base.brand.logoUrl,
+      logoObjectId:
+        patch.brand?.logoObjectId !== undefined
+          ? cleanStr(patch.brand.logoObjectId)
+          : base.brand.logoObjectId,
       slogan:
         patch.brand?.slogan !== undefined
           ? cleanStr(patch.brand.slogan)
@@ -338,6 +371,10 @@ export function mergeOrganizationDocumentSettings(
         patch.signature?.imageUrl !== undefined
           ? sanitizeDocumentAssetUrl(cleanStr(patch.signature.imageUrl))
           : base.signature.imageUrl,
+      imageObjectId:
+        patch.signature?.imageObjectId !== undefined
+          ? cleanStr(patch.signature.imageObjectId)
+          : base.signature.imageObjectId,
     },
   };
 }

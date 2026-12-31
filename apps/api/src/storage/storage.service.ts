@@ -907,6 +907,57 @@ export class StorageService {
     };
   }
 
+  async downloadPublicAsset(objectId: string) {
+    const cleanId = (objectId ?? "").trim();
+    if (!cleanId) {
+      throw new NotFoundException("Asset not found.");
+    }
+
+    const record = await this.prismaService.raw.storedObject.findFirst({
+      where: {
+        id: cleanId,
+        status: StoredObjectStatus.READY,
+        entityType: {
+          in: [StorageEntityType.ORGANIZATION, StorageEntityType.ITEM],
+        },
+        tags: {
+          has: "public-asset",
+        },
+      },
+    });
+
+    if (!record) {
+      throw new NotFoundException("Asset not found.");
+    }
+
+    const allowedImageMimes = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+    ]);
+    const mime = (record.mimeType ?? "").toLowerCase();
+    if (!allowedImageMimes.has(mime)) {
+      throw new NotFoundException("Asset not found.");
+    }
+
+    const streamResult = await this.rustfsService.getObjectStream(
+      record.bucket,
+      record.objectKey,
+    );
+
+    return {
+      body: streamResult.body,
+      contentType: mime,
+      contentLength:
+        Number(record.sizeBytes) > 0
+          ? Number(record.sizeBytes)
+          : streamResult.contentLength,
+      contentDisposition: buildContentDisposition(record.originalName, "inline"),
+      etag: record.etag ?? streamResult.etag,
+    };
+  }
+
   async updateObject(
     tenant: AuthenticatedOrganization,
     objectId: string,

@@ -106,18 +106,27 @@ export class SystemCrmController {
     }
 
     const { search, status, limit, cursor } = parsed.data;
-    const where: Record<string, unknown> = {};
+    const andConditions: Array<Record<string, unknown>> = [];
     if (search) {
-      where.OR = [
-        { name: { contains: search, mode: "insensitive" } },
-        { slug: { contains: search, mode: "insensitive" } },
-      ];
+      andConditions.push({
+        OR: [
+          { name: { contains: search, mode: "insensitive" } },
+          { slug: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
     if (status === CrmProvisioningStatus.NOT_PROVISIONED) {
-      where.crmConnection = { is: null };
+      andConditions.push({
+        OR: [
+          { crmConnection: { is: null } },
+          { crmConnection: { is: { provisioningStatus: CrmProvisioningStatus.NOT_PROVISIONED } } },
+        ],
+      });
     } else if (status) {
-      where.crmConnection = { is: { provisioningStatus: status } };
+      andConditions.push({ crmConnection: { is: { provisioningStatus: status } } });
     }
+    const where: Record<string, unknown> =
+      andConditions.length > 0 ? { AND: andConditions } : {};
 
     const rows = await this.prismaService.raw.organization.findMany({
       where,

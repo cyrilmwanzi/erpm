@@ -20,6 +20,7 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
+import { CustomerMatesSettingsPanel } from '@/components/erp/CustomerMatesSettingsPanel';
 import { DocumentTemplatesSettingsPanel } from '@/components/erp/DocumentTemplatesSettingsPanel';
 import {
   type ExpiryEnforcementMode,
@@ -32,7 +33,6 @@ import { useAuth } from '@/lib/auth-context';
 import {
   DEFAULT_DOCUMENT_SETTINGS,
   type OrganizationDocumentSettings,
-  validateDocumentAssetUrlInput,
 } from '@/lib/document-templates';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
@@ -198,13 +198,6 @@ export function WorkspaceSettingsPage() {
     e.preventDefault();
     if (!canUpdateSettings) {
       toast.error('Insufficient permissions to modify organization settings.');
-      return;
-    }
-    const logoUrlError = validateDocumentAssetUrlInput(documentSettings.brand.logoUrl ?? '');
-    const sigUrlError = validateDocumentAssetUrlInput(documentSettings.signature.imageUrl ?? '');
-    if (logoUrlError || sigUrlError) {
-      setActiveTab('documents');
-      toast.error(logoUrlError || sigUrlError || 'Fix invalid document image URLs before saving.');
       return;
     }
     setSaving(true);
@@ -444,6 +437,7 @@ export function WorkspaceSettingsPage() {
               <TabsTrigger value="accounting">Accounting & Inventory</TabsTrigger>
               <TabsTrigger value="documents">Document Templates</TabsTrigger>
               <TabsTrigger value="prefixes">Prefixes & Integrations</TabsTrigger>
+              <TabsTrigger value="crm">CustomerMates CRM</TabsTrigger>
               <TabsTrigger value="security">Stock Freeze & Reset</TabsTrigger>
             </TabsList>
 
@@ -875,6 +869,8 @@ export function WorkspaceSettingsPage() {
                 onChange={setDocumentSettings}
                 organizationName={companyName || organization?.name || 'Scace'}
                 currency={currency}
+                session={session}
+                organizationId={organization?.id}
                 disabled={!canUpdateSettings || saving}
               />
             </TabsContent>
@@ -977,6 +973,10 @@ export function WorkspaceSettingsPage() {
               </div>
             </TabsContent>
 
+            <TabsContent value="crm" className="p-5">
+              <CustomerMatesSettingsPanel session={session} organizationId={organization?.id} />
+            </TabsContent>
+
             <TabsContent value="security" className="p-5 space-y-5">
               <div className="p-4 rounded-[6px] border border-status-error/30 bg-status-error-bg/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1045,21 +1045,23 @@ export function WorkspaceSettingsPage() {
             </TabsContent>
           </Tabs>
 
-          <div className="px-5 py-3 border-t border-border bg-surface-subtle/60 flex items-center justify-end gap-2">
-            <Button
-              type="submit"
-              size="sm"
-              disabled={saving || loading}
-              className="rounded-[4px] gap-1.5 text-xs"
-            >
-              {saving ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Save className="size-3.5" />
-              )}
-              <span>Save Settings</span>
-            </Button>
-          </div>
+          {activeTab !== 'crm' && (
+            <div className="px-5 py-3 border-t border-border bg-surface-subtle/60 flex items-center justify-end gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={saving || loading}
+                className="rounded-[4px] gap-1.5 text-xs"
+              >
+                {saving ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Save className="size-3.5" />
+                )}
+                <span>Save Settings</span>
+              </Button>
+            </div>
+          )}
         </form>
       )}
     </div>

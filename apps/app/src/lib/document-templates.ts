@@ -26,13 +26,15 @@ export const DOCUMENT_TEMPLATE_OPTIONS: readonly DocumentTemplateOption[] = [
   },
 ] as const;
 
-export const MAX_DOCUMENT_ASSET_DATA_URI_LENGTH = 260_000;
+const MAX_DOCUMENT_ASSET_URL_LENGTH = 1024;
+const RUSTFS_ASSET_PATH_REGEX = /^\/api\/v1\/storage\/assets\/[A-Za-z0-9_-]{6,128}$/;
 
 export interface OrganizationDocumentSettings {
   defaultInvoiceTemplate: DocumentTemplateId;
   defaultReceiptTemplate: DocumentTemplateId;
   brand: {
     logoUrl: string | null;
+    logoObjectId: string | null;
     slogan: string | null;
     website: string | null;
     phone: string | null;
@@ -53,6 +55,7 @@ export interface OrganizationDocumentSettings {
     name: string | null;
     title: string | null;
     imageUrl: string | null;
+    imageObjectId: string | null;
   };
 }
 
@@ -61,6 +64,7 @@ export const DEFAULT_DOCUMENT_SETTINGS: OrganizationDocumentSettings = {
   defaultReceiptTemplate: 'classic',
   brand: {
     logoUrl: null,
+    logoObjectId: null,
     slogan: null,
     website: null,
     phone: null,
@@ -81,6 +85,7 @@ export const DEFAULT_DOCUMENT_SETTINGS: OrganizationDocumentSettings = {
     name: null,
     title: null,
     imageUrl: null,
+    imageObjectId: null,
   },
 };
 
@@ -102,38 +107,22 @@ export function getDocumentTemplateLabel(id: DocumentTemplateId): string {
 export function sanitizeDocumentAssetUrl(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-    return trimmed.length <= MAX_DOCUMENT_ASSET_DATA_URI_LENGTH ? trimmed : null;
+  if (!trimmed || trimmed.length > MAX_DOCUMENT_ASSET_URL_LENGTH) return null;
+  if (trimmed.toLowerCase().startsWith('data:')) return null;
+  if (RUSTFS_ASSET_PATH_REGEX.test(trimmed)) {
+    return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-export function validateDocumentAssetUrlInput(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('data:')) {
-    if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-      return 'Only PNG, JPEG, WEBP, or GIF base64 image data URIs are allowed.';
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
     }
-    if (trimmed.length > MAX_DOCUMENT_ASSET_DATA_URI_LENGTH) {
-      return 'Embedded image exceeds the 260 KB limit. Use an HTTPS image URL instead.';
-    }
-    return null;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') {
-      return 'Image URL must start with https:// or be an uploaded PNG/JPEG/WEBP/GIF image.';
+    if (parsed.protocol === 'http:' && RUSTFS_ASSET_PATH_REGEX.test(parsed.pathname)) {
+      return parsed.toString();
     }
     return null;
   } catch {
-    return 'Enter a valid https:// URL or upload an image file.';
+    return null;
   }
 }
 
@@ -159,6 +148,9 @@ export function normalizeClientDocumentSettings(raw: unknown): OrganizationDocum
       ? (obj.signature as Record<string, unknown>)
       : {};
 
+  const logoObjectId = cleanStr(b.logoObjectId);
+  const signatureObjectId = cleanStr(sig.imageObjectId);
+
   return {
     defaultInvoiceTemplate: isValidDocumentTemplateId(obj.defaultInvoiceTemplate)
       ? obj.defaultInvoiceTemplate
@@ -167,7 +159,10 @@ export function normalizeClientDocumentSettings(raw: unknown): OrganizationDocum
       ? obj.defaultReceiptTemplate
       : 'classic',
     brand: {
-      logoUrl: sanitizeDocumentAssetUrl(cleanStr(b.logoUrl)),
+      logoUrl:
+        sanitizeDocumentAssetUrl(cleanStr(b.logoUrl)) ??
+        (logoObjectId ? `/api/v1/storage/assets/${logoObjectId}` : null),
+      logoObjectId,
       slogan: cleanStr(b.slogan),
       website: cleanStr(b.website),
       phone: cleanStr(b.phone),
@@ -193,7 +188,10 @@ export function normalizeClientDocumentSettings(raw: unknown): OrganizationDocum
     signature: {
       name: cleanStr(sig.name),
       title: cleanStr(sig.title),
-      imageUrl: sanitizeDocumentAssetUrl(cleanStr(sig.imageUrl)),
+      imageUrl:
+        sanitizeDocumentAssetUrl(cleanStr(sig.imageUrl)) ??
+        (signatureObjectId ? `/api/v1/storage/assets/${signatureObjectId}` : null),
+      imageObjectId: signatureObjectId,
     },
   };
 }

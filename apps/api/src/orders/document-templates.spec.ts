@@ -103,14 +103,22 @@ const sampleReceipt: PrintableReceiptDocument = {
 };
 
 describe("document-templates.utils", () => {
-  it("accepts https and raster base64 data URIs while rejecting unsafe URLs", () => {
+  it("accepts RustFS asset URLs and https URLs while rejecting base64 data URIs and unsafe URLs", () => {
     assert.equal(
       sanitizeDocumentAssetUrl("https://cdn.example.com/logo.png"),
       "https://cdn.example.com/logo.png",
     );
     assert.equal(
+      sanitizeDocumentAssetUrl("/api/v1/storage/assets/obj_abc123456"),
+      "/api/v1/storage/assets/obj_abc123456",
+    );
+    assert.equal(
+      sanitizeDocumentAssetUrl("http://localhost:4000/api/v1/storage/assets/obj_abc123456"),
+      "http://localhost:4000/api/v1/storage/assets/obj_abc123456",
+    );
+    assert.equal(
       sanitizeDocumentAssetUrl("data:image/png;base64,iVBORw0KGgo="),
-      "data:image/png;base64,iVBORw0KGgo=",
+      null,
     );
     assert.equal(sanitizeDocumentAssetUrl("javascript:alert(1)"), null);
     assert.equal(sanitizeDocumentAssetUrl("http://insecure.example.com/a.png"), null);

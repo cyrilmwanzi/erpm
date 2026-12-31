@@ -19,6 +19,8 @@ export interface AuthUser {
   emailVerified?: boolean;
   avatarUrl?: string | null;
   role?: string;
+  platformRole?: string;
+  isSystemAdmin?: boolean;
 }
 
 export interface AuthOrganization {
@@ -677,6 +679,7 @@ interface RawMeResponse {
     image?: string | null;
     role?: string;
     platformRole?: string;
+    isSystemAdmin?: boolean;
   };
   activeOrganizationId?: string | null;
   activePermissions?: Record<string, string[]> | null;
@@ -827,6 +830,10 @@ function hydrateIdentityFromMe(
           : {}),
         avatarUrl: meRes.user.image ?? fallback?.user?.avatarUrl ?? null,
         role: resolvedRole,
+        ...(meRes.user.platformRole ? { platformRole: meRes.user.platformRole } : {}),
+        ...(typeof meRes.user.isSystemAdmin === 'boolean'
+          ? { isSystemAdmin: meRes.user.isSystemAdmin }
+          : {}),
       }
     : (fallback?.user ?? {
         id: 'user_unknown',

@@ -11,11 +11,12 @@ import {
   SheetTitle,
 } from '@scace/ui/sheet';
 import { Switch } from '@scace/ui/switch';
-import { AlertCircle, ImageOff, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, ImageOff, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import type { AuthSession } from '@/lib/auth';
 import { formatCurrency } from '@/lib/erp-logic';
+import { uploadPublicImageAsset } from '@/lib/storage-api';
 import {
   createVariantPriceBookRule,
   deleteVariantPriceBookRule,
@@ -75,6 +76,8 @@ export function VariantInspectorDrawer({
   const [saving, setSaving] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [imageError, setImageError] = React.useState(false);
+  const [uploadingImage, setUploadingImage] = React.useState(false);
+  const imageInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const [sku, setSku] = React.useState('');
   const [name, setName] = React.useState('');
@@ -178,7 +181,7 @@ export function VariantInspectorDrawer({
       return;
     }
     if (imageUrl.trim() && !getDisplayImageUrl(imageUrl)) {
-      setFormError('Image URL must use https://, http://, or a relative / path.');
+      setFormError('Variant image must be uploaded via storage.');
       return;
     }
 
@@ -366,41 +369,102 @@ export function VariantInspectorDrawer({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="var-image" className="text-xs">
-                  Image URL
-                </Label>
-                <Input
-                  id="var-image"
-                  value={imageUrl}
-                  disabled={!canEdit}
-                  onChange={(e) => {
-                    setImageUrl(e.target.value);
-                    setImageError(false);
-                  }}
-                  placeholder="https://... or /assets/..."
-                  className="h-8 text-xs rounded-[4px]"
-                />
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs">Variant Image</Label>
+                <div className="flex items-center gap-3 pt-0.5">
+                  <div className="size-14 rounded-[4px] border border-border bg-surface-subtle flex items-center justify-center overflow-hidden shrink-0">
+                    {safePreviewUrl && !imageError ? (
+                      <img
+                        src={safePreviewUrl}
+                        alt={name || variant.name}
+                        referrerPolicy="no-referrer"
+                        onError={() => setImageError(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <ImageOff className="size-4 text-muted-foreground" />
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file || !session || !canEdit) return;
+                          setUploadingImage(true);
+                          setFormError(null);
+                          void uploadPublicImageAsset(session, file, {
+                            entityType: 'ITEM',
+                            entityId: variant.id,
+                            purpose: 'variant-image',
+                          })
+                            .then((uploaded) => {
+                              setImageUrl(uploaded.assetUrl);
+                              setImageError(false);
+                              toast.success(
+                                'Image uploaded to storage. Click Save Variant to apply.',
+                              );
+                            })
+                            .catch((err) => {
+                              setFormError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Failed to upload variant image.',
+                              );
+                            })
+                            .finally(() => setUploadingImage(false));
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!canEdit || uploadingImage || !session}
+                        className="h-8 rounded-[4px] gap-1.5 text-xs"
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        {uploadingImage ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="size-3.5" />
+                        )}
+                        <span>
+                          {uploadingImage
+                            ? 'Uploading...'
+                            : safePreviewUrl
+                              ? 'Replace Image'
+                              : 'Upload Image'}
+                        </span>
+                      </Button>
+                      {safePreviewUrl && canEdit ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={uploadingImage}
+                          className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                          onClick={() => {
+                            setImageUrl('');
+                            setImageError(false);
+                          }}
+                        >
+                          <X className="size-3.5" />
+                          <span>Remove</span>
+                        </Button>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Stored in RustFS (PNG, JPEG, WEBP, GIF up to 5 MB). Shown in the ERP matrix
+                      and POS picker.
+                    </p>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-3 pt-1">
-              <div className="size-14 rounded-[4px] border border-border bg-surface-subtle flex items-center justify-center overflow-hidden shrink-0">
-                {safePreviewUrl && !imageError ? (
-                  <img
-                    src={safePreviewUrl}
-                    alt={name || variant.name}
-                    referrerPolicy="no-referrer"
-                    onError={() => setImageError(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <ImageOff className="size-4 text-muted-foreground" />
-                )}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Shown in the ERP matrix grid and dynamically in the POS picker when this variant is
-                selected.
-              </p>
             </div>
           </section>
 

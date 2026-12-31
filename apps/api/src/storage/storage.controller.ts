@@ -15,6 +15,7 @@ import {
 import type { MultipartValue } from "@fastify/multipart";
 import { StorageEntityType, StoredObjectStatus } from "@scace/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
 import { z } from "zod";
 import {
   CurrentOrganization,
@@ -384,5 +385,33 @@ export class StorageController {
     @Req() req: FastifyRequest,
   ) {
     return this.storageService.deleteObject(tenant, objectId, req.ip);
+  }
+}
+
+@Controller("api/v1/storage/assets")
+@AllowAnonymous()
+export class PublicStorageAssetsController {
+  constructor(
+    @Inject(StorageService) private readonly storageService: StorageService,
+  ) {}
+
+  @Get(":objectId")
+  async streamPublicAsset(
+    @Param("objectId") objectId: string,
+    @Res() reply: FastifyReply,
+  ) {
+    const result = await this.storageService.downloadPublicAsset(objectId);
+
+    reply.header("Content-Type", result.contentType);
+    reply.header("Content-Length", String(result.contentLength));
+    reply.header("Content-Disposition", result.contentDisposition);
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Cross-Origin-Resource-Policy", "cross-origin");
+    reply.header("Cache-Control", "public, max-age=86400, immutable");
+    if (result.etag) {
+      reply.header("ETag", result.etag);
+    }
+
+    return reply.send(result.body);
   }
 }

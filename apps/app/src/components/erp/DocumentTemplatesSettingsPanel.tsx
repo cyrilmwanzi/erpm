@@ -2,18 +2,19 @@ import { Button } from '@scace/ui/button';
 import { Input } from '@scace/ui/input';
 import { Label } from '@scace/ui/label';
 import { Textarea } from '@scace/ui/textarea';
-import { Check, FileText, ImageOff, Receipt, Upload, X } from 'lucide-react';
+import { Check, FileText, ImageOff, Loader2, Receipt, Upload, X } from 'lucide-react';
 import * as React from 'react';
+import { toast } from 'sonner';
+import type { AuthSession } from '@/lib/auth';
 import {
   buildSampleDocumentPreviewHtml,
   DOCUMENT_TEMPLATE_OPTIONS,
   type DocumentTemplateId,
   getDocumentTemplateLabel,
-  MAX_DOCUMENT_ASSET_DATA_URI_LENGTH,
   type OrganizationDocumentSettings,
   sanitizeDocumentAssetUrl,
-  validateDocumentAssetUrlInput,
 } from '@/lib/document-templates';
+import { uploadPublicImageAsset } from '@/lib/storage-api';
 import { cn } from '@/lib/utils';
 
 export interface DocumentTemplatesSettingsPanelProps {
@@ -21,12 +22,12 @@ export interface DocumentTemplatesSettingsPanelProps {
   onChange: (next: OrganizationDocumentSettings) => void;
   organizationName: string;
   currency: string;
+  session: AuthSession | null;
+  organizationId?: string;
   disabled?: boolean;
   logoError?: string | null;
   signatureError?: string | null;
 }
-
-const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 function TemplateWireframe({ id }: { id: DocumentTemplateId }) {
   if (id === 'editorial_bar') {
@@ -151,19 +152,19 @@ export function DocumentTemplatesSettingsPanel({
   onChange,
   organizationName,
   currency,
+  session,
+  organizationId,
   disabled = false,
   logoError,
   signatureError,
 }: DocumentTemplatesSettingsPanelProps) {
   const [previewKind, setPreviewKind] = React.useState<'invoice' | 'receipt'>('invoice');
   const [uploadError, setUploadError] = React.useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = React.useState(false);
+  const [uploadingSignature, setUploadingSignature] = React.useState(false);
 
   const logoInputRef = React.useRef<HTMLInputElement | null>(null);
   const signatureInputRef = React.useRef<HTMLInputElement | null>(null);
-
-  const effectiveLogoError = logoError ?? validateDocumentAssetUrlInput(value.brand.logoUrl ?? '');
-  const effectiveSigError =
-    signatureError ?? validateDocumentAssetUrlInput(value.signature.imageUrl ?? '');
 
   const activePreviewTemplate =
     previewKind === 'invoice' ? value.defaultInvoiceTemplate : value.defaultReceiptTemplate;
@@ -180,28 +181,33 @@ export function DocumentTemplatesSettingsPanel({
     [previewKind, activePreviewTemplate, value, organizationName, currency],
   );
 
-  const handleImageUpload = (file: File | undefined, onLoaded: (dataUri: string) => void) => {
+  const handleRustfsImageUpload = async (file: File | undefined, purpose: 'logo' | 'signature') => {
     setUploadError(null);
     if (!file) return;
-    if (!ALLOWED_IMAGE_MIME.has(file.type.toLowerCase())) {
-      setUploadError('Please choose a PNG, JPEG, WEBP, or GIF image file.');
+    if (!session) {
+      setUploadError('Sign in to upload images to storage.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!result) {
-        setUploadError('Could not read the selected image file.');
-        return;
+    const setBusy = purpose === 'logo' ? setUploadingLogo : setUploadingSignature;
+    setBusy(true);
+    try {
+      const uploaded = await uploadPublicImageAsset(session, file, {
+        entityType: 'ORGANIZATION',
+        entityId: organizationId ?? session.organization?.id ?? null,
+        purpose,
+      });
+      if (purpose === 'logo') {
+        updateBrand({ logoUrl: uploaded.assetUrl, logoObjectId: uploaded.objectId });
+        toast.success('Logo uploaded to storage. Click Save Settings to apply.');
+      } else {
+        updateSignature({ imageUrl: uploaded.assetUrl, imageObjectId: uploaded.objectId });
+        toast.success('Signature uploaded to storage. Click Save Settings to apply.');
       }
-      if (result.length > MAX_DOCUMENT_ASSET_DATA_URI_LENGTH) {
-        setUploadError('Selected image is too large (max ~190 KB file). Use an HTTPS URL instead.');
-        return;
-      }
-      onLoaded(result);
-    };
-    reader.onerror = () => setUploadError('Failed to read the selected image file.');
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to upload image to storage.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const updateBrand = (patch: Partial<OrganizationDocumentSettings['brand']>) => {
@@ -352,37 +358,22 @@ export function DocumentTemplatesSettingsPanel({
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-start gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <AssetPreviewBox
               url={value.brand.logoUrl}
               alt="Organization logo preview"
-              invalid={Boolean(effectiveLogoError)}
+              invalid={Boolean(logoError)}
             />
             <div className="flex-1 space-y-1.5 min-w-0">
-              <Label htmlFor="doc-brand-logo" className="text-xs">
-                Logo Image URL (HTTPS or uploaded PNG/JPEG/WEBP/GIF)
-              </Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="doc-brand-logo"
-                  value={value.brand.logoUrl ?? ''}
-                  onChange={(e) => updateBrand({ logoUrl: e.target.value || null })}
-                  placeholder="https://cdn.example.com/logo.png"
-                  disabled={disabled}
-                  className={cn(
-                    'h-9 rounded-[4px] text-xs font-mono',
-                    effectiveLogoError && 'border-status-error',
-                  )}
-                />
+              <Label className="text-xs">Organization Logo</Label>
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={logoInputRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(e) => {
-                    handleImageUpload(e.target.files?.[0], (dataUri) =>
-                      updateBrand({ logoUrl: dataUri }),
-                    );
+                    void handleRustfsImageUpload(e.target.files?.[0], 'logo');
                     e.target.value = '';
                   }}
                 />
@@ -390,30 +381,42 @@ export function DocumentTemplatesSettingsPanel({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={disabled}
+                  disabled={disabled || uploadingLogo || !session}
                   className="h-9 rounded-[4px] gap-1.5 text-xs whitespace-nowrap shrink-0"
                   onClick={() => logoInputRef.current?.click()}
                 >
-                  <Upload className="size-3.5" />
-                  <span>Upload</span>
+                  {uploadingLogo ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="size-3.5" />
+                  )}
+                  <span>
+                    {uploadingLogo
+                      ? 'Uploading...'
+                      : value.brand.logoUrl
+                        ? 'Replace Logo'
+                        : 'Upload Logo'}
+                  </span>
                 </Button>
                 {value.brand.logoUrl ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    disabled={disabled}
-                    className="h-9 px-2 text-muted-foreground hover:text-foreground shrink-0"
-                    onClick={() => updateBrand({ logoUrl: null })}
-                    aria-label="Clear logo"
+                    disabled={disabled || uploadingLogo}
+                    className="h-9 px-2.5 text-muted-foreground hover:text-foreground shrink-0 gap-1 text-xs"
+                    onClick={() => updateBrand({ logoUrl: null, logoObjectId: null })}
+                    aria-label="Remove logo"
                   >
                     <X className="size-3.5" />
+                    <span>Remove</span>
                   </Button>
                 ) : null}
               </div>
-              {effectiveLogoError ? (
-                <p className="text-[11px] text-status-error-fg">{effectiveLogoError}</p>
-              ) : null}
+              <p className="text-[11px] text-muted-foreground">
+                Stored securely in RustFS. PNG, JPEG, WEBP, or GIF up to 5 MB.
+              </p>
+              {logoError ? <p className="text-[11px] text-status-error-fg">{logoError}</p> : null}
             </div>
           </div>
 
@@ -655,37 +658,22 @@ export function DocumentTemplatesSettingsPanel({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-start gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <AssetPreviewBox
               url={value.signature.imageUrl}
               alt="Signature preview"
-              invalid={Boolean(effectiveSigError)}
+              invalid={Boolean(signatureError)}
             />
             <div className="flex-1 space-y-1.5 min-w-0">
-              <Label htmlFor="doc-sig-url" className="text-xs">
-                Signature Image URL (HTTPS or uploaded PNG/JPEG/WEBP/GIF)
-              </Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="doc-sig-url"
-                  value={value.signature.imageUrl ?? ''}
-                  onChange={(e) => updateSignature({ imageUrl: e.target.value || null })}
-                  placeholder="https://cdn.example.com/signature.png"
-                  disabled={disabled}
-                  className={cn(
-                    'h-9 rounded-[4px] text-xs font-mono',
-                    effectiveSigError && 'border-status-error',
-                  )}
-                />
+              <Label className="text-xs">Authorized Signature Image</Label>
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={signatureInputRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(e) => {
-                    handleImageUpload(e.target.files?.[0], (dataUri) =>
-                      updateSignature({ imageUrl: dataUri }),
-                    );
+                    void handleRustfsImageUpload(e.target.files?.[0], 'signature');
                     e.target.value = '';
                   }}
                 />
@@ -693,29 +681,43 @@ export function DocumentTemplatesSettingsPanel({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={disabled}
+                  disabled={disabled || uploadingSignature || !session}
                   className="h-9 rounded-[4px] gap-1.5 text-xs whitespace-nowrap shrink-0"
                   onClick={() => signatureInputRef.current?.click()}
                 >
-                  <Upload className="size-3.5" />
-                  <span>Upload</span>
+                  {uploadingSignature ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="size-3.5" />
+                  )}
+                  <span>
+                    {uploadingSignature
+                      ? 'Uploading...'
+                      : value.signature.imageUrl
+                        ? 'Replace Signature'
+                        : 'Upload Signature'}
+                  </span>
                 </Button>
                 {value.signature.imageUrl ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    disabled={disabled}
-                    className="h-9 px-2 text-muted-foreground hover:text-foreground shrink-0"
-                    onClick={() => updateSignature({ imageUrl: null })}
-                    aria-label="Clear signature"
+                    disabled={disabled || uploadingSignature}
+                    className="h-9 px-2.5 text-muted-foreground hover:text-foreground shrink-0 gap-1 text-xs"
+                    onClick={() => updateSignature({ imageUrl: null, imageObjectId: null })}
+                    aria-label="Remove signature"
                   >
                     <X className="size-3.5" />
+                    <span>Remove</span>
                   </Button>
                 ) : null}
               </div>
-              {effectiveSigError ? (
-                <p className="text-[11px] text-status-error-fg">{effectiveSigError}</p>
+              <p className="text-[11px] text-muted-foreground">
+                Stored securely in RustFS. PNG, JPEG, WEBP, or GIF up to 5 MB.
+              </p>
+              {signatureError ? (
+                <p className="text-[11px] text-status-error-fg">{signatureError}</p>
               ) : null}
             </div>
           </div>
