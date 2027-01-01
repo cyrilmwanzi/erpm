@@ -173,7 +173,7 @@ export class EnterpriseExceptionFilter implements ExceptionFilter {
           isOAuthTokenEndpoint
             ? 'Basic realm="scace-oauth"'
             : isMcpEndpoint
-              ? `Bearer resource_metadata="${resourceMetadataUrl}", scope="mcp:read mcp:stageDraft mcp:execute"`
+              ? `Bearer resource_metadata="${resourceMetadataUrl}", scope="mcp:read mcp:stageDraft mcp:execute mcp:undo mcp:configure"`
               : `Bearer resource_metadata="${resourceMetadataUrl}"`,
         );
       }

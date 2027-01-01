@@ -20,6 +20,7 @@ import {
   ShiftHandoverStatus,
   ShiftSwapRequestStatus,
   StaffShiftStatus,
+  StaffStatus,
   StockMovementType,
   StockTransferRequestStatus,
   StockTransferStatus,
@@ -37,12 +38,14 @@ import { ItemsService } from "../items/items.service.js";
 import { InventoryService } from "../locations/inventory.service.js";
 import { LocationsService } from "../locations/locations.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { OrganizationsService } from "../organizations/organizations.service.js";
 import { OrderPlanningService } from "../order-planning/order-planning.service.js";
 import { PurchaseOrdersService } from "../procurement/purchase-orders.service.js";
 import { SuppliersService } from "../procurement/suppliers.service.js";
 import { AvailabilityService } from "../staff/availability.service.js";
 import { ManagerApprovalsService } from "../staff/manager-approvals.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
+import { StaffService } from "../staff/staff.service.js";
 import { WorkItemsService } from "../work-items/work-items.service.js";
 import type {
   McpToolDefinition,
@@ -118,6 +121,12 @@ export class McpToolsService {
     @Optional()
     @Inject(PurchaseOrdersService)
     private readonly purchaseOrdersService?: PurchaseOrdersService,
+    @Optional()
+    @Inject(StaffService)
+    private readonly staffService?: StaffService,
+    @Optional()
+    @Inject(OrganizationsService)
+    private readonly organizationsService?: OrganizationsService,
   ) {
     this.registerAllTools();
   }
@@ -3478,6 +3487,571 @@ export class McpToolsService {
         };
       },
     });
+
+    // organization_get_details
+    const getOrgDetailsMcpSchema = z.object({});
+    this.register({
+      name: "organization_get_details",
+      category: "ORGANIZATION",
+      title: "Get Organization Details & Settings",
+      description:
+        "Retrieve the active organization profile, legal name, currency, timezone, fiscal year settings, storage quota, and member count.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { organizationSettings: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getOrgDetailsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getOrgDetailsMcpSchema, raw, "organization_get_details"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant): Promise<McpToolExecutionResult> => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        if (this.organizationsService) {
+          const details = await this.organizationsService.getActiveOrganizationDetails(tenant);
+          return { resultSummary: details as unknown as Record<string, unknown> };
+        }
+        const [org, settings] = await Promise.all([
+          this.prismaService.raw.organization.findUnique({
+            where: { id: orgId },
+            select: { id: true, name: true, slug: true, logo: true, createdAt: true, metadata: true },
+          }),
+          this.prismaService.raw.organizationSettings.findFirst({
+            where: { organizationId: orgId },
+          }),
+        ]);
+        return {
+          resultSummary: {
+            organization: org,
+            settings,
+          },
+        };
+      },
+    });
+
+    // organization_update_settings
+    const updateOrgSettingsMcpSchema = z.object({
+      companyLegalName: z.string().trim().min(1).max(200).optional(),
+      defaultCurrency: z.string().trim().min(3).max(8).optional(),
+      timezone: z.string().trim().min(1).max(64).optional(),
+      fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+      reason: z.string().trim().max(500).optional(),
+    });
+    this.register({
+      name: "organization_update_settings",
+      category: "ORGANIZATION",
+      title: "Update Organization Settings",
+      description:
+        "Update organization business settings including company legal name, default currency, timezone, and fiscal year start month. Supports undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { organizationSettings: ["update"] },
+      inputJsonSchema: zodToMcpJsonSchema(updateOrgSettingsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          updateOrgSettingsMcpSchema,
+          raw,
+          "organization_update_settings",
+        ),
+      preview: async (tenant) => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const cur = await this.prismaService.raw.organizationSettings.findFirst({
+          where: { organizationId: orgId },
+        });
+        return {
+          targetEntityType: "OrganizationSettings",
+          currentCompanyLegalName: cur?.companyLegalName ?? null,
+          currentDefaultCurrency: cur?.defaultCurrency ?? "USD",
+          currentTimezone: cur?.timezone ?? "UTC",
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof updateOrgSettingsMcpSchema>;
+        const cur = await this.prismaService.raw.organizationSettings.findFirst({
+          where: { organizationId: orgId },
+        });
+        const beforeSnapshot = {
+          settings: {
+            companyLegalName: cur?.companyLegalName ?? null,
+            defaultCurrency: cur?.defaultCurrency ?? "USD",
+            timezone: cur?.timezone ?? "UTC",
+            fiscalYearStartMonth: cur?.fiscalYearStartMonth ?? 1,
+          },
+        };
+        let res: unknown;
+        if (this.organizationsService) {
+          res = await this.organizationsService.updateSettings(tenant, data, ipAddress);
+        } else {
+          res = cur
+            ? await this.prismaService.raw.organizationSettings.update({
+                where: { id: cur.id },
+                data: {
+                  ...(data.companyLegalName !== undefined
+                    ? { companyLegalName: data.companyLegalName }
+                    : {}),
+                  ...(data.defaultCurrency !== undefined
+                    ? { defaultCurrency: data.defaultCurrency }
+                    : {}),
+                  ...(data.timezone !== undefined ? { timezone: data.timezone } : {}),
+                  ...(data.fiscalYearStartMonth !== undefined
+                    ? { fiscalYearStartMonth: data.fiscalYearStartMonth }
+                    : {}),
+                },
+              })
+            : await this.prismaService.raw.organizationSettings.create({
+                data: {
+                  organizationId: orgId,
+                  companyLegalName: data.companyLegalName ?? null,
+                  defaultCurrency: data.defaultCurrency ?? "USD",
+                  timezone: data.timezone ?? "UTC",
+                  fiscalYearStartMonth: data.fiscalYearStartMonth ?? 1,
+                },
+              });
+        }
+        return {
+          targetEntityType: "OrganizationSettings",
+          targetEntityId: cur?.id ?? orgId,
+          targetEntityIds: [cur?.id ?? orgId],
+          rollbackStrategy: "RESTORE_ORGANIZATION_SETTINGS",
+          beforeSnapshot,
+          afterSnapshot: { settings: data },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // organization_list_members
+    const listMembersMcpSchema = z.object({
+      limit: z.number().int().min(1).max(100).default(50),
+    });
+    this.register({
+      name: "organization_list_members",
+      category: "ORGANIZATION",
+      title: "List Organization Members & Roles",
+      description:
+        "List all members enrolled in the active organization with their assigned roles, names, and email addresses.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { organizationSettings: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listMembersMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listMembersMcpSchema, raw, "organization_list_members"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof listMembersMcpSchema>;
+        const members = await this.prismaService.raw.member.findMany({
+          where: { organizationId: orgId },
+          take: data.limit ?? 50,
+          orderBy: { createdAt: "asc" },
+          include: {
+            user: {
+              select: { id: true, name: true, email: true, image: true, role: true },
+            },
+          },
+        });
+        return {
+          resultSummary: {
+            organizationId: orgId,
+            total: members.length,
+            members: members.map((m) => ({
+              memberId: m.id,
+              userId: m.userId,
+              role: m.role,
+              name: m.user?.name ?? null,
+              email: m.user?.email ?? null,
+              createdAt: m.createdAt,
+            })),
+          },
+        };
+      },
+    });
+
+    // location_get_location
+    const getLocationMcpSchema = z.object({
+      locationId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "location_get_location",
+      category: "CATALOG_ITEMS",
+      title: "Get Location Details",
+      description:
+        "Retrieve details for a specific warehouse, retail store, commercial kitchen, or production branch by ID or code.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { location: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getLocationMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getLocationMcpSchema, raw, "location_get_location"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof getLocationMcpSchema>;
+        if (this.locationsService) {
+          const loc = await this.locationsService.getLocation(tenant, data.locationId);
+          return { resultSummary: loc as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const loc = await this.prismaService.raw.location.findFirst({
+          where: {
+            organizationId: orgId,
+            OR: [{ id: data.locationId }, { code: data.locationId }],
+          },
+        });
+        if (!loc) {
+          throw new NotFoundException(`Location "${data.locationId}" not found.`);
+        }
+        return { resultSummary: loc as unknown as Record<string, unknown> };
+      },
+    });
+
+    // location_create_location
+    const createLocationMcpSchema = z.object({
+      code: z.string().trim().min(1).max(64),
+      name: z.string().trim().min(1).max(120),
+      type: z
+        .enum([
+          LocationType.WAREHOUSE,
+          LocationType.RETAIL_STORE,
+          LocationType.HYBRID,
+          LocationType.TRANSIT,
+          LocationType.PRODUCTION_FACILITY,
+          LocationType.HEADQUARTERS,
+          LocationType.VIRTUAL,
+        ])
+        .default(LocationType.WAREHOUSE),
+      addressLine1: z.string().trim().max(200).optional(),
+      city: z.string().trim().max(100).optional(),
+      state: z.string().trim().max(100).optional(),
+      postalCode: z.string().trim().max(32).optional(),
+      country: z.string().trim().max(100).optional(),
+      timezone: z.string().trim().max(64).optional(),
+      phone: z.string().trim().max(32).optional(),
+      email: z.string().trim().email().optional(),
+      isDefault: z.boolean().optional(),
+    });
+    this.register({
+      name: "location_create_location",
+      category: "CATALOG_ITEMS",
+      title: "Create Organization Location / Branch",
+      description:
+        "Create a new warehouse, retail branch, commercial kitchen, or production facility for inventory tracking and workforce shifts. Supports undo via archival.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { location: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createLocationMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(createLocationMcpSchema, raw, "location_create_location"),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createLocationMcpSchema>;
+        return {
+          targetEntityType: "Location",
+          code: data.code,
+          name: data.name,
+          type: data.type,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.locationsService) {
+          throw new BadRequestException("LocationsService is unavailable.");
+        }
+        const data = args as z.infer<typeof createLocationMcpSchema>;
+        const res = await this.locationsService.createLocation(tenant, data, ipAddress);
+        return {
+          targetEntityType: "Location",
+          targetEntityId: res.id,
+          targetEntityIds: [res.id],
+          rollbackStrategy: "ARCHIVE_CREATED_LOCATION",
+          beforeSnapshot: null,
+          afterSnapshot: { location: { id: res.id, code: res.code, name: res.name } },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // staff_list_staff
+    const listStaffMcpSchema = z.object({
+      status: z.enum(["PREBOARDING", "ACTIVE", "ON_LEAVE", "OFFBOARDED"]).optional(),
+      departmentId: z.string().trim().min(1).optional(),
+      locationId: z.string().trim().min(1).optional(),
+      search: z.string().trim().max(120).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "staff_list_staff",
+      category: "WORKFORCE",
+      title: "List Staff Profiles",
+      description:
+        "Search and list staff members with their employment status, job titles, department, location, and skills.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { staff: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listStaffMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listStaffMcpSchema, raw, "staff_list_staff"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof listStaffMcpSchema>;
+        if (this.staffService) {
+          const res = await this.staffService.listStaff(tenant, data);
+          return { resultSummary: res as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const staffList = await this.prismaService.raw.staff.findMany({
+          where: {
+            organizationId: orgId,
+            ...(data.status ? { status: data.status as any } : {}),
+            ...(data.departmentId ? { departmentId: data.departmentId } : {}),
+            ...(data.locationId ? { locationId: data.locationId } : {}),
+          },
+          take: data.limit ?? 25,
+          orderBy: { createdAt: "desc" },
+        });
+        return { resultSummary: { staff: staffList } };
+      },
+    });
+
+    // staff_get_staff
+    const getStaffMcpSchema = z.object({
+      staffId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "staff_get_staff",
+      category: "WORKFORCE",
+      title: "Get Staff Profile Details",
+      description:
+        "Retrieve detailed staff member record including skills, employment status, job title, contact email, timezone, and department.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { staff: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getStaffMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getStaffMcpSchema, raw, "staff_get_staff"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof getStaffMcpSchema>;
+        if (this.staffService) {
+          const staff = await this.staffService.getStaff(tenant, data.staffId);
+          return { resultSummary: staff as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const staff = await this.prismaService.raw.staff.findFirst({
+          where: { id: data.staffId, organizationId: orgId },
+          include: { department: true, location: true },
+        });
+        if (!staff) {
+          throw new NotFoundException(`Staff member "${data.staffId}" not found.`);
+        }
+        return { resultSummary: staff as unknown as Record<string, unknown> };
+      },
+    });
+
+    // staff_create_staff
+    const createStaffMcpSchema = z.object({
+      firstName: z.string().trim().min(1).max(80),
+      lastName: z.string().trim().min(1).max(80),
+      workEmail: z.string().trim().email(),
+      jobTitle: z.string().trim().max(120).optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      locationId: z.string().trim().min(1).nullable().optional(),
+      employeeCode: z.string().trim().max(64).nullable().optional(),
+      phone: z.string().trim().max(32).nullable().optional(),
+      skills: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      weeklyCapacityMinutes: z.number().int().min(60).max(10080).optional(),
+      timezone: z.string().trim().max(64).optional(),
+    });
+    this.register({
+      name: "staff_create_staff",
+      category: "WORKFORCE",
+      title: "Create Staff Member Profile",
+      description:
+        "Create a new employee or contractor staff profile with job title, work email, department, skills, and weekly capacity. Supports undo via offboarding.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { staff: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createStaffMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(createStaffMcpSchema, raw, "staff_create_staff"),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createStaffMcpSchema>;
+        return {
+          targetEntityType: "Staff",
+          firstName: data.firstName,
+          lastName: data.lastName,
+          workEmail: data.workEmail,
+          jobTitle: data.jobTitle ?? null,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.staffService) {
+          throw new BadRequestException("StaffService is unavailable.");
+        }
+        const data = args as z.infer<typeof createStaffMcpSchema>;
+        const res = await this.staffService.createStaff(tenant, data, ipAddress);
+        return {
+          targetEntityType: "Staff",
+          targetEntityId: res.id,
+          targetEntityIds: [res.id],
+          rollbackStrategy: "ARCHIVE_CREATED_STAFF",
+          beforeSnapshot: null,
+          afterSnapshot: { staff: { id: res.id, workEmail: res.workEmail, status: res.status } },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // service_create_service
+    const createServiceMcpSchema = z.object({
+      name: z.string().trim().min(1).max(200),
+      sku: z.string().trim().min(1).max(120).optional(),
+      description: z.string().trim().max(2000).optional(),
+      salePriceCents: z.number().int().min(0).max(1_000_000_000).default(0),
+      costPriceCents: z.number().int().min(0).max(1_000_000_000).optional(),
+      currency: z.string().trim().min(3).max(8).default("USD"),
+      unitOfMeasure: z.string().trim().min(1).max(32).default("HOUR"),
+      tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      status: z.enum(["DRAFT", "ACTIVE"]).default("ACTIVE"),
+    });
+    this.register({
+      name: "service_create_service",
+      category: "CATALOG_ITEMS",
+      title: "Create Billable Service Offering",
+      description:
+        "Create a new billable service offering (consulting, catering, repair, baking class, delivery, maintenance) in the catalog with rate in cents and billing unit. Non-inventory tracked by default. Supports undo via archival.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { item: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createServiceMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(createServiceMcpSchema, raw, "service_create_service"),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createServiceMcpSchema>;
+        const sku =
+          data.sku?.trim() ||
+          `SVC-${data.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase()}`;
+        return {
+          targetEntityType: "Item",
+          type: "SERVICE",
+          sku,
+          name: data.name,
+          salePriceCents: data.salePriceCents,
+          unitOfMeasure: data.unitOfMeasure,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.itemsService) {
+          throw new BadRequestException("ItemsService is unavailable.");
+        }
+        const data = args as z.infer<typeof createServiceMcpSchema>;
+        const sku =
+          data.sku?.trim() ||
+          `SVC-${data.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+        const payload = {
+          ...data,
+          sku,
+          type: ItemType.SERVICE,
+          trackInventory: false,
+          allowNegativeStock: true,
+        };
+        const res = await this.itemsService.createItem(tenant, payload, ipAddress);
+        return {
+          targetEntityType: "Item",
+          targetEntityId: res.item.id,
+          targetEntityIds: [res.item.id],
+          rollbackStrategy: "ARCHIVE_CREATED_ITEM",
+          beforeSnapshot: null,
+          afterSnapshot: {
+            item: { id: res.item.id, sku: res.item.sku, status: res.item.status },
+          },
+          resultSummary: res as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // service_list_services
+    const listServicesMcpSchema = z.object({
+      search: z.string().trim().max(160).optional(),
+      status: z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]).optional(),
+      tag: z.string().trim().min(1).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "service_list_services",
+      category: "CATALOG_ITEMS",
+      title: "List Service Offerings",
+      description:
+        "List billable service catalog items with pricing, billing units, descriptions, and tags.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { item: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listServicesMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listServicesMcpSchema, raw, "service_list_services"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof listServicesMcpSchema>;
+        if (this.itemsService) {
+          const res = await this.itemsService.listItems(tenant, {
+            ...data,
+            type: ItemType.SERVICE,
+          });
+          return { resultSummary: res as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const services = await this.prismaService.raw.item.findMany({
+          where: {
+            organizationId: orgId,
+            type: ItemType.SERVICE,
+            ...(data.status ? { status: data.status as any } : {}),
+          },
+          take: data.limit ?? 25,
+          orderBy: { name: "asc" },
+        });
+        return { resultSummary: { items: services } };
+      },
+    });
+
+    // shift_get_shift
+    const getShiftMcpSchema = z.object({
+      shiftId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "shift_get_shift",
+      category: "WORKFORCE",
+      title: "Get Shift Details",
+      description:
+        "Retrieve full details for a scheduled shift including assigned staff, location, start and end times, break minutes, status, and required skills.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getShiftMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getShiftMcpSchema, raw, "shift_get_shift"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof getShiftMcpSchema>;
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const shift = await this.prismaService.raw.staffShift.findFirst({
+          where: { id: data.shiftId, organizationId: orgId },
+          include: {
+            staff: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                workEmail: true,
+                jobTitle: true,
+              },
+            },
+            location: { select: { id: true, code: true, name: true } },
+          },
+        });
+        if (!shift) {
+          throw new NotFoundException(`Shift "${data.shiftId}" not found.`);
+        }
+        return { resultSummary: shift as unknown as Record<string, unknown> };
+      },
+    });
   }
 
   private captureWorkItemReviewSnapshot(item: {
@@ -4385,6 +4959,95 @@ export class McpToolsService {
         rollbackStrategy: strategy,
         restoredPoId: restored.id,
         restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "ARCHIVE_CREATED_LOCATION") {
+      const snap = params.afterSnapshot?.location as
+        | { id: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing afterSnapshot.location.id for rollback.");
+      }
+      const cur = await tx.location.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target location no longer exists.");
+      }
+      if (cur.status !== LocationStatus.ARCHIVED) {
+        await tx.location.update({
+          where: { id: cur.id },
+          data: {
+            status: LocationStatus.ARCHIVED,
+            archivedAt: new Date(),
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        archivedLocationId: cur.id,
+        status: LocationStatus.ARCHIVED,
+      };
+    }
+
+    if (strategy === "ARCHIVE_CREATED_STAFF") {
+      const snap = params.afterSnapshot?.staff as
+        | { id: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing afterSnapshot.staff.id for rollback.");
+      }
+      const cur = await tx.staff.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target staff profile no longer exists.");
+      }
+      if (cur.status !== StaffStatus.OFFBOARDED) {
+        await tx.staff.update({
+          where: { id: cur.id },
+          data: {
+            status: StaffStatus.OFFBOARDED,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        offboardedStaffId: cur.id,
+        status: StaffStatus.OFFBOARDED,
+      };
+    }
+
+    if (strategy === "RESTORE_ORGANIZATION_SETTINGS") {
+      const snap = params.beforeSnapshot?.settings as
+        | {
+            companyLegalName: string | null;
+            defaultCurrency: string;
+            timezone: string;
+            fiscalYearStartMonth: number;
+          }
+        | undefined;
+      if (!snap) {
+        throw new BadRequestException("Missing beforeSnapshot.settings for rollback.");
+      }
+      const cur = await tx.organizationSettings.findFirst({
+        where: { organizationId: params.organizationId },
+      });
+      if (cur) {
+        await tx.organizationSettings.update({
+          where: { id: cur.id },
+          data: {
+            companyLegalName: snap.companyLegalName,
+            defaultCurrency: snap.defaultCurrency,
+            timezone: snap.timezone,
+            fiscalYearStartMonth: snap.fiscalYearStartMonth,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        restoredSettings: snap,
       };
     }
 

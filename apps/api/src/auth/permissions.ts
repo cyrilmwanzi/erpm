@@ -491,11 +491,16 @@ export function intersectPermissionsWithScopes(
   grantedScopes: readonly string[],
 ): Record<ErpResource, string[]> {
   const scopeSet = new Set(grantedScopes);
+  const hasWildcardAll = scopeSet.has("*") || scopeSet.has("all");
   const intersected = {} as Record<ErpResource, string[]>;
   for (const resource of Object.keys(rolePermissions) as ErpResource[]) {
-    intersected[resource] = (rolePermissions[resource] ?? []).filter((action) =>
-      scopeSet.has(`${resource}:${action}`),
-    );
+    if (hasWildcardAll || scopeSet.has(`${resource}:*`)) {
+      intersected[resource] = [...(rolePermissions[resource] ?? [])];
+    } else {
+      intersected[resource] = (rolePermissions[resource] ?? []).filter((action) =>
+        scopeSet.has(`${resource}:${action}`),
+      );
+    }
   }
   return intersected;
 }

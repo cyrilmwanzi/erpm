@@ -581,13 +581,29 @@ export class McpPolicyService {
       };
     }
 
-    if (
-      !hasOrganizationPermission(
-        tenant.role,
-        tool.requiredPermissions,
-        tenant.grantedScopes,
-      )
-    ) {
+    const hasDomainScopeRestrictions =
+      Array.isArray(tenant.grantedScopes) &&
+      tenant.grantedScopes.length > 0 &&
+      !tenant.grantedScopes.includes("*") &&
+      !tenant.grantedScopes.includes("all") &&
+      tenant.grantedScopes.some((s) => {
+        const trimmed = s.trim();
+        return (
+          !trimmed.startsWith("mcp:") &&
+          trimmed !== "mcp" &&
+          !["openid", "profile", "email", "offline_access"].includes(trimmed)
+        );
+      });
+
+    const hasDomainPermission = hasDomainScopeRestrictions
+      ? hasOrganizationPermission(
+          tenant.role,
+          tool.requiredPermissions,
+          tenant.grantedScopes,
+        )
+      : hasOrganizationPermission(tenant.role, tool.requiredPermissions);
+
+    if (!hasDomainPermission) {
       return {
         allowed: false,
         denyCode: "MISSING_DOMAIN_SCOPE",

@@ -17,6 +17,7 @@ import {
   McpExecutionMode,
   McpPrincipalType,
   PurchaseOrderStatus,
+  StaffStatus,
   StockMovementType,
   SupplierStatus,
   withOrganizationIsolation,
@@ -61,6 +62,8 @@ import { ProductionService } from "../production/production.service.js";
 import { RedisService } from "../redis/redis.service.js";
 import { AvailabilityService } from "../staff/availability.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
+import { StaffService } from "../staff/staff.service.js";
+import { OrganizationsService } from "../organizations/organizations.service.js";
 import { AttachmentsService } from "../storage/attachments.service.js";
 import { McpController } from "./mcp.controller.js";
 import { McpModule } from "./mcp.module.js";
@@ -265,6 +268,21 @@ function createRoutesDcrStore() {
   const purchaseOrders = new Map<string, any>();
   const purchaseOrderLines = new Map<string, any>();
   const goodsReceipts = new Map<string, any>();
+  const organizationSettings = new Map<string, any>([
+    [
+      "org_alpha_settings",
+      {
+        id: "org_alpha_settings",
+        organizationId: "org_alpha",
+        companyLegalName: "Alpha Bakery LLC",
+        defaultCurrency: "USD",
+        timezone: "America/New_York",
+        fiscalYearStartMonth: 1,
+      },
+    ],
+  ]);
+  const staff = new Map<string, any>();
+  const staffShifts = new Map<string, any>();
 
   const matchesFilter = (val: any, cond: any): boolean => {
     if (cond === undefined) return true;
@@ -353,6 +371,7 @@ function createRoutesDcrStore() {
     }
     if (table === "member") {
       copy.organization = organizations.get(copy.organizationId) ?? null;
+      copy.user = copy.userId ? (users.get(copy.userId) ?? null) : null;
     }
     if (table === "session") {
       copy.user = users.get(copy.userId) ?? null;
@@ -484,6 +503,9 @@ function createRoutesDcrStore() {
     purchaseOrder: makeDelegate("purchaseOrder", purchaseOrders),
     purchaseOrderLine: makeDelegate("purchaseOrderLine", purchaseOrderLines),
     goodsReceipt: makeDelegate("goodsReceipt", goodsReceipts),
+    organizationSettings: makeDelegate("organizationSettings", organizationSettings),
+    staff: makeDelegate("staff", staff),
+    staffShift: makeDelegate("staffShift", staffShifts),
     authSigningKey: {
       findFirst: async ({ where }: any) =>
         authSigningKeys.find((k) => matchRow(k, where)) ?? null,
@@ -603,6 +625,73 @@ function createRoutesDcrStore() {
       ),
       nextCursor: null,
     }),
+    getLocation: async (tenant: any, locationId: string) => {
+      const loc = Array.from(locations.values()).find(
+        (l) =>
+          l.organizationId === tenant.organizationId &&
+          (l.id === locationId || l.code === locationId),
+      );
+      if (!loc) throw new Error(`Location ${locationId} not found`);
+      return loc;
+    },
+    createLocation: async (tenant: any, data: any) => {
+      const id = nextId("loc");
+      const rec = {
+        id,
+        organizationId: tenant.organizationId,
+        status: LocationStatus.ACTIVE,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...data,
+      };
+      locations.set(id, rec);
+      return rec;
+    },
+  };
+
+  const staffService = {
+    listStaff: async (tenant: any, q: any = {}) => ({
+      staff: Array.from(staff.values()).filter(
+        (s) =>
+          s.organizationId === tenant.organizationId &&
+          (!q.status || s.status === q.status),
+      ),
+      nextCursor: null,
+    }),
+    getStaff: async (tenant: any, id: string) => {
+      const s = staff.get(id);
+      if (!s || s.organizationId !== tenant.organizationId) {
+        throw new Error(`Staff ${id} not found`);
+      }
+      return s;
+    },
+    createStaff: async (tenant: any, data: any) => {
+      const id = nextId("staff");
+      const rec = {
+        id,
+        organizationId: tenant.organizationId,
+        status: StaffStatus.ACTIVE,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...data,
+      };
+      staff.set(id, rec);
+      return rec;
+    },
+  };
+
+  const organizationsService = {
+    getActiveOrganizationDetails: async (tenant: any) => {
+      const org = organizations.get(tenant.organizationId);
+      const settings = organizationSettings.get("org_alpha_settings") ?? null;
+      return { organization: org, settings };
+    },
+    updateSettings: async (tenant: any, data: any) => {
+      const cur = organizationSettings.get("org_alpha_settings");
+      const updated = { ...cur, ...data };
+      organizationSettings.set("org_alpha_settings", updated);
+      return updated;
+    },
   };
 
   const inventoryService = {
@@ -794,6 +883,8 @@ function createRoutesDcrStore() {
     inventoryService,
     suppliersService,
     purchaseOrdersService,
+    staffService,
+    organizationsService,
   };
 }
 

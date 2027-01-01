@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { ItemsModule } from "../items/items.module.js";
 import { LocationsModule } from "../locations/locations.module.js";
 import { OrderPlanningModule } from "../order-planning/order-planning.module.js";
+import { OrganizationsModule } from "../organizations/organizations.module.js";
 import { ProcurementModule } from "../procurement/procurement.module.js";
 import { StaffModule } from "../staff/staff.module.js";
 import { WorkItemsModule } from "../work-items/work-items.module.js";
@@ -20,6 +21,7 @@ import { McpToolsService } from "./mcp-tools.service.js";
     LocationsModule,
     ItemsModule,
     ProcurementModule,
+    OrganizationsModule,
   ],
   controllers: [McpController, McpProtocolController],
   providers: [
