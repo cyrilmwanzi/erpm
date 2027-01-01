@@ -18,6 +18,7 @@ import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as ComplianceRouteImport } from './routes/compliance'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as InventoryRouteImport } from './routes/inventory'
+import { Route as McpApprovalsRouteImport } from './routes/mcp-approvals'
 import { Route as ReceptionRouteImport } from './routes/reception'
 import { Route as RepackRouteImport } from './routes/repack'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -92,6 +93,11 @@ const DevicesRoute = DevicesRouteImport.update({
 const InventoryRoute = InventoryRouteImport.update({
   id: '/inventory',
   path: '/inventory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpApprovalsRoute = McpApprovalsRouteImport.update({
+  id: '/mcp-approvals',
+  path: '/mcp-approvals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReceptionRoute = ReceptionRouteImport.update({
@@ -255,6 +261,7 @@ export interface FileRoutesByFullPath {
   '/compliance': typeof ComplianceRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
+  '/mcp-approvals': typeof McpApprovalsRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -296,6 +303,7 @@ export interface FileRoutesByTo {
   '/compliance': typeof ComplianceRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
+  '/mcp-approvals': typeof McpApprovalsRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -338,6 +346,7 @@ export interface FileRoutesById {
   '/compliance': typeof ComplianceRoute
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
+  '/mcp-approvals': typeof McpApprovalsRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -381,6 +390,7 @@ export interface FileRouteTypes {
     | '/compliance'
     | '/devices'
     | '/inventory'
+    | '/mcp-approvals'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -422,6 +432,7 @@ export interface FileRouteTypes {
     | '/compliance'
     | '/devices'
     | '/inventory'
+    | '/mcp-approvals'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -463,6 +474,7 @@ export interface FileRouteTypes {
     | '/compliance'
     | '/devices'
     | '/inventory'
+    | '/mcp-approvals'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -505,6 +517,7 @@ export interface RootRouteChildren {
   ComplianceRoute: typeof ComplianceRoute
   DevicesRoute: typeof DevicesRoute
   InventoryRoute: typeof InventoryRoute
+  McpApprovalsRoute: typeof McpApprovalsRoute
   ReceptionRoute: typeof ReceptionRoute
   RepackRoute: typeof RepackRoute
   SettingsRoute: typeof SettingsRoute
@@ -600,6 +613,13 @@ declare module '@tanstack/react-router' {
       path: '/inventory'
       fullPath: '/inventory'
       preLoaderRoute: typeof InventoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp-approvals': {
+      id: '/mcp-approvals'
+      path: '/mcp-approvals'
+      fullPath: '/mcp-approvals'
+      preLoaderRoute: typeof McpApprovalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reception': {
@@ -825,6 +845,7 @@ const rootRouteChildren: RootRouteChildren = {
   ComplianceRoute: ComplianceRoute,
   DevicesRoute: DevicesRoute,
   InventoryRoute: InventoryRoute,
+  McpApprovalsRoute: McpApprovalsRoute,
   ReceptionRoute: ReceptionRoute,
   RepackRoute: RepackRoute,
   SettingsRoute: SettingsRoute,
@@ -859,3 +880,12 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { createStart } from '@tanstack/react-start'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+  }
+}

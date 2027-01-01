@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   Bell,
+  Bot,
   Boxes,
   Building2,
   CalendarDays,
@@ -66,6 +67,7 @@ import {
 } from '@/lib/alerts-replenishment-api';
 import { isSessionAuthenticated, prioritizeActiveOrganization } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
+import { fetchPendingMcpDraftCount } from '@/lib/mcp-api';
 import { hasErpPermission, type OrgPermissionRequirement } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { type ThemePreference, useTheme } from '@/lib/theme';
@@ -154,6 +156,7 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
     return { section: 'Workforce', page: 'Operations Calendar' };
   if (pathname.startsWith('/valuation')) return { section: 'Analytics', page: 'Stock Valuation' };
   if (pathname.startsWith('/audit-log')) return { section: 'Analytics', page: 'Audit Log' };
+  if (pathname.startsWith('/mcp-approvals')) return { section: 'System', page: 'MCP Approvals' };
   if (pathname.startsWith('/settings')) return { section: 'System', page: 'Workspace Settings' };
   return { section: 'Scace', page: 'Workspace' };
 }
@@ -232,6 +235,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     void loadNotifications();
   }, [loadNotifications]);
+
+  const [pendingMcpDraftCount, setPendingMcpDraftCount] = React.useState(0);
+  const canReadMcp = hasErpPermission(session, { mcp: ['read'] });
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!session || !isSessionAuthenticated(session) || !organization?.id || !canReadMcp) {
+      setPendingMcpDraftCount(0);
+      return;
+    }
+    void fetchPendingMcpDraftCount(session, organization.id)
+      .then((count) => {
+        if (!cancelled) {
+          setPendingMcpDraftCount(count);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, organization?.id, canReadMcp, pathname]);
 
   const branches = metrics.branches.length > 0 ? metrics.branches : state.branches;
   const activeBranch = branches.find((b) => b.id === state.activeBranchId);
@@ -399,6 +424,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           label: 'Workflows',
           icon: Workflow,
           requiredPermission: { workflow: ['read'] },
+        },
+        {
+          to: '/mcp-approvals',
+          label: 'MCP Approvals',
+          icon: Bot,
+          badge: pendingMcpDraftCount,
+          requiredPermission: { mcp: ['read'] },
         },
         {
           to: '/audit-log',
