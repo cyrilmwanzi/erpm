@@ -1,5 +1,13 @@
 # app
 
+## 0.1.20
+
+### Patch Changes
+
+- 5e0d31d: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [5e0d31d]
+  - @scace/sdk@1.2.22
+
 ## 0.1.19
 
 ### Patch Changes
