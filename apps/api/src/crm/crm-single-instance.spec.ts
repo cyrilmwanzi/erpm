@@ -454,4 +454,116 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
     assert.equal(summary.provisionedCount, 2);
     assert.equal(summary.failedCount, 0);
   });
+
+  it("supports upstream CustomerMates x-api-key + /api/v1/model/discover fallback, normalizes duplicate /api/v1 baseUrl, and allows testConnection when provisioning failed", async () => {
+    process.env.CRM_ENCRYPTION_KEY = "unit-test-crm-encryption-key-material";
+    process.env.CRM_ALLOW_PRIVATE_URLS = "true";
+    process.env.CUSTOMERMATES_BASE_URL = "http://127.0.0.1:4998/api/v1";
+    process.env.CUSTOMERMATES_PROVISIONING_API_KEY = "cm_v1_api_key_5555";
+    process.env.CUSTOMERMATES_SANDBOX_MODE = "false";
+    resetEnvCacheForTesting();
+
+    const prismaMock = createInMemoryPrismaMock();
+    prismaMock.seedOrg({
+      id: "org_upstream_004",
+      name: "Upstream CRM Org",
+      slug: "upstream-crm",
+    });
+
+    const client = new CustomerMatesClient();
+    const platformService = new PlatformCrmService(
+      prismaMock as unknown as PrismaService,
+      client,
+    );
+    const connectionService = new CrmConnectionService(
+      prismaMock as unknown as PrismaService,
+      client,
+      platformService,
+    );
+
+    const seenCalls: Array<{ url: string; method: string; apiKeyHeader: string | null }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seenCalls.push({
+        url,
+        method: init?.method ?? "GET",
+        apiKeyHeader: headers["x-api-key"] ?? null,
+      });
+
+      if (url.endsWith("/api/v1/model/discover") && init?.method === "POST") {
+        return new Response(JSON.stringify({ lists: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const provisionResult = await connectionService.provisionOrganizationWorkspace("org_upstream_004");
+    assert.equal(provisionResult.provisioned, true);
+    assert.equal(provisionResult.workspaceId, "scace-upstream-crm");
+    // Must not double-prefix /api/v1/api/v1
+    assert.equal(
+      seenCalls.some((c) => c.url.includes("/api/v1/api/v1")),
+      false,
+    );
+    assert.equal(
+      seenCalls.every((c) => c.apiKeyHeader === "cm_v1_api_key_5555"),
+      true,
+    );
+    assert.equal(
+      seenCalls.some((c) => c.url === "http://127.0.0.1:4998/api/v1/model/discover"),
+      true,
+    );
+
+    // Simulate failed provisioning state and ensure testConnection probes platform runtime instead of throwing 412
+    const existingConn = await prismaMock.raw.crmConnection.findFirst({
+      where: { organizationId: "org_upstream_004" },
+    });
+    await prismaMock.raw.crmConnection.update({
+      where: { id: String(existingConn?.id) },
+      data: { provisioningStatus: CrmProvisioningStatus.FAILED },
+    });
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/model/discover") && init?.method === "POST") {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const testResult = await connectionService.testConnection({
+      organizationId: "org_upstream_004",
+      memberId: "m1",
+      role: "owner",
+      userId: "user_owner_1",
+    });
+    assert.equal(testResult.reachable, false);
+    assert.match(testResult.detail, /rejected the API key/i);
+    assert.match(testResult.detail, /model\/discover/i);
+
+    // Double-404 with /api/v1/openapi reachable should report clear diagnostic hint
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/openapi")) {
+        return new Response(JSON.stringify({ openapi: "3.1.0" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const diagResult = await client.pingWorkspace({
+      organizationId: "org_upstream_004",
+      baseUrl: "http://127.0.0.1:4998",
+      workspaceId: "scace-upstream-crm",
+      apiKey: "cm_v1_api_key_5555",
+      sandboxMode: false,
+    });
+    assert.equal(diagResult.reachable, false);
+    assert.match(diagResult.detail, /openapi is reachable/i);
+  });
 });

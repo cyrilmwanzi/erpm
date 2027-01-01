@@ -749,7 +749,34 @@ export class CrmConnectionService {
   }
 
   async testConnection(tenant: AuthenticatedOrganization, ipAddress?: string) {
-    const ctx = await this.resolveActiveConnection(tenant.organizationId, true);
+    let ctx: CustomerMatesConnectionContext;
+    try {
+      ctx = await this.resolveActiveConnection(tenant.organizationId, true);
+    } catch (error) {
+      const conn = await this.prismaService.raw.crmConnection.findFirst({
+        where: { organizationId: tenant.organizationId },
+      });
+      const runtime = this.platformCrmService
+        ? await this.platformCrmService.resolveEffectiveRuntimeConfig()
+        : null;
+      if (
+        conn &&
+        conn.connectionMode === CrmConnectionMode.PLATFORM_MANAGED &&
+        runtime?.configured &&
+        runtime.baseUrl &&
+        runtime.apiKey
+      ) {
+        ctx = {
+          organizationId: tenant.organizationId,
+          baseUrl: runtime.baseUrl,
+          workspaceId: conn.workspaceId ?? conn.externalWorkspaceSlug,
+          apiKey: runtime.apiKey,
+          sandboxMode: runtime.defaultSandboxMode,
+        };
+      } else {
+        throw error;
+      }
+    }
     const probe = await this.customerMatesClient.pingWorkspace(ctx);
     const platformMeta = await this.getPlatformMetadata();
 

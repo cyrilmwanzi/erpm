@@ -96,6 +96,8 @@ export class CustomerMatesClient {
     const env = getEnv();
     await assertSafeResolvedTarget(ctx.baseUrl, env.CRM_ALLOW_PRIVATE_URLS);
 
+    const resolvedBase = this.normalizeBaseUrl(ctx.baseUrl, "/api/v1/contacts");
+
     try {
       const response = await this.performFetch(ctx, "/api/v1/contacts?limit=1", {
         method: "GET",
@@ -107,10 +109,65 @@ export class CustomerMatesClient {
           detail: `Connected to CustomerMates (${response.status}).`,
         };
       }
+
+      if (response.status === 401 || response.status === 403) {
+        return {
+          reachable: false,
+          mode: "live",
+          detail: `CustomerMates rejected the API key (HTTP ${response.status}) at ${resolvedBase}/api/v1/contacts. Verify CUSTOMERMATES_PROVISIONING_API_KEY matches an active API key from CustomerMates Settings → Connections → API keys.`,
+        };
+      }
+
+      // Upstream CustomerMates (customermates/customermates) exposes generic
+      // /api/v1/model/discover & /api/v1/records/* routes instead of /api/v1/contacts.
+      if (response.status === 404 || response.status === 405 || response.status === 501) {
+        const discoverResp = await this.performFetch(ctx, "/api/v1/model/discover", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        if (discoverResp.ok) {
+          return {
+            reachable: true,
+            mode: "live",
+            detail: `Connected to CustomerMates v1 API (${discoverResp.status} via /api/v1/model/discover).`,
+          };
+        }
+        if (discoverResp.status === 401 || discoverResp.status === 403) {
+          return {
+            reachable: false,
+            mode: "live",
+            detail: `CustomerMates v1 API (/api/v1/model/discover) rejected the API key (HTTP ${discoverResp.status}). Generate an API key in CustomerMates under Settings → Connections → API keys and update CUSTOMERMATES_PROVISIONING_API_KEY.`,
+          };
+        }
+        if (discoverResp.status === 404) {
+          let openapiHint = "";
+          try {
+            const openapiResp = await this.performFetch(ctx, "/api/v1/openapi", {
+              method: "GET",
+            });
+            openapiHint = openapiResp.ok
+              ? ` (${resolvedBase}/api/v1/openapi is reachable — inspect its paths for version mismatches.)`
+              : ` (${resolvedBase}/api/v1/openapi also returned HTTP ${openapiResp.status} — verify CUSTOMERMATES_BASE_URL points to the CustomerMates server root.)`;
+          } catch {
+            // Best-effort diagnostic only
+          }
+          return {
+            reachable: false,
+            mode: "live",
+            detail: `CustomerMates returned HTTP 404 on both /api/v1/contacts and /api/v1/model/discover at ${resolvedBase}.${openapiHint}`,
+          };
+        }
+        return {
+          reachable: false,
+          mode: "live",
+          detail: `CustomerMates returned HTTP ${discoverResp.status} from /api/v1/model/discover at ${resolvedBase}.`,
+        };
+      }
+
       return {
         reachable: false,
         mode: "live",
-        detail: `CustomerMates returned HTTP ${response.status}.`,
+        detail: `CustomerMates returned HTTP ${response.status} at ${resolvedBase}/api/v1/contacts.`,
       };
     } catch (error) {
       return {
@@ -517,6 +574,14 @@ export class CustomerMatesClient {
     }
   }
 
+  private normalizeBaseUrl(rawBaseUrl: string, path: string): string {
+    const cleanBase = rawBaseUrl.replace(/\/+$/, "");
+    if (path.startsWith("/api/v1/") && /\/api\/v1$/i.test(cleanBase)) {
+      return cleanBase.slice(0, -"/api/v1".length);
+    }
+    return cleanBase;
+  }
+
   private async performFetch(
     ctx: CustomerMatesConnectionContext,
     path: string,
@@ -525,7 +590,8 @@ export class CustomerMatesClient {
     const env = getEnv();
     await assertSafeResolvedTarget(ctx.baseUrl, env.CRM_ALLOW_PRIVATE_URLS);
 
-    const url = `${ctx.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const url = `${this.normalizeBaseUrl(ctx.baseUrl, normalizedPath)}${normalizedPath}`;
     const customHeaders =
       init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
         ? (init.headers as Record<string, string>)
@@ -533,6 +599,7 @@ export class CustomerMatesClient {
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${ctx.apiKey}`,
+      "x-api-key": ctx.apiKey,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(ctx.workspaceId ? { "X-Workspace-Id": ctx.workspaceId } : {}),
       ...customHeaders,
