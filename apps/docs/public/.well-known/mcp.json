@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "scace-erp": {
+      "type": "http",
+      "url": "https://api.scace.io/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SCACE_ACCESS_TOKEN}",
+        "X-Organization-Id": "${SCACE_ORGANIZATION_ID}"
+      }
+    }
+  }
+}

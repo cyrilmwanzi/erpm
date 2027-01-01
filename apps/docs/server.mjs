@@ -152,6 +152,7 @@ const MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",
@@ -162,14 +163,65 @@ const MIME_TYPES = {
   ".xml": "application/xml; charset=utf-8",
 };
 
+const DOCS_WELL_KNOWN_FILES = new Set([
+  "/.well-known/agent.json",
+  "/.well-known/mcp.json",
+]);
+
+function isAgentAssetPath(pathname) {
+  return (
+    pathname === "/llms.txt" ||
+    pathname === "/llms-full.txt" ||
+    pathname === "/AGENTS.md" ||
+    pathname === "/openapi.json" ||
+    pathname === "/api-catalog.json" ||
+    pathname === "/agent-index.json" ||
+    pathname === "/agent.json" ||
+    pathname === "/mcp.json" ||
+    pathname === "/robots.txt" ||
+    pathname === "/sitemap.xml" ||
+    pathname.endsWith(".md") ||
+    DOCS_WELL_KNOWN_FILES.has(pathname)
+  );
+}
+
+function resolveMarkdownRelativePath(pathname) {
+  const clean = pathname === "/" ? "/" : `/${pathname.replace(/^\/+|\/+$/g, "")}`;
+  if (clean === "/") return "index.md";
+  if (clean === "/api") return "api.md";
+  if (clean.startsWith("/docs/") || clean.startsWith("/api/")) {
+    return `${clean.replace(/^\/+/, "")}.md`;
+  }
+  return null;
+}
+
+function wantsMarkdown(req, reqUrl) {
+  const format = (reqUrl.searchParams.get("format") || "").toLowerCase();
+  if (format === "md" || format === "markdown") return true;
+  const accept = String(req.headers.accept || "").toLowerCase();
+  return accept.includes("text/markdown") || accept.includes("text/x-markdown");
+}
+
+function applyAgentCorsHeaders(res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Accept, Content-Type");
+  res.setHeader("X-Robots-Tag", "all");
+}
+
 function isProxiedApiPath(pathname) {
+  if (DOCS_WELL_KNOWN_FILES.has(pathname)) {
+    return false;
+  }
   return (
     pathname === "/api/v1" ||
     pathname.startsWith("/api/v1/") ||
     pathname === "/api/auth" ||
     pathname.startsWith("/api/auth/") ||
     pathname === "/.well-known" ||
-    pathname.startsWith("/.well-known/")
+    pathname.startsWith("/.well-known/") ||
+    pathname === "/mcp" ||
+    pathname.startsWith("/mcp/")
   );
 }
 
@@ -284,6 +336,37 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === "OPTIONS" && isAgentAssetPath(pathname)) {
+      res.statusCode = 204;
+      applyAgentCorsHeaders(res);
+      res.end();
+      return;
+    }
+
+    if ((method === "GET" || method === "HEAD") && wantsMarkdown(req, reqUrl)) {
+      const mdRelPath = resolveMarkdownRelativePath(pathname);
+      if (mdRelPath) {
+        const mdCandidate = path.resolve(clientDir, mdRelPath);
+        if (
+          mdCandidate.startsWith(clientDir + path.sep) &&
+          existsSync(mdCandidate) &&
+          statSync(mdCandidate).isFile()
+        ) {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+          res.setHeader("Vary", "Accept");
+          applyAgentCorsHeaders(res);
+          res.setHeader("Link", `</llms.txt>; rel="describedby"; type="text/plain", </openapi.json>; rel="service-desc"; type="application/openapi+json"`);
+          if (method === "HEAD") {
+            res.end();
+            return;
+          }
+          createReadStream(mdCandidate).pipe(res);
+          return;
+        }
+      }
+    }
+
     if (method === "GET" || method === "HEAD") {
       const cleanPath = decodeURIComponent(pathname).replace(/^\/+/, "");
       if (cleanPath.length > 0) {
@@ -297,8 +380,13 @@ const server = http.createServer(async (req, res) => {
           res.statusCode = 200;
           res.setHeader(
             "Content-Type",
-            MIME_TYPES[ext] || "application/octet-stream",
+            pathname === "/openapi.json"
+              ? "application/openapi+json; charset=utf-8"
+              : MIME_TYPES[ext] || "application/octet-stream",
           );
+          if (isAgentAssetPath(pathname)) {
+            applyAgentCorsHeaders(res);
+          }
           if (pathname.startsWith("/assets/")) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           }
@@ -330,6 +418,14 @@ const server = http.createServer(async (req, res) => {
     });
 
     const webResponse = await ssrHandler.fetch(webRequest);
+    const mdRelForLink = resolveMarkdownRelativePath(pathname);
+    if (mdRelForLink) {
+      res.setHeader("Vary", "Accept");
+      res.setHeader(
+        "Link",
+        `</${mdRelForLink}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain", </openapi.json>; rel="service-desc"; type="application/openapi+json"`,
+      );
+    }
     await sendWebResponse(res, webResponse);
   } catch (err) {
     console.error("[scace-docs] Request error:", err);

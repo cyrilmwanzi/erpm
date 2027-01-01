@@ -1,4 +1,26 @@
+User-agent: GPTBot
+Allow: /
+User-agent: OAI-SearchBot
+Allow: /
+User-agent: ChatGPT-User
+Allow: /
+User-agent: ClaudeBot
+Allow: /
+User-agent: Claude-Web
+Allow: /
+User-agent: anthropic-ai
+Allow: /
+User-agent: PerplexityBot
+Allow: /
+User-agent: Google-Extended
+Allow: /
+User-agent: CCBot
+Allow: /
 User-agent: *
 Allow: /
 
 Sitemap: https://docs.scace.io/sitemap.xml
+# AI Agent Documentation Index: https://docs.scace.io/llms.txt
+# Full Markdown Corpus: https://docs.scace.io/llms-full.txt
+# OpenAPI 3.1 Spec: https://docs.scace.io/openapi.json
+# Coding Agent Rules: https://docs.scace.io/AGENTS.md

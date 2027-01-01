@@ -42,6 +42,7 @@ export const GUIDE_GROUPS: GuideGroup[] = [
       { slug: "mcp-overview", title: "MCP Connection & Tools" },
       { slug: "mcp-authentication", title: "OAuth 2.1, PATs & Client Setup" },
       { slug: "mcp-governance", title: "Governance, Drafts & Undo" },
+      { slug: "agentic-development", title: "Agentic Dev & AI Discovery" },
     ],
   },
   {

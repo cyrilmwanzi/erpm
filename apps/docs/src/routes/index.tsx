@@ -30,6 +30,7 @@ export const Route = createFileRoute("/")({
 const HOME_TOC: TocItem[] = [
   { id: "overview", label: "Scace Documentation" },
   { id: "doc-tracks", label: "Documentation Tracks" },
+  { id: "agentic-discovery", label: "AI Agents & Discovery" },
   { id: "platform-endpoints", label: "Service Endpoints" },
   { id: "operations-guides", label: "Workspace Operations" },
   { id: "quickstart-snippet", label: "SDK & Developer Reference" },
@@ -190,6 +191,112 @@ function DocsHomePage() {
                 Explore interactive schemas across {API_CATALOG.controllerCount} controllers and {API_CATALOG.namespaces.length} SDK namespaces with live Try-It requests.
               </p>
             </Link>
+          </div>
+        </section>
+
+        <section id="agentic-discovery" className="mt-12 scroll-mt-24">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--docs-text)]">
+              Built for AI Agents &amp; Agentic Development
+            </h2>
+            <Link
+              to="/docs/$slug"
+              params={{ slug: "agentic-development" }}
+              className="text-xs font-semibold text-[var(--docs-accent)] hover:underline"
+            >
+              Read agentic guide →
+            </Link>
+          </div>
+          <p className="mt-2 text-sm leading-6 text-[var(--docs-text-secondary)]">
+            Every guide and API page exposes a clean Markdown twin via{" "}
+            <code className="font-mono text-xs text-[var(--docs-text)]">.md</code> URLs or{" "}
+            <code className="font-mono text-xs text-[var(--docs-text)]">Accept: text/markdown</code>{" "}
+            negotiation, with CORS enabled across all machine-readable endpoints.
+          </p>
+          <div className="mt-5 overflow-x-auto rounded-lg border border-[var(--docs-border)]">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-[var(--docs-border)] bg-[var(--docs-surface)]">
+                  <th className="px-4 py-2.5 font-semibold text-[var(--docs-text)] whitespace-nowrap">
+                    Artifact
+                  </th>
+                  <th className="px-4 py-2.5 font-semibold text-[var(--docs-text)] whitespace-nowrap">
+                    Path
+                  </th>
+                  <th className="px-4 py-2.5 font-semibold text-[var(--docs-text)] whitespace-nowrap">
+                    Purpose
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--docs-border-subtle)]">
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    LLMs Index
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/llms.txt" className="hover:underline">/llms.txt</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Compact Markdown directory for Cursor, Claude Code, Codex &amp; RAG agents
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    Full Corpus
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/llms-full.txt" className="hover:underline">/llms-full.txt</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Single-fetch Markdown bundle containing all guides &amp; API signatures
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    Agent Rules
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/AGENTS.md" className="hover:underline">/AGENTS.md</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Drop-in coding instructions for auth, tenancy, @scace/sdk &amp; MCP safety
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    OpenAPI 3.1
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/openapi.json" className="hover:underline">/openapi.json</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Auto-generated schema for {API_CATALOG.endpointCount} REST endpoints &amp; tool calling
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    MCP Config
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/mcp.json" className="hover:underline">/mcp.json</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Ready-to-import config for Streamable HTTP MCP at api.scace.io/mcp
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 font-medium text-[var(--docs-text)] whitespace-nowrap">
+                    Agent Card
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--docs-accent)] whitespace-nowrap">
+                    <a href="/.well-known/agent.json" className="hover:underline">/.well-known/agent.json</a>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--docs-text-secondary)]">
+                    Universal discovery manifest linking docs, OpenAPI, index &amp; MCP metadata
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </section>
 

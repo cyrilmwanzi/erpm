@@ -174,28 +174,33 @@ curl -X POST https://api.scace.io/mcp \\
           rows: [
             [
               "MCP Governance",
-              "mcp_list_actions, mcp_undo_action",
-              "Inspect staged drafts & roll back executed/published actions via mcp:undo",
+              "mcp_list_actions, mcp_get_action, mcp_get_policy, mcp_undo_action",
+              "Inspect staged drafts, policy & roll back executed/published actions via mcp:undo",
             ],
             [
-              "Shifts & Scheduling (Read)",
-              "shift_get_policy, shift_get_workspace, shift_list_availability, shift_check_conflicts, shift_list_shifts, shift_attendance_exceptions, shift_list_swaps",
-              "Read-only workforce inspection",
+              "Organization & Locations",
+              "organization_get_details, organization_update_settings, organization_list_members, location_list_locations, location_get_location, location_create_location",
+              "Manage org settings, members, and warehouse/retail locations with undo",
             ],
             [
-              "Shifts & Timesheets (Write)",
-              "shift_create_shift, shift_update_shift, shift_reassign_shift, shift_generate_roster, shift_publish_shifts, shift_cancel_shift, shift_review_swap, shift_review_attendance, shift_acknowledge_handover, timesheet_lock_period",
-              "Draftable, approval-gated, and reversible via policy",
+              "Catalog, Items & Services",
+              "item_list_items, item_get_item, item_create_item, item_update_item, service_list_services, service_create_service",
+              "Create/update catalog items and non-inventory services with rollback snapshots",
             ],
             [
-              "Staff & Work Items",
-              "staff_workload_overview, staff_assign_balanced_load, work_item_submit_review, work_item_review, manager_list_approvals, manager_batch_decide_approvals",
-              "Balances operator workload and processes manager approval batches",
+              "Staff, Shifts & Templates",
+              "staff_list_staff, staff_get_staff, staff_create_staff, shift_get_policy, shift_get_workspace, shift_list_availability, shift_check_conflicts, shift_list_shifts, shift_get_shift, shift_list_templates, shift_create_template, shift_update_template, shift_attendance_exceptions, shift_list_swaps, shift_create_shift, shift_update_shift, shift_reassign_shift, shift_generate_roster, shift_publish_shifts, shift_cancel_shift, shift_review_swap, shift_review_attendance, shift_acknowledge_handover, timesheet_lock_period",
+              "Full staff onboarding, recurring shift templates, rostering, attendance & timesheet locking",
             ],
             [
-              "Inventory Transfers",
-              "inventory_list_transfer_requests, inventory_create_transfer_request, inventory_submit_transfer_request, inventory_review_transfer_request, inventory_list_transfers, inventory_get_transfer, inventory_get_packing_list, inventory_dispatch_transfer, inventory_receive_transfer",
-              "End-to-end inter-branch replenishment, FEFO packing lists, dispatch, and receiving",
+              "User Tasks & Approvals",
+              "work_item_list_tasks, work_item_get_task, work_item_create_task, work_item_update_task, work_item_assign_task, work_item_update_status, work_item_submit_review, work_item_review, staff_workload_overview, staff_assign_balanced_load, manager_list_approvals, manager_batch_decide_approvals",
+              "Schedule, assign, track & review user tasks with rollback and workload balancing",
+            ],
+            [
+              "Inventory & Procurement",
+              "inventory_list_balances, inventory_list_movements, inventory_adjust_stock, inventory_list_transfer_requests, inventory_create_transfer_request, inventory_submit_transfer_request, inventory_review_transfer_request, inventory_list_transfers, inventory_get_transfer, inventory_get_packing_list, inventory_dispatch_transfer, inventory_receive_transfer, procurement_list_suppliers, procurement_list_purchase_orders, procurement_get_purchase_order, procurement_create_purchase_order, procurement_submit_purchase_order, procurement_cancel_purchase_order, procurement_receive_goods",
+              "Stock adjustments, inter-branch FEFO transfers, purchase orders, and goods receiving",
             ],
           ],
         },
@@ -435,6 +440,124 @@ curl -X POST https://api.scace.io/mcp \\
             ["mcp:configure", "Modify organization MCP policy and per-client OAuth/PAT tool rules"],
           ],
         },
+      },
+    ],
+  },
+  {
+    slug: "agentic-development",
+    tab: "mcp",
+    groupId: "mcp-guides",
+    groupTitle: "MCP Server & AI Agents",
+    title: "Agentic Development & AI Discovery",
+    seoTitle: "Scace Agentic Development — llms.txt, OpenAPI 3.1, Markdown & MCP",
+    seoDescription:
+      "Configure Claude Code, Cursor, Codex, Windsurf, Copilot, Gemini CLI, and custom AI agents to consume Scace docs via llms.txt, Markdown routes, AGENTS.md, OpenAPI 3.1, and MCP.",
+    schemaType: "HowTo",
+    subtitle: "Machine-readable endpoints, Markdown content negotiation, AGENTS.md, OpenAPI 3.1, and universal agent discovery",
+    lead: "Every page on Scace Docs is built for both human engineers and autonomous coding agents. Fetch clean Markdown directly via .md URLs or Accept: text/markdown negotiation, bootstrap context with /llms.txt and /AGENTS.md, generate typed clients from /openapi.json, or execute governed ERP actions through https://api.scace.io/mcp.",
+    sections: [
+      {
+        id: "agent-discovery-endpoints",
+        heading: "1. Machine-Readable Discovery Endpoints",
+        paragraphs: [
+          "All discovery artifacts are served with permissive CORS headers (Access-Control-Allow-Origin: *) and regenerated automatically from live NestJS controllers and guide sources.",
+        ],
+        table: {
+          headers: ["Endpoint", "Format", "Best For"],
+          rows: [
+            ["/llms.txt", "text/plain (Markdown index)", "Compact index of every guide and API namespace following the llmstxt.org standard"],
+            ["/llms-full.txt", "text/plain (Markdown dump)", "Single-fetch full corpus of all guides and REST API reference signatures for long-context agents"],
+            ["/AGENTS.md", "text/markdown", "Drop-in coding agent rules covering auth, X-Organization-Id, @scace/sdk, MCP governance, and errors"],
+            ["/openapi.json", "application/openapi+json", "OpenAPI 3.1.0 spec auto-generated from live controllers for codegen, tool calling, and validation"],
+            ["/api-catalog.json", "application/json", "Rich AST-extracted endpoint catalog including @scace/sdk method names, permissions, and sample bodies"],
+            ["/agent-index.json", "application/json", "Lightweight search index with titles, summaries, .md URLs, and approximate token counts for RAG agents"],
+            ["/mcp.json", "application/json", "Ready-to-import Streamable HTTP MCP server descriptor for https://api.scace.io/mcp"],
+            ["/.well-known/agent.json", "application/json", "Universal agent discovery card advertising docs, OpenAPI, llms.txt, and MCP endpoints"],
+          ],
+        },
+      },
+      {
+        id: "markdown-content-negotiation",
+        heading: "2. Markdown Routes & Content Negotiation",
+        paragraphs: [
+          "Avoid scraping HTML chrome. Any documentation guide or API namespace can be retrieved as clean Markdown in three interchangeable ways:",
+        ],
+        bullets: [
+          "Append .md to any route: /index.md, /api.md, /docs/<slug>.md, or /api/<namespace>.md.",
+          "Send Accept: text/markdown on standard URLs (e.g., GET /docs/mcp-overview or GET /api/orders); responses include Vary: Accept and Content-Type: text/markdown.",
+          "Pass ?format=md on any HTML doc route when your HTTP tool cannot set custom Accept headers.",
+          "Inspect RFC 8288 Link response headers on HTML pages to discover alternate Markdown, /llms.txt, and /openapi.json automatically.",
+        ],
+        codeBlocks: [
+          {
+            language: "bash",
+            label: "FETCH CLEAN MARKDOWN WITH CURL",
+            code: `# Option 1: Direct .md URL
+curl https://docs.scace.io/docs/agentic-development.md
+
+# Option 2: HTTP content negotiation
+curl -H "Accept: text/markdown" https://docs.scace.io/api/orders
+
+# Option 3: Query parameter fallback
+curl "https://docs.scace.io/docs/authentication?format=md"`,
+          },
+        ],
+      },
+      {
+        id: "coding-agent-configs",
+        heading: "3. Using Scace Docs in Coding Agents",
+        definitions: [
+          {
+            term: "Claude Code, Codex & Gemini CLI",
+            description:
+              "Copy https://docs.scace.io/AGENTS.md into your repository instructions or reference https://docs.scace.io/llms.txt in your task prompt so the agent uses verified @scace/sdk methods, X-Organization-Id headers, and integer minor units.",
+          },
+          {
+            term: "Cursor & Windsurf",
+            description:
+              "Add https://docs.scace.io/llms.txt as a Docs source in IDE settings and import https://docs.scace.io/mcp.json into your MCP configuration to let the agent query docs and interact with live org tools.",
+          },
+          {
+            term: "Custom Tool-Calling & RAG Agents",
+            description:
+              "Ingest /agent-index.json to pick only relevant .md URLs by category and token estimate, or load /openapi.json directly into your function-calling schema registry.",
+          },
+        ],
+        codeBlocks: [
+          {
+            language: "json",
+            label: "READY-TO-USE MCP.JSON (https://docs.scace.io/mcp.json)",
+            code: `{
+  "mcpServers": {
+    "scace-erp": {
+      "type": "http",
+      "url": "https://api.scace.io/mcp",
+      "headers": {
+        "Authorization": "Bearer \${SCACE_ACCESS_TOKEN}",
+        "X-Organization-Id": "\${SCACE_ORGANIZATION_ID}"
+      }
+    }
+  }
+}`,
+          },
+          {
+            language: "bash",
+            label: "DOWNLOAD AGENTS.MD & OPENAPI.JSON LOCALLY",
+            code: `curl -fsSL https://docs.scace.io/AGENTS.md -o AGENTS.scace.md
+curl -fsSL https://docs.scace.io/openapi.json -o scace.openapi.json`,
+          },
+        ],
+      },
+      {
+        id: "agent-safety-conventions",
+        heading: "4. Agent Safety & Development Rules",
+        bullets: [
+          "Never hardcode PATs or OAuth secrets; read tokens from environment variables (SCACE_PAT, SCACE_ACCESS_TOKEN).",
+          "Always include X-Organization-Id when operating with multi-org tokens to guarantee strict tenant isolation.",
+          "Prefer minor-unit integers for currency fields (e.g., 25000 = 250.00 KES) and ISO-8601 UTC timestamps ending in Z.",
+          "On MCP mutations, default to draft/approval workflows unless the organization policy explicitly permits direct execution, and retain actionId values for mcp_undo_action rollbacks.",
+          "Check HTTP 402 (billing locked) and HTTP 403 (role/scope intersection) gracefully using the standard error envelope fields code and requestId.",
+        ],
       },
     ],
   },

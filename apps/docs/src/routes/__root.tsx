@@ -59,6 +59,12 @@ export const Route = createRootRoute({
       { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32x32.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/site.webmanifest" },
+      { rel: "alternate", type: "text/plain", title: "LLMs.txt", href: "/llms.txt" },
+      { rel: "alternate", type: "text/plain", title: "LLMs Full Corpus", href: "/llms-full.txt" },
+      { rel: "service-desc", type: "application/openapi+json", title: "OpenAPI 3.1 Specification", href: "/openapi.json" },
+      { rel: "describedby", type: "text/markdown", title: "Coding Agent Instructions (AGENTS.md)", href: "/AGENTS.md" },
+      { rel: "alternate", type: "application/json", title: "MCP Server Config", href: "/mcp.json" },
+      { rel: "alternate", type: "application/json", title: "Agent Discovery Card", href: "/.well-known/agent.json" },
       { rel: "stylesheet", href: appCss },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       {

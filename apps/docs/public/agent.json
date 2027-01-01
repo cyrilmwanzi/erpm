@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Scace Documentation & ERP Developer Portal",
+  "description": "Official machine-readable documentation, OpenAPI 3.1 schema, Markdown pages, AGENTS.md rules, and Streamable HTTP MCP server info for Scace ERP.",
+  "url": "https://docs.scace.io",
+  "provider": {
+    "organization": "Scace",
+    "url": "https://scace.io"
+  },
+  "documentation": {
+    "llmsTxt": "https://docs.scace.io/llms.txt",
+    "llmsFullTxt": "https://docs.scace.io/llms-full.txt",
+    "agentsMd": "https://docs.scace.io/AGENTS.md",
+    "agentIndex": "https://docs.scace.io/agent-index.json",
+    "markdownSupport": {
+      "extension": ".md",
+      "acceptHeader": "text/markdown",
+      "queryParam": "format=md"
+    }
+  },
+  "apis": {
+    "rest": {
+      "baseUrl": "https://api.scace.io",
+      "openApi": "https://docs.scace.io/openapi.json",
+      "catalog": "https://docs.scace.io/api-catalog.json",
+      "endpointCount": 816,
+      "namespaceCount": 74
+    },
+    "mcp": {
+      "endpoint": "https://api.scace.io/mcp",
+      "transport": "streamable-http",
+      "protocolVersion": "2025-03-26",
+      "configUrl": "https://docs.scace.io/mcp.json",
+      "oauthProtectedResource": "https://api.scace.io/.well-known/oauth-protected-resource",
+      "oauthAuthorizationServer": "https://api.scace.io/.well-known/oauth-authorization-server"
+    }
+  },
+  "authentication": {
+    "schemes": [
+      "oauth2",
+      "bearer",
+      "apiKey"
+    ],
+    "tenantHeader": "X-Organization-Id"
+  },
+  "skills": [
+    {
+      "id": "docs-lookup",
+      "name": "Lookup Documentation & API Schemas",
+      "description": "Read concise Markdown guides and exact REST endpoint contracts via /llms.txt, /docs/*.md, /api/*.md, and /openapi.json."
+    },
+    {
+      "id": "mcp-erp-automation",
+      "name": "Execute Governed ERP Workflows via MCP",
+      "description": "Connect via Streamable HTTP to the Scace MCP server to manage organizations, locations, catalog items, services, staff, shifts, shift templates, user tasks, inventory, and procurement with drafts and undo."
+    }
+  ]
+}

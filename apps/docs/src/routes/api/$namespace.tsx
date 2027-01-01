@@ -1,10 +1,16 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { AgentActions } from "../../components/AgentActions.js";
 import { DocsShell, type TocItem } from "../../components/DocsShell.js";
 import { EndpointCard } from "../../components/EndpointCard.js";
 import { SdkInitBanner } from "../../components/SdkInitBanner.js";
 import type { ApiEndpointDoc } from "../../generated/api-types.js";
 import { getNamespaceBySlug } from "../../lib/catalog.js";
+import {
+  apiNamespaceToMarkdown,
+  getApiNamespaceMarkdownPath,
+} from "../../lib/markdown.js";
+import { resolveDocsSiteUrl } from "../../lib/runtime-config.js";
 import { buildDocsHead } from "../../lib/seo.js";
 
 export const Route = createFileRoute("/api/$namespace")({
@@ -127,6 +133,15 @@ function ApiNamespacePage() {
               </>
             )}
           </div>
+
+          <AgentActions
+            title={`${group.title} API`}
+            markdownPath={getApiNamespaceMarkdownPath(group.slug)}
+            kind="api-namespace"
+            getMarkdown={() =>
+              apiNamespaceToMarkdown(group, { docsUrl: resolveDocsSiteUrl() })
+            }
+          />
 
           {availableMethods.length > 1 && (
             <div className="mt-5 flex flex-wrap items-center gap-1.5">

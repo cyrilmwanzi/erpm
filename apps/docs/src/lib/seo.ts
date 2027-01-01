@@ -108,7 +108,23 @@ export function buildDocsHead({
       { name: "twitter:description", content: description },
       { name: "twitter:image", content: ogImageUrl },
     ],
-    links: [{ rel: "canonical", href: canonicalUrl }],
+    links: [
+      { rel: "canonical", href: canonicalUrl },
+      {
+        rel: "alternate",
+        type: "text/markdown",
+        title: `${title} (Markdown)`,
+        href: `${base}${
+          pathname === "/"
+            ? "/index.md"
+            : pathname === "/api"
+              ? "/api.md"
+              : pathname.startsWith("/docs/") || pathname.startsWith("/api/")
+                ? `/${pathname.replace(/^\/+|\/+$/g, "")}.md`
+                : "/llms.txt"
+        }`,
+      },
+    ],
     scripts: [
       {
         type: "application/ld+json",

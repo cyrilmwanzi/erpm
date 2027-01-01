@@ -1,0 +1,177 @@
+# Scace Documentation
+
+> Scace is a multi-organization ERP platform covering inventory & FEFO expiry, POS registers, M-Pesa Daraja payments, procurement, manufacturing, workforce shifts & user tasks, and governed MCP AI agent tools.
+
+All pages have clean Markdown twins at `<url>.md` or via `Accept: text/markdown`.
+
+## Agent & Machine-Readable Resources
+
+- [AGENTS.md](https://docs.scace.io/AGENTS.md): Rules, auth, tenancy, SDK patterns, and MCP safety for coding agents
+- [Full Documentation Dump](https://docs.scace.io/llms-full.txt): All guides and API overview in one Markdown file
+- [OpenAPI 3.1 Specification](https://docs.scace.io/openapi.json): Complete schema for 816 REST endpoints on https://api.scace.io
+- [API Catalog JSON](https://docs.scace.io/api-catalog.json): AST-extracted catalog with @scace/sdk names, permissions, and sample bodies
+- [Agent Search Index](https://docs.scace.io/agent-index.json): Lightweight JSON index with .md URLs and token estimates
+- [MCP Client Config](https://docs.scace.io/mcp.json): Ready-to-import Streamable HTTP config for https://api.scace.io/mcp
+- [Agent Discovery Card](https://docs.scace.io/.well-known/agent.json): Universal agent manifest
+- [REST API Directory (Markdown)](https://docs.scace.io/api.md): Overview of all 74 @scace/sdk namespaces
+
+## MCP Server & Agentic Development
+
+- [MCP Connection & Tools Catalog](https://docs.scace.io/docs/mcp-overview.md): Streamable HTTP MCP server at https://api.scace.io/mcp with live ERP tools and governance
+- [MCP Authentication & Client Setup](https://docs.scace.io/docs/mcp-authentication.md): OAuth 2.1 discovery, scoped PATs, and copy-paste configs for Claude Desktop, Cursor & VS Code
+- [MCP Governance, Drafts & Undo](https://docs.scace.io/docs/mcp-governance.md): Execution modes, per-client tool allowlists, staged drafts, human approvals, and immutable undo
+- [Agentic Development & AI Discovery](https://docs.scace.io/docs/agentic-development.md): Machine-readable endpoints, Markdown content negotiation, AGENTS.md, OpenAPI 3.1, and universal agent discovery
+
+## Platform & User Guides
+
+- [Workspace & Daily Operations](https://docs.scace.io/docs/user-workspace-guide.md): End-to-end guide to organizations, branches, inventory, procurement, shifts, and M-Pesa billing
+- [System Overview](https://docs.scace.io/docs/overview.md): Multi-organization ERP backend, TypeScript SDK, and automated workflows
+- [Quickstart](https://docs.scace.io/docs/quickstart.md): Configure your environment and execute your first authenticated API call
+- [Monorepo Architecture](https://docs.scace.io/docs/architecture.md): Workspace packages, runtime boundaries, and Prisma isolation model
+- [Organizations & RBAC](https://docs.scace.io/docs/organizations-rbac.md): Multi-organization workspaces, role hierarchy, invitations, and audit trails
+- [Stock Expiry & FEFO](https://docs.scace.io/docs/inventory-expiry.md): Automated First-Expired-First-Out allocation, scheduled scans, and quarantine
+- [Reporting & Outbox](https://docs.scace.io/docs/reporting-communications.md): Four operational report domains, CSV/JSON/PDF exports, and alert routing
+- [Billing & Free Trials](https://docs.scace.io/docs/billing-governance.md): Auto-provisioned trials, grace windows, quotas, and system admin overrides
+- [Temporal Workflows](https://docs.scace.io/docs/temporal-workflows.md): Global Temporal orchestration for organization schedules, lifecycles, and SLAs
+- [Enterprise Shift Check-In, Work Items & Manager Approvals](https://docs.scace.io/docs/enterprise-shift-workitems-approvals.md): Policy-driven check-ins, geofencing, shift handovers, work-item review sign-off, and payroll period locks
+- [Pre-Order Production, Restock Gate & Shift Scheduling](https://docs.scace.io/docs/preorder-production.md): Automated manager alerts, raw-material restock pauses, balanced staff shift assignment, and ready completion
+- [Product Workflow & QC Customization](https://docs.scace.io/docs/product-workflow-customization.md): Rule-matched product workflow profiles, configurable QC checklists, and planned batch overrides.
+- [Inter-Location Transfers & Packing Lists](https://docs.scace.io/docs/inventory-transfers.md): Approval-gated transfer requests, stock reservations, partial dispatch/receive with variance tracking, PDF/CSV packing lists, and MCP tools
+- [CustomerMates CRM](https://docs.scace.io/docs/customermates-crm.md): Single-instance auto-provisioning, BYO overrides, Docker setup, and webhooks
+
+## Point of Sale (POS)
+
+- [POS Architecture & Editions](https://docs.scace.io/docs/pos-overview.md): Desktop and browser POS apps connected to https://api.scace.io with branch pinning and PIN security
+- [Connect & Configure the POS App](https://docs.scace.io/docs/pos-setup.md): Step-by-step terminal registration, pairing code enrollment, API URL configuration, and scope policies
+- [Printers, Cash Drawer & Scanners](https://docs.scace.io/docs/pos-hardware.md): Configure ESC/POS thermal printers, Web Serial, RJ12 cash drawers, receipt templates, and scanners
+- [Daily Cashier Operations & Z-Reports](https://docs.scace.io/docs/pos-operations.md): Cashier PIN login, Cash and M-Pesa STK Push checkout, held orders, stock requests, and Z-reports
+
+## API Fundamentals, Auth, Payments & SDK
+
+- [Test Mode](https://docs.scace.io/docs/test-mode.md): Local simulators, sandbox credentials, and safe non-production verification
+- [Request Mode](https://docs.scace.io/docs/request-mode.md): Organization context headers, correlation IDs, and billing response metadata
+- [Authentication](https://docs.scace.io/docs/authentication.md): Four unified authentication channels with RBAC and scope intersection
+- [Object Structure](https://docs.scace.io/docs/object-structure.md): Consistent identifier formats, minor-unit monetary values, and timestamps
+- [Pagination](https://docs.scace.io/docs/pagination.md): Cursor-based and offset-free traversal across high-volume endpoints
+- [Webhooks](https://docs.scace.io/docs/webhooks.md): Real-time event delivery via the Communication Outbox and inbound M-Pesa callbacks
+- [M-Pesa Daraja Setup](https://docs.scace.io/docs/mpesa-daraja.md): Per-organization encrypted Daraja credentials, passkeys, and callback security
+- [STK Push & C2B Flows](https://docs.scace.io/docs/c2b-stk-flows.md): Settling POS checkouts, B2B sales invoices, and order fulfillment deposits
+- [Error Envelope & Codes](https://docs.scace.io/docs/error-codes.md): Uniform JSON error structure and HTTP status semantics
+- [Isolation & Encryption](https://docs.scace.io/docs/security.md): Defense-in-depth protections across database, storage, and external webhooks
+- [OAuth2, Devices & SSO](https://docs.scace.io/docs/oauth-sso.md): Machine-to-machine tokens, POS/Android device pairing, and Enterprise OIDC
+- [Android App Authentication](https://docs.scace.io/docs/android-authentication.md): Passkeys (Credential Manager), Email & Password, 6-digit Email OTP, and OAuth2 PKCE for android.scace.io
+- [Using @scace/sdk](https://docs.scace.io/docs/sdk-guide.md): Zero-dependency ESM & CommonJS client generated from live API controllers
+- [Release History](https://docs.scace.io/docs/changelog.md): Platform milestones and API evolution
+- [Troubleshooting & Limits](https://docs.scace.io/docs/support.md): Diagnostics, correlation IDs, and operational guidelines
+
+## REST API Namespaces (816 endpoints across 74 namespaces)
+
+### API Reference
+
+- [Addons](https://docs.scace.io/api/addons.md): `sdk.addons` (12 endpoints)
+- [Customer Po](https://docs.scace.io/api/customerPo.md): `sdk.customerPo` (7 endpoints)
+- [Erp Auth](https://docs.scace.io/api/erpAuth.md): `sdk.erpAuth` (3 endpoints)
+- [Kra](https://docs.scace.io/api/kra.md): `sdk.kra` (11 endpoints)
+- [Mpesa](https://docs.scace.io/api/mpesa.md): `sdk.mpesa` (11 endpoints)
+- [Mpesa Webhook](https://docs.scace.io/api/mpesaWebhook.md): `sdk.mpesaWebhook` (3 endpoints)
+- [Notifications](https://docs.scace.io/api/notifications.md): `sdk.notifications` (9 endpoints)
+- [Passkeys](https://docs.scace.io/api/passkeys.md): `sdk.passkeys` (8 endpoints)
+- [Platform Mpesa Webhook](https://docs.scace.io/api/platformMpesaWebhook.md): `sdk.platformMpesaWebhook` (1 endpoint)
+- [Public Storage Assets](https://docs.scace.io/api/publicStorageAssets.md): `sdk.publicStorageAssets` (1 endpoint)
+- [Repack Orders](https://docs.scace.io/api/repackOrders.md): `sdk.repackOrders` (2 endpoints)
+- [Replenishment](https://docs.scace.io/api/replenishment.md): `sdk.replenishment` (21 endpoints)
+- [System Crm](https://docs.scace.io/api/systemCrm.md): `sdk.systemCrm` (6 endpoints)
+- [System Kra](https://docs.scace.io/api/systemKra.md): `sdk.systemKra` (6 endpoints)
+- [Units](https://docs.scace.io/api/units.md): `sdk.units` (13 endpoints)
+- [Workflows](https://docs.scace.io/api/workflows.md): `sdk.workflows` (22 endpoints)
+
+### Identity & Access
+
+- [Authentication & Sessions](https://docs.scace.io/api/auth.md): `sdk.auth` (1 endpoint)
+- [Branch Devices & Check-In](https://docs.scace.io/api/devices.md): `sdk.devices` (15 endpoints)
+- [Device Terminals](https://docs.scace.io/api/auth-devices.md): `sdk.auth.devices` (4 endpoints)
+- [Enterprise SSO](https://docs.scace.io/api/auth-sso.md): `sdk.auth.sso` (7 endpoints)
+- [OAuth2 & OIDC Provider](https://docs.scace.io/api/auth-oauth.md): `sdk.auth.oauth` (14 endpoints)
+- [OAuth2 Clients](https://docs.scace.io/api/auth-oauthClients.md): `sdk.auth.oauthClients` (8 endpoints)
+- [Personal Access Tokens](https://docs.scace.io/api/auth-pats.md): `sdk.auth.pats` (5 endpoints)
+
+### Billing & Payments
+
+- [Organization Billing](https://docs.scace.io/api/billing.md): `sdk.billing` (8 endpoints)
+- [Payments & M-Pesa](https://docs.scace.io/api/payments.md): `sdk.payments` (2 endpoints)
+- [System Billing Admin](https://docs.scace.io/api/systemBilling.md): `sdk.systemBilling` (23 endpoints)
+
+### Reporting & Communications
+
+- [Communications Outbox](https://docs.scace.io/api/communications.md): `sdk.communications` (16 endpoints)
+- [Reporting & Exports](https://docs.scace.io/api/reports.md): `sdk.reports` (14 endpoints)
+
+### Sales & Commerce
+
+- [CRM Connections](https://docs.scace.io/api/crm.md): `sdk.crm` (36 endpoints)
+- [Custom Orders, Preorders & Capacity Planning](https://docs.scace.io/api/orderPlanning.md): `sdk.orderPlanning` (15 endpoints)
+- [Customers](https://docs.scace.io/api/customers.md): `sdk.customers` (12 endpoints)
+- [Order Fulfillment](https://docs.scace.io/api/fulfillments.md): `sdk.fulfillments` (27 endpoints)
+- [Orders & POS Checkout](https://docs.scace.io/api/orders.md): `sdk.orders` (13 endpoints)
+- [Pricing Engine](https://docs.scace.io/api/pricing.md): `sdk.pricing` (20 endpoints)
+- [Receipts](https://docs.scace.io/api/receipts.md): `sdk.receipts` (7 endpoints)
+- [Sales Invoices](https://docs.scace.io/api/invoices.md): `sdk.invoices` (9 endpoints)
+
+### Customer Portal
+
+- [Customer Authentication](https://docs.scace.io/api/customerAuth.md): `sdk.customerAuth` (15 endpoints)
+- [Customer Self-Service Portal](https://docs.scace.io/api/customerPortal.md): `sdk.customerPortal` (29 endpoints)
+
+### Catalog & Inventory
+
+- [Catalog Items](https://docs.scace.io/api/items.md): `sdk.items` (7 endpoints)
+- [Locations & Warehouses](https://docs.scace.io/api/locations.md): `sdk.locations` (6 endpoints)
+- [Product Variants](https://docs.scace.io/api/variants.md): `sdk.variants` (20 endpoints)
+- [Stock Balances & Transfers](https://docs.scace.io/api/inventory.md): `sdk.inventory` (25 endpoints)
+- [Stock Expiry & FEFO](https://docs.scace.io/api/expiry.md): `sdk.expiry` (13 endpoints)
+
+### Delivery & Logistics
+
+- [Carrier Webhooks](https://docs.scace.io/api/carrierWebhooks.md): `sdk.carrierWebhooks` (1 endpoint)
+- [Delivery Fleet & Riders](https://docs.scace.io/api/deliveryFleet.md): `sdk.deliveryFleet` (7 endpoints)
+- [Dispatch Runs & COD](https://docs.scace.io/api/deliveryRuns.md): `sdk.deliveryRuns` (12 endpoints)
+- [Public Order Tracking](https://docs.scace.io/api/tracking.md): `sdk.tracking` (1 endpoint)
+- [Third-Party Carriers](https://docs.scace.io/api/deliveryCarriers.md): `sdk.deliveryCarriers` (10 endpoints)
+
+### Workforce & Operations
+
+- [Availability & Calendar](https://docs.scace.io/api/calendar.md): `sdk.calendar` (11 endpoints)
+- [Departments](https://docs.scace.io/api/departments.md): `sdk.departments` (6 endpoints)
+- [Holidays](https://docs.scace.io/api/holidays.md): `sdk.holidays` (3 endpoints)
+- [Manager Approvals & Inbox](https://docs.scace.io/api/managerApprovals.md): `sdk.managerApprovals` (3 endpoints)
+- [Performance Valuations](https://docs.scace.io/api/performance.md): `sdk.performance` (19 endpoints)
+- [Staff Directory](https://docs.scace.io/api/staff.md): `sdk.staff` (10 endpoints)
+- [Staff Jobs](https://docs.scace.io/api/staffJobs.md): `sdk.staffJobs` (5 endpoints)
+- [Teams](https://docs.scace.io/api/teams.md): `sdk.teams` (7 endpoints)
+- [Time Off Requests](https://docs.scace.io/api/timeOff.md): `sdk.timeOff` (6 endpoints)
+- [Work Items & Tasks](https://docs.scace.io/api/workItems.md): `sdk.workItems` (17 endpoints)
+- [Work Schedules](https://docs.scace.io/api/schedules.md): `sdk.schedules` (3 endpoints)
+- [Work Shifts & Attendance](https://docs.scace.io/api/workShifts.md): `sdk.workShifts` (36 endpoints)
+
+### Platform & Observability
+
+- [Health Probes](https://docs.scace.io/api/health.md): `sdk.health` (3 endpoints)
+- [Object Storage](https://docs.scace.io/api/storage.md): `sdk.storage` (11 endpoints)
+- [Observability](https://docs.scace.io/api/observability.md): `sdk.observability` (3 endpoints)
+- [Service Discovery](https://docs.scace.io/api/system.md): `sdk.system` (5 endpoints)
+
+### Organization & Governance
+
+- [MCP Security, Drafts & Undo](https://docs.scace.io/api/mcp.md): `sdk.mcp` (12 endpoints)
+- [MCP Streamable HTTP (JSON-RPC 2.0)](https://docs.scace.io/api/mcpProtocol.md): `sdk.mcpProtocol` (3 endpoints)
+- [Organization Invitations](https://docs.scace.io/api/invitations.md): `sdk.invitations` (4 endpoints)
+- [Organizations & RBAC](https://docs.scace.io/api/organizations.md): `sdk.organizations` (10 endpoints)
+
+### Supply Chain & Production
+
+- [BOM & Work Centers](https://docs.scace.io/api/engineering.md): `sdk.engineering` (25 endpoints)
+- [Goods Receiving](https://docs.scace.io/api/deliveries.md): `sdk.deliveries` (13 endpoints)
+- [Production Batches](https://docs.scace.io/api/production.md): `sdk.production` (37 endpoints)
+- [Purchase Orders](https://docs.scace.io/api/purchaseOrders.md): `sdk.purchaseOrders` (10 endpoints)
+- [Suppliers](https://docs.scace.io/api/suppliers.md): `sdk.suppliers` (9 endpoints)
+- [Vendor Bills](https://docs.scace.io/api/vendorBills.md): `sdk.vendorBills` (7 endpoints)

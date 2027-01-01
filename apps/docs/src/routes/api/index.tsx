@@ -1,9 +1,12 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { AgentActions } from "../../components/AgentActions.js";
 import { DocsShell, type TocItem } from "../../components/DocsShell.js";
 import { SdkInitBanner } from "../../components/SdkInitBanner.js";
 import { API_CATALOG, getCategorizedNamespaces } from "../../lib/catalog.js";
+import { apiOverviewToMarkdown } from "../../lib/markdown.js";
+import { resolveDocsSiteUrl } from "../../lib/runtime-config.js";
 import { buildDocsHead } from "../../lib/seo.js";
 import { methodAccentClasses } from "../../lib/snippets.js";
 
@@ -99,6 +102,50 @@ function ApiDirectoryPage() {
               />
             </label>
           </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <a
+              href="/openapi.json"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono font-medium text-[var(--docs-accent)] hover:underline"
+            >
+              /openapi.json
+            </a>
+            <a
+              href="/api-catalog.json"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono font-medium text-[var(--docs-accent)] hover:underline"
+            >
+              /api-catalog.json
+            </a>
+            <a
+              href="/llms.txt"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono font-medium text-[var(--docs-accent)] hover:underline"
+            >
+              /llms.txt
+            </a>
+            <a
+              href="/AGENTS.md"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono font-medium text-[var(--docs-accent)] hover:underline"
+            >
+              /AGENTS.md
+            </a>
+          </div>
+
+          <AgentActions
+            title="Scace REST API Reference"
+            markdownPath="/api.md"
+            kind="api-index"
+            getMarkdown={() =>
+              apiOverviewToMarkdown(API_CATALOG, { docsUrl: resolveDocsSiteUrl() })
+            }
+          />
         </header>
 
         <SdkInitBanner defaultExpanded />

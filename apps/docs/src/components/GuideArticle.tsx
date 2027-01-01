@@ -6,6 +6,9 @@ import {
   type GuidePage,
   type SidebarTabId,
 } from "../data/guides.js";
+import { getGuideMarkdownPath, guideToMarkdown } from "../lib/markdown.js";
+import { resolveDocsSiteUrl } from "../lib/runtime-config.js";
+import { AgentActions } from "./AgentActions.js";
 import { CodeBlock } from "./CodeBlock.js";
 
 const TAB_DISPLAY_LABELS: Record<SidebarTabId, string> = {
@@ -53,6 +56,15 @@ export function GuideArticle({ guide }: { guide: GuidePage }) {
         <p className="mt-4 text-[15.5px] leading-7 text-[var(--docs-text-secondary)]">
           {guide.lead}
         </p>
+
+        <AgentActions
+          title={guide.title}
+          markdownPath={getGuideMarkdownPath(guide.slug)}
+          kind="guide"
+          getMarkdown={() =>
+            guideToMarkdown(guide, { docsUrl: resolveDocsSiteUrl() })
+          }
+        />
       </header>
 
       <div className="space-y-10">

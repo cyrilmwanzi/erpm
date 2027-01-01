@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { generateAgentArtifacts } from "./agent-artifacts.mjs";
 async function loadTs() {
   try {
     return await Promise.all([
@@ -814,7 +815,7 @@ function humanizeMethodName(name) {
     .replace(/^./, (c) => c.toUpperCase());
 }
 
-function main() {
+async function main() {
   const api = new API({ cwd: repoRoot });
   const snap =
     typeof api.createSnapshot === "function"
@@ -1231,18 +1232,16 @@ export interface GeneratedApiCatalog {
 `,
   );
 
+  const catalogPayload = {
+    generatedAt: new Date().toISOString(),
+    controllerCount: controllerFiles.length,
+    endpointCount: endpoints.length,
+    namespaces,
+  };
+
   writeFileSync(
     resolve(outDir, "api-catalog.json"),
-    JSON.stringify(
-      {
-        generatedAt: new Date().toISOString(),
-        controllerCount: controllerFiles.length,
-        endpointCount: endpoints.length,
-        namespaces,
-      },
-      null,
-      2,
-    ),
+    JSON.stringify(catalogPayload, null, 2),
   );
 
   const publicDir = resolve(docsRoot, "public");
@@ -1252,6 +1251,13 @@ export interface GeneratedApiCatalog {
     process.env.SCACE_DOCS_URL?.trim() ||
     "https://docs.scace.io"
   ).replace(/\/+$/, "");
+
+  const agentSummary = await generateAgentArtifacts({
+    docsRoot,
+    publicDir,
+    catalog: catalogPayload,
+    docsUrl: docsSiteUrl,
+  });
 
   const guidesSources = [
     readFileSync(resolve(docsRoot, "src/data/guides.ts"), "utf8"),
@@ -1267,9 +1273,17 @@ export interface GeneratedApiCatalog {
   const sitemapUrls = [
     { loc: `${docsSiteUrl}/`, priority: "1.0", changefreq: "weekly" },
     { loc: `${docsSiteUrl}/api`, priority: "0.9", changefreq: "weekly" },
+    ...agentSummary.agentArtifactUrls.map((loc) => ({
+      loc,
+      priority: loc.endsWith("/llms.txt") || loc.endsWith("/openapi.json") ? "0.9" : "0.8",
+      changefreq: "weekly",
+    })),
     ...uniqueGuideSlugs.map((slug) => ({
       loc: `${docsSiteUrl}/docs/${slug}`,
-      priority: slug.startsWith("mcp-") || slug.startsWith("pos-") ? "0.9" : "0.8",
+      priority:
+        slug.startsWith("mcp-") || slug.startsWith("pos-") || slug === "agentic-development"
+          ? "0.9"
+          : "0.8",
       changefreq: "weekly",
     })),
     ...namespaces.map((ns) => ({
@@ -1289,14 +1303,38 @@ export interface GeneratedApiCatalog {
       .join("\n")}\n</urlset>\n`,
   );
 
+  const aiCrawlers = [
+    "GPTBot",
+    "OAI-SearchBot",
+    "ChatGPT-User",
+    "ClaudeBot",
+    "Claude-Web",
+    "anthropic-ai",
+    "PerplexityBot",
+    "Google-Extended",
+    "CCBot",
+    "*",
+  ];
   writeFileSync(
     resolve(publicDir, "robots.txt"),
-    `User-agent: *\nAllow: /\n\nSitemap: ${docsSiteUrl}/sitemap.xml\n`,
+    [
+      ...aiCrawlers.map((ua) => `User-agent: ${ua}\nAllow: /`),
+      "",
+      `Sitemap: ${docsSiteUrl}/sitemap.xml`,
+      `# AI Agent Documentation Index: ${docsSiteUrl}/llms.txt`,
+      `# Full Markdown Corpus: ${docsSiteUrl}/llms-full.txt`,
+      `# OpenAPI 3.1 Spec: ${docsSiteUrl}/openapi.json`,
+      `# Coding Agent Rules: ${docsSiteUrl}/AGENTS.md`,
+      "",
+    ].join("\n"),
   );
 
   console.log(
-    `[scace-docs] Generated API catalog from ${controllerFiles.length} controllers (${endpoints.length} endpoints across ${namespaces.length} namespaces) and SEO sitemap (${sitemapUrls.length} URLs)`,
+    `[scace-docs] Generated API catalog from ${controllerFiles.length} controllers (${endpoints.length} endpoints across ${namespaces.length} namespaces), ${agentSummary.markdownFileCount} Markdown files, llms.txt/llms-full.txt (~${agentSummary.llmsFullTokens} tokens), openapi.json, AGENTS.md, and sitemap (${sitemapUrls.length} URLs)`,
   );
 }
 
-main();
+main().catch((err) => {
+  console.error("[scace-docs] Docs generation failed:", err);
+  process.exit(1);
+});
