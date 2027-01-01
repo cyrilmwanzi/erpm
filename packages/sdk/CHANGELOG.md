@@ -1,5 +1,11 @@
 # @scace/sdk
 
+## 1.2.22
+
+### Patch Changes
+
+- 5e0d31d: Trigger patch release to update the last digit of version for workspace packages
+
 ## 1.2.21
 
 ### Patch Changes
