@@ -457,10 +457,6 @@ jobs:
             bundle_path: apps/pos/src-tauri/target/release/bundle
             rust_targets: ""
             args: ""
-          - platform: macos-latest
-            bundle_path: apps/pos/src-tauri/target/universal-apple-darwin/release/bundle
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     steps:
@@ -505,18 +501,12 @@ jobs:
         with:
           workspaces: apps/pos/src-tauri -> target
 
-      - name: Configure optional desktop signing & notarization
+      - name: Configure optional desktop signing
         shell: bash
         env:
           RUNNER_PLATFORM: ${{ matrix.platform }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           export_if_set() {
@@ -535,27 +525,13 @@ jobs:
           }
 
           TAURI_SIGNED="false"
-          MACOS_SIGNED="false"
           if export_if_set TAURI_SIGNING_PRIVATE_KEY; then
             export_if_set TAURI_SIGNING_PRIVATE_KEY_PASSWORD || true
             TAURI_SIGNED="true"
           fi
-          if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
-            if export_if_set APPLE_CERTIFICATE; then
-              export_if_set APPLE_CERTIFICATE_PASSWORD || true
-              export_if_set APPLE_SIGNING_IDENTITY || true
-              export_if_set APPLE_ID || true
-              export_if_set APPLE_PASSWORD || true
-              export_if_set APPLE_TEAM_ID || true
-              MACOS_SIGNED="true"
-            fi
-          fi
           {
             echo "### POS Desktop Signing (\`${RUNNER_PLATFORM}\`)"
             echo "- **Tauri updater signing**: \`${TAURI_SIGNED}\`"
-            if [ "$RUNNER_PLATFORM" = "macos-latest" ]; then
-              echo "- **macOS certificate/notarization**: \`${MACOS_SIGNED}\`"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build POS Tauri installer
@@ -569,7 +545,6 @@ jobs:
         run: |
           mkdir -p pos-dist
           find "${{ matrix.bundle_path }}" -maxdepth 2 -type f \( \
-            -name "*.dmg" -o \
             -name "*.AppImage" -o \
             -name "*.deb" -o \
             -name "*.rpm" -o \
@@ -578,7 +553,7 @@ jobs:
             -name "*.zip" -o \
             -name "*.sig" -o \
             \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
-          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" -exec cp -v {} pos-dist/ \;
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.sh" ! -name "*.xml" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" -exec cp -v {} pos-dist/ \;
 
       - name: Upload POS desktop installers
         uses: actions/upload-artifact@v4
@@ -612,7 +587,6 @@ jobs:
           mkdir -p final-pos-assets
           rm -rf final-pos-assets/*
           find release-assets -type f \( \
-            -name "*.dmg" -o \
             -name "*.AppImage" -o \
             -name "*.deb" -o \
             -name "*.rpm" -o \
@@ -622,7 +596,7 @@ jobs:
             -name "*.sig" -o \
             -name "scace-pos-web.tar.gz" -o \
             \( -name "*.tar.gz" ! -name "control.tar.gz" ! -name "data.tar.gz" \) \
-          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.icns" ! -name "*.sh" ! -name "*.xml" ! -name "*.applescript" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" ! -path "*/tools/*" ! -path "*/share/*" ! -path "*/data/*" ! -path "*/control/*" ! -path "*.app/*" ! -path "*.AppDir/*" -exec cp -v {} final-pos-assets/ \;
+          \) ! -name "*.desktop" ! -name "*.png" ! -name "*.sh" ! -name "*.xml" ! -name "PKGBUILD" ! -name "debian-binary" ! -name "control" ! -name "md5sums" ! -path "*/tools/*" ! -path "*/share/*" ! -path "*/data/*" ! -path "*/control/*" ! -path "*.AppDir/*" -exec cp -v {} final-pos-assets/ \;
 
           mapfile -d '' assets < <(find final-pos-assets -maxdepth 1 -type f -print0 | sort -z)
           if [ "${#assets[@]}" -eq 0 ]; then
