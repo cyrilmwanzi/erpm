@@ -26,6 +26,7 @@ import {
 } from "@scace/db";
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { MpesaPaymentService } from "../payments/mpesa-payment.service.js";
 import {
@@ -334,6 +335,9 @@ export class OrdersService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   async posCheckout(
@@ -1240,11 +1244,28 @@ export class OrdersService {
           });
         }
 
+        const kraFiscal = this.kraCompliance
+          ? await this.kraCompliance.fiscalizePosReceipt(
+              organizationId,
+              receipt.id,
+              tenant.userId,
+              tx,
+            )
+          : null;
+
+        const refreshedReceipt =
+          kraFiscal && typeof tx.paymentReceipt.findUnique === "function"
+            ? ((await tx.paymentReceipt.findUnique({
+                where: { id: receipt.id },
+              })) ?? receipt)
+            : receipt;
+
         return {
           order,
           payment,
           payments: createdPayments,
-          receipt,
+          receipt: refreshedReceipt,
+          kraFiscal,
         };
       });
 

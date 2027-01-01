@@ -33,6 +33,7 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import {
   allocateAndDeductLotsInTx,
@@ -211,6 +212,9 @@ export class InventoryService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   async listBalances(tenant: AuthenticatedOrganization, query: ListBalancesQuery) {
@@ -872,6 +876,18 @@ export class InventoryService {
         })
         .catch(() => undefined);
     }
+
+    void this.kraCompliance?.recordStockMovementCompliance(organizationId, {
+      movementId: result.movement.id,
+      movementType: "ADJUSTMENT",
+      locationId: input.locationId,
+      itemId: input.itemId,
+      quantityDelta: input.quantityDelta,
+      resultingOnHandQty: result.balance.onHandQty,
+      referenceNumber: result.movement.id,
+      remark: input.reason,
+      actorUserId: tenant.userId,
+    });
 
     return result;
   }
@@ -2469,6 +2485,11 @@ export class InventoryService {
         dispatchedDelta: number;
         releasedReservedQty: number;
       }> = [];
+      const kraStockItems: Array<{
+        itemId: string;
+        quantityDelta: number;
+        resultingOnHandQty: number;
+      }> = [];
 
       for (const line of existing.lines) {
         const plan = dispatchPlan.get(line.itemId);
@@ -2581,6 +2602,11 @@ export class InventoryService {
             sku: line.item.sku,
             dispatchedDelta: delta,
             releasedReservedQty: lineReservedRelease,
+          });
+          kraStockItems.push({
+            itemId: line.itemId,
+            quantityDelta: -delta,
+            resultingOnHandQty: nextQty,
           });
         }
 
@@ -2707,7 +2733,22 @@ export class InventoryService {
         },
       });
 
-      return dispatched;
+      return { dispatched, kraStockItems };
+    }).then((res) => {
+      for (const item of res.kraStockItems) {
+        void this.kraCompliance?.recordStockMovementCompliance(organizationId, {
+          movementId: `transfer-out:${res.dispatched.id}:${item.itemId}:${Date.now()}`,
+          movementType: "TRANSFER_OUT",
+          locationId: res.dispatched.fromLocationId,
+          itemId: item.itemId,
+          quantityDelta: item.quantityDelta,
+          resultingOnHandQty: item.resultingOnHandQty,
+          referenceNumber: res.dispatched.transferNumber,
+          remark: `Transfer dispatch ${res.dispatched.transferNumber}`,
+          actorUserId: tenant.userId,
+        });
+      }
+      return res.dispatched;
     });
   }
 
@@ -2818,6 +2859,11 @@ export class InventoryService {
       }
 
       const receivedItemIds: string[] = [];
+      const kraReceivedStockItems: Array<{
+        itemId: string;
+        quantityDelta: number;
+        resultingOnHandQty: number;
+      }> = [];
       const varianceLogLines: Array<{
         sku: string;
         receivedGoodQty: number;
@@ -2958,6 +3004,12 @@ export class InventoryService {
               },
             });
           }
+
+          kraReceivedStockItems.push({
+            itemId: line.itemId,
+            quantityDelta: goodQty,
+            resultingOnHandQty: runningBal,
+          });
         }
 
         // If closing transfer with variance, convert any leftover in-transit units to damaged/short variance
@@ -3122,7 +3174,7 @@ export class InventoryService {
         },
       });
 
-      return { receivedTransfer, receivedItemIds };
+      return { receivedTransfer, receivedItemIds, kraReceivedStockItems };
     });
 
     if (received.receivedItemIds.length > 0) {
@@ -3136,6 +3188,20 @@ export class InventoryService {
           notes: `Transfer ${received.receivedTransfer.transferNumber} received`,
         })
         .catch(() => undefined);
+    }
+
+    for (const item of received.kraReceivedStockItems) {
+      void this.kraCompliance?.recordStockMovementCompliance(organizationId, {
+        movementId: `transfer-in:${received.receivedTransfer.id}:${item.itemId}:${Date.now()}`,
+        movementType: "TRANSFER_IN",
+        locationId: received.receivedTransfer.toLocationId,
+        itemId: item.itemId,
+        quantityDelta: item.quantityDelta,
+        resultingOnHandQty: item.resultingOnHandQty,
+        referenceNumber: received.receivedTransfer.transferNumber,
+        remark: `Transfer receipt ${received.receivedTransfer.transferNumber}`,
+        actorUserId: tenant.userId,
+      });
     }
 
     return received.receivedTransfer;

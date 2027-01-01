@@ -15,6 +15,7 @@ import {
   resolveDocumentTemplate,
   sanitizeDocumentAssetUrl,
 } from "./document-templates.utils.js";
+import { generateQrMatrix, renderQrSvg } from "./qr-matrix.utils.js";
 
 const sampleBranding = normalizeOrganizationDocumentSettings({
   defaultInvoiceTemplate: "editorial_bar",
@@ -332,6 +333,71 @@ describe("document-renderer.utils templates", () => {
     assert.ok(classicRcpPdf.includes("1 x USD 1600.00 - SKU-1"));
     assert.ok(classicRcpPdf.includes("M-Pesa Receipt #"));
     assert.ok(classicRcpPdf.includes("Thank you for your business"));
+  });
+
+  it("generates ISO QR matrices/SVGs and stamps KRA CU fiscal metadata + QR blocks on invoices and receipts", () => {
+    const verifyUrl =
+      "https://etims-sbx.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=P051234567Z00ABC123";
+    const matrix = generateQrMatrix(verifyUrl);
+    assert.ok(matrix.length >= 21);
+    assert.equal(matrix.length, matrix[0]?.length);
+
+    const svg = renderQrSvg(verifyUrl, 84);
+    assert.ok(svg.startsWith("<svg "));
+    assert.ok(svg.includes("KRA eTIMS Verification QR Code"));
+    assert.ok(svg.includes("<path d="));
+
+    const fiscalizedInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      currency: "KES",
+      kraFiscal: {
+        status: "FISCALIZED",
+        provider: "DIRECT_ETIMS",
+        environment: "SANDBOX",
+        cuInvoiceNumber: "KRA-SBX-ABC123/42",
+        sdcId: "KRA-SBX-ABC123",
+        mrcNo: "MRC-00-XYZ999",
+        receiptSignature: "SIG001122334455",
+        internalData: "INT99887766",
+        verificationUrl: verifyUrl,
+      },
+    };
+
+    for (const template of DOCUMENT_TEMPLATE_IDS) {
+      const html = renderInvoiceHtml(fiscalizedInvoice, { template });
+      assert.ok(html.includes("KRA-SBX-ABC123/42"));
+      assert.ok(html.includes("MRC-00-XYZ999"));
+      assert.ok(html.includes("KRA eTIMS Verification QR Code"));
+
+      const pdf = renderInvoicePdf(fiscalizedInvoice, { template }).toString("latin1");
+      assert.ok(pdf.includes("KRA-SBX-ABC123/42"));
+      assert.ok(pdf.includes("KRA eTIMS"));
+    }
+
+    const fiscalizedReceipt: PrintableReceiptDocument = {
+      ...sampleReceipt,
+      currency: "KES",
+      kraFiscal: fiscalizedInvoice.kraFiscal,
+    };
+    const rcpClassicHtml = renderReceiptHtml(fiscalizedReceipt, { template: "classic" });
+    assert.ok(rcpClassicHtml.includes("KRA eTIMS CONTROL UNIT"));
+    assert.ok(rcpClassicHtml.includes("KRA-SBX-ABC123/42"));
+    assert.ok(rcpClassicHtml.includes("KRA eTIMS Verification QR Code"));
+
+    const rcpClassicPdf = renderReceiptPdf(fiscalizedReceipt, { template: "classic" }).toString("latin1");
+    assert.ok(rcpClassicPdf.includes("KRA eTIMS CONTROL UNIT"));
+    assert.ok(rcpClassicPdf.includes("KRA-SBX-ABC123/42"));
+
+    const queuedInvoice: PrintableInvoiceDocument = {
+      ...sampleInvoice,
+      kraFiscal: {
+        status: "QUEUED",
+        cuInvoiceNumber: null,
+      },
+    };
+    const queuedHtml = renderInvoiceHtml(queuedInvoice, { template: "classic" });
+    assert.ok(queuedHtml.includes("KRA eTIMS Verification Pending"));
+    assert.ok(!queuedHtml.includes("KRA eTIMS Verification QR Code"));
   });
 });
 

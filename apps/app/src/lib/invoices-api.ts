@@ -21,6 +21,7 @@ import {
 } from '@/lib/auth';
 import { fetchCatalogListData, getApiErrorMessage } from '@/lib/catalog-api';
 import type { DocumentTemplateId } from '@/lib/document-templates';
+import type { KraDocumentFiscalSummary } from '@/lib/kra-api';
 import type { CatalogItem } from '@/types/erp';
 
 export { getApiErrorMessage };
@@ -49,6 +50,7 @@ export interface InvoiceDetailData {
   payments: ApiPaymentRecord[];
   receipts: ApiReceiptRecord[];
   currency: string;
+  kraFiscal: KraDocumentFiscalSummary | null;
 }
 
 function getEffectiveSession(
@@ -194,11 +196,16 @@ export async function fetchInvoiceDetailData(
     })),
   ]);
 
+  const rawKraFiscal = (
+    invoice as ApiInvoiceDetail & { kraFiscal?: KraDocumentFiscalSummary | null }
+  ).kraFiscal;
+
   return {
     invoice,
     payments: paymentsRes.items ?? [],
     receipts: receiptsRes.items ?? [],
     currency: invoice.currency || 'USD',
+    kraFiscal: rawKraFiscal ?? null,
   };
 }
 

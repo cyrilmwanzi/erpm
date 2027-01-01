@@ -39,6 +39,7 @@ import {
   formatCurrencyCodeLabel,
   getItemStock,
 } from '@/lib/erp-logic';
+import { KRA_ITEM_TYPE_OPTIONS, KRA_TAX_CODE_OPTIONS, type KraTaxCode } from '@/lib/kra-api';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -100,6 +101,12 @@ function CreateItemPage() {
   const [unitPrice, setUnitPrice] = React.useState('120');
   const [wholesalePrice, setWholesalePrice] = React.useState('92');
   const [taxClass, setTaxClass] = React.useState('Standard Tax');
+  const [kraTaxCode, setKraTaxCode] = React.useState<KraTaxCode>('B');
+  const [kraItemClassCode, setKraItemClassCode] = React.useState('99000000');
+  const [kraItemTypeCode, setKraItemTypeCode] = React.useState('2');
+  const [kraPackagingUnitCode, setKraPackagingUnitCode] = React.useState('NT');
+  const [kraQuantityUnitCode, setKraQuantityUnitCode] = React.useState('U');
+  const [kraOriginNationCode, setKraOriginNationCode] = React.useState('KE');
   const [glAccount, setGlAccount] = React.useState('4010 · Merchandise Revenue');
   const [glCogsAccount, setGlCogsAccount] = React.useState('5010 · Cost of Goods');
   const [billingModel, setBillingModel] = React.useState('Per Unit');
@@ -340,6 +347,7 @@ function CreateItemPage() {
       setHideFromPos(true);
       setCategory('Textiles & Raw Materials');
       setUnit('bolt');
+      setKraItemTypeCode('1');
       setGlAccount('4010 · Merchandise Revenue');
       setGlCogsAccount('5010 · Cost of Goods');
     } else if (next === 'service') {
@@ -348,6 +356,7 @@ function CreateItemPage() {
       setCategory('Fulfillment Services');
       setUnit('service');
       setTaxClass('Services Tax');
+      setKraItemTypeCode('3');
       setGlAccount('4050 · Value-Add Services Revenue');
       setGlCogsAccount('5120 · Branch Service Labor');
       setBillingModel('Per Job');
@@ -356,6 +365,7 @@ function CreateItemPage() {
       setHideFromPos(false);
       setCategory('Bundles & Kits');
       setUnit('kit');
+      setKraItemTypeCode('2');
       setGlAccount('4010 · Merchandise Revenue');
       setGlCogsAccount('5010 · Cost of Goods');
       if (bundleComputed.standaloneTotal > 0) {
@@ -368,6 +378,7 @@ function CreateItemPage() {
       setCategory('Apparel');
       setUnit('unit');
       setTaxClass('Standard Tax');
+      setKraItemTypeCode('2');
       setGlAccount('4010 · Merchandise Revenue');
       setGlCogsAccount('5010 · Cost of Goods');
     }
@@ -448,6 +459,12 @@ function CreateItemPage() {
         supplierId: supplierId || undefined,
         status,
         taxClass,
+        kraTaxCode,
+        kraItemClassCode: kraItemClassCode.trim() || null,
+        kraItemTypeCode: kraItemTypeCode.trim() || null,
+        kraPackagingUnitCode: kraPackagingUnitCode.trim().toUpperCase() || null,
+        kraQuantityUnitCode: kraQuantityUnitCode.trim().toUpperCase() || null,
+        kraOriginNationCode: kraOriginNationCode.trim().toUpperCase() || null,
         glRevenueAccount: glAccount.trim() || undefined,
         glCogsAccount: glCogsAccount.trim() || undefined,
         billingModel,
@@ -1253,6 +1270,117 @@ function CreateItemPage() {
                 {effectiveType !== 'service' && fieldErrors.unit ? (
                   <p className="text-[11px] text-destructive">{fieldErrors.unit}</p>
                 ) : null}
+              </div>
+
+              <div className="sm:col-span-3 pt-3 border-t border-border space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">KRA eTIMS Tax Classification</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    Used when KRA eTIMS compliance is active for this organization
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-tax-code" className="text-xs">
+                      KRA Tax Code
+                    </Label>
+                    <Select
+                      value={kraTaxCode}
+                      onValueChange={(v) => v && setKraTaxCode(v as KraTaxCode)}
+                    >
+                      <SelectTrigger
+                        id="item-kra-tax-code"
+                        className="h-9 rounded-[4px] text-xs w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {KRA_TAX_CODE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-item-type" className="text-xs">
+                      KRA Item Type
+                    </Label>
+                    <Select
+                      value={kraItemTypeCode}
+                      onValueChange={(v) => v && setKraItemTypeCode(v)}
+                    >
+                      <SelectTrigger
+                        id="item-kra-item-type"
+                        className="h-9 rounded-[4px] text-xs w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {KRA_ITEM_TYPE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-class-code" className="text-xs">
+                      Item Classification Code
+                    </Label>
+                    <Input
+                      id="item-kra-class-code"
+                      value={kraItemClassCode}
+                      onChange={(e) => setKraItemClassCode(e.target.value)}
+                      placeholder="99000000"
+                      className="h-9 rounded-[4px] font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-pkg-unit" className="text-xs">
+                      Packaging Unit Code
+                    </Label>
+                    <Input
+                      id="item-kra-pkg-unit"
+                      value={kraPackagingUnitCode}
+                      onChange={(e) => setKraPackagingUnitCode(e.target.value.toUpperCase())}
+                      placeholder="NT"
+                      className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-qty-unit" className="text-xs">
+                      Quantity Unit Code
+                    </Label>
+                    <Input
+                      id="item-kra-qty-unit"
+                      value={kraQuantityUnitCode}
+                      onChange={(e) => setKraQuantityUnitCode(e.target.value.toUpperCase())}
+                      placeholder="U"
+                      className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="item-kra-origin" className="text-xs">
+                      Origin Nation (ISO-2)
+                    </Label>
+                    <Input
+                      id="item-kra-origin"
+                      maxLength={4}
+                      value={kraOriginNationCode}
+                      onChange={(e) => setKraOriginNationCode(e.target.value.toUpperCase())}
+                      placeholder="KE"
+                      className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </section>

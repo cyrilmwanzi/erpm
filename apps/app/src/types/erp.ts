@@ -166,6 +166,15 @@ export interface CatalogItem {
   status: ItemStatus;
   description: string;
   taxClass?: string;
+  kraTaxCode?: 'A' | 'B' | 'C' | 'D' | 'E';
+  kraItemClassCode?: string | null;
+  kraItemTypeCode?: string | null;
+  kraPackagingUnitCode?: string | null;
+  kraQuantityUnitCode?: string | null;
+  kraOriginNationCode?: string | null;
+  kraRegisteredItemCode?: string | null;
+  kraLastSyncedAt?: string | null;
+  kraLastSyncError?: string | null;
   glRevenueAccount?: string;
   glCogsAccount?: string;
   glAssetAccount?: string;

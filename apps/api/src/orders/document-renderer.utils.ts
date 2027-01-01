@@ -10,6 +10,23 @@ import type {
   PosTenderSnapshot,
   ReceiptRefundEntry,
 } from "./manager-pin.utils.js";
+import { generateQrMatrix, renderQrSvg } from "./qr-matrix.utils.js";
+
+export interface PrintableKraFiscalInfo {
+  status: string;
+  provider?: string | null;
+  environment?: string | null;
+  cuInvoiceNumber?: string | null;
+  sdcId?: string | null;
+  mrcNo?: string | null;
+  internalData?: string | null;
+  receiptSignature?: string | null;
+  qrCodePayload?: string | null;
+  verificationUrl?: string | null;
+  originalCuInvoiceNo?: string | null;
+  fiscalizedAt?: string | null;
+  lastErrorMessage?: string | null;
+}
 
 export interface PrintableLineItem {
   orderLineId?: string | null;
@@ -55,6 +72,7 @@ export interface PrintableInvoiceDocument {
   customer: PrintableParty | null;
   lines: PrintableLineItem[];
   branding?: NormalizedOrganizationDocumentSettings | null;
+  kraFiscal?: PrintableKraFiscalInfo | null;
 }
 
 export interface PrintableReceiptDocument {
@@ -89,6 +107,7 @@ export interface PrintableReceiptDocument {
   refunds?: ReceiptRefundEntry[];
   managerApprovedByUserId?: string | null;
   branding?: NormalizedOrganizationDocumentSettings | null;
+  kraFiscal?: PrintableKraFiscalInfo | null;
 }
 
 export interface RenderDocumentOptions {
@@ -233,6 +252,89 @@ function renderSignatureHtml(
   </div>`;
 }
 
+function resolveKraQrValue(kra: PrintableKraFiscalInfo): string | null {
+  if (kra.verificationUrl && kra.verificationUrl.trim().length > 0) {
+    return kra.verificationUrl.trim();
+  }
+  if (kra.qrCodePayload && kra.qrCodePayload.trim().length > 0) {
+    return kra.qrCodePayload.trim();
+  }
+  if (kra.cuInvoiceNumber && kra.cuInvoiceNumber.trim().length > 0) {
+    return `https://etims.kra.go.ke/common/link/etims/receipt/indexEtimsReceiptData?Data=${encodeURIComponent(kra.cuInvoiceNumber.trim())}`;
+  }
+  return null;
+}
+
+function renderKraFiscalHtml(
+  kra: PrintableKraFiscalInfo | null | undefined,
+  compact = false,
+): string {
+  if (!kra || kra.status === "SKIPPED") return "";
+  const isFiscalized = kra.status === "FISCALIZED";
+  const qrValue = isFiscalized ? resolveKraQrValue(kra) : null;
+  const qrSvg = qrValue ? renderQrSvg(qrValue, compact ? 76 : 86) : "";
+
+  const metaLines: Array<[string, string]> = [];
+  if (kra.cuInvoiceNumber) metaLines.push(["CU Invoice No", kra.cuInvoiceNumber]);
+  if (kra.sdcId) metaLines.push(["SCU / SDC ID", kra.sdcId]);
+  if (kra.mrcNo) metaLines.push(["MRC No", kra.mrcNo]);
+  if (kra.receiptSignature) metaLines.push(["CU Signature", kra.receiptSignature]);
+  if (kra.internalData) metaLines.push(["Internal Data", kra.internalData]);
+  if (kra.originalCuInvoiceNo) metaLines.push(["Original CU No", kra.originalCuInvoiceNo]);
+
+  if (compact) {
+    return `<div style="margin-top:12px;padding-top:10px;border-top:1px dashed #9ca3af;font-size:10.5px;line-height:1.45;color:#1f2937;">
+      <div style="font-weight:700;text-align:center;letter-spacing:0.04em;margin-bottom:6px;">
+        ${isFiscalized ? "KRA eTIMS CONTROL UNIT" : "KRA eTIMS VERIFICATION PENDING"}
+      </div>
+      ${
+        isFiscalized
+          ? `${metaLines
+              .map(
+                ([k, v]) =>
+                  `<div style="display:flex;justify-content:space-between;gap:8px;word-break:break-all;"><span>${escapeHtml(k)}:</span><strong>${escapeHtml(v)}</strong></div>`,
+              )
+              .join("")}
+            ${
+              qrSvg
+                ? `<div style="display:flex;flex-direction:column;align-items:center;margin-top:8px;">
+                    <div style="padding:4px;border:1px solid #d1d5db;background:#ffffff;">${qrSvg}</div>
+                    <div style="font-size:9.5px;color:#4b5563;margin-top:4px;">Scan to verify on KRA eTIMS</div>
+                  </div>`
+                : ""
+            }`
+          : `<div style="text-align:center;color:#6b7280;">Provisional document queued for KRA CU fiscalization (${escapeHtml(kra.status)}).</div>`
+      }
+    </div>`;
+  }
+
+  return `<div style="margin-top:20px;padding:12px 14px;border:1px solid #d4d4d4;display:flex;justify-content:space-between;align-items:center;gap:16px;background:#fafafa;">
+    <div style="font-size:10px;line-height:1.55;color:#374151;min-width:0;flex:1;">
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#111827;margin-bottom:4px;">
+        ${isFiscalized ? "KRA eTIMS Control Unit Verification" : "KRA eTIMS Verification Pending"}
+      </div>
+      ${
+        isFiscalized
+          ? metaLines
+              .map(
+                ([k, v]) =>
+                  `<div style="word-break:break-all;"><strong style="color:#1f2937;">${escapeHtml(k)}:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(v)}</span></div>`,
+              )
+              .join("")
+          : `<div>Status: <strong>${escapeHtml(kra.status)}</strong> — Provisional tax verification queued for automatic eTIMS sync.</div>`
+      }
+      ${kra.verificationUrl ? `<div style="margin-top:3px;font-size:9px;color:#6b7280;word-break:break-all;">${escapeHtml(kra.verificationUrl)}</div>` : ""}
+    </div>
+    ${
+      qrSvg
+        ? `<div style="flex-shrink:0;text-align:center;">
+            <div style="padding:4px;border:1px solid #d4d4d4;background:#ffffff;display:inline-block;">${qrSvg}</div>
+          </div>`
+        : ""
+    }
+  </div>`;
+}
+
 interface NormalizedEditorialDoc {
   kind: "invoice" | "receipt";
   title: string;
@@ -257,6 +359,7 @@ interface NormalizedEditorialDoc {
   paymentMeta: Array<[string, string]>;
   notes?: string | null;
   branding: NormalizedOrganizationDocumentSettings;
+  kraFiscal?: PrintableKraFiscalInfo | null;
 }
 
 function toNormalizedInvoice(
@@ -293,6 +396,7 @@ function toNormalizedInvoice(
     paymentMeta: [],
     notes: doc.notes,
     branding: getEffectiveBranding(doc.branding),
+    kraFiscal: doc.kraFiscal ?? null,
   };
 }
 
@@ -345,6 +449,7 @@ function toNormalizedReceipt(
     paymentMeta,
     notes: doc.notes,
     branding: getEffectiveBranding(doc.branding),
+    kraFiscal: doc.kraFiscal ?? null,
   };
 }
 
@@ -526,6 +631,7 @@ function renderEditorialBarHtml(doc: NormalizedEditorialDoc): string {
               </div>`
             : ""
         }
+        ${renderKraFiscalHtml(doc.kraFiscal, false)}
       </div>
     </div>
 
@@ -690,6 +796,7 @@ function renderModernExecutiveHtml(doc: NormalizedEditorialDoc): string {
           </div>`
         : ""
     }
+    ${renderKraFiscalHtml(doc.kraFiscal, false)}
   </div>
 </body>
 </html>`;
@@ -837,6 +944,7 @@ export function renderInvoiceHtml(
           </div>`
         : ""
     }
+    ${renderKraFiscalHtml(doc.kraFiscal, false)}
   </div>
 </body>
 </html>`;
@@ -961,6 +1069,7 @@ export function renderReceiptHtml(
     </div>
 
     ${doc.notes ? `<div class="divider"></div><div class="sub">${escapeHtml(doc.notes)}</div>` : ""}
+    ${renderKraFiscalHtml(doc.kraFiscal, true)}
     <div class="footer">${escapeHtml(footerText)}</div>
   </div>
 </body>
@@ -1240,6 +1349,33 @@ class PdfPageBuilder {
     target.unshift(`${g} g ${x} ${y} ${width} ${height} re f 0 g`);
   }
 
+  drawQrMatrix(x: number, topY: number, matrix: boolean[][], sizePt = 64): void {
+    const n = matrix.length;
+    if (n === 0) return;
+    const quiet = 2;
+    const mod = sizePt / (n + quiet * 2);
+    this.strokeRect(x, topY - sizePt, sizePt, sizePt, {
+      fillGray: 1,
+      strokeGray: 0.84,
+      lineWidth: 0.5,
+    });
+    const rectOps: string[] = [];
+    for (let r = 0; r < n; r += 1) {
+      const row = matrix[r]!;
+      for (let c = 0; c < n; c += 1) {
+        if (row[c]) {
+          const rx = (x + (c + quiet) * mod).toFixed(2);
+          const ry = (topY - (r + quiet + 1) * mod).toFixed(2);
+          const mw = (mod + 0.05).toFixed(2);
+          rectOps.push(`${rx} ${ry} ${mw} ${mw} re`);
+        }
+      }
+    }
+    if (rectOps.length > 0) {
+      this.currentOps().push(`0.06 g ${rectOps.join(" ")} f 0 g`);
+    }
+  }
+
   currentPageIndex(): number {
     return this.pages.length - 1;
   }
@@ -1364,6 +1500,77 @@ class PdfPageBuilder {
 
     return Buffer.from(pdf, "latin1");
   }
+}
+
+function renderKraFiscalPdfSheet(
+  pdf: PdfPageBuilder,
+  kra: PrintableKraFiscalInfo | null | undefined,
+  leftX = 44,
+  rightX = 551,
+): void {
+  if (!kra || kra.status === "SKIPPED") return;
+  const isFiscalized = kra.status === "FISCALIZED";
+  const qrValue = isFiscalized ? resolveKraQrValue(kra) : null;
+  const boxHeight = isFiscalized ? 76 : 42;
+  pdf.ensureSpace(boxHeight + 18);
+  pdf.advance(12);
+  const topY = pdf.cursorY();
+  const bottomY = topY - boxHeight;
+  pdf.strokeRect(leftX, bottomY, rightX - leftX, boxHeight, {
+    fillGray: 0.98,
+    strokeGray: 0.82,
+    lineWidth: 0.6,
+  });
+
+  const textWidth = rightX - leftX - (qrValue ? 90 : 20);
+  let ty = topY - 13;
+  pdf.text(
+    leftX + 10,
+    ty,
+    isFiscalized
+      ? "KRA eTIMS CONTROL UNIT VERIFICATION"
+      : "KRA eTIMS VERIFICATION PENDING",
+    { size: 7.5, bold: true, gray: 0.1 },
+  );
+  ty -= 12;
+
+  if (isFiscalized) {
+    const lines: string[] = [];
+    if (kra.cuInvoiceNumber) lines.push(`CU Invoice No: ${kra.cuInvoiceNumber}`);
+    if (kra.sdcId || kra.mrcNo) {
+      lines.push(
+        [
+          kra.sdcId ? `SDC ID: ${kra.sdcId}` : null,
+          kra.mrcNo ? `MRC: ${kra.mrcNo}` : null,
+        ]
+          .filter(Boolean)
+          .join("  |  "),
+      );
+    }
+    if (kra.receiptSignature) lines.push(`Signature: ${kra.receiptSignature}`);
+    if (kra.originalCuInvoiceNo) {
+      lines.push(`Original CU No: ${kra.originalCuInvoiceNo}`);
+    }
+    for (const rawLine of lines.slice(0, 4)) {
+      for (const wrapped of wrapTextByWidth(rawLine, textWidth, 7.2, false).slice(0, 1)) {
+        pdf.text(leftX + 10, ty, wrapped, { size: 7.2, gray: 0.25 });
+        ty -= 10.5;
+      }
+    }
+    if (qrValue) {
+      const qrMatrix = generateQrMatrix(qrValue);
+      pdf.drawQrMatrix(rightX - 72, topY - 6, qrMatrix, 64);
+    }
+  } else {
+    pdf.text(
+      leftX + 10,
+      ty,
+      `Status: ${kra.status} - Queued for automatic eTIMS fiscalization`,
+      { size: 7.5, gray: 0.38 },
+    );
+  }
+
+  pdf.setCursorY(bottomY - 6);
 }
 
 function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
@@ -1611,6 +1818,8 @@ function renderEditorialBarPdf(doc: NormalizedEditorialDoc): Buffer {
       pdf.setCursorY(Math.min(pdf.cursorY(), sigBaseY - 22));
     }
   }
+
+  renderKraFiscalPdfSheet(pdf, doc.kraFiscal, 72, 551);
 
   // Draw the charcoal vertical accent bar across every page spanned by the main body
   const barEndPage = pdf.currentPageIndex();
@@ -1922,6 +2131,8 @@ function renderModernExecutivePdf(doc: NormalizedEditorialDoc): Buffer {
     }
   }
 
+  renderKraFiscalPdfSheet(pdf, doc.kraFiscal, 44, 551);
+
   return pdf.toBuffer();
 }
 
@@ -2193,6 +2404,8 @@ export function renderInvoicePdf(
     }
   }
 
+  renderKraFiscalPdfSheet(pdf, doc.kraFiscal, 44, 551);
+
   return pdf.toBuffer();
 }
 
@@ -2396,6 +2609,49 @@ export function renderReceiptPdf(
       checkSpace(11);
       pdf.text(innerLeft, pdf.cursorY(), noteLine, { size: 8, gray: 0.3 });
       pdf.advance(11);
+    }
+    touchPage(pdf.cursorY());
+  }
+
+  if (doc.kraFiscal && doc.kraFiscal.status !== "SKIPPED") {
+    dashedDiv(4, 10);
+    const isFiscalized = doc.kraFiscal.status === "FISCALIZED";
+    checkSpace(isFiscalized ? 110 : 32);
+    pdf.centerText(
+      centerX,
+      pdf.cursorY(),
+      isFiscalized ? "KRA eTIMS CONTROL UNIT" : "KRA eTIMS VERIFICATION PENDING",
+      { size: 8, bold: true, gray: 0.1 },
+    );
+    pdf.advance(12);
+    if (isFiscalized) {
+      if (doc.kraFiscal.cuInvoiceNumber) {
+        kvRow("CU Invoice No:", doc.kraFiscal.cuInvoiceNumber, { boldValue: true, size: 7.8 });
+      }
+      if (doc.kraFiscal.sdcId) {
+        kvRow("SCU / SDC ID:", doc.kraFiscal.sdcId, { size: 7.8 });
+      }
+      if (doc.kraFiscal.mrcNo) {
+        kvRow("MRC No:", doc.kraFiscal.mrcNo, { size: 7.8 });
+      }
+      if (doc.kraFiscal.receiptSignature) {
+        kvRow("CU Signature:", doc.kraFiscal.receiptSignature, { size: 7.5 });
+      }
+      const qrValue = resolveKraQrValue(doc.kraFiscal);
+      if (qrValue) {
+        checkSpace(68);
+        const qrMatrix = generateQrMatrix(qrValue);
+        pdf.drawQrMatrix(centerX - 28, pdf.cursorY(), qrMatrix, 56);
+        pdf.advance(64);
+      }
+    } else {
+      pdf.centerText(
+        centerX,
+        pdf.cursorY(),
+        `Queued (${doc.kraFiscal.status}) for KRA eTIMS sync`,
+        { size: 7.6, gray: 0.38 },
+      );
+      pdf.advance(12);
     }
     touchPage(pdf.cursorY());
   }

@@ -91,6 +91,7 @@ export const ERP_STATEMENTS = {
   billing: ['read', 'manage'],
   workflow: ['read', 'trigger', 'manage', 'schedule'],
   mcp: ['read', 'execute', 'stageDraft', 'publish', 'undo', 'configure'],
+  kra: ['read', 'configure', 'sync', 'retry'],
 } as const;
 
 export type ErpResource = keyof typeof ERP_STATEMENTS;
@@ -200,6 +201,7 @@ const MANAGER_PERMISSIONS: Record<ErpResource, string[]> = {
   billing: ['read'],
   workflow: ['read', 'trigger', 'schedule'],
   mcp: ['read', 'execute', 'stageDraft', 'publish', 'undo'],
+  kra: ['read', 'sync', 'retry'],
 };
 
 const MEMBER_PERMISSIONS: Record<ErpResource, string[]> = {
@@ -258,6 +260,7 @@ const MEMBER_PERMISSIONS: Record<ErpResource, string[]> = {
   billing: ['read'],
   workflow: ['read', 'trigger'],
   mcp: ['read', 'execute', 'stageDraft'],
+  kra: ['read'],
 };
 
 const VIEWER_PERMISSIONS: Record<ErpResource, string[]> = {
@@ -307,6 +310,7 @@ const VIEWER_PERMISSIONS: Record<ErpResource, string[]> = {
   billing: [],
   workflow: ['read'],
   mcp: ['read'],
+  kra: ['read'],
 };
 
 const ROLE_PERMISSION_MAP: Record<RoleName, Record<ErpResource, string[]>> = {

@@ -21,6 +21,7 @@ import { ExpiryModule } from "./expiry/expiry.module.js";
 import { FulfillmentsModule } from "./fulfillments/fulfillments.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { ItemsModule } from "./items/items.module.js";
+import { KraModule } from "./kra/kra.module.js";
 import { LocationsModule } from "./locations/locations.module.js";
 import { McpModule } from "./mcp/mcp.module.js";
 import { NotificationsModule } from "./notifications/notifications.module.js";
@@ -56,6 +57,7 @@ import { WorkItemsModule } from "./work-items/work-items.module.js";
     EmailModule,
     OrganizationContextModule,
     BillingModule,
+    KraModule,
     AuthModule.forRoot({
       auth,
       isGlobal: true,

@@ -27,6 +27,7 @@ import { PrismaService } from "../database/prisma.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { CreditControlService } from "./credit-control.service.js";
 import type {
   PrintableInvoiceDocument,
@@ -142,6 +143,9 @@ export class InvoicesPaymentsService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   async createStandaloneInvoice(
@@ -327,9 +331,20 @@ export class InvoicesPaymentsService {
           },
         });
 
+        const kraFiscal =
+          targetStatus === SalesInvoiceStatus.ISSUED
+            ? ((await this.kraCompliance?.fiscalizeInvoice(
+                organizationId,
+                invoice.id,
+                tenant.userId,
+                tx,
+              )) ?? null)
+            : null;
+
         return {
           ...invoice,
           balanceDueCents: invoice.totalCents,
+          kraFiscal,
         };
       });
 
@@ -544,9 +559,20 @@ export class InvoicesPaymentsService {
           },
         });
 
+        const kraFiscal =
+          invoice.status === SalesInvoiceStatus.ISSUED
+            ? ((await this.kraCompliance?.fiscalizeInvoice(
+                organizationId,
+                invoice.id,
+                tenant.userId,
+                tx,
+              )) ?? null)
+            : null;
+
         return {
           ...invoice,
           balanceDueCents: Math.max(0, invoice.totalCents - invoice.paidAmountCents),
+          kraFiscal,
         };
       });
 
@@ -679,9 +705,18 @@ export class InvoicesPaymentsService {
         },
       });
 
+      const kraFiscal =
+        (await this.kraCompliance?.fiscalizeInvoice(
+          organizationId,
+          existing.id,
+          tenant.userId,
+          tx,
+        )) ?? null;
+
       return {
         ...updated,
         balanceDueCents: Math.max(0, updated.totalCents - updated.paidAmountCents),
+        kraFiscal,
       };
     });
 
@@ -788,9 +823,21 @@ export class InvoicesPaymentsService {
         },
       });
 
+      const kraCreditNote =
+        existing.status === SalesInvoiceStatus.ISSUED
+          ? ((await this.kraCompliance?.fiscalizeInvoiceVoidCreditNote(
+              organizationId,
+              existing.id,
+              reason,
+              tenant.userId,
+              tx,
+            )) ?? null)
+          : null;
+
       return {
         ...voided,
         balanceDueCents: 0,
+        kraCreditNote,
       };
     });
 
@@ -1057,6 +1104,14 @@ export class InvoicesPaymentsService {
         },
       });
 
+      const kraFiscal =
+        (await this.kraCompliance?.fiscalizePosReceipt(
+          organizationId,
+          receipt.id,
+          tenant.userId,
+          tx,
+        )) ?? null;
+
       return {
         invoice: {
           ...updatedInvoice,
@@ -1067,6 +1122,7 @@ export class InvoicesPaymentsService {
         },
         payment,
         receipt,
+        kraFiscal,
       };
     });
 
@@ -1177,9 +1233,16 @@ export class InvoicesPaymentsService {
       throw new NotFoundException("Invoice was not found.");
     }
 
+    const kraFiscal =
+      (await this.kraCompliance?.getInvoiceKraFiscal(
+        tenant.organizationId,
+        invoice.id,
+      )) ?? null;
+
     return {
       ...invoice,
       balanceDueCents: Math.max(0, invoice.totalCents - invoice.paidAmountCents),
+      kraFiscal,
     };
   }
 
@@ -1293,6 +1356,7 @@ export class InvoicesPaymentsService {
         lineTotalCents: l.lineTotalCents,
       })),
       branding,
+      kraFiscal: invoice.kraFiscal ?? null,
     };
   }
 
@@ -1502,8 +1566,16 @@ export class InvoicesPaymentsService {
     };
 
     const rawSnap = receipt.snapshot;
+    const fallbackKraFiscal =
+      await this.kraCompliance?.getReceiptKraFiscal(
+        tenant.organizationId,
+        receipt.id,
+      );
     if (!rawSnap || typeof rawSnap !== "object" || Array.isArray(rawSnap)) {
-      return fallback;
+      return {
+        ...fallback,
+        kraFiscal: fallbackKraFiscal ?? null,
+      };
     }
 
     const snap = rawSnap as Partial<PrintableReceiptDocument>;
@@ -1555,6 +1627,7 @@ export class InvoicesPaymentsService {
       lines: Array.isArray(snap.lines) ? snap.lines : fallback.lines,
       tenders: Array.isArray(snap.tenders) ? snap.tenders : undefined,
       branding,
+      kraFiscal: snap.kraFiscal ?? fallbackKraFiscal ?? null,
     };
   }
 
@@ -2069,6 +2142,20 @@ export class InvoicesPaymentsService {
         },
       });
 
+      const kraCreditNote =
+        (await this.kraCompliance?.fiscalizeReceiptRefundCreditNote(
+          organizationId,
+          {
+            receiptId: receipt.id,
+            refundReference: `rfnd_${now.getTime()}`,
+            refundAmountCents: computedRefundCents,
+            reason,
+            currency: receipt.currency,
+          },
+          approverUserId,
+          tx,
+        )) ?? null;
+
       return {
         refunded: true,
         isPartial: !isFullRefund,
@@ -2082,6 +2169,7 @@ export class InvoicesPaymentsService {
         refundMethod,
         voidedAt: now,
         reason,
+        kraCreditNote,
         lines: plannedLines.map((p) => ({
           orderLineId: p.line.id,
           sku: p.line.sku,

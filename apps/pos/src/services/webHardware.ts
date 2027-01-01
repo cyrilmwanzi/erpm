@@ -319,6 +319,28 @@ export function buildReceiptEscposBytes(receipt: Receipt, settings: TerminalSett
     pushWrapped(`Payment Code: ${receipt.paymentCode}`);
   }
 
+  if (receipt.kraFiscal && receipt.kraFiscal.status !== 'SKIPPED') {
+    push([ESC, 0x61, 0]);
+    push(divider);
+    if (receipt.kraFiscal.status === 'FISCALIZED') {
+      pushWrapped('KRA eTIMS CONTROL UNIT');
+      if (receipt.kraFiscal.cuInvoiceNumber) {
+        pushWrapped(`CU Inv No: ${receipt.kraFiscal.cuInvoiceNumber}`);
+      }
+      if (receipt.kraFiscal.sdcId) {
+        pushWrapped(`SDC ID: ${receipt.kraFiscal.sdcId}`);
+      }
+      if (receipt.kraFiscal.mrcNo) {
+        pushWrapped(`MRC No: ${receipt.kraFiscal.mrcNo}`);
+      }
+      if (receipt.kraFiscal.receiptSignature) {
+        pushWrapped(`CU Sig: ${receipt.kraFiscal.receiptSignature}`);
+      }
+    } else {
+      pushWrapped(`KRA eTIMS: Queued (${receipt.kraFiscal.status})`);
+    }
+  }
+
   push([ESC, 0x61, 1]);
   if (settings.receiptShowBarcode) {
     push('\n');
@@ -326,12 +348,18 @@ export function buildReceiptEscposBytes(receipt: Receipt, settings: TerminalSett
       push(cmd);
     }
   }
-  if (settings.receiptShowQrCode) {
-    const verifyUrl = `https://verify.scace-pos.local/r/${encodeURIComponent(receipt.receiptNumber)}`;
+  const kraQrTarget =
+    receipt.kraFiscal?.status === 'FISCALIZED'
+      ? receipt.kraFiscal.verificationUrl || receipt.kraFiscal.qrCodePayload || null
+      : null;
+  if (kraQrTarget || settings.receiptShowQrCode) {
+    const verifyUrl =
+      kraQrTarget ||
+      `https://verify.scace-pos.local/r/${encodeURIComponent(receipt.receiptNumber)}`;
     for (const cmd of buildQrCodeCommands(verifyUrl)) {
       push(cmd);
     }
-    push('Scan for e-Receipt\n');
+    push(kraQrTarget ? 'Verify on KRA eTIMS\n' : 'Scan for e-Receipt\n');
   }
 
   const footerMsg = settings.receiptFooterMessage?.trim() || 'Thank you for your business';

@@ -88,6 +88,12 @@ export interface CreateCatalogEntryInput {
   supplierId?: string;
   status: 'Active' | 'Draft';
   taxClass?: string;
+  kraTaxCode?: 'A' | 'B' | 'C' | 'D' | 'E';
+  kraItemClassCode?: string | null;
+  kraItemTypeCode?: string | null;
+  kraPackagingUnitCode?: string | null;
+  kraQuantityUnitCode?: string | null;
+  kraOriginNationCode?: string | null;
   glRevenueAccount?: string;
   glCogsAccount?: string;
   billingModel?: string;
@@ -129,6 +135,12 @@ export interface UpdateCatalogEntryPatch {
   leadTimeDays?: number;
   status?: ItemStatus;
   taxClass?: string;
+  kraTaxCode?: 'A' | 'B' | 'C' | 'D' | 'E';
+  kraItemClassCode?: string | null;
+  kraItemTypeCode?: string | null;
+  kraPackagingUnitCode?: string | null;
+  kraQuantityUnitCode?: string | null;
+  kraOriginNationCode?: string | null;
   glRevenueAccount?: string;
   glCogsAccount?: string;
   billingModel?: string;
@@ -632,6 +644,22 @@ function mapApiItemToCatalogItem(
     status: mapApiStatusToErp(apiItem.status),
     description: apiItem.description ?? '',
     taxClass: erpMeta.taxClass ?? (erpType === 'service' ? 'Services Tax' : 'Standard Tax'),
+    kraTaxCode:
+      ((apiItem as { kraTaxCode?: CatalogItem['kraTaxCode'] }).kraTaxCode as
+        | CatalogItem['kraTaxCode']
+        | undefined) ?? 'B',
+    kraItemClassCode: (apiItem as { kraItemClassCode?: string | null }).kraItemClassCode ?? null,
+    kraItemTypeCode: (apiItem as { kraItemTypeCode?: string | null }).kraItemTypeCode ?? null,
+    kraPackagingUnitCode:
+      (apiItem as { kraPackagingUnitCode?: string | null }).kraPackagingUnitCode ?? null,
+    kraQuantityUnitCode:
+      (apiItem as { kraQuantityUnitCode?: string | null }).kraQuantityUnitCode ?? null,
+    kraOriginNationCode:
+      (apiItem as { kraOriginNationCode?: string | null }).kraOriginNationCode ?? null,
+    kraRegisteredItemCode:
+      (apiItem as { kraRegisteredItemCode?: string | null }).kraRegisteredItemCode ?? null,
+    kraLastSyncedAt: (apiItem as { kraLastSyncedAt?: string | null }).kraLastSyncedAt ?? null,
+    kraLastSyncError: (apiItem as { kraLastSyncError?: string | null }).kraLastSyncError ?? null,
     glRevenueAccount:
       erpMeta.glRevenueAccount ??
       (erpType === 'service' ? '4050 · Value-Add Services Revenue' : '4010 · Merchandise Revenue'),
@@ -1036,12 +1064,24 @@ export async function createCatalogEntry(
     ...(apiShape.trackInventory && input.lotAllocationStrategy !== undefined
       ? { lotAllocationStrategy: input.lotAllocationStrategy }
       : {}),
+    ...(input.kraTaxCode !== undefined ? { kraTaxCode: input.kraTaxCode } : {}),
+    ...(input.kraItemClassCode !== undefined ? { kraItemClassCode: input.kraItemClassCode } : {}),
+    ...(input.kraItemTypeCode !== undefined ? { kraItemTypeCode: input.kraItemTypeCode } : {}),
+    ...(input.kraPackagingUnitCode !== undefined
+      ? { kraPackagingUnitCode: input.kraPackagingUnitCode }
+      : {}),
+    ...(input.kraQuantityUnitCode !== undefined
+      ? { kraQuantityUnitCode: input.kraQuantityUnitCode }
+      : {}),
+    ...(input.kraOriginNationCode !== undefined
+      ? { kraOriginNationCode: input.kraOriginNationCode }
+      : {}),
     isBundle: apiShape.isBundle,
     visibleInPos: resolvedVisibleInPos,
     variantKind: 'STANDARD',
     metadata,
     reason: 'Created via Scace ERP',
-  });
+  } as Parameters<ScaceSdk['items']['createItem']>[0]);
 
   const createdId = created.item.id;
   const stockByBranch: Record<string, number> = {};
@@ -1187,6 +1227,12 @@ export async function updateCatalogEntry(
     patch.reorderPoint !== undefined ||
     patch.leadTimeDays !== undefined ||
     patch.taxClass !== undefined ||
+    patch.kraTaxCode !== undefined ||
+    patch.kraItemClassCode !== undefined ||
+    patch.kraItemTypeCode !== undefined ||
+    patch.kraPackagingUnitCode !== undefined ||
+    patch.kraQuantityUnitCode !== undefined ||
+    patch.kraOriginNationCode !== undefined ||
     patch.glRevenueAccount !== undefined ||
     patch.glCogsAccount !== undefined ||
     patch.billingModel !== undefined ||
@@ -1346,10 +1392,22 @@ export async function updateCatalogEntry(
           : undefined,
       visibleInPos:
         patch.channelFlags !== undefined ? Boolean(patch.channelFlags.posCheckout) : undefined,
+      ...(patch.kraTaxCode !== undefined ? { kraTaxCode: patch.kraTaxCode } : {}),
+      ...(patch.kraItemClassCode !== undefined ? { kraItemClassCode: patch.kraItemClassCode } : {}),
+      ...(patch.kraItemTypeCode !== undefined ? { kraItemTypeCode: patch.kraItemTypeCode } : {}),
+      ...(patch.kraPackagingUnitCode !== undefined
+        ? { kraPackagingUnitCode: patch.kraPackagingUnitCode }
+        : {}),
+      ...(patch.kraQuantityUnitCode !== undefined
+        ? { kraQuantityUnitCode: patch.kraQuantityUnitCode }
+        : {}),
+      ...(patch.kraOriginNationCode !== undefined
+        ? { kraOriginNationCode: patch.kraOriginNationCode }
+        : {}),
       metadata: mergedMetadata,
       expectedVersion,
       reason: patch.reason ?? 'Updated in Scace ERP',
-    };
+    } as Parameters<ScaceSdk['items']['updateItem']>[1];
 
     await sdk.items.updateItem(currentItem.id, updatePayload);
   }
@@ -1398,6 +1456,12 @@ export async function duplicateCatalogEntry(
     supplierId: sourceItem.supplierId,
     status: 'Draft',
     taxClass: sourceItem.taxClass,
+    kraTaxCode: sourceItem.kraTaxCode,
+    kraItemClassCode: sourceItem.kraItemClassCode,
+    kraItemTypeCode: sourceItem.kraItemTypeCode,
+    kraPackagingUnitCode: sourceItem.kraPackagingUnitCode,
+    kraQuantityUnitCode: sourceItem.kraQuantityUnitCode,
+    kraOriginNationCode: sourceItem.kraOriginNationCode,
     glRevenueAccount: sourceItem.glRevenueAccount,
     glCogsAccount: sourceItem.glCogsAccount,
     billingModel: sourceItem.billingModel,

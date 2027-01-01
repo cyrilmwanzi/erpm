@@ -21,6 +21,7 @@ export const DEFAULT_PLAN_FEATURES: Record<string, boolean> = {
   crm: true,
   communications: true,
   apiTokens: true,
+  kraCompliance: false,
 };
 
 export async function provisionPlatformBillingDefaults(
@@ -118,7 +119,7 @@ export async function provisionPlatformBillingDefaults(
           {
             code: "GROWTH",
             name: "Growth",
-            description: "Multi-location operations, production, expiry alerts, and scheduled reports.",
+            description: "Multi-location operations, production, expiry alerts, KRA eTIMS compliance, and scheduled reports.",
             isActive: true,
             isPublic: true,
             isDefaultTrial: false,
@@ -133,12 +134,15 @@ export async function provisionPlatformBillingDefaults(
             maxItems: 5000,
             maxMonthlyOrders: 10000,
             maxStorageBytes: BigInt(10_737_418_240),
-            features: DEFAULT_PLAN_FEATURES as Prisma.InputJsonValue,
+            features: {
+              ...DEFAULT_PLAN_FEATURES,
+              kraCompliance: true,
+            } as Prisma.InputJsonValue,
           },
           {
             code: "ENTERPRISE",
             name: "Enterprise",
-            description: "Unlimited scale, custom quotas, and dedicated governance.",
+            description: "Unlimited scale, custom quotas, full KRA compliance, and dedicated governance.",
             isActive: true,
             isPublic: true,
             isDefaultTrial: false,
@@ -153,7 +157,10 @@ export async function provisionPlatformBillingDefaults(
             maxItems: null,
             maxMonthlyOrders: null,
             maxStorageBytes: null,
-            features: DEFAULT_PLAN_FEATURES as Prisma.InputJsonValue,
+            features: {
+              ...DEFAULT_PLAN_FEATURES,
+              kraCompliance: true,
+            } as Prisma.InputJsonValue,
           },
         ],
         skipDuplicates: true,

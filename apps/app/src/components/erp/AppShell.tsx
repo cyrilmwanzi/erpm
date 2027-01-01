@@ -49,6 +49,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Tag,
   Truck,
@@ -128,6 +129,8 @@ function getBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/invoices/new')) return { section: 'Invoices', page: 'Create Invoice' };
   if (pathname.startsWith('/invoices/')) return { section: 'Invoices', page: 'Invoice Detail' };
   if (pathname.startsWith('/invoices')) return { section: 'Operations', page: 'Invoices' };
+  if (pathname.startsWith('/compliance'))
+    return { section: 'Accounting', page: 'KRA eTIMS Ledger' };
   if (pathname.startsWith('/manifests/')) return { section: 'Logistics', page: 'Stock Manifest' };
   if (pathname.startsWith('/transfers')) return { section: 'Operations', page: 'Stock Transfers' };
   if (pathname.startsWith('/purchase-orders/new'))
@@ -366,6 +369,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           label: 'Invoices',
           icon: FileSpreadsheet,
           requiredPermission: { invoice: ['read'] },
+        },
+        {
+          to: '/compliance',
+          label: 'KRA eTIMS Ledger',
+          icon: ShieldCheck,
+          requiredPermission: { kra: ['read'] },
         },
         {
           to: '/valuation',

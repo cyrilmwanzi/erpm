@@ -44,6 +44,8 @@ import {
   refundErpReceipt,
   voidErpInvoice,
 } from '@/lib/invoices-api';
+import { formatKraProviderLabel, formatKraStatusLabel, retryKraSubmission } from '@/lib/kra-api';
+import { hasErpPermission } from '@/lib/permissions';
 import { fetchOrganizationSettingsData } from '@/lib/workspace-api';
 
 export const Route = createFileRoute('/invoices/$invoiceId')({
@@ -230,7 +232,8 @@ export function InvoiceDetailPage() {
     );
   }
 
-  const { invoice, payments, receipts, currency } = detail;
+  const { invoice, payments, receipts, currency, kraFiscal } = detail;
+  const canRetryKra = hasErpPermission(session, { kra: ['retry'] });
   const balanceDueCents = Math.max(0, invoice.totalCents - invoice.paidAmountCents);
   const customerName =
     invoice.customer?.companyName || invoice.customer?.name || 'Walk-in Customer';
@@ -395,6 +398,103 @@ export function InvoiceDetailPage() {
           <span className="font-semibold">Voided:</span> {invoice.voidReason}
           {invoice.voidedAt ? ` (${formatShortDateTime(invoice.voidedAt)})` : ''}
         </div>
+      ) : null}
+
+      {/* KRA eTIMS Fiscal Verification */}
+      {kraFiscal ? (
+        <section className="bg-card border border-border rounded-[6px] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-sm font-semibold">KRA eTIMS Fiscal Verification</h3>
+              <StatusBadge label={formatKraStatusLabel(kraFiscal.status)} />
+              {kraFiscal.provider ? (
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {formatKraProviderLabel(kraFiscal.provider)}
+                  {kraFiscal.environment ? ` · ${kraFiscal.environment}` : ''}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              {kraFiscal.verificationUrl ? (
+                <a
+                  href={kraFiscal.verificationUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-border px-2.5 py-1 text-xs font-medium hover:bg-surface-subtle"
+                >
+                  <span>Verify on eTIMS</span>
+                  <ExternalLink className="size-3" />
+                </a>
+              ) : null}
+              {kraFiscal.submissionId &&
+              canRetryKra &&
+              kraFiscal.status !== 'FISCALIZED' &&
+              kraFiscal.status !== 'SKIPPED' ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="rounded-[4px] gap-1"
+                  disabled={busyAction !== null}
+                  onClick={() => {
+                    const submissionId = kraFiscal.submissionId;
+                    if (!submissionId || !session) return;
+                    void runAction(
+                      'retry-kra',
+                      async () => {
+                        await retryKraSubmission(session, submissionId, organization?.id);
+                      },
+                      'Retried KRA eTIMS submission',
+                    );
+                  }}
+                >
+                  {busyAction === 'retry-kra' ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <RotateCcw className="size-3" />
+                  )}
+                  <span>Retry KRA Submission</span>
+                </Button>
+              ) : null}
+              <Button
+                size="xs"
+                variant="ghost"
+                className="rounded-[4px]"
+                render={<Link to="/compliance" />}
+              >
+                Compliance Ledger
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+              <span className="text-[11px] text-muted-foreground block">CU Invoice No.</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {kraFiscal.cuInvoiceNumber || 'Pending'}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+              <span className="text-[11px] text-muted-foreground block">SDC ID</span>
+              <span className="font-mono font-medium">{kraFiscal.sdcId || '—'}</span>
+            </div>
+            <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+              <span className="text-[11px] text-muted-foreground block">MRC No.</span>
+              <span className="font-mono font-medium">{kraFiscal.mrcNo || '—'}</span>
+            </div>
+            <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+              <span className="text-[11px] text-muted-foreground block">Fiscalized At</span>
+              <span className="font-mono text-[11px] tabular-nums">
+                {kraFiscal.fiscalizedAt ? formatShortDateTime(kraFiscal.fiscalizedAt) : 'Pending'}
+              </span>
+            </div>
+          </div>
+
+          {kraFiscal.lastErrorMessage ? (
+            <p className="text-xs text-status-error-fg bg-status-error-bg border border-status-error/30 rounded-[4px] px-3 py-2">
+              {kraFiscal.lastErrorMessage}
+            </p>
+          ) : null}
+        </section>
       ) : null}
 
       {/* Line Items */}

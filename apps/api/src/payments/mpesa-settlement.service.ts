@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   CustomerPaymentStatus,
@@ -17,6 +18,7 @@ import {
   SalesInvoiceStatus,
 } from "@scace/db";
 import { PrismaService } from "../database/prisma.service.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { AnalyticsService } from "../observability/analytics.service.js";
 import type { PrintableReceiptDocument } from "../orders/document-renderer.utils.js";
 import { deductOrderStockInTransaction } from "../orders/order-stock.utils.js";
@@ -81,6 +83,9 @@ export class MpesaSettlementService {
     @Inject(PrismaService) private readonly prismaService: PrismaService,
     @Inject(AnalyticsService)
     private readonly analyticsService: AnalyticsService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   registerOrderPaymentSettledHandler(
@@ -918,6 +923,17 @@ export class MpesaSettlementService {
           amount_cents: settled.transaction.amountCents,
         },
       });
+      if (settled.receipt?.id) {
+        try {
+          await this.kraCompliance?.fiscalizePosReceipt(
+            organizationId,
+            settled.receipt.id,
+            input.actorUserId ?? settled.transaction.initiatedByUserId ?? null,
+          );
+        } catch {
+          // M-Pesa money already received; fallback queue retries async.
+        }
+      }
       if (
         settled.transaction.orderId &&
         this.orderPaymentSettledHandler

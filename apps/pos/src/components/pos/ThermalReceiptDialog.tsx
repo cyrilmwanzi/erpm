@@ -373,16 +373,83 @@ export function ThermalReceiptDialog({
                     </div>
                   )}
 
-                  {settings.receiptShowQrCode && (
-                    <div className="receipt-block flex flex-col items-center gap-1 pt-2.5">
-                      <div className="p-1.5 bg-white border border-border rounded">
-                        <QRCodeSVG
-                          value={`https://verify.scace-pos.local/r/${encodeURIComponent(receipt.receiptNumber)}`}
-                          size={68}
-                        />
-                      </div>
+                  {receipt.kraFiscal && receipt.kraFiscal.status !== 'SKIPPED' && (
+                    <div className="receipt-block border-t border-dashed border-border mt-2 pt-2 space-y-0.5 text-[10px]">
+                      <p className="text-center font-bold tracking-wide text-foreground">
+                        {receipt.kraFiscal.status === 'FISCALIZED'
+                          ? 'KRA eTIMS CONTROL UNIT'
+                          : 'KRA eTIMS VERIFICATION PENDING'}
+                      </p>
+                      {receipt.kraFiscal.status === 'FISCALIZED' ? (
+                        <>
+                          {receipt.kraFiscal.cuInvoiceNumber && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-muted-foreground">CU Inv No</span>
+                              <span className="font-semibold text-foreground break-all text-right">
+                                {receipt.kraFiscal.cuInvoiceNumber}
+                              </span>
+                            </div>
+                          )}
+                          {receipt.kraFiscal.sdcId && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-muted-foreground">SDC ID</span>
+                              <span className="text-foreground text-right">{receipt.kraFiscal.sdcId}</span>
+                            </div>
+                          )}
+                          {receipt.kraFiscal.mrcNo && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-muted-foreground">MRC No</span>
+                              <span className="text-foreground text-right">{receipt.kraFiscal.mrcNo}</span>
+                            </div>
+                          )}
+                          {receipt.kraFiscal.receiptSignature && (
+                            <div className="flex justify-between gap-2">
+                              <span className="text-muted-foreground">Signature</span>
+                              <span className="text-foreground break-all text-right">
+                                {receipt.kraFiscal.receiptSignature}
+                              </span>
+                            </div>
+                          )}
+                          {(receipt.kraFiscal.verificationUrl || receipt.kraFiscal.qrCodePayload) && (
+                            <div className="flex flex-col items-center gap-1 pt-2">
+                              <div className="p-1.5 bg-white border border-border rounded-[1px]">
+                                <QRCodeSVG
+                                  value={
+                                    receipt.kraFiscal.verificationUrl ||
+                                    receipt.kraFiscal.qrCodePayload ||
+                                    `https://verify.scace-pos.local/r/${encodeURIComponent(receipt.receiptNumber)}`
+                                  }
+                                  size={74}
+                                />
+                              </div>
+                              <span className="text-[9px] text-muted-foreground">
+                                Verify on KRA eTIMS
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-center text-muted-foreground">
+                          Queued ({receipt.kraFiscal.status}) for KRA sync
+                        </p>
+                      )}
                     </div>
                   )}
+
+                  {settings.receiptShowQrCode &&
+                    !(
+                      receipt.kraFiscal?.status === 'FISCALIZED' &&
+                      (receipt.kraFiscal.verificationUrl || receipt.kraFiscal.qrCodePayload)
+                    ) && (
+                      <div className="receipt-block flex flex-col items-center gap-1 pt-2.5">
+                        <div className="p-1.5 bg-white border border-border rounded-[1px]">
+                          <QRCodeSVG
+                            value={`https://verify.scace-pos.local/r/${encodeURIComponent(receipt.receiptNumber)}`}
+                            size={68}
+                          />
+                        </div>
+                      </div>
+                    )}
                 </>
               )}
 

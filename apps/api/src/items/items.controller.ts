@@ -14,6 +14,7 @@ import {
   ItemStatus,
   ItemType,
   ItemVariantKind,
+  KraTaxTypeCode,
   LotAllocationStrategy,
 } from "@scace/db";
 import type { FastifyRequest } from "fastify";
@@ -101,6 +102,20 @@ const createItemSchema = z.object({
   tags: tagsSchema.optional(),
   metadata: metadataSchema.optional(),
   reason: z.string().trim().min(1).max(500).optional(),
+  kraTaxCode: z
+    .enum([
+      KraTaxTypeCode.A,
+      KraTaxTypeCode.B,
+      KraTaxTypeCode.C,
+      KraTaxTypeCode.D,
+      KraTaxTypeCode.E,
+    ])
+    .optional(),
+  kraItemClassCode: z.string().trim().max(32).nullable().optional(),
+  kraItemTypeCode: z.string().trim().max(16).nullable().optional(),
+  kraPackagingUnitCode: z.string().trim().max(16).nullable().optional(),
+  kraQuantityUnitCode: z.string().trim().max(16).nullable().optional(),
+  kraOriginNationCode: z.string().trim().max(8).nullable().optional(),
 });
 
 const updateItemSchema = z.object({
@@ -128,6 +143,20 @@ const updateItemSchema = z.object({
   metadata: metadataSchema.optional(),
   expectedVersion: z.number().int().min(1).optional(),
   reason: z.string().trim().min(1).max(500).optional(),
+  kraTaxCode: z
+    .enum([
+      KraTaxTypeCode.A,
+      KraTaxTypeCode.B,
+      KraTaxTypeCode.C,
+      KraTaxTypeCode.D,
+      KraTaxTypeCode.E,
+    ])
+    .optional(),
+  kraItemClassCode: z.string().trim().max(32).nullable().optional(),
+  kraItemTypeCode: z.string().trim().max(16).nullable().optional(),
+  kraPackagingUnitCode: z.string().trim().max(16).nullable().optional(),
+  kraQuantityUnitCode: z.string().trim().max(16).nullable().optional(),
+  kraOriginNationCode: z.string().trim().max(8).nullable().optional(),
 });
 
 const listItemsQuerySchema = z.object({

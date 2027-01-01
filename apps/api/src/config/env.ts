@@ -231,6 +231,37 @@ const envSchema = z.object({
     .min(1000)
     .max(60000)
     .default(15000),
+  KRA_ENCRYPTION_KEY: z.string().optional(),
+  KRA_ENABLED_PROVIDERS: z.string().default("DIRECT_ETIMS,DIGITAX,CUSTOM_REST"),
+  KRA_DEFAULT_PROVIDER: z
+    .enum(["DIRECT_ETIMS", "DIGITAX", "CUSTOM_REST"])
+    .default("DIGITAX"),
+  KRA_GLOBAL_AVAILABILITY: z
+    .enum(["ALL_ORGS", "PLAN_GATED"])
+    .default("PLAN_GATED"),
+  KRA_ALLOW_PRIVATE_URLS: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  KRA_REQUEST_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(60000)
+    .default(15000),
+  KRA_OUTBOX_WORKER_ENABLED: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  KRA_ETIMS_SANDBOX_URL: z
+    .string()
+    .url()
+    .default("https://etims-api-sbx.kra.go.ke"),
+  KRA_ETIMS_PROD_URL: z.string().url().default("https://etims-api.kra.go.ke"),
+  KRA_ETIMS_API_KEY: z.string().optional(),
+  KRA_DIGITAX_BASE_URL: z.string().url().default("https://api.digitax.tech"),
+  KRA_DIGITAX_PLATFORM_API_KEY: z.string().optional(),
+  KRA_CUSTOM_REST_DEFAULT_URL: z.string().url().optional(),
   COMMUNICATION_WEBHOOK_ENCRYPTION_KEY: z.string().optional(),
   COMMUNICATION_ALLOW_PRIVATE_WEBHOOKS: z
     .enum(["true", "false"])
@@ -401,6 +432,13 @@ export type AppEnv = Omit<
   | "FCM_PROJECT_ID"
   | "FCM_SERVICE_ACCOUNT_JSON"
   | "FCM_SERVICE_ACCOUNT_PATH"
+  | "KRA_ENCRYPTION_KEY"
+  | "KRA_ENABLED_PROVIDERS"
+  | "KRA_ALLOW_PRIVATE_URLS"
+  | "KRA_OUTBOX_WORKER_ENABLED"
+  | "KRA_ETIMS_API_KEY"
+  | "KRA_DIGITAX_PLATFORM_API_KEY"
+  | "KRA_CUSTOM_REST_DEFAULT_URL"
 > & {
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
@@ -444,6 +482,19 @@ export type AppEnv = Omit<
   POSTHOG_ENABLED: boolean;
   PAYMENTS_ENCRYPTION_KEY: string | null;
   MPESA_PUBLIC_CALLBACK_BASE_URL: string;
+  KRA_ENCRYPTION_KEY: string | null;
+  KRA_ENABLED_PROVIDERS: ("DIRECT_ETIMS" | "DIGITAX" | "CUSTOM_REST")[];
+  KRA_DEFAULT_PROVIDER: "DIRECT_ETIMS" | "DIGITAX" | "CUSTOM_REST";
+  KRA_GLOBAL_AVAILABILITY: "ALL_ORGS" | "PLAN_GATED";
+  KRA_ALLOW_PRIVATE_URLS: boolean;
+  KRA_REQUEST_TIMEOUT_MS: number;
+  KRA_OUTBOX_WORKER_ENABLED: boolean;
+  KRA_ETIMS_SANDBOX_URL: string;
+  KRA_ETIMS_PROD_URL: string;
+  KRA_ETIMS_API_KEY: string | null;
+  KRA_DIGITAX_BASE_URL: string;
+  KRA_DIGITAX_PLATFORM_API_KEY: string | null;
+  KRA_CUSTOM_REST_DEFAULT_URL: string | null;
   SYSTEM_ADMIN_EMAILS: string[];
   BILLING_AUTO_PROVISION_TRIAL: boolean;
   BILLING_ENFORCEMENT_ENABLED: boolean;
@@ -509,6 +560,10 @@ const UNQUOTE_ENV_KEYS = new Set<string>([
   "POSTHOG_HOST",
   "CUSTOMERMATES_BASE_URL",
   "MPESA_PUBLIC_CALLBACK_BASE_URL",
+  "KRA_ETIMS_SANDBOX_URL",
+  "KRA_ETIMS_PROD_URL",
+  "KRA_DIGITAX_BASE_URL",
+  "KRA_CUSTOM_REST_DEFAULT_URL",
   "OIDC_SSO_ISSUER_URL",
   "RESEND_API_KEY",
   "RESEND_FROM_EMAIL",
@@ -696,6 +751,30 @@ export function getEnv(): AppEnv {
       trimOptional(parsed.MPESA_PUBLIC_CALLBACK_BASE_URL) ?? appUrl
     ).replace(/\/+$/, ""),
     MPESA_REQUEST_TIMEOUT_MS: parsed.MPESA_REQUEST_TIMEOUT_MS,
+    KRA_ENCRYPTION_KEY: trimOptional(parsed.KRA_ENCRYPTION_KEY),
+    KRA_ENABLED_PROVIDERS: parsed.KRA_ENABLED_PROVIDERS.split(",")
+      .map((item) => item.trim().toUpperCase())
+      .filter(
+        (item): item is "DIRECT_ETIMS" | "DIGITAX" | "CUSTOM_REST" =>
+          item === "DIRECT_ETIMS" ||
+          item === "DIGITAX" ||
+          item === "CUSTOM_REST",
+      ),
+    KRA_DEFAULT_PROVIDER: parsed.KRA_DEFAULT_PROVIDER,
+    KRA_GLOBAL_AVAILABILITY: parsed.KRA_GLOBAL_AVAILABILITY,
+    KRA_ALLOW_PRIVATE_URLS: parsed.KRA_ALLOW_PRIVATE_URLS ?? false,
+    KRA_REQUEST_TIMEOUT_MS: parsed.KRA_REQUEST_TIMEOUT_MS,
+    KRA_OUTBOX_WORKER_ENABLED: parsed.KRA_OUTBOX_WORKER_ENABLED ?? true,
+    KRA_ETIMS_SANDBOX_URL: parsed.KRA_ETIMS_SANDBOX_URL.replace(/\/+$/, ""),
+    KRA_ETIMS_PROD_URL: parsed.KRA_ETIMS_PROD_URL.replace(/\/+$/, ""),
+    KRA_ETIMS_API_KEY: trimOptional(parsed.KRA_ETIMS_API_KEY),
+    KRA_DIGITAX_BASE_URL: parsed.KRA_DIGITAX_BASE_URL.replace(/\/+$/, ""),
+    KRA_DIGITAX_PLATFORM_API_KEY: trimOptional(
+      parsed.KRA_DIGITAX_PLATFORM_API_KEY,
+    ),
+    KRA_CUSTOM_REST_DEFAULT_URL:
+      trimOptional(parsed.KRA_CUSTOM_REST_DEFAULT_URL)?.replace(/\/+$/, "") ??
+      null,
     SYSTEM_ADMIN_EMAILS: (parsed.SYSTEM_ADMIN_EMAILS ?? "")
       .split(",")
       .map((email) => email.trim().toLowerCase())

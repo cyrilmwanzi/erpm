@@ -50,6 +50,7 @@ export const erpStatements = {
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  kra: ["read", "configure", "sync", "retry"],
 } as const;
 
 export type ErpStatements = typeof erpStatements;
@@ -104,6 +105,7 @@ export const owner = ac.newRole({
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  kra: ["read", "configure", "sync", "retry"],
 });
 
 export const admin = ac.newRole({
@@ -150,6 +152,7 @@ export const admin = ac.newRole({
   billing: ["read", "manage"],
   workflow: ["read", "trigger", "manage", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo", "configure"],
+  kra: ["read", "configure", "sync", "retry"],
 });
 
 export const manager = ac.newRole({
@@ -199,6 +202,7 @@ export const manager = ac.newRole({
   billing: ["read"],
   workflow: ["read", "trigger", "schedule"],
   mcp: ["read", "execute", "stageDraft", "publish", "undo"],
+  kra: ["read", "sync", "retry"],
 });
 
 export const member = ac.newRole({
@@ -244,6 +248,7 @@ export const member = ac.newRole({
   billing: ["read"],
   workflow: ["read", "trigger"],
   mcp: ["read", "execute", "stageDraft"],
+  kra: ["read"],
 });
 
 export const viewer = ac.newRole({
@@ -292,6 +297,7 @@ export const viewer = ac.newRole({
   billing: [],
   workflow: ["read"],
   mcp: ["read"],
+  kra: ["read"],
 });
 
 export const organizationRoles = {
@@ -417,6 +423,7 @@ export function getResolvedPermissionsForRole(
     billing: new Set(),
     workflow: new Set(),
     mcp: new Set(),
+    kra: new Set(),
   };
 
   for (const roleName of parseRoleNames(roleNameList(roleValue))) {
@@ -479,6 +486,7 @@ export function getResolvedPermissionsForRole(
     billing: Array.from(resolved.billing),
     workflow: Array.from(resolved.workflow),
     mcp: Array.from(resolved.mcp),
+    kra: Array.from(resolved.kra),
   };
 }
 

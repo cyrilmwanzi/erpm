@@ -31,6 +31,7 @@ import {
   STORED_OBJECT_SUMMARY_SELECT,
 } from "../storage/attachments.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { TemporalService } from "../temporal/temporal.service.js";
 import {
   type BulkQuantityInput,
@@ -166,6 +167,9 @@ export class DeliveriesService {
     @Optional()
     @Inject(TemporalService)
     private readonly temporalService?: TemporalService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   async getDeliveryPreview(tenant: AuthenticatedOrganization, poId: string) {
@@ -1039,6 +1043,14 @@ export class DeliveriesService {
       let totalAcceptedBase = 0;
       let totalRejectedBase = 0;
       let totalQuarantinedBase = 0;
+      const kraReceiptMovements: Array<{
+        movementId: string;
+        itemId: string;
+        locationId: string;
+        quantityDelta: number;
+        resultingOnHandQty: number;
+        unitCostCents: number;
+      }> = [];
 
       for (const line of delivery.lines) {
         const effectiveQuarantinedBase =
@@ -1157,7 +1169,7 @@ export class DeliveriesService {
               ? ` (${decomposeBaseToBulk(line.acceptedBaseQty, line.unitsPerPack, line.pack?.unitOfMeasure ?? line.pack?.name, line.item.unitOfMeasure).formattedSummary})`
               : "";
 
-          await tx.stockMovement.create({
+          const movement = await tx.stockMovement.create({
             data: {
               organizationId,
               itemId: line.itemId,
@@ -1171,6 +1183,19 @@ export class DeliveriesService {
               reason: `QC accepted delivery ${delivery.receiptNumber} for PO ${delivery.purchaseOrder.poNumber}${packText}`,
               actorUserId: tenant.userId,
             },
+          });
+
+          kraReceiptMovements.push({
+            movementId: movement.id,
+            itemId: line.itemId,
+            locationId: location.id,
+            quantityDelta: line.acceptedBaseQty,
+            resultingOnHandQty: bal.onHandQty,
+            unitCostCents: computeBaseUnitValueCents(
+              line.unitCostCents,
+              line.unitsPerPack,
+              1,
+            ),
           });
         }
 
@@ -1309,6 +1334,7 @@ export class DeliveriesService {
       return {
         delivery: this.formatDeliveryResponse(updatedDelivery),
         purchaseOrder: updatedPo,
+        kraReceiptMovements,
       };
     });
 
@@ -1341,7 +1367,25 @@ export class DeliveriesService {
         .catch(() => undefined);
     }
 
-    return result;
+    for (const m of result.kraReceiptMovements) {
+      void this.kraCompliance?.recordStockMovementCompliance(organizationId, {
+        movementId: m.movementId,
+        movementType: "RECEIPT",
+        locationId: m.locationId,
+        itemId: m.itemId,
+        quantityDelta: m.quantityDelta,
+        resultingOnHandQty: m.resultingOnHandQty,
+        unitCostCents: m.unitCostCents,
+        referenceNumber: result.delivery.receiptNumber,
+        remark: `Goods receipt ${result.delivery.receiptNumber} (PO ${result.purchaseOrder.poNumber})`,
+        actorUserId: tenant.userId,
+      });
+    }
+
+    return {
+      delivery: result.delivery,
+      purchaseOrder: result.purchaseOrder,
+    };
   }
 
   async cancelDelivery(

@@ -53,6 +53,7 @@ import type {
   ReceiptRefundLineInput,
   ReceiptRefundRecord,
   ReceiptTender,
+  KraReceiptFiscalInfo,
   RecordPreorderPaymentRequest,
   ScaceAddonGroup,
   ScaceAddonOption,
@@ -808,6 +809,50 @@ export function mapScaceReceipt(
         ? 'Partially Refunded'
         : 'Paid';
 
+  const rawKraFiscal =
+    (raw.kraFiscal as Record<string, unknown> | undefined | null) ??
+    (snap?.kraFiscal as Record<string, unknown> | undefined | null) ??
+    null;
+  const kraFiscal: KraReceiptFiscalInfo | null =
+    rawKraFiscal && typeof rawKraFiscal === 'object'
+      ? {
+          status: String(rawKraFiscal.status ?? 'PENDING'),
+          provider: typeof rawKraFiscal.provider === 'string' ? rawKraFiscal.provider : null,
+          environment:
+            typeof rawKraFiscal.environment === 'string' ? rawKraFiscal.environment : null,
+          cuInvoiceNumber:
+            typeof rawKraFiscal.cuInvoiceNumber === 'string'
+              ? rawKraFiscal.cuInvoiceNumber
+              : null,
+          sdcId: typeof rawKraFiscal.sdcId === 'string' ? rawKraFiscal.sdcId : null,
+          mrcNo: typeof rawKraFiscal.mrcNo === 'string' ? rawKraFiscal.mrcNo : null,
+          internalData:
+            typeof rawKraFiscal.internalData === 'string' ? rawKraFiscal.internalData : null,
+          receiptSignature:
+            typeof rawKraFiscal.receiptSignature === 'string'
+              ? rawKraFiscal.receiptSignature
+              : null,
+          qrCodePayload:
+            typeof rawKraFiscal.qrCodePayload === 'string' ? rawKraFiscal.qrCodePayload : null,
+          verificationUrl:
+            typeof rawKraFiscal.verificationUrl === 'string'
+              ? rawKraFiscal.verificationUrl
+              : null,
+          originalCuInvoiceNo:
+            typeof rawKraFiscal.originalCuInvoiceNo === 'string'
+              ? rawKraFiscal.originalCuInvoiceNo
+              : null,
+          fiscalizedAt:
+            typeof rawKraFiscal.fiscalizedAt === 'string' ? rawKraFiscal.fiscalizedAt : null,
+          submissionId:
+            typeof rawKraFiscal.submissionId === 'string' ? rawKraFiscal.submissionId : null,
+          lastErrorMessage:
+            typeof rawKraFiscal.lastErrorMessage === 'string'
+              ? rawKraFiscal.lastErrorMessage
+              : null,
+        }
+      : null;
+
   return {
     id,
     cloudReceiptId: id,
@@ -838,6 +883,7 @@ export function mapScaceReceipt(
     refundedAmount,
     ...(refunds.length > 0 ? { refunds } : {}),
     cashierName,
+    ...(kraFiscal ? { kraFiscal } : {}),
   };
 }
 
@@ -2722,8 +2768,12 @@ export const scaceBridge = {
           >);
 
       const receiptRaw = (res.receipt as Record<string, unknown> | undefined) ?? res;
+      const mergedReceiptRaw =
+        res.kraFiscal && !receiptRaw.kraFiscal
+          ? { ...receiptRaw, kraFiscal: res.kraFiscal }
+          : receiptRaw;
       return {
-        receipt: mapScaceReceipt(receiptRaw, params.branchName, params.cashierName),
+        receipt: mapScaceReceipt(mergedReceiptRaw, params.branchName, params.cashierName),
       };
     } catch (err) {
       const apiErr = normalizeScaceError(err);
@@ -2936,9 +2986,13 @@ export const scaceBridge = {
     }
 
     const receiptRaw = (res.receipt as Record<string, unknown> | undefined) ?? res;
+    const mergedReceiptRaw =
+      res.kraFiscal && !receiptRaw.kraFiscal
+        ? { ...receiptRaw, kraFiscal: res.kraFiscal }
+        : receiptRaw;
     return {
       mode: 'COMPLETED',
-      receipt: mapScaceReceipt(receiptRaw, params.branchName, params.cashierName),
+      receipt: mapScaceReceipt(mergedReceiptRaw, params.branchName, params.cashierName),
     };
   },
 

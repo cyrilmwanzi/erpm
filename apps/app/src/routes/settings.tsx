@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
 import { CustomerMatesSettingsPanel } from '@/components/erp/CustomerMatesSettingsPanel';
 import { DocumentTemplatesSettingsPanel } from '@/components/erp/DocumentTemplatesSettingsPanel';
+import { KraSettingsPanel } from '@/components/erp/KraSettingsPanel';
 import {
   type ExpiryEnforcementMode,
   fetchExpiryPolicy,
@@ -436,6 +437,7 @@ export function WorkspaceSettingsPage() {
               <TabsTrigger value="documents">Document Templates</TabsTrigger>
               <TabsTrigger value="prefixes">Prefixes & Integrations</TabsTrigger>
               <TabsTrigger value="crm">CustomerMates CRM</TabsTrigger>
+              <TabsTrigger value="kra">KRA Tax Compliance</TabsTrigger>
               <TabsTrigger value="security">Stock Freeze & Reset</TabsTrigger>
             </TabsList>
 
@@ -980,6 +982,10 @@ export function WorkspaceSettingsPage() {
               <CustomerMatesSettingsPanel session={session} organizationId={organization?.id} />
             </TabsContent>
 
+            <TabsContent value="kra" className="p-5">
+              <KraSettingsPanel session={session} organizationId={organization?.id} />
+            </TabsContent>
+
             <TabsContent value="security" className="p-5 space-y-5">
               <div className="p-4 rounded-[6px] border border-status-error/30 bg-status-error-bg/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1048,7 +1054,7 @@ export function WorkspaceSettingsPage() {
             </TabsContent>
           </Tabs>
 
-          {activeTab !== 'crm' && (
+          {activeTab !== 'crm' && activeTab !== 'kra' && (
             <div className="px-5 py-3 border-t border-border bg-surface-subtle/60 flex items-center justify-end gap-2">
               <Button
                 type="submit"

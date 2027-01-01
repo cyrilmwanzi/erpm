@@ -10,6 +10,7 @@ import {
   ItemStatus,
   ItemType,
   ItemVariantKind,
+  KraTaxTypeCode,
   LotAllocationStrategy,
   Prisma,
   OrganizationContext,
@@ -18,6 +19,7 @@ import {
 import { AddonsService } from "../addons/addons.service.js";
 import { BillingEnforcementService } from "../billing/billing-enforcement.service.js";
 import { PrismaService } from "../database/prisma.service.js";
+import { KraComplianceService } from "../kra/kra-compliance.service.js";
 import { resolveEffectiveEngineeringSummaryInTx } from "../production/variant-engineering.utils.js";
 import { RedisService } from "../redis/redis.service.js";
 import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
@@ -47,6 +49,12 @@ export interface CreateItemInput {
   tags?: string[];
   metadata?: Record<string, unknown> | null;
   reason?: string;
+  kraTaxCode?: KraTaxTypeCode;
+  kraItemClassCode?: string | null;
+  kraItemTypeCode?: string | null;
+  kraPackagingUnitCode?: string | null;
+  kraQuantityUnitCode?: string | null;
+  kraOriginNationCode?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -74,6 +82,12 @@ export interface UpdateItemInput {
   metadata?: Record<string, unknown> | null;
   expectedVersion?: number;
   reason?: string;
+  kraTaxCode?: KraTaxTypeCode;
+  kraItemClassCode?: string | null;
+  kraItemTypeCode?: string | null;
+  kraPackagingUnitCode?: string | null;
+  kraQuantityUnitCode?: string | null;
+  kraOriginNationCode?: string | null;
 }
 
 export interface ListItemsQuery {
@@ -168,6 +182,9 @@ export class ItemsService {
     @Optional()
     @Inject(AddonsService)
     private readonly addonsService?: AddonsService,
+    @Optional()
+    @Inject(KraComplianceService)
+    private readonly kraCompliance?: KraComplianceService,
   ) {}
 
   async createItem(
@@ -285,6 +302,12 @@ export class ItemsService {
             variantKind,
             tags: normalizedTags,
             metadata: toNullableJsonInput(normalizedMetadata),
+            kraTaxCode: input.kraTaxCode ?? KraTaxTypeCode.A,
+            kraItemClassCode: input.kraItemClassCode ?? null,
+            kraItemTypeCode: input.kraItemTypeCode ?? "2",
+            kraPackagingUnitCode: input.kraPackagingUnitCode ?? "NT",
+            kraQuantityUnitCode: input.kraQuantityUnitCode ?? "U",
+            kraOriginNationCode: input.kraOriginNationCode ?? "KE",
             version: 1,
             createdByUserId: tenant.userId,
             updatedByUserId: tenant.userId,
@@ -351,6 +374,13 @@ export class ItemsService {
       });
 
       await this.invalidateItemCacheSafe(organizationId, result.item.id);
+      if (result.item.status === ItemStatus.ACTIVE) {
+        void this.kraCompliance?.enqueueItemSyncIfEnabled(
+          organizationId,
+          result.item.id,
+          tenant.userId,
+        );
+      }
 
       return result;
     } catch (error) {
@@ -604,6 +634,12 @@ export class ItemsService {
           visibleInPos: boolean;
           tags: string[];
           metadata: Prisma.JsonValue | null;
+          kraTaxCode: KraTaxTypeCode;
+          kraItemClassCode: string | null;
+          kraItemTypeCode: string | null;
+          kraPackagingUnitCode: string | null;
+          kraQuantityUnitCode: string | null;
+          kraOriginNationCode: string | null;
         } = {
           sku: input.sku !== undefined ? input.sku.trim() : existing.sku,
           name: input.name !== undefined ? input.name.trim() : existing.name,
@@ -673,6 +709,28 @@ export class ItemsService {
             input.metadata !== undefined
               ? (input.metadata as Prisma.JsonValue | null)
               : existing.metadata,
+          kraTaxCode:
+            input.kraTaxCode !== undefined ? input.kraTaxCode : existing.kraTaxCode,
+          kraItemClassCode:
+            input.kraItemClassCode !== undefined
+              ? input.kraItemClassCode
+              : existing.kraItemClassCode,
+          kraItemTypeCode:
+            input.kraItemTypeCode !== undefined
+              ? input.kraItemTypeCode
+              : existing.kraItemTypeCode,
+          kraPackagingUnitCode:
+            input.kraPackagingUnitCode !== undefined
+              ? input.kraPackagingUnitCode
+              : existing.kraPackagingUnitCode,
+          kraQuantityUnitCode:
+            input.kraQuantityUnitCode !== undefined
+              ? input.kraQuantityUnitCode
+              : existing.kraQuantityUnitCode,
+          kraOriginNationCode:
+            input.kraOriginNationCode !== undefined
+              ? input.kraOriginNationCode
+              : existing.kraOriginNationCode,
         };
 
         const changes: FieldChangesMap = {};
@@ -701,6 +759,12 @@ export class ItemsService {
           "visibleInPos",
           "tags",
           "metadata",
+          "kraTaxCode",
+          "kraItemClassCode",
+          "kraItemTypeCode",
+          "kraPackagingUnitCode",
+          "kraQuantityUnitCode",
+          "kraOriginNationCode",
         ] as const;
 
         for (const key of trackedKeys) {
@@ -862,6 +926,13 @@ export class ItemsService {
         await this.invalidateItemCacheSafe(organizationId, itemId);
         for (const variantId of result.syncedVariantIds) {
           await this.invalidateItemCacheSafe(organizationId, variantId);
+        }
+        if (result.item.status === ItemStatus.ACTIVE) {
+          void this.kraCompliance?.enqueueItemSyncIfEnabled(
+            organizationId,
+            itemId,
+            tenant.userId,
+          );
         }
       }
 

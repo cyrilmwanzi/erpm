@@ -407,6 +407,23 @@ export interface ReceiptItem {
   lineTotal: number;
 }
 
+export interface KraReceiptFiscalInfo {
+  status: string;
+  provider?: string | null;
+  environment?: string | null;
+  cuInvoiceNumber?: string | null;
+  sdcId?: string | null;
+  mrcNo?: string | null;
+  internalData?: string | null;
+  receiptSignature?: string | null;
+  qrCodePayload?: string | null;
+  verificationUrl?: string | null;
+  originalCuInvoiceNo?: string | null;
+  fiscalizedAt?: string | null;
+  submissionId?: string | null;
+  lastErrorMessage?: string | null;
+}
+
 export interface Receipt {
   id: string;
   receiptNumber: string;
@@ -432,6 +449,7 @@ export interface Receipt {
   cashierName: string;
   cloudReceiptId?: string | null;
   cloudOrderId?: string | null;
+  kraFiscal?: KraReceiptFiscalInfo | null;
 }
 
 export interface ShiftSession {

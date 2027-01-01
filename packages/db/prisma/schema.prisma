@@ -270,6 +270,9 @@ model Organization {
   unitConversions               UnitConversion[]
   repackOrders                  RepackOrder[]
   repackOrderLines              RepackOrderLine[]
+  kraConfiguration              KraConfiguration?
+  kraBranchUnits                KraBranchUnit[]
+  kraSubmissions                KraComplianceSubmission[]
 
   @@map("organization")
 }
@@ -481,6 +484,15 @@ model Item {
   productWorkflowProfiles        ProductWorkflowProfile[]
   repackSourceOrders             RepackOrder[]             @relation("RepackSourceItem")
   repackTargetLines              RepackOrderLine[]         @relation("RepackTargetItem")
+  kraTaxCode                     KraTaxTypeCode            @default(A)
+  kraItemClassCode               String?
+  kraItemTypeCode                String?                   @default("2")
+  kraPackagingUnitCode           String?                   @default("NT")
+  kraQuantityUnitCode            String?                   @default("U")
+  kraOriginNationCode            String?                   @default("KE")
+  kraRegisteredItemCode          String?
+  kraLastSyncedAt                DateTime?
+  kraLastSyncError               String?
 
   @@unique([organizationId, sku])
   @@unique([organizationId, parentItemId, variantKey])
@@ -648,6 +660,7 @@ model Location {
   shiftHandovers            ShiftHandover[]
   timesheetPeriods          TimesheetPeriod[]
   repackOrders              RepackOrder[]
+  kraBranchUnits            KraBranchUnit[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -2581,6 +2594,7 @@ model SalesInvoice {
   payments             CustomerPayment[]
   paymentTransactions  PaymentTransaction[]
   receipts             PaymentReceipt[]
+  kraSubmissions       KraComplianceSubmission[]
 
   @@unique([organizationId, invoiceNumber])
   @@index([organizationId, status, dueAt])
@@ -2670,6 +2684,7 @@ model PaymentReceipt {
   issuedAt          DateTime        @default(now())
   issuedByUserId    String?
   createdAt         DateTime        @default(now())
+  kraSubmissions    KraComplianceSubmission[]
 
   @@unique([organizationId, receiptNumber])
   @@index([organizationId, orderId])
@@ -6837,3 +6852,193 @@ model RepackOrderLine {
   @@index([organizationId, targetItemId])
   @@map("repack_order_line")
 }
+
+// ==========================================
+// KRA Tax & eTIMS Compliance Integration
+// ==========================================
+
+enum KraProviderType {
+  DIRECT_ETIMS
+  DIGITAX
+  CUSTOM_REST
+}
+
+enum KraEnvironment {
+  SANDBOX
+  PRODUCTION
+}
+
+enum KraAvailabilityMode {
+  ALL_ORGS
+  PLAN_GATED
+}
+
+enum KraFailureMode {
+  ASYNC_RETRY
+  STRICT_BLOCK
+}
+
+enum KraTaxTypeCode {
+  A
+  B
+  C
+  D
+  E
+}
+
+enum KraDocumentType {
+  ITEM_REGISTRATION
+  SALES_INVOICE
+  POS_RECEIPT
+  CREDIT_NOTE_INVOICE_VOID
+  CREDIT_NOTE_RECEIPT_REFUND
+  STOCK_MOVEMENT
+}
+
+enum KraSubmissionStatus {
+  PENDING
+  QUEUED
+  SUBMITTING
+  FISCALIZED
+  FAILED_RETRYABLE
+  FAILED_PERMANENT
+  SKIPPED
+}
+
+model PlatformKraConfig {
+  id                     String              @id @default("default")
+  availabilityMode       KraAvailabilityMode @default(PLAN_GATED)
+  allowedProviders       KraProviderType[]   @default([DIRECT_ETIMS, DIGITAX, CUSTOM_REST])
+  defaultProvider        KraProviderType     @default(DIGITAX)
+  defaultEnvironment     KraEnvironment      @default(SANDBOX)
+  platformApiKeyEncrypted String?
+  platformApiKeyLastFour String?
+  platformEtimsBaseUrl   String?
+  platformDigitaxBaseUrl String?
+  platformCustomRestUrl  String?
+  allowOrgCustomRest     Boolean             @default(true)
+  updatedByUserId        String?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  @@map("platform_kra_config")
+}
+
+model KraConfiguration {
+  id                         String          @id @default(cuid())
+  organizationId             String          @unique
+  organization               Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  isEnabled                  Boolean         @default(false)
+  provider                   KraProviderType @default(DIGITAX)
+  environment                KraEnvironment  @default(SANDBOX)
+  failureMode                KraFailureMode  @default(ASYNC_RETRY)
+  autoSyncItems              Boolean         @default(true)
+  autoSyncStock              Boolean         @default(true)
+  kraPin                     String?
+  taxpayerName               String?
+  defaultBranchId            String          @default("00")
+  deviceSerialNumber         String?
+  cmcKeyEncrypted            String?
+  cmcKeyLastFour             String?
+  apiKeyEncrypted            String?
+  apiKeyLastFour             String?
+  apiSecretEncrypted         String?
+  apiSecretLastFour          String?
+  customEndpointUrl          String?
+  customWebhookSecretEncrypted String?
+  customWebhookSecretLastFour String?
+  lastInitializedAt          DateTime?
+  lastConnectionTestAt       DateTime?
+  lastConnectionStatus       String?
+  lastConnectionError        String?
+  createdByUserId            String?
+  updatedByUserId            String?
+  createdAt                  DateTime        @default(now())
+  updatedAt                  DateTime        @updatedAt
+  branches                   KraBranchUnit[]
+  submissions                KraComplianceSubmission[]
+
+  @@index([organizationId, isEnabled])
+  @@map("kra_configuration")
+}
+
+model KraBranchUnit {
+  id                     String           @id @default(cuid())
+  organizationId         String
+  organization           Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kraConfigurationId     String
+  kraConfiguration       KraConfiguration @relation(fields: [kraConfigurationId], references: [id], onDelete: Cascade)
+  locationId             String?
+  location               Location?        @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  branchId               String           @default("00")
+  branchName             String?
+  deviceSerialNumber     String?
+  sdcId                  String?
+  mrcNo                  String?
+  cmcKeyEncrypted        String?
+  cmcKeyLastFour         String?
+  lastInvoiceSequence    Int              @default(0)
+  lastReceiptSequence    Int              @default(0)
+  isInitialized          Boolean          @default(false)
+  lastInitializedAt      DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@unique([organizationId, branchId])
+  @@unique([organizationId, locationId])
+  @@index([organizationId, kraConfigurationId])
+  @@map("kra_branch_unit")
+}
+
+model KraComplianceSubmission {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kraConfigurationId   String?
+  kraConfiguration     KraConfiguration?   @relation(fields: [kraConfigurationId], references: [id], onDelete: SetNull)
+  salesInvoiceId       String?
+  salesInvoice         SalesInvoice?       @relation(fields: [salesInvoiceId], references: [id], onDelete: SetNull)
+  paymentReceiptId     String?
+  paymentReceipt       PaymentReceipt?     @relation(fields: [paymentReceiptId], references: [id], onDelete: SetNull)
+  documentType         KraDocumentType
+  entityType           String
+  entityId             String
+  documentNumber       String?
+  provider             KraProviderType
+  environment          KraEnvironment      @default(SANDBOX)
+  status               KraSubmissionStatus @default(PENDING)
+  idempotencyKey       String
+  branchId             String              @default("00")
+  currency             String              @default("KES")
+  subtotalCents        Int                 @default(0)
+  taxCents             Int                 @default(0)
+  totalCents           Int                 @default(0)
+  cuInvoiceNumber      String?
+  sdcId                String?
+  mrcNo                String?
+  internalData         String?
+  receiptSignature     String?
+  qrCodePayload        String?
+  verificationUrl      String?
+  originalCuInvoiceNo  String?
+  requestPayload       Json?
+  responsePayload      Json?
+  attemptCount         Int                 @default(0)
+  maxAttempts          Int                 @default(8)
+  nextRetryAt          DateTime?
+  lastErrorCode        String?
+  lastErrorMessage     String?
+  fiscalizedAt         DateTime?
+  createdByUserId      String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, nextRetryAt])
+  @@index([organizationId, documentType, createdAt])
+  @@index([organizationId, entityType, entityId])
+  @@index([salesInvoiceId])
+  @@index([paymentReceiptId])
+  @@map("kra_compliance_submission")
+}
+

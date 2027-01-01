@@ -53,6 +53,12 @@ import {
   getItemStock,
   getStockHealth,
 } from '@/lib/erp-logic';
+import {
+  KRA_ITEM_TYPE_OPTIONS,
+  KRA_TAX_CODE_OPTIONS,
+  type KraTaxCode,
+  syncKraCatalogItem,
+} from '@/lib/kra-api';
 import { hasErpPermission } from '@/lib/permissions';
 import { useWorkspace } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -90,6 +96,7 @@ function ItemDetailPage() {
   const canEdit = hasErpPermission(session, { item: ['update'] });
   const canArchive = hasErpPermission(session, { item: ['archive'] });
   const canCreate = hasErpPermission(session, { item: ['create'] });
+  const canSyncKra = hasErpPermission(session, { kra: ['sync'] });
 
   const [item, setItem] = React.useState<CatalogItem | null>(null);
   const [branches, setBranches] = React.useState<Branch[]>([]);
@@ -126,6 +133,12 @@ function ItemDetailPage() {
   const [editLotStrategy, setEditLotStrategy] = React.useState<'FEFO' | 'FIFO'>('FEFO');
   const [editStatus, setEditStatus] = React.useState<ItemStatus>('Active');
   const [editTaxClass, setEditTaxClass] = React.useState('Standard Tax');
+  const [editKraTaxCode, setEditKraTaxCode] = React.useState<KraTaxCode>('B');
+  const [editKraItemClassCode, setEditKraItemClassCode] = React.useState('99000000');
+  const [editKraItemTypeCode, setEditKraItemTypeCode] = React.useState('2');
+  const [editKraPackagingUnitCode, setEditKraPackagingUnitCode] = React.useState('NT');
+  const [editKraQuantityUnitCode, setEditKraQuantityUnitCode] = React.useState('U');
+  const [editKraOriginNationCode, setEditKraOriginNationCode] = React.useState('KE');
   const [editGlRevenue, setEditGlRevenue] = React.useState('4010 · Merchandise Sales');
   const [editGlCogs, setEditGlCogs] = React.useState('5010 · Cost of Goods');
   const [editBundleAssembly, setEditBundleAssembly] = React.useState<'virtual' | 'physical'>(
@@ -134,6 +147,7 @@ function ItemDetailPage() {
   const [editDesc, setEditDesc] = React.useState('');
   const [editAttempted, setEditAttempted] = React.useState(false);
   const [editError, setEditError] = React.useState<string | null>(null);
+  const [syncingKra, setSyncingKra] = React.useState(false);
 
   const [tierName, setTierName] = React.useState('');
   const [tierMinQty, setTierMinQty] = React.useState('50');
@@ -182,6 +196,15 @@ function ItemDetailPage() {
     setEditLotStrategy(source.lotAllocationStrategy === 'FIFO' ? 'FIFO' : 'FEFO');
     setEditStatus(source.status);
     setEditTaxClass(source.taxClass ?? 'Standard Tax');
+    setEditKraTaxCode(source.kraTaxCode ?? 'B');
+    setEditKraItemClassCode(source.kraItemClassCode ?? '99000000');
+    setEditKraItemTypeCode(
+      source.kraItemTypeCode ??
+        (source.type === 'service' ? '3' : source.type === 'raw_material' ? '1' : '2'),
+    );
+    setEditKraPackagingUnitCode(source.kraPackagingUnitCode ?? 'NT');
+    setEditKraQuantityUnitCode(source.kraQuantityUnitCode ?? 'U');
+    setEditKraOriginNationCode(source.kraOriginNationCode ?? 'KE');
     setEditGlRevenue(source.glRevenueAccount ?? '4010 · Merchandise Sales');
     setEditGlCogs(source.glCogsAccount ?? '5010 · Cost of Goods');
     setEditBundleAssembly(source.bundleAssembly ?? 'virtual');
@@ -443,6 +466,15 @@ function ItemDetailPage() {
         (item.expiryCriticalDays ?? null) ||
       editLotStrategy !== (item.lotAllocationStrategy === 'FIFO' ? 'FIFO' : 'FEFO') ||
       editTaxClass.trim() !== (item.taxClass ?? 'Standard Tax') ||
+      editKraTaxCode !== (item.kraTaxCode ?? 'B') ||
+      (editKraItemClassCode.trim() || null) !== (item.kraItemClassCode ?? null) ||
+      (editKraItemTypeCode.trim() || null) !== (item.kraItemTypeCode ?? null) ||
+      (editKraPackagingUnitCode.trim().toUpperCase() || null) !==
+        (item.kraPackagingUnitCode ?? null) ||
+      (editKraQuantityUnitCode.trim().toUpperCase() || null) !==
+        (item.kraQuantityUnitCode ?? null) ||
+      (editKraOriginNationCode.trim().toUpperCase() || null) !==
+        (item.kraOriginNationCode ?? null) ||
       editGlRevenue.trim() !== (item.glRevenueAccount ?? '4010 · Merchandise Sales') ||
       editGlCogs.trim() !== (item.glCogsAccount ?? '5010 · Cost of Goods') ||
       (item.type === 'bundle' && editBundleAssembly !== (item.bundleAssembly ?? 'virtual')) ||
@@ -489,6 +521,12 @@ function ItemDetailPage() {
         lotAllocationStrategy: editLotStrategy,
         status: editStatus,
         taxClass: editTaxClass.trim() || 'Standard Tax',
+        kraTaxCode: editKraTaxCode,
+        kraItemClassCode: editKraItemClassCode.trim() || null,
+        kraItemTypeCode: editKraItemTypeCode.trim() || null,
+        kraPackagingUnitCode: editKraPackagingUnitCode.trim().toUpperCase() || null,
+        kraQuantityUnitCode: editKraQuantityUnitCode.trim().toUpperCase() || null,
+        kraOriginNationCode: editKraOriginNationCode.trim().toUpperCase() || null,
         glRevenueAccount: editGlRevenue.trim() || '4010 · Merchandise Sales',
         glCogsAccount: editGlCogs.trim() || '5010 · Cost of Goods',
         bundleAssembly: item.type === 'bundle' ? editBundleAssembly : undefined,
@@ -585,6 +623,20 @@ function ItemDetailPage() {
       toast.error(getApiErrorMessage(err, 'Failed to adjust branch stock.'));
     } finally {
       setAdjustingBranchId(null);
+    }
+  };
+
+  const handleSyncToKra = async () => {
+    if (!session || syncingKra || !canSyncKra) return;
+    setSyncingKra(true);
+    try {
+      await syncKraCatalogItem(session, item.id, organization?.id);
+      toast.success(`Synced ${item.sku} to KRA eTIMS.`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to sync item to KRA eTIMS.'));
+    } finally {
+      setSyncingKra(false);
     }
   };
 
@@ -797,7 +849,7 @@ function ItemDetailPage() {
               ) : null}
 
               <div className="bg-card border border-border rounded-[6px] p-5 space-y-3">
-                <h3 className="text-sm font-semibold">Accounting & GL Mapping</h3>
+                <h3 className="text-sm font-semibold">Accounting &amp; GL Mapping</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
                     <span className="text-muted-foreground block text-[11px]">Revenue Account</span>
@@ -816,6 +868,76 @@ function ItemDetailPage() {
                     <span className="font-medium">{item.taxClass ?? 'Standard Tax'}</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="bg-card border border-border rounded-[6px] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">KRA eTIMS Compliance</h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      Tax code, UNSPSC classification, and item master sync state
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="rounded-[4px]"
+                      render={<Link to="/compliance" />}
+                    >
+                      Open Ledger
+                    </Button>
+                    {canSyncKra ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="rounded-[4px] gap-1"
+                        disabled={syncingKra || mutating}
+                        onClick={() => void handleSyncToKra()}
+                      >
+                        {syncingKra ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="size-3" />
+                        )}
+                        <span>Sync to KRA</span>
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">KRA Tax Code</span>
+                    <span className="font-mono font-semibold">{item.kraTaxCode ?? 'B'}</span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Item Class</span>
+                    <span className="font-mono font-medium">
+                      {item.kraItemClassCode ?? '99000000'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Registered Code</span>
+                    <span className="font-mono font-medium">
+                      {item.kraRegisteredItemCode || 'Not synced'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-[4px] bg-surface-subtle border border-border">
+                    <span className="text-muted-foreground block text-[11px]">Last KRA Sync</span>
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {item.kraLastSyncedAt
+                        ? new Date(item.kraLastSyncedAt).toLocaleDateString()
+                        : 'Never'}
+                    </span>
+                  </div>
+                </div>
+
+                {item.kraLastSyncError ? (
+                  <p className="text-[11px] text-status-error-fg bg-status-error-bg border border-status-error/30 rounded-[4px] px-3 py-2">
+                    Last sync error: {item.kraLastSyncError}
+                  </p>
+                ) : null}
               </div>
 
               {item.recentUpdates && item.recentUpdates.length > 0 ? (
@@ -1586,6 +1708,107 @@ function ItemDetailPage() {
                   onChange={(e) => setEditGlCogs(e.target.value)}
                   className="h-9 rounded-[4px] font-mono text-xs"
                 />
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-3 space-y-3">
+              <p className="text-xs font-semibold">KRA eTIMS Classification</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-tax-code" className="text-xs">
+                    KRA Tax Code
+                  </Label>
+                  <Select
+                    value={editKraTaxCode}
+                    onValueChange={(v) => v && setEditKraTaxCode(v as KraTaxCode)}
+                  >
+                    <SelectTrigger
+                      id="edit-kra-tax-code"
+                      className="h-9 rounded-[4px] text-xs w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {KRA_TAX_CODE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-item-type" className="text-xs">
+                    KRA Item Type
+                  </Label>
+                  <Select
+                    value={editKraItemTypeCode}
+                    onValueChange={(v) => v && setEditKraItemTypeCode(v)}
+                  >
+                    <SelectTrigger
+                      id="edit-kra-item-type"
+                      className="h-9 rounded-[4px] text-xs w-full"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {KRA_ITEM_TYPE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-class-code" className="text-xs">
+                    Class Code
+                  </Label>
+                  <Input
+                    id="edit-kra-class-code"
+                    value={editKraItemClassCode}
+                    onChange={(e) => setEditKraItemClassCode(e.target.value)}
+                    placeholder="99000000"
+                    className="h-9 rounded-[4px] font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-pkg-unit" className="text-xs">
+                    Pkg Unit
+                  </Label>
+                  <Input
+                    id="edit-kra-pkg-unit"
+                    value={editKraPackagingUnitCode}
+                    onChange={(e) => setEditKraPackagingUnitCode(e.target.value.toUpperCase())}
+                    placeholder="NT"
+                    className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-qty-unit" className="text-xs">
+                    Qty Unit
+                  </Label>
+                  <Input
+                    id="edit-kra-qty-unit"
+                    value={editKraQuantityUnitCode}
+                    onChange={(e) => setEditKraQuantityUnitCode(e.target.value.toUpperCase())}
+                    placeholder="U"
+                    className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-kra-origin" className="text-xs">
+                    Origin Nation
+                  </Label>
+                  <Input
+                    id="edit-kra-origin"
+                    maxLength={4}
+                    value={editKraOriginNationCode}
+                    onChange={(e) => setEditKraOriginNationCode(e.target.value.toUpperCase())}
+                    placeholder="KE"
+                    className="h-9 rounded-[4px] font-mono text-xs uppercase"
+                  />
+                </div>
               </div>
             </div>
 
