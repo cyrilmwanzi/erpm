@@ -19,8 +19,8 @@ import {
 import { z } from "zod";
 import {
   CurrentOrganization,
-  RequireOrganization,
-  RequireOrganizationPermissions,
+  RequireActiveOrganization,
+  RequiredOrgPermissions,
   type AuthenticatedOrganization,
 } from "../organizations/organization.decorators.js";
 import { KraComplianceService } from "./kra-compliance.service.js";
@@ -106,7 +106,7 @@ const bulkSyncItemsSchema = z.object({
 });
 
 @Controller("api/v1/kra")
-@RequireOrganization()
+@RequireActiveOrganization()
 export class KraController {
   constructor(
     @Inject(KraPlatformService)
@@ -118,7 +118,7 @@ export class KraController {
   ) {}
 
   @Get("entitlement")
-  @RequireOrganizationPermissions({ kra: ["read"] })
+  @RequiredOrgPermissions({ kra: ["read"] })
   async getEntitlement(@CurrentOrganization() tenant: AuthenticatedOrganization) {
     return this.platformService.resolveOrganizationEntitlement(
       tenant.organizationId,
@@ -126,13 +126,13 @@ export class KraController {
   }
 
   @Get("config")
-  @RequireOrganizationPermissions({ kra: ["read"] })
+  @RequiredOrgPermissions({ kra: ["read"] })
   async getConfig(@CurrentOrganization() tenant: AuthenticatedOrganization) {
     return this.configService.getOrganizationKraStatus(tenant.organizationId);
   }
 
   @Put("config")
-  @RequireOrganizationPermissions({ kra: ["configure"] })
+  @RequiredOrgPermissions({ kra: ["configure"] })
   async upsertConfig(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
@@ -152,7 +152,7 @@ export class KraController {
   }
 
   @Put("branches")
-  @RequireOrganizationPermissions({ kra: ["configure"] })
+  @RequiredOrgPermissions({ kra: ["configure"] })
   async upsertBranches(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
@@ -171,7 +171,7 @@ export class KraController {
   }
 
   @Post("initialize")
-  @RequireOrganizationPermissions({ kra: ["configure"] })
+  @RequiredOrgPermissions({ kra: ["configure"] })
   async initializeAndTest(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
@@ -190,7 +190,7 @@ export class KraController {
   }
 
   @Post("test")
-  @RequireOrganizationPermissions({ kra: ["configure"] })
+  @RequiredOrgPermissions({ kra: ["configure"] })
   async testConnection(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
@@ -209,7 +209,7 @@ export class KraController {
   }
 
   @Post("items/:itemId/sync")
-  @RequireOrganizationPermissions({ kra: ["sync"] })
+  @RequiredOrgPermissions({ kra: ["sync"] })
   async syncItem(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("itemId") itemId: string,
@@ -222,7 +222,7 @@ export class KraController {
   }
 
   @Post("items/sync-pending")
-  @RequireOrganizationPermissions({ kra: ["sync"] })
+  @RequiredOrgPermissions({ kra: ["sync"] })
   async syncPendingItems(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,
@@ -242,7 +242,7 @@ export class KraController {
   }
 
   @Get("submissions")
-  @RequireOrganizationPermissions({ kra: ["read"] })
+  @RequiredOrgPermissions({ kra: ["read"] })
   async listSubmissions(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Query() query: unknown,
@@ -261,7 +261,7 @@ export class KraController {
   }
 
   @Post("submissions/:submissionId/retry")
-  @RequireOrganizationPermissions({ kra: ["retry"] })
+  @RequiredOrgPermissions({ kra: ["retry"] })
   async retrySubmission(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("submissionId") submissionId: string,
@@ -274,7 +274,7 @@ export class KraController {
   }
 
   @Post("submissions/retry-pending")
-  @RequireOrganizationPermissions({ kra: ["retry"] })
+  @RequiredOrgPermissions({ kra: ["retry"] })
   async retryAllPending(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
   ) {

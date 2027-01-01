@@ -220,7 +220,7 @@ export class KraPlatformService {
   ): Promise<OrganizationKraEntitlement> {
     const [platformConfig, billing] = await Promise.all([
       this.ensurePlatformConfig(),
-      this.billingEnforcement.getEntitlement(organizationId, {
+      this.billingEnforcement.evaluateOrganizationEntitlement(organizationId, {
         persistTransition: false,
       }),
     ]);

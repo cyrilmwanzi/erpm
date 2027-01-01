@@ -63,7 +63,9 @@ export class KraConfigService {
 
   private sanitizeConfig(
     config: NonNullable<
-      Awaited<ReturnType<typeof this.prismaService.raw.kraConfiguration.findUnique>>
+      Awaited<
+        ReturnType<PrismaService["raw"]["kraConfiguration"]["findUnique"]>
+      >
     > | null,
   ) {
     if (!config) return null;
@@ -506,7 +508,9 @@ export class KraConfigService {
     branchIdOverride?: string | null,
   ): Promise<{
     config: NonNullable<
-      Awaited<ReturnType<typeof this.prismaService.raw.kraConfiguration.findUnique>>
+      Awaited<
+        ReturnType<PrismaService["raw"]["kraConfiguration"]["findUnique"]>
+      >
     >;
     context: KraAdapterContext;
   }> {

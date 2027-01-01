@@ -141,7 +141,7 @@ export class KraComplianceService {
 
   private async allocateInvoiceSequence(
     branchUnitId: string,
-    db: Prisma.TransactionClient | typeof this.prismaService.raw = this.prismaService.raw,
+    db: Prisma.TransactionClient | PrismaService["raw"] = this.prismaService.raw,
   ): Promise<number> {
     const updated = await db.kraBranchUnit.update({
       where: { id: branchUnitId },
@@ -1229,7 +1229,7 @@ export class KraComplianceService {
   private async mergeReceiptSnapshotKraFiscal(
     receiptId: string,
     summary: KraDocumentFiscalSummary,
-    db: Prisma.TransactionClient | typeof this.prismaService.raw = this.prismaService.raw,
+    db: Prisma.TransactionClient | PrismaService["raw"] = this.prismaService.raw,
   ): Promise<void> {
     try {
       const receipt = await db.paymentReceipt.findUnique({

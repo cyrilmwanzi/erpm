@@ -313,7 +313,7 @@ describe("KRA Platform Entitlement & Compliance Outbox Service", () => {
     } as unknown as PrismaService;
 
     const fakeBilling = {
-      getEntitlement: async () => ({
+      evaluateOrganizationEntitlement: async () => ({
         planCode: orgPlanHasKra ? "GROWTH" : "STARTER",
         planName: orgPlanHasKra ? "Growth" : "Starter",
         features: { kraCompliance: orgPlanHasKra },
