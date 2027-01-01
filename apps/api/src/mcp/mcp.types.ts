@@ -85,6 +85,8 @@ export interface McpToolDefinition {
   name: string;
   category:
     | "MCP_GOVERNANCE"
+    | "ORGANIZATION"
+    | "WORKFORCE"
     | "SHIFT_SCHEDULING"
     | "WORKFORCE_LOAD"
     | "ATTENDANCE_SWAPS"

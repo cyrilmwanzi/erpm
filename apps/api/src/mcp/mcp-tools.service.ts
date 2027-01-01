@@ -29,7 +29,9 @@ import {
   TransferPriority,
   TransferVarianceReason,
   WorkItemOutcome,
+  WorkItemPriority,
   WorkItemReviewDecision,
+  WorkItemSourceType,
   WorkItemStatus,
 } from "@scace/db";
 import { z } from "zod";
@@ -3506,7 +3508,8 @@ export class McpToolsService {
       execute: async (tenant): Promise<McpToolExecutionResult> => {
         const orgId = this.resolveVerifiedOrganizationId(tenant);
         if (this.organizationsService) {
-          const details = await this.organizationsService.getActiveOrganizationDetails(tenant);
+          const details =
+            await this.organizationsService.getCurrentOrganizationOverview(tenant);
           return { resultSummary: details as unknown as Record<string, unknown> };
         }
         const [org, settings] = await Promise.all([
@@ -3708,15 +3711,7 @@ export class McpToolsService {
       code: z.string().trim().min(1).max(64),
       name: z.string().trim().min(1).max(120),
       type: z
-        .enum([
-          LocationType.WAREHOUSE,
-          LocationType.RETAIL_STORE,
-          LocationType.HYBRID,
-          LocationType.TRANSIT,
-          LocationType.PRODUCTION_FACILITY,
-          LocationType.HEADQUARTERS,
-          LocationType.VIRTUAL,
-        ])
+        .enum([LocationType.WAREHOUSE, LocationType.RETAIL_STORE])
         .default(LocationType.WAREHOUSE),
       addressLine1: z.string().trim().max(200).optional(),
       city: z.string().trim().max(100).optional(),
@@ -3769,9 +3764,15 @@ export class McpToolsService {
 
     // staff_list_staff
     const listStaffMcpSchema = z.object({
-      status: z.enum(["PREBOARDING", "ACTIVE", "ON_LEAVE", "OFFBOARDED"]).optional(),
+      status: z
+        .enum([
+          StaffStatus.PREBOARDING,
+          StaffStatus.ACTIVE,
+          StaffStatus.ON_LEAVE,
+          StaffStatus.OFFBOARDED,
+        ])
+        .optional(),
       departmentId: z.string().trim().min(1).optional(),
-      locationId: z.string().trim().min(1).optional(),
       search: z.string().trim().max(120).optional(),
       limit: z.number().int().min(1).max(100).default(25),
       cursor: z.string().trim().min(1).optional(),
@@ -3796,12 +3797,11 @@ export class McpToolsService {
           return { resultSummary: res as unknown as Record<string, unknown> };
         }
         const orgId = this.resolveVerifiedOrganizationId(tenant);
-        const staffList = await this.prismaService.raw.staff.findMany({
+        const staffList = await this.prismaService.raw.staffProfile.findMany({
           where: {
             organizationId: orgId,
-            ...(data.status ? { status: data.status as any } : {}),
+            ...(data.status ? { status: data.status } : {}),
             ...(data.departmentId ? { departmentId: data.departmentId } : {}),
-            ...(data.locationId ? { locationId: data.locationId } : {}),
           },
           take: data.limit ?? 25,
           orderBy: { createdAt: "desc" },
@@ -3830,11 +3830,11 @@ export class McpToolsService {
       execute: async (tenant, args): Promise<McpToolExecutionResult> => {
         const data = args as z.infer<typeof getStaffMcpSchema>;
         if (this.staffService) {
-          const staff = await this.staffService.getStaff(tenant, data.staffId);
+          const staff = await this.staffService.getStaffById(tenant, data.staffId);
           return { resultSummary: staff as unknown as Record<string, unknown> };
         }
         const orgId = this.resolveVerifiedOrganizationId(tenant);
-        const staff = await this.prismaService.raw.staff.findFirst({
+        const staff = await this.prismaService.raw.staffProfile.findFirst({
           where: { id: data.staffId, organizationId: orgId },
           include: { department: true, location: true },
         });
@@ -4050,6 +4050,764 @@ export class McpToolsService {
           throw new NotFoundException(`Shift "${data.shiftId}" not found.`);
         }
         return { resultSummary: shift as unknown as Record<string, unknown> };
+      },
+    });
+
+    // work_item_list_tasks
+    const listWorkItemsMcpSchema = z.object({
+      sourceType: z
+        .enum([
+          WorkItemSourceType.GENERAL,
+          WorkItemSourceType.PRODUCTION_OPERATION,
+          WorkItemSourceType.STAFF_JOB,
+          WorkItemSourceType.QUALITY_CHECK,
+          WorkItemSourceType.MAINTENANCE,
+          WorkItemSourceType.DELIVERY,
+        ])
+        .optional(),
+      status: z
+        .enum([
+          WorkItemStatus.BACKLOG,
+          WorkItemStatus.TODO,
+          WorkItemStatus.IN_PROGRESS,
+          WorkItemStatus.BLOCKED,
+          WorkItemStatus.IN_REVIEW,
+          WorkItemStatus.DONE,
+          WorkItemStatus.CANCELLED,
+        ])
+        .optional(),
+      priority: z
+        .enum([
+          WorkItemPriority.LOW,
+          WorkItemPriority.NORMAL,
+          WorkItemPriority.HIGH,
+          WorkItemPriority.URGENT,
+        ])
+        .optional(),
+      assignedStaffId: z.string().trim().min(1).optional(),
+      departmentId: z.string().trim().min(1).optional(),
+      teamId: z.string().trim().min(1).optional(),
+      locationId: z.string().trim().min(1).optional(),
+      workCenterId: z.string().trim().min(1).optional(),
+      staffShiftId: z.string().trim().min(1).optional(),
+      slaBreached: z.boolean().optional(),
+      dueBefore: isoDateOrDatetime.optional(),
+      dueAfter: isoDateOrDatetime.optional(),
+      search: z.string().trim().max(160).optional(),
+      limit: z.number().int().min(1).max(100).default(25),
+      cursor: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "work_item_list_tasks",
+      category: "WORKFORCE",
+      title: "List & Search User Tasks",
+      description:
+        "Search and filter scheduled user tasks (work items) by status, priority, assigned staff, department, team, location, linked shift, SLA breach, or due date range.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workItem: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listWorkItemsMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(listWorkItemsMcpSchema, raw, "work_item_list_tasks"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof listWorkItemsMcpSchema>;
+        if (this.workItemsService) {
+          const res = await this.workItemsService.listWorkItems(tenant, data);
+          return { resultSummary: res as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const items = await this.prismaService.raw.workItem.findMany({
+          where: {
+            organizationId: orgId,
+            ...(data.sourceType ? { sourceType: data.sourceType } : {}),
+            ...(data.status ? { status: data.status } : {}),
+            ...(data.priority ? { priority: data.priority } : {}),
+            ...(data.assignedStaffId ? { assignedStaffId: data.assignedStaffId } : {}),
+            ...(data.departmentId ? { departmentId: data.departmentId } : {}),
+            ...(data.teamId ? { teamId: data.teamId } : {}),
+            ...(data.locationId ? { locationId: data.locationId } : {}),
+            ...(data.staffShiftId ? { staffShiftId: data.staffShiftId } : {}),
+            ...(data.slaBreached !== undefined ? { slaBreached: data.slaBreached } : {}),
+          },
+          take: data.limit,
+          orderBy: [{ dueAt: "asc" }, { createdAt: "desc" }],
+        });
+        return { resultSummary: { items, nextCursor: null } };
+      },
+    });
+
+    // work_item_get_task
+    const getWorkItemMcpSchema = z.object({
+      workItemId: z.string().trim().min(1),
+    });
+    this.register({
+      name: "work_item_get_task",
+      category: "WORKFORCE",
+      title: "Get User Task Details",
+      description:
+        "Retrieve full details for a user task (work item), including schedule window, due date, assignee, linked shift, status, priority, and notes.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workItem: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(getWorkItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(getWorkItemMcpSchema, raw, "work_item_get_task"),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof getWorkItemMcpSchema>;
+        if (this.workItemsService) {
+          const item = await this.workItemsService.getWorkItem(
+            tenant,
+            data.workItemId,
+          );
+          return { resultSummary: item as unknown as Record<string, unknown> };
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const item = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId: orgId },
+        });
+        if (!item) {
+          throw new NotFoundException(`Work item "${data.workItemId}" not found.`);
+        }
+        return { resultSummary: item as unknown as Record<string, unknown> };
+      },
+    });
+
+    // work_item_create_task
+    const createWorkItemMcpSchema = z.object({
+      title: z.string().trim().min(1).max(200),
+      description: z.string().trim().max(4000).nullable().optional(),
+      sourceType: z
+        .enum([
+          WorkItemSourceType.GENERAL,
+          WorkItemSourceType.PRODUCTION_OPERATION,
+          WorkItemSourceType.STAFF_JOB,
+          WorkItemSourceType.QUALITY_CHECK,
+          WorkItemSourceType.MAINTENANCE,
+          WorkItemSourceType.DELIVERY,
+        ])
+        .default(WorkItemSourceType.GENERAL),
+      priority: z
+        .enum([
+          WorkItemPriority.LOW,
+          WorkItemPriority.NORMAL,
+          WorkItemPriority.HIGH,
+          WorkItemPriority.URGENT,
+        ])
+        .default(WorkItemPriority.NORMAL),
+      locationId: z.string().trim().min(1).nullable().optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      teamId: z.string().trim().min(1).nullable().optional(),
+      assignedStaffId: z.string().trim().min(1).nullable().optional(),
+      staffShiftId: z.string().trim().min(1).nullable().optional(),
+      workCenterId: z.string().trim().min(1).nullable().optional(),
+      requiredSkills: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      estimatedMinutes: z.number().int().min(0).max(10080).optional(),
+      scheduledStartAt: isoDateOrDatetime.nullable().optional(),
+      scheduledEndAt: isoDateOrDatetime.nullable().optional(),
+      dueAt: isoDateOrDatetime.nullable().optional(),
+      dependsOnWorkItemIds: z.array(z.string().trim().min(1)).max(25).optional(),
+    });
+    this.register({
+      name: "work_item_create_task",
+      category: "WORKFORCE",
+      title: "Create & Schedule User Task",
+      description:
+        "Create and schedule a user task (work item) with optional assignee, linked shift, start/end schedule window, due date, priority, skills, and duration estimate. Supports undo via cancellation.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createWorkItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(createWorkItemMcpSchema, raw, "work_item_create_task"),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createWorkItemMcpSchema>;
+        return {
+          targetEntityType: "WorkItem",
+          title: data.title,
+          sourceType: data.sourceType,
+          priority: data.priority,
+          assignedStaffId: data.assignedStaffId ?? null,
+          staffShiftId: data.staffShiftId ?? null,
+          scheduledStartAt: data.scheduledStartAt ?? null,
+          scheduledEndAt: data.scheduledEndAt ?? null,
+          dueAt: data.dueAt ?? null,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const data = args as z.infer<typeof createWorkItemMcpSchema>;
+        const created = await this.workItemsService.createWorkItem(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: created.id,
+          targetEntityIds: [created.id],
+          rollbackStrategy: "CANCEL_CREATED_WORK_ITEM",
+          beforeSnapshot: null,
+          afterSnapshot: {
+            workItem: {
+              id: created.id,
+              itemNumber: created.itemNumber,
+              status: created.status,
+              title: created.title,
+            },
+          },
+          resultSummary: created as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // work_item_update_task
+    const updateWorkItemMcpSchema = z.object({
+      workItemId: z.string().trim().min(1),
+      title: z.string().trim().min(1).max(200).optional(),
+      description: z.string().trim().max(4000).nullable().optional(),
+      priority: z
+        .enum([
+          WorkItemPriority.LOW,
+          WorkItemPriority.NORMAL,
+          WorkItemPriority.HIGH,
+          WorkItemPriority.URGENT,
+        ])
+        .optional(),
+      locationId: z.string().trim().min(1).nullable().optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      teamId: z.string().trim().min(1).nullable().optional(),
+      staffShiftId: z.string().trim().min(1).nullable().optional(),
+      workCenterId: z.string().trim().min(1).nullable().optional(),
+      requiredSkills: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      tags: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      estimatedMinutes: z.number().int().min(0).max(10080).optional(),
+      scheduledStartAt: isoDateOrDatetime.nullable().optional(),
+      scheduledEndAt: isoDateOrDatetime.nullable().optional(),
+      dueAt: isoDateOrDatetime.nullable().optional(),
+    });
+    this.register({
+      name: "work_item_update_task",
+      category: "WORKFORCE",
+      title: "Update or Reschedule User Task",
+      description:
+        "Update a user task's title, description, priority, location, linked shift, required skills, estimated duration, scheduled window, or due date. Supports undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["update"] },
+      inputJsonSchema: zodToMcpJsonSchema(updateWorkItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(updateWorkItemMcpSchema, raw, "work_item_update_task"),
+      preview: async (tenant, args) => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof updateWorkItemMcpSchema>;
+        const cur = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId: orgId },
+        });
+        if (!cur) {
+          throw new NotFoundException(`Work item "${data.workItemId}" not found.`);
+        }
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: cur.id,
+          currentTitle: cur.title,
+          currentPriority: cur.priority,
+          currentScheduledStartAt: cur.scheduledStartAt,
+          currentScheduledEndAt: cur.scheduledEndAt,
+          currentDueAt: cur.dueAt,
+          currentStaffShiftId: cur.staffShiftId,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const { workItemId, ...payload } = args as z.infer<
+          typeof updateWorkItemMcpSchema
+        >;
+        const before = await this.prismaService.raw.workItem.findFirst({
+          where: { id: workItemId, organizationId: orgId },
+        });
+        if (!before) {
+          throw new NotFoundException(`Work item "${workItemId}" not found.`);
+        }
+        const beforeSnapshot = {
+          workItem: {
+            id: before.id,
+            title: before.title,
+            description: before.description,
+            priority: before.priority,
+            locationId: before.locationId,
+            departmentId: before.departmentId,
+            teamId: before.teamId,
+            staffShiftId: before.staffShiftId,
+            workCenterId: before.workCenterId,
+            requiredSkills: before.requiredSkills,
+            tags: before.tags,
+            estimatedMinutes: before.estimatedMinutes,
+            scheduledStartAt: before.scheduledStartAt
+              ? before.scheduledStartAt.toISOString()
+              : null,
+            scheduledEndAt: before.scheduledEndAt
+              ? before.scheduledEndAt.toISOString()
+              : null,
+            dueAt: before.dueAt ? before.dueAt.toISOString() : null,
+          },
+        };
+        const updated = await this.workItemsService.updateWorkItem(
+          tenant,
+          workItemId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: updated.id,
+          targetEntityIds: [updated.id],
+          rollbackStrategy: "RESTORE_WORK_ITEM_FIELDS",
+          beforeSnapshot,
+          afterSnapshot: {
+            workItem: {
+              id: updated.id,
+              title: updated.title,
+              priority: updated.priority,
+              scheduledStartAt: updated.scheduledStartAt,
+              scheduledEndAt: updated.scheduledEndAt,
+              dueAt: updated.dueAt,
+              staffShiftId: updated.staffShiftId,
+            },
+          },
+          resultSummary: updated as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // work_item_assign_task
+    const assignWorkItemMcpSchema = z.object({
+      workItemId: z.string().trim().min(1),
+      assignedStaffId: z.string().trim().min(1).nullable().optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      teamId: z.string().trim().min(1).nullable().optional(),
+      staffShiftId: z.string().trim().min(1).nullable().optional(),
+      strictSkillCheck: z.boolean().optional(),
+    });
+    this.register({
+      name: "work_item_assign_task",
+      category: "WORKFORCE",
+      title: "Assign or Reassign User Task",
+      description:
+        "Assign a user task to a staff member, department, team, and/or scheduled shift. Supports optional strict skill verification and undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["assign"] },
+      inputJsonSchema: zodToMcpJsonSchema(assignWorkItemMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(assignWorkItemMcpSchema, raw, "work_item_assign_task"),
+      preview: async (tenant, args) => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof assignWorkItemMcpSchema>;
+        const cur = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId: orgId },
+        });
+        if (!cur) {
+          throw new NotFoundException(`Work item "${data.workItemId}" not found.`);
+        }
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: cur.id,
+          currentAssignedStaffId: cur.assignedStaffId,
+          nextAssignedStaffId:
+            data.assignedStaffId === undefined
+              ? cur.assignedStaffId
+              : data.assignedStaffId,
+          currentStaffShiftId: cur.staffShiftId,
+          nextStaffShiftId:
+            data.staffShiftId === undefined ? cur.staffShiftId : data.staffShiftId,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const { workItemId, ...payload } = args as z.infer<
+          typeof assignWorkItemMcpSchema
+        >;
+        const before = await this.prismaService.raw.workItem.findFirst({
+          where: { id: workItemId, organizationId: orgId },
+        });
+        if (!before) {
+          throw new NotFoundException(`Work item "${workItemId}" not found.`);
+        }
+        const beforeSnapshot = {
+          workItem: {
+            id: before.id,
+            assignedStaffId: before.assignedStaffId,
+            departmentId: before.departmentId,
+            teamId: before.teamId,
+            staffShiftId: before.staffShiftId,
+          },
+        };
+        const assigned = await this.workItemsService.assignWorkItem(
+          tenant,
+          workItemId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: assigned.id,
+          targetEntityIds: [assigned.id],
+          rollbackStrategy: "RESTORE_WORK_ITEM_ASSIGNMENT",
+          beforeSnapshot,
+          afterSnapshot: {
+            workItem: {
+              id: assigned.id,
+              assignedStaffId: assigned.assignedStaffId,
+              departmentId: assigned.departmentId,
+              teamId: assigned.teamId,
+              staffShiftId: assigned.staffShiftId,
+            },
+          },
+          resultSummary: assigned as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // work_item_update_status
+    const updateWorkItemStatusMcpSchema = z.object({
+      workItemId: z.string().trim().min(1),
+      status: z.enum([
+        WorkItemStatus.BACKLOG,
+        WorkItemStatus.TODO,
+        WorkItemStatus.IN_PROGRESS,
+        WorkItemStatus.BLOCKED,
+        WorkItemStatus.IN_REVIEW,
+        WorkItemStatus.DONE,
+        WorkItemStatus.CANCELLED,
+      ]),
+      blockedReason: z.string().trim().max(500).nullable().optional(),
+      completionNotes: z.string().trim().max(2000).nullable().optional(),
+      completionOutcome: z
+        .enum([
+          WorkItemOutcome.ON_TIME,
+          WorkItemOutcome.LATE,
+          WorkItemOutcome.REWORK,
+          WorkItemOutcome.CANCELLED,
+        ])
+        .nullable()
+        .optional(),
+      syncLinkedEntity: z.boolean().optional(),
+    });
+    this.register({
+      name: "work_item_update_status",
+      category: "WORKFORCE",
+      title: "Update User Task Status",
+      description:
+        "Transition a user task status (BACKLOG, TODO, IN_PROGRESS, BLOCKED, IN_REVIEW, DONE, CANCELLED) with optional blocked reason or completion notes. Supports undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workItem: ["update"] },
+      inputJsonSchema: zodToMcpJsonSchema(updateWorkItemStatusMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          updateWorkItemStatusMcpSchema,
+          raw,
+          "work_item_update_status",
+        ),
+      preview: async (tenant, args) => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof updateWorkItemStatusMcpSchema>;
+        const cur = await this.prismaService.raw.workItem.findFirst({
+          where: { id: data.workItemId, organizationId: orgId },
+        });
+        if (!cur) {
+          throw new NotFoundException(`Work item "${data.workItemId}" not found.`);
+        }
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: cur.id,
+          currentStatus: cur.status,
+          nextStatus: data.status,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        if (!this.workItemsService) {
+          throw new BadRequestException("WorkItemsService is unavailable.");
+        }
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const { workItemId, ...payload } = args as z.infer<
+          typeof updateWorkItemStatusMcpSchema
+        >;
+        const before = await this.prismaService.raw.workItem.findFirst({
+          where: { id: workItemId, organizationId: orgId },
+        });
+        if (!before) {
+          throw new NotFoundException(`Work item "${workItemId}" not found.`);
+        }
+        const beforeSnapshot = {
+          workItem: {
+            id: before.id,
+            status: before.status,
+            blockedReason: before.blockedReason,
+            completionNotes: before.completionNotes,
+            completionOutcome: before.completionOutcome,
+            startedAt: before.startedAt ? before.startedAt.toISOString() : null,
+            completedAt: before.completedAt
+              ? before.completedAt.toISOString()
+              : null,
+            cancelledAt: before.cancelledAt
+              ? before.cancelledAt.toISOString()
+              : null,
+          },
+        };
+        const updated = await this.workItemsService.updateWorkItemStatus(
+          tenant,
+          workItemId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "WorkItem",
+          targetEntityId: updated.id,
+          targetEntityIds: [updated.id],
+          rollbackStrategy: "RESTORE_WORK_ITEM_STATUS",
+          beforeSnapshot,
+          afterSnapshot: {
+            workItem: { id: updated.id, status: updated.status },
+          },
+          resultSummary: updated as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // shift_list_templates
+    const listShiftTemplatesMcpSchema = z.object({
+      includeInactive: z.boolean().optional(),
+      locationId: z.string().trim().min(1).optional(),
+      departmentId: z.string().trim().min(1).optional(),
+      workCenterId: z.string().trim().min(1).optional(),
+    });
+    this.register({
+      name: "shift_list_templates",
+      category: "SHIFT_SCHEDULING",
+      title: "List Shift Templates",
+      description:
+        "List reusable shift templates (e.g., Morning Baker, Closing Cashier) with start/end times, break minutes, and required skills for use with shift_generate_roster.",
+      isMutation: false,
+      reversible: false,
+      requiredPermissions: { workShift: ["read"] },
+      inputJsonSchema: zodToMcpJsonSchema(listShiftTemplatesMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          listShiftTemplatesMcpSchema,
+          raw,
+          "shift_list_templates",
+        ),
+      preview: async () => ({ readOnly: true }),
+      execute: async (tenant, args): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof listShiftTemplatesMcpSchema>;
+        const res = await this.shiftSchedulingService.listShiftTemplates(
+          tenant,
+          data,
+        );
+        return { resultSummary: res as unknown as Record<string, unknown> };
+      },
+    });
+
+    // shift_create_template
+    const createShiftTemplateMcpSchema = z.object({
+      name: z.string().trim().min(1).max(120),
+      code: z.string().trim().min(1).max(32).optional(),
+      description: z.string().trim().max(500).nullable().optional(),
+      startTime: z
+        .string()
+        .trim()
+        .regex(/^\d{2}:\d{2}$/, "Must be HH:mm (24-hour format)"),
+      endTime: z
+        .string()
+        .trim()
+        .regex(/^\d{2}:\d{2}$/, "Must be HH:mm (24-hour format)"),
+      breakMinutes: z.number().int().min(0).max(480).optional(),
+      crossesMidnight: z.boolean().optional(),
+      colorHex: z.string().trim().max(16).nullable().optional(),
+      locationId: z.string().trim().min(1).nullable().optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      teamId: z.string().trim().min(1).nullable().optional(),
+      workCenterId: z.string().trim().min(1).nullable().optional(),
+      requiredSkills: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      isActive: z.boolean().optional(),
+    });
+    this.register({
+      name: "shift_create_template",
+      category: "SHIFT_SCHEDULING",
+      title: "Create Reusable Shift Template",
+      description:
+        "Create a reusable shift template (HH:mm start/end times, break minutes, location, department, required skills) that can be used with shift_generate_roster. Supports undo via deactivation.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workShift: ["create"] },
+      inputJsonSchema: zodToMcpJsonSchema(createShiftTemplateMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          createShiftTemplateMcpSchema,
+          raw,
+          "shift_create_template",
+        ),
+      preview: async (_tenant, args) => {
+        const data = args as z.infer<typeof createShiftTemplateMcpSchema>;
+        return {
+          targetEntityType: "ShiftTemplate",
+          name: data.name,
+          startTime: data.startTime,
+          endTime: data.endTime,
+          breakMinutes: data.breakMinutes ?? 0,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const data = args as z.infer<typeof createShiftTemplateMcpSchema>;
+        const tpl = await this.shiftSchedulingService.createShiftTemplate(
+          tenant,
+          data,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "ShiftTemplate",
+          targetEntityId: tpl.id,
+          targetEntityIds: [tpl.id],
+          rollbackStrategy: "DEACTIVATE_CREATED_SHIFT_TEMPLATE",
+          beforeSnapshot: null,
+          afterSnapshot: {
+            shiftTemplate: {
+              id: tpl.id,
+              code: tpl.code,
+              name: tpl.name,
+              isActive: tpl.isActive,
+            },
+          },
+          resultSummary: tpl as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
+    // shift_update_template
+    const updateShiftTemplateMcpSchema = z.object({
+      templateId: z.string().trim().min(1),
+      name: z.string().trim().min(1).max(120).optional(),
+      description: z.string().trim().max(500).nullable().optional(),
+      startTime: z
+        .string()
+        .trim()
+        .regex(/^\d{2}:\d{2}$/, "Must be HH:mm (24-hour format)")
+        .optional(),
+      endTime: z
+        .string()
+        .trim()
+        .regex(/^\d{2}:\d{2}$/, "Must be HH:mm (24-hour format)")
+        .optional(),
+      breakMinutes: z.number().int().min(0).max(480).optional(),
+      crossesMidnight: z.boolean().optional(),
+      colorHex: z.string().trim().max(16).nullable().optional(),
+      locationId: z.string().trim().min(1).nullable().optional(),
+      departmentId: z.string().trim().min(1).nullable().optional(),
+      teamId: z.string().trim().min(1).nullable().optional(),
+      workCenterId: z.string().trim().min(1).nullable().optional(),
+      requiredSkills: z.array(z.string().trim().min(1).max(64)).max(30).optional(),
+      isActive: z.boolean().optional(),
+    });
+    this.register({
+      name: "shift_update_template",
+      category: "SHIFT_SCHEDULING",
+      title: "Update Shift Template",
+      description:
+        "Modify an existing reusable shift template's hours, break minutes, skills, location, or active flag. Supports undo.",
+      isMutation: true,
+      reversible: true,
+      requiredPermissions: { workShift: ["update"] },
+      inputJsonSchema: zodToMcpJsonSchema(updateShiftTemplateMcpSchema),
+      parseArgs: (raw) =>
+        parseWithSchema(
+          updateShiftTemplateMcpSchema,
+          raw,
+          "shift_update_template",
+        ),
+      preview: async (tenant, args) => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const data = args as z.infer<typeof updateShiftTemplateMcpSchema>;
+        const cur = await this.prismaService.raw.shiftTemplate.findFirst({
+          where: { id: data.templateId, organizationId: orgId },
+        });
+        if (!cur) {
+          throw new NotFoundException(
+            `Shift template "${data.templateId}" not found.`,
+          );
+        }
+        return {
+          targetEntityType: "ShiftTemplate",
+          targetEntityId: cur.id,
+          currentName: cur.name,
+          currentStartTime: cur.startTime,
+          currentEndTime: cur.endTime,
+          currentIsActive: cur.isActive,
+        };
+      },
+      execute: async (tenant, args, ipAddress): Promise<McpToolExecutionResult> => {
+        const orgId = this.resolveVerifiedOrganizationId(tenant);
+        const { templateId, ...payload } = args as z.infer<
+          typeof updateShiftTemplateMcpSchema
+        >;
+        const before = await this.prismaService.raw.shiftTemplate.findFirst({
+          where: { id: templateId, organizationId: orgId },
+        });
+        if (!before) {
+          throw new NotFoundException(`Shift template "${templateId}" not found.`);
+        }
+        const beforeSnapshot = {
+          shiftTemplate: {
+            id: before.id,
+            name: before.name,
+            description: before.description,
+            startTime: before.startTime,
+            endTime: before.endTime,
+            breakMinutes: before.breakMinutes,
+            crossesMidnight: before.crossesMidnight,
+            colorHex: before.colorHex,
+            locationId: before.locationId,
+            departmentId: before.departmentId,
+            teamId: before.teamId,
+            workCenterId: before.workCenterId,
+            requiredSkills: before.requiredSkills,
+            isActive: before.isActive,
+          },
+        };
+        const updated = await this.shiftSchedulingService.updateShiftTemplate(
+          tenant,
+          templateId,
+          payload,
+          ipAddress,
+        );
+        return {
+          targetEntityType: "ShiftTemplate",
+          targetEntityId: updated.id,
+          targetEntityIds: [updated.id],
+          rollbackStrategy: "RESTORE_SHIFT_TEMPLATE",
+          beforeSnapshot,
+          afterSnapshot: {
+            shiftTemplate: {
+              id: updated.id,
+              name: updated.name,
+              startTime: updated.startTime,
+              endTime: updated.endTime,
+              isActive: updated.isActive,
+            },
+          },
+          resultSummary: updated as unknown as Record<string, unknown>,
+        };
       },
     });
   }
@@ -4998,17 +5756,18 @@ export class McpToolsService {
       if (!snap?.id) {
         throw new BadRequestException("Missing afterSnapshot.staff.id for rollback.");
       }
-      const cur = await tx.staff.findFirst({
+      const cur = await tx.staffProfile.findFirst({
         where: { id: snap.id, organizationId: params.organizationId },
       });
       if (!cur) {
         throw new NotFoundException("Target staff profile no longer exists.");
       }
       if (cur.status !== StaffStatus.OFFBOARDED) {
-        await tx.staff.update({
+        await tx.staffProfile.update({
           where: { id: cur.id },
           data: {
             status: StaffStatus.OFFBOARDED,
+            offboardedAt: new Date(),
           },
         });
       }
@@ -5048,6 +5807,253 @@ export class McpToolsService {
       return {
         rollbackStrategy: strategy,
         restoredSettings: snap,
+      };
+    }
+
+    if (strategy === "CANCEL_CREATED_WORK_ITEM") {
+      const snap = params.afterSnapshot?.workItem as { id: string } | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing afterSnapshot.workItem.id for rollback.");
+      }
+      const cur = await tx.workItem.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target work item no longer exists.");
+      }
+      if (cur.status !== WorkItemStatus.CANCELLED) {
+        await tx.workItem.update({
+          where: { id: cur.id },
+          data: {
+            status: WorkItemStatus.CANCELLED,
+            cancelledAt: new Date(),
+            completionOutcome: WorkItemOutcome.CANCELLED,
+          },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        cancelledWorkItemId: cur.id,
+        status: WorkItemStatus.CANCELLED,
+      };
+    }
+
+    if (strategy === "RESTORE_WORK_ITEM_FIELDS") {
+      const snap = params.beforeSnapshot?.workItem as
+        | {
+            id: string;
+            title: string;
+            description: string | null;
+            priority: WorkItemPriority;
+            locationId: string | null;
+            departmentId: string | null;
+            teamId: string | null;
+            staffShiftId: string | null;
+            workCenterId: string | null;
+            requiredSkills: string[];
+            tags: string[];
+            estimatedMinutes: number;
+            scheduledStartAt: string | null;
+            scheduledEndAt: string | null;
+            dueAt: string | null;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing beforeSnapshot.workItem for rollback.");
+      }
+      const cur = await tx.workItem.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target work item no longer exists.");
+      }
+      const restored = await tx.workItem.update({
+        where: { id: cur.id },
+        data: {
+          title: snap.title,
+          description: snap.description,
+          priority: snap.priority,
+          locationId: snap.locationId,
+          departmentId: snap.departmentId,
+          teamId: snap.teamId,
+          staffShiftId: snap.staffShiftId,
+          workCenterId: snap.workCenterId,
+          requiredSkills: snap.requiredSkills,
+          tags: snap.tags,
+          estimatedMinutes: snap.estimatedMinutes,
+          scheduledStartAt: snap.scheduledStartAt
+            ? new Date(snap.scheduledStartAt)
+            : null,
+          scheduledEndAt: snap.scheduledEndAt
+            ? new Date(snap.scheduledEndAt)
+            : null,
+          dueAt: snap.dueAt ? new Date(snap.dueAt) : null,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredWorkItemId: restored.id,
+      };
+    }
+
+    if (strategy === "RESTORE_WORK_ITEM_ASSIGNMENT") {
+      const snap = params.beforeSnapshot?.workItem as
+        | {
+            id: string;
+            assignedStaffId: string | null;
+            departmentId: string | null;
+            teamId: string | null;
+            staffShiftId: string | null;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing beforeSnapshot.workItem for rollback.");
+      }
+      const cur = await tx.workItem.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target work item no longer exists.");
+      }
+      const restored = await tx.workItem.update({
+        where: { id: cur.id },
+        data: {
+          assignedStaffId: snap.assignedStaffId,
+          departmentId: snap.departmentId,
+          teamId: snap.teamId,
+          staffShiftId: snap.staffShiftId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredWorkItemId: restored.id,
+        assignedStaffId: restored.assignedStaffId,
+        staffShiftId: restored.staffShiftId,
+      };
+    }
+
+    if (strategy === "RESTORE_WORK_ITEM_STATUS") {
+      const snap = params.beforeSnapshot?.workItem as
+        | {
+            id: string;
+            status: WorkItemStatus;
+            blockedReason: string | null;
+            completionNotes: string | null;
+            completionOutcome: WorkItemOutcome | null;
+            startedAt: string | null;
+            completedAt: string | null;
+            cancelledAt: string | null;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException("Missing beforeSnapshot.workItem for rollback.");
+      }
+      const cur = await tx.workItem.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target work item no longer exists.");
+      }
+      const restored = await tx.workItem.update({
+        where: { id: cur.id },
+        data: {
+          status: snap.status,
+          blockedReason: snap.blockedReason,
+          completionNotes: snap.completionNotes,
+          completionOutcome: snap.completionOutcome,
+          startedAt: snap.startedAt ? new Date(snap.startedAt) : null,
+          completedAt: snap.completedAt ? new Date(snap.completedAt) : null,
+          cancelledAt: snap.cancelledAt ? new Date(snap.cancelledAt) : null,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredWorkItemId: restored.id,
+        restoredStatus: restored.status,
+      };
+    }
+
+    if (strategy === "DEACTIVATE_CREATED_SHIFT_TEMPLATE") {
+      const snap = params.afterSnapshot?.shiftTemplate as
+        | { id: string }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing afterSnapshot.shiftTemplate.id for rollback.",
+        );
+      }
+      const cur = await tx.shiftTemplate.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target shift template no longer exists.");
+      }
+      if (cur.isActive) {
+        await tx.shiftTemplate.update({
+          where: { id: cur.id },
+          data: { isActive: false, updatedByUserId: tenant.userId },
+        });
+      }
+      return {
+        rollbackStrategy: strategy,
+        deactivatedTemplateId: cur.id,
+        isActive: false,
+      };
+    }
+
+    if (strategy === "RESTORE_SHIFT_TEMPLATE") {
+      const snap = params.beforeSnapshot?.shiftTemplate as
+        | {
+            id: string;
+            name: string;
+            description: string | null;
+            startTime: string;
+            endTime: string;
+            breakMinutes: number;
+            crossesMidnight: boolean;
+            colorHex: string | null;
+            locationId: string | null;
+            departmentId: string | null;
+            teamId: string | null;
+            workCenterId: string | null;
+            requiredSkills: string[];
+            isActive: boolean;
+          }
+        | undefined;
+      if (!snap?.id) {
+        throw new BadRequestException(
+          "Missing beforeSnapshot.shiftTemplate for rollback.",
+        );
+      }
+      const cur = await tx.shiftTemplate.findFirst({
+        where: { id: snap.id, organizationId: params.organizationId },
+      });
+      if (!cur) {
+        throw new NotFoundException("Target shift template no longer exists.");
+      }
+      const restored = await tx.shiftTemplate.update({
+        where: { id: cur.id },
+        data: {
+          name: snap.name,
+          description: snap.description,
+          startTime: snap.startTime,
+          endTime: snap.endTime,
+          breakMinutes: snap.breakMinutes,
+          crossesMidnight: snap.crossesMidnight,
+          colorHex: snap.colorHex,
+          locationId: snap.locationId,
+          departmentId: snap.departmentId,
+          teamId: snap.teamId,
+          workCenterId: snap.workCenterId,
+          requiredSkills: snap.requiredSkills,
+          isActive: snap.isActive,
+          updatedByUserId: tenant.userId,
+        },
+      });
+      return {
+        rollbackStrategy: strategy,
+        restoredTemplateId: restored.id,
+        isActive: restored.isActive,
       };
     }
 

@@ -20,6 +20,10 @@ import {
   StaffStatus,
   StockMovementType,
   SupplierStatus,
+  WorkItemOutcome,
+  WorkItemPriority,
+  WorkItemSourceType,
+  WorkItemStatus,
   withOrganizationIsolation,
   type PrismaClient,
 } from "@scace/db";
@@ -64,6 +68,7 @@ import { AvailabilityService } from "../staff/availability.service.js";
 import { ShiftSchedulingService } from "../staff/shift-scheduling.service.js";
 import { StaffService } from "../staff/staff.service.js";
 import { OrganizationsService } from "../organizations/organizations.service.js";
+import { WorkItemsService } from "../work-items/work-items.service.js";
 import { AttachmentsService } from "../storage/attachments.service.js";
 import { McpController } from "./mcp.controller.js";
 import { McpModule } from "./mcp.module.js";
@@ -283,6 +288,8 @@ function createRoutesDcrStore() {
   ]);
   const staff = new Map<string, any>();
   const staffShifts = new Map<string, any>();
+  const shiftTemplates = new Map<string, any>();
+  const workItems = new Map<string, any>();
 
   const matchesFilter = (val: any, cond: any): boolean => {
     if (cond === undefined) return true;
@@ -504,8 +511,10 @@ function createRoutesDcrStore() {
     purchaseOrderLine: makeDelegate("purchaseOrderLine", purchaseOrderLines),
     goodsReceipt: makeDelegate("goodsReceipt", goodsReceipts),
     organizationSettings: makeDelegate("organizationSettings", organizationSettings),
-    staff: makeDelegate("staff", staff),
+    staffProfile: makeDelegate("staffProfile", staff),
     staffShift: makeDelegate("staffShift", staffShifts),
+    shiftTemplate: makeDelegate("shiftTemplate", shiftTemplates),
+    workItem: makeDelegate("workItem", workItems),
     authSigningKey: {
       findFirst: async ({ where }: any) =>
         authSigningKeys.find((k) => matchRow(k, where)) ?? null,
@@ -658,7 +667,7 @@ function createRoutesDcrStore() {
       ),
       nextCursor: null,
     }),
-    getStaff: async (tenant: any, id: string) => {
+    getStaffById: async (tenant: any, id: string) => {
       const s = staff.get(id);
       if (!s || s.organizationId !== tenant.organizationId) {
         throw new Error(`Staff ${id} not found`);
@@ -681,7 +690,7 @@ function createRoutesDcrStore() {
   };
 
   const organizationsService = {
-    getActiveOrganizationDetails: async (tenant: any) => {
+    getCurrentOrganizationOverview: async (tenant: any) => {
       const org = organizations.get(tenant.organizationId);
       const settings = organizationSettings.get("org_alpha_settings") ?? null;
       return { organization: org, settings };
@@ -690,6 +699,132 @@ function createRoutesDcrStore() {
       const cur = organizationSettings.get("org_alpha_settings");
       const updated = { ...cur, ...data };
       organizationSettings.set("org_alpha_settings", updated);
+      return updated;
+    },
+  };
+
+  const workItemsService = {
+    listWorkItems: async (tenant: any, q: any = {}) => ({
+      items: Array.from(workItems.values()).filter(
+        (w) =>
+          w.organizationId === tenant.organizationId &&
+          (!q.status || w.status === q.status) &&
+          (!q.priority || w.priority === q.priority) &&
+          (!q.assignedStaffId || w.assignedStaffId === q.assignedStaffId) &&
+          (!q.staffShiftId || w.staffShiftId === q.staffShiftId),
+      ),
+      nextCursor: null,
+    }),
+    getWorkItem: async (tenant: any, id: string) => {
+      const w = workItems.get(id);
+      if (!w || w.organizationId !== tenant.organizationId) {
+        throw new Error(`Work item ${id} not found`);
+      }
+      return w;
+    },
+    createWorkItem: async (tenant: any, data: any) => {
+      const id = nextId("wi");
+      const rec = {
+        id,
+        organizationId: tenant.organizationId,
+        itemNumber: data.itemNumber ?? `WI-${workItems.size + 1}`,
+        title: data.title,
+        description: data.description ?? null,
+        sourceType: data.sourceType ?? WorkItemSourceType.GENERAL,
+        status: WorkItemStatus.TODO,
+        priority: data.priority ?? WorkItemPriority.NORMAL,
+        locationId: data.locationId ?? null,
+        departmentId: data.departmentId ?? null,
+        teamId: data.teamId ?? null,
+        assignedStaffId: data.assignedStaffId ?? null,
+        staffShiftId: data.staffShiftId ?? null,
+        workCenterId: data.workCenterId ?? null,
+        requiredSkills: data.requiredSkills ?? [],
+        tags: data.tags ?? [],
+        estimatedMinutes: data.estimatedMinutes ?? 0,
+        scheduledStartAt: data.scheduledStartAt ? new Date(data.scheduledStartAt) : null,
+        scheduledEndAt: data.scheduledEndAt ? new Date(data.scheduledEndAt) : null,
+        dueAt: data.dueAt ? new Date(data.dueAt) : null,
+        startedAt: null,
+        completedAt: null,
+        cancelledAt: null,
+        blockedReason: null,
+        completionNotes: null,
+        completionOutcome: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      workItems.set(id, rec);
+      return rec;
+    },
+    updateWorkItem: async (tenant: any, id: string, data: any) => {
+      const cur = workItems.get(id);
+      if (!cur || cur.organizationId !== tenant.organizationId) {
+        throw new Error(`Work item ${id} not found`);
+      }
+      const updated = {
+        ...cur,
+        ...data,
+        scheduledStartAt:
+          data.scheduledStartAt !== undefined
+            ? data.scheduledStartAt
+              ? new Date(data.scheduledStartAt)
+              : null
+            : cur.scheduledStartAt,
+        scheduledEndAt:
+          data.scheduledEndAt !== undefined
+            ? data.scheduledEndAt
+              ? new Date(data.scheduledEndAt)
+              : null
+            : cur.scheduledEndAt,
+        dueAt:
+          data.dueAt !== undefined
+            ? data.dueAt
+              ? new Date(data.dueAt)
+              : null
+            : cur.dueAt,
+        updatedAt: new Date(),
+      };
+      workItems.set(id, updated);
+      return updated;
+    },
+    assignWorkItem: async (tenant: any, id: string, data: any) => {
+      const cur = workItems.get(id);
+      if (!cur || cur.organizationId !== tenant.organizationId) {
+        throw new Error(`Work item ${id} not found`);
+      }
+      const updated = {
+        ...cur,
+        ...(data.assignedStaffId !== undefined ? { assignedStaffId: data.assignedStaffId } : {}),
+        ...(data.departmentId !== undefined ? { departmentId: data.departmentId } : {}),
+        ...(data.teamId !== undefined ? { teamId: data.teamId } : {}),
+        ...(data.staffShiftId !== undefined ? { staffShiftId: data.staffShiftId } : {}),
+        updatedAt: new Date(),
+      };
+      workItems.set(id, updated);
+      return updated;
+    },
+    updateWorkItemStatus: async (tenant: any, id: string, data: any) => {
+      const cur = workItems.get(id);
+      if (!cur || cur.organizationId !== tenant.organizationId) {
+        throw new Error(`Work item ${id} not found`);
+      }
+      const updated = {
+        ...cur,
+        status: data.status,
+        ...(data.blockedReason !== undefined ? { blockedReason: data.blockedReason } : {}),
+        ...(data.completionNotes !== undefined ? { completionNotes: data.completionNotes } : {}),
+        ...(data.completionOutcome !== undefined
+          ? { completionOutcome: data.completionOutcome }
+          : {}),
+        ...(data.status === WorkItemStatus.IN_PROGRESS && !cur.startedAt
+          ? { startedAt: new Date() }
+          : {}),
+        ...(data.status === WorkItemStatus.DONE ? { completedAt: new Date() } : {}),
+        ...(data.status === WorkItemStatus.CANCELLED ? { cancelledAt: new Date() } : {}),
+        updatedAt: new Date(),
+      };
+      workItems.set(id, updated);
       return updated;
     },
   };
@@ -885,6 +1020,7 @@ function createRoutesDcrStore() {
     purchaseOrdersService,
     staffService,
     organizationsService,
+    workItemsService,
   };
 }
 
@@ -968,6 +1104,9 @@ describe("MCP Routes, Alias, SSE, Resources, OAuth 2.1 DCR & Inventory/Procureme
         { provide: InventoryService, useValue: store.inventoryService },
         { provide: SuppliersService, useValue: store.suppliersService },
         { provide: PurchaseOrdersService, useValue: store.purchaseOrdersService },
+        { provide: StaffService, useValue: store.staffService },
+        { provide: OrganizationsService, useValue: store.organizationsService },
+        { provide: WorkItemsService, useValue: store.workItemsService },
         PatService,
         OAuthClientsService,
         OAuthProviderService,
@@ -1598,5 +1737,316 @@ describe("MCP Routes, Alias, SSE, Resources, OAuth 2.1 DCR & Inventory/Procureme
     const poId2 = createPo2.action.targetEntityId;
     await callRpc("procurement_cancel_purchase_order", { poId: poId2, reason: "Duplicate PO" }, "DIRECT");
     assert.equal(store.purchaseOrders.get(poId2).status, PurchaseOrderStatus.CANCELLED);
+  });
+
+  it("exposes all role-permitted tools for MCP-only scopes, enforces explicit domain restrictions, and runs organization/location/staff/service tools with undo", async () => {
+    const authHeaders = {
+      authorization: "Bearer tok_alpha_owner",
+      "x-organization-id": "org_alpha",
+      "content-type": "application/json",
+    };
+
+    // 1. Register a DCR client with ONLY MCP governance scopes (no explicit domain scopes)
+    const dcrRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/register",
+      headers: { "content-type": "application/json" },
+      payload: {
+        client_name: "Claude Desktop MCP Only Scopes",
+        redirect_uris: ["http://127.0.0.1:49211/oauth/cb"],
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        scope: "mcp:read mcp:stageDraft mcp:execute mcp:undo",
+      },
+    });
+    assert.equal(dcrRes.statusCode, 201);
+    const client = dcrRes.json();
+
+    const verifier = "mcp_only_scope_pkce_verifier_0123456789abcdefghijk";
+    const challenge = sha256Base64Url(verifier);
+    const authzRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/authorize",
+      headers: authHeaders,
+      payload: {
+        client_id: client.client_id,
+        redirect_uri: "http://127.0.0.1:49211/oauth/cb",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        scope: "mcp:read mcp:stageDraft mcp:execute mcp:undo",
+        responseMode: "json",
+      },
+    });
+    assert.equal(authzRes.statusCode, 201);
+    const tokenRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/token",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: client.client_id,
+        code: authzRes.json().code,
+        redirect_uri: "http://127.0.0.1:49211/oauth/cb",
+        code_verifier: verifier,
+      }).toString(),
+    });
+    assert.equal(tokenRes.statusCode, 200);
+    const mcpOnlyToken = tokenRes.json().access_token;
+
+    const listRes = await app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: {
+        authorization: `Bearer ${mcpOnlyToken}`,
+        "x-organization-id": "org_alpha",
+        "content-type": "application/json",
+      },
+      payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    assert.equal(listRes.statusCode, 200);
+    const toolNames = new Set<string>(
+      listRes.json().result.tools.map((t: any) => t.name),
+    );
+    assert.ok(toolNames.size > 40, `Expected >40 tools, got ${toolNames.size}`);
+    for (const expected of [
+      "organization_get_details",
+      "organization_update_settings",
+      "organization_list_members",
+      "location_create_location",
+      "staff_create_staff",
+      "item_create_item",
+      "service_create_service",
+      "service_list_services",
+      "shift_create_shift",
+      "shift_get_shift",
+      "shift_list_templates",
+      "shift_create_template",
+      "shift_update_template",
+      "work_item_list_tasks",
+      "work_item_get_task",
+      "work_item_create_task",
+      "work_item_update_task",
+      "work_item_assign_task",
+      "work_item_update_status",
+    ]) {
+      assert.ok(toolNames.has(expected), `Missing tool ${expected}`);
+    }
+
+    // 2. Explicit domain scope restriction (only item:read) narrows visible domain tools
+    const scopedDcrRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/register",
+      headers: { "content-type": "application/json" },
+      payload: {
+        client_name: "Restricted Read-Only Item Agent",
+        redirect_uris: ["http://127.0.0.1:49212/oauth/cb"],
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code"],
+        scope: "mcp:read item:read",
+      },
+    });
+    assert.equal(scopedDcrRes.statusCode, 201);
+    const scopedClient = scopedDcrRes.json();
+    const scopedAuthz = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/authorize",
+      headers: authHeaders,
+      payload: {
+        client_id: scopedClient.client_id,
+        redirect_uri: "http://127.0.0.1:49212/oauth/cb",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        scope: "mcp:read item:read",
+        responseMode: "json",
+      },
+    });
+    const scopedTokenRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/oauth/token",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: scopedClient.client_id,
+        code: scopedAuthz.json().code,
+        redirect_uri: "http://127.0.0.1:49212/oauth/cb",
+        code_verifier: verifier,
+      }).toString(),
+    });
+    const restrictedList = await app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers: {
+        authorization: `Bearer ${scopedTokenRes.json().access_token}`,
+        "x-organization-id": "org_alpha",
+        "content-type": "application/json",
+      },
+      payload: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    });
+    const restrictedNames = new Set<string>(
+      restrictedList.json().result.tools.map((t: any) => t.name),
+    );
+    assert.ok(restrictedNames.has("item_list_items"));
+    assert.ok(restrictedNames.has("service_list_services"));
+    assert.ok(!restrictedNames.has("item_create_item"));
+    assert.ok(!restrictedNames.has("location_create_location"));
+
+    // 3. Execute new tools directly and verify undo rollback
+    const callRpc = async (name: string, args: Record<string, unknown>, mode?: "DIRECT") => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/mcp",
+        headers: {
+          authorization: `Bearer ${mcpOnlyToken}`,
+          "x-organization-id": "org_alpha",
+          "content-type": "application/json",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id: Math.floor(Math.random() * 10000),
+          method: "tools/call",
+          params: { name, arguments: args, ...(mode ? { mode } : {}) },
+        },
+      });
+      assert.equal(res.statusCode, 200);
+      return res.json().result.structuredContent;
+    };
+
+    const orgDetails = await callRpc("organization_get_details", {});
+    assert.equal(orgDetails.result.organization.id, "org_alpha");
+
+    const membersRes = await callRpc("organization_list_members", {});
+    assert.ok(membersRes.result.total >= 1);
+
+    const settingsMut = await callRpc(
+      "organization_update_settings",
+      { companyLegalName: "Alpha Bakery Group", defaultCurrency: "EUR" },
+      "DIRECT",
+    );
+    assert.equal(settingsMut.outcome, "EXECUTED");
+    assert.equal(settingsMut.result.companyLegalName, "Alpha Bakery Group");
+    await callRpc("mcp_undo_action", { actionId: settingsMut.action.id, reason: "Revert name" });
+    const orgAfterUndo = await callRpc("organization_get_details", {});
+    assert.equal(orgAfterUndo.result.settings.companyLegalName, "Alpha Bakery LLC");
+
+    const locMut = await callRpc(
+      "location_create_location",
+      { code: "BR-WEST", name: "Westside Branch", type: "RETAIL_STORE" },
+      "DIRECT",
+    );
+    assert.equal(locMut.outcome, "EXECUTED");
+    await callRpc("mcp_undo_action", { actionId: locMut.action.id, reason: "Cancel branch" });
+
+    const staffMut = await callRpc(
+      "staff_create_staff",
+      {
+        firstName: "Maya",
+        lastName: "Patel",
+        workEmail: "maya.patel@alpha.test",
+        jobTitle: "Head Baker",
+      },
+      "DIRECT",
+    );
+    assert.equal(staffMut.outcome, "EXECUTED");
+    const staffId = staffMut.action.targetEntityId;
+    const fetchedStaff = await callRpc("staff_get_staff", { staffId });
+    assert.equal(fetchedStaff.result.workEmail, "maya.patel@alpha.test");
+    await callRpc("mcp_undo_action", { actionId: staffMut.action.id, reason: "Undo hire" });
+    const afterOffboard = await callRpc("staff_get_staff", { staffId });
+    assert.equal(afterOffboard.result.status, StaffStatus.OFFBOARDED);
+
+    const svcMut = await callRpc(
+      "service_create_service",
+      { name: "Private Catering", salePriceCents: 25000, unitOfMeasure: "EVENT" },
+      "DIRECT",
+    );
+    assert.equal(svcMut.outcome, "EXECUTED");
+    const svcs = await callRpc("service_list_services", {});
+    assert.ok(svcs.result.items.some((i: any) => i.name === "Private Catering"));
+
+    // 4. Schedule, update, assign, transition, and undo a user task (WorkItem)
+    const createTaskMut = await callRpc(
+      "work_item_create_task",
+      {
+        title: "Prep sourdough starter",
+        priority: WorkItemPriority.HIGH,
+        assignedStaffId: staffId,
+        estimatedMinutes: 45,
+        scheduledStartAt: "2027-01-05T06:00:00.000Z",
+        scheduledEndAt: "2027-01-05T06:45:00.000Z",
+        dueAt: "2027-01-05T07:00:00.000Z",
+      },
+      "DIRECT",
+    );
+    assert.equal(createTaskMut.outcome, "EXECUTED");
+    const workItemId = createTaskMut.action.targetEntityId;
+
+    const taskList = await callRpc("work_item_list_tasks", { assignedStaffId: staffId });
+    assert.ok(taskList.result.items.some((w: any) => w.id === workItemId));
+
+    const updTask = await callRpc(
+      "work_item_update_task",
+      { workItemId, priority: WorkItemPriority.URGENT, estimatedMinutes: 60 },
+      "DIRECT",
+    );
+    assert.equal(updTask.result.priority, WorkItemPriority.URGENT);
+    await callRpc("mcp_undo_action", { actionId: updTask.action.id, reason: "Revert priority" });
+    assert.equal((await callRpc("work_item_get_task", { workItemId })).result.priority, WorkItemPriority.HIGH);
+
+    const assignTask = await callRpc(
+      "work_item_assign_task",
+      { workItemId, assignedStaffId: null },
+      "DIRECT",
+    );
+    assert.equal(assignTask.result.assignedStaffId, null);
+    await callRpc("mcp_undo_action", { actionId: assignTask.action.id, reason: "Restore assignee" });
+    assert.equal((await callRpc("work_item_get_task", { workItemId })).result.assignedStaffId, staffId);
+
+    const statusTask = await callRpc(
+      "work_item_update_status",
+      { workItemId, status: WorkItemStatus.DONE, completionOutcome: WorkItemOutcome.ON_TIME },
+      "DIRECT",
+    );
+    assert.equal(statusTask.result.status, WorkItemStatus.DONE);
+    await callRpc("mcp_undo_action", { actionId: statusTask.action.id, reason: "Reopen task" });
+    assert.equal((await callRpc("work_item_get_task", { workItemId })).result.status, WorkItemStatus.TODO);
+
+    await callRpc("mcp_undo_action", { actionId: createTaskMut.action.id, reason: "Cancel task" });
+    assert.equal((await callRpc("work_item_get_task", { workItemId })).result.status, WorkItemStatus.CANCELLED);
+
+    // 5. Create, list, update, and undo a reusable shift template
+    const createTplMut = await callRpc(
+      "shift_create_template",
+      {
+        code: "AM-BAKE",
+        name: "Morning Baker",
+        startTime: "05:00",
+        endTime: "13:00",
+        breakMinutes: 30,
+        requiredSkills: ["baking"],
+      },
+      "DIRECT",
+    );
+    assert.equal(createTplMut.outcome, "EXECUTED");
+    const templateId = createTplMut.action.targetEntityId;
+
+    const tplList = await callRpc("shift_list_templates", {});
+    assert.ok(tplList.result.items.some((t: any) => t.id === templateId));
+
+    const updTpl = await callRpc(
+      "shift_update_template",
+      { templateId, name: "Early Morning Baker", breakMinutes: 45 },
+      "DIRECT",
+    );
+    assert.equal(updTpl.result.name, "Early Morning Baker");
+    await callRpc("mcp_undo_action", { actionId: updTpl.action.id, reason: "Revert template name" });
+    const tplAfterUndo = await callRpc("shift_list_templates", { includeInactive: true });
+    assert.equal(
+      tplAfterUndo.result.items.find((t: any) => t.id === templateId).name,
+      "Morning Baker",
+    );
+
+    await callRpc("mcp_undo_action", { actionId: createTplMut.action.id, reason: "Deactivate template" });
+    const activeTplsAfterUndo = await callRpc("shift_list_templates", {});
+    assert.ok(!activeTplsAfterUndo.result.items.some((t: any) => t.id === templateId));
   });
 });
