@@ -138,7 +138,9 @@ describe('McpApprovalsPage', () => {
     await waitFor(() => {
       expect(screen.getByText('MCP-2027-0001')).toBeInTheDocument();
     });
-    expect(screen.getByText('Create catalog item Cold Brew Concentrate (CB-001)')).toBeInTheDocument();
+    expect(
+      screen.getByText('Create catalog item Cold Brew Concentrate (CB-001)'),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Approve & Publish/i }));
 

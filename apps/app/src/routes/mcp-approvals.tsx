@@ -472,7 +472,11 @@ export function McpApprovalsPage() {
   const filteredActions = React.useMemo(() => {
     const query = search.trim().toLowerCase();
     return actions.filter((row) => {
-      if (activeTab === 'PENDING_QUEUE' && !onlyUndoable && !PENDING_QUEUE_STATUSES.has(row.status)) {
+      if (
+        activeTab === 'PENDING_QUEUE' &&
+        !onlyUndoable &&
+        !PENDING_QUEUE_STATUSES.has(row.status)
+      ) {
         return false;
       }
       if (onlyUndoable && !isMcpActionUndoable(row)) return false;

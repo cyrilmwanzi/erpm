@@ -256,7 +256,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [session, organization?.id, canReadMcp, pathname]);
+  }, [session, organization?.id, canReadMcp]);
 
   const branches = metrics.branches.length > 0 ? metrics.branches : state.branches;
   const activeBranch = branches.find((b) => b.id === state.activeBranchId);
