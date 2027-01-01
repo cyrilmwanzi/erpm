@@ -481,7 +481,12 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
       platformService,
     );
 
-    const seenCalls: Array<{ url: string; method: string; apiKeyHeader: string | null }> = [];
+    const seenCalls: Array<{
+      url: string;
+      method: string;
+      apiKeyHeader: string | null;
+      authHeader: string | null;
+    }> = [];
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const headers = (init?.headers ?? {}) as Record<string, string>;
@@ -489,7 +494,22 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
         url,
         method: init?.method ?? "GET",
         apiKeyHeader: headers["x-api-key"] ?? null,
+        authHeader: headers.Authorization ?? headers.authorization ?? null,
       });
+
+      // Mirror upstream CustomerMates AuthService.getSession(): any Bearer header
+      // overrides x-api-key and fails 401 for non-OAuth API keys.
+      if (headers.Authorization || headers.authorization) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              kind: "authentication",
+              issues: [{ code: "custom", path: [], message: "Not authenticated", customCode: "notAuthenticated" }],
+            },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        );
+      }
 
       if (url.endsWith("/api/v1/model/discover") && init?.method === "POST") {
         return new Response(JSON.stringify({ lists: [] }), {
@@ -509,7 +529,7 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
       false,
     );
     assert.equal(
-      seenCalls.every((c) => c.apiKeyHeader === "cm_v1_api_key_5555"),
+      seenCalls.every((c) => c.apiKeyHeader === "cm_v1_api_key_5555" && c.authHeader === null),
       true,
     );
     assert.equal(
@@ -529,7 +549,15 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/api/v1/model/discover") && init?.method === "POST") {
-        return new Response("Unauthorized", { status: 401 });
+        return new Response(
+          JSON.stringify({
+            error: {
+              kind: "authentication",
+              issues: [{ code: "custom", path: [], message: "Not authenticated", customCode: "notAuthenticated" }],
+            },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        );
       }
       return new Response("Not Found", { status: 404 });
     }) as typeof fetch;
@@ -542,7 +570,33 @@ describe("Single-Instance CustomerMates & One-Time Workspace Provisioning", () =
     });
     assert.equal(testResult.reachable, false);
     assert.match(testResult.detail, /rejected the API key/i);
+    assert.match(testResult.detail, /notAuthenticated/i);
     assert.match(testResult.detail, /model\/discover/i);
+
+    // Verify Bearer fallback works when an endpoint expects Authorization: Bearer without x-api-key
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (url.includes("/api/v1/contacts?limit=1")) {
+        if (headers.Authorization === "Bearer bearer_token_only_777" && !headers["x-api-key"]) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("Unauthorized", { status: 401 });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const bearerFallback = await client.pingWorkspace({
+      organizationId: "org_upstream_004",
+      baseUrl: "http://127.0.0.1:4998",
+      workspaceId: "scace-upstream-crm",
+      apiKey: "bearer_token_only_777",
+      sandboxMode: false,
+    });
+    assert.equal(bearerFallback.reachable, true);
 
     // Double-404 with /api/v1/openapi reachable should report clear diagnostic hint
     globalThis.fetch = (async (input: string | URL | Request) => {

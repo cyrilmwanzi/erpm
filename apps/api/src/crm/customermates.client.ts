@@ -111,10 +111,13 @@ export class CustomerMatesClient {
       }
 
       if (response.status === 401 || response.status === 403) {
+        const upstreamHint = await this.extractUpstreamErrorHint(response);
         return {
           reachable: false,
           mode: "live",
-          detail: `CustomerMates rejected the API key (HTTP ${response.status}) at ${resolvedBase}/api/v1/contacts. Verify CUSTOMERMATES_PROVISIONING_API_KEY matches an active API key from CustomerMates Settings → Connections → API keys.`,
+          detail: `CustomerMates rejected the API key (HTTP ${response.status}${
+            upstreamHint ? `: ${upstreamHint}` : ""
+          }) at ${resolvedBase}/api/v1/contacts. Verify CUSTOMERMATES_PROVISIONING_API_KEY matches an active API key from CustomerMates Settings → Connections → API keys.`,
         };
       }
 
@@ -133,10 +136,13 @@ export class CustomerMatesClient {
           };
         }
         if (discoverResp.status === 401 || discoverResp.status === 403) {
+          const upstreamHint = await this.extractUpstreamErrorHint(discoverResp);
           return {
             reachable: false,
             mode: "live",
-            detail: `CustomerMates v1 API (/api/v1/model/discover) rejected the API key (HTTP ${discoverResp.status}). Generate an API key in CustomerMates under Settings → Connections → API keys and update CUSTOMERMATES_PROVISIONING_API_KEY.`,
+            detail: `CustomerMates v1 API (/api/v1/model/discover) rejected the API key (HTTP ${discoverResp.status}${
+              upstreamHint ? `: ${upstreamHint}` : ""
+            }). Generate an API key in CustomerMates under Settings → Connections → API keys and update CUSTOMERMATES_PROVISIONING_API_KEY.`,
           };
         }
         if (discoverResp.status === 404) {
@@ -582,6 +588,35 @@ export class CustomerMatesClient {
     return cleanBase;
   }
 
+  private async extractUpstreamErrorHint(
+    response: Response,
+  ): Promise<string | null> {
+    try {
+      const raw = await response.text();
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        message?: unknown;
+        error?: {
+          kind?: unknown;
+          issues?: Array<{ message?: unknown; customCode?: unknown }>;
+        };
+      };
+      const issue = parsed?.error?.issues?.[0];
+      const msg =
+        typeof issue?.message === "string"
+          ? issue.message
+          : typeof parsed?.message === "string"
+            ? parsed.message
+            : null;
+      const code =
+        typeof issue?.customCode === "string" ? issue.customCode : null;
+      if (msg && code) return `${msg} (${code})`;
+      return msg ?? code;
+    } catch {
+      return null;
+    }
+  }
+
   private async performFetch(
     ctx: CustomerMatesConnectionContext,
     path: string,
@@ -596,21 +631,53 @@ export class CustomerMatesClient {
       init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
         ? (init.headers as Record<string, string>)
         : {};
-    const headers: Record<string, string> = {
+    const cleanApiKey = ctx.apiKey.trim().replace(/^Bearer\s+/i, "");
+    const baseHeaders: Record<string, string> = {
       Accept: "application/json",
-      Authorization: `Bearer ${ctx.apiKey}`,
-      "x-api-key": ctx.apiKey,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(ctx.workspaceId ? { "X-Workspace-Id": ctx.workspaceId } : {}),
       ...customHeaders,
     };
 
-    return fetch(url, {
+    const hasExplicitAuth =
+      typeof customHeaders.Authorization === "string" ||
+      typeof customHeaders.authorization === "string";
+
+    // Upstream CustomerMates (customermates/customermates AuthService.getSession)
+    // treats ANY `Authorization: Bearer ...` header as an OAuth MCP access token
+    // and skips `x-api-key` validation completely, returning HTTP 401 when both
+    // headers are sent together. Send `x-api-key` exclusively first, then fall
+    // back to Bearer-only once if the target returns 401.
+    const primaryResponse = await fetch(url, {
       ...init,
-      headers,
+      headers: hasExplicitAuth
+        ? baseHeaders
+        : {
+            ...baseHeaders,
+            "x-api-key": cleanApiKey,
+          },
       redirect: "error",
       signal: AbortSignal.timeout(env.CRM_REQUEST_TIMEOUT_MS),
     });
+
+    if (primaryResponse.status === 401 && !hasExplicitAuth && cleanApiKey.length > 0) {
+      const bearerResponse = await fetch(url, {
+        ...init,
+        headers: {
+          ...baseHeaders,
+          Authorization: `Bearer ${cleanApiKey}`,
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(env.CRM_REQUEST_TIMEOUT_MS),
+      });
+      if (bearerResponse.status !== 401) {
+        await primaryResponse.body?.cancel().catch(() => {});
+        return bearerResponse;
+      }
+      await bearerResponse.body?.cancel().catch(() => {});
+    }
+
+    return primaryResponse;
   }
 
   private async requestJson(
