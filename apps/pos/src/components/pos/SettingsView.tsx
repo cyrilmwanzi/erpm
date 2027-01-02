@@ -417,7 +417,12 @@ export function SettingsView({
                     }}
                   >
                     <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="Select branch..." />
+                      <SelectValue placeholder="Select branch...">
+                        {(() => {
+                          const loc = locations.find((l) => l.id === (draft.branchLocationId || selectedBranchId));
+                          return loc ? (loc.code ? `${loc.code} · ${loc.name}` : loc.name) : draft.branchLocation || undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {locations.map((loc) => (

@@ -459,7 +459,11 @@ export class ProductionService {
       const scale = effectiveTargetQty / Math.max(1, bom.yieldQty);
 
       for (const line of bom.lines) {
-        const netReq = Math.max(1, Math.ceil(line.baseQuantity * scale));
+        const effectiveBaseQty =
+          line.baseQuantityDecimal !== null && line.baseQuantityDecimal !== undefined
+            ? Number(line.baseQuantityDecimal)
+            : line.baseQuantity;
+        const netReq = Math.max(1, Math.ceil(effectiveBaseQty * scale));
         const scrapAllowanceQty =
           line.scrapBps > 0 ? Math.ceil((netReq * line.scrapBps) / 10000) : 0;
         const grossReq = netReq + scrapAllowanceQty;

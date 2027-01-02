@@ -959,7 +959,12 @@ export function StockTransfersPage() {
                             }}
                           >
                             <SelectTrigger className="h-8 rounded-[4px] text-xs w-full bg-card">
-                              <SelectValue placeholder="Select catalog SKU" />
+                              <SelectValue placeholder="Select catalog SKU">
+                                {(() => {
+                                  const selected = items.find((item) => item.id === line.itemId);
+                                  return selected ? `${selected.sku} · ${selected.name}` : undefined;
+                                })()}
+                              </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
                               {items.map((item) => (

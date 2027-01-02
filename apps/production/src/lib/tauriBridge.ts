@@ -109,6 +109,8 @@ declare global {
 }
 
 export const DEFAULT_SCACE_API_URL = "https://api.scace.io";
+export const DEFAULT_SCACE_AUTH_URL = "https://auth.scace.io";
+export const DEFAULT_WEB_OAUTH_CLIENT_ID = "scace_production_web";
 
 export function getRuntimeProductionConfig(): ProductionRuntimeConfig | null {
   if (typeof window === "undefined") return null;
@@ -133,6 +135,36 @@ export function getDefaultWebApiBaseUrl(): string {
     return normalizeApiBaseUrl(raw);
   }
   return DEFAULT_SCACE_API_URL;
+}
+
+export function getDefaultScaceAuthUrl(): string {
+  const cfg = getRuntimeProductionConfig();
+  const envMeta =
+    typeof import.meta !== "undefined"
+      ? (import.meta as { env?: Record<string, string | undefined> }).env
+      : undefined;
+  const raw =
+    cfg?.authPortalUrl?.trim() ||
+    envMeta?.VITE_SCACE_AUTH_URL?.trim() ||
+    envMeta?.VITE_AUTH_PORTAL_URL?.trim() ||
+    "";
+  if (raw) {
+    return normalizeApiBaseUrl(raw);
+  }
+  return DEFAULT_SCACE_AUTH_URL;
+}
+
+export function getWebOAuthClientId(): string {
+  const cfg = getRuntimeProductionConfig();
+  const envMeta =
+    typeof import.meta !== "undefined"
+      ? (import.meta as { env?: Record<string, string | undefined> }).env
+      : undefined;
+  const raw =
+    cfg?.oauthClientId?.trim() ||
+    envMeta?.VITE_SCACE_OAUTH_CLIENT_ID?.trim() ||
+    "";
+  return raw || DEFAULT_WEB_OAUTH_CLIENT_ID;
 }
 
 const ALLOWED_CLIENT_HEADERS = new Set([

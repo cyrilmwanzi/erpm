@@ -40,6 +40,14 @@ import {
   type MatchWorkflowProfileInput,
   type UpdateWorkflowProfileInput,
 } from "./workflow-customization.types.js";
+import {
+  SCALE_FACTOR,
+  findConversionFactor,
+  microToDecimalString,
+  microToNumber,
+  mulMicro,
+  parseDecimalToMicro,
+} from "../units/units.math.js";
 
 export interface CreateWorkCenterInput {
   code: string;
@@ -81,7 +89,9 @@ export interface BomLineInput {
   lineNumber?: number;
   componentItemId: string;
   packId?: string | null;
-  quantity: number;
+  unitId?: string | null;
+  quantity?: number;
+  quantityDecimal?: number | string | null;
   scrapBps?: number;
   issueMethod?: BomIssueMethod;
   subAssemblyStrategy?: SubAssemblyStrategy;
@@ -868,6 +878,10 @@ export class ProductionEngineeringService {
               componentItemId: l.componentItemId,
               packId: l.packId,
               unitsPerPack: l.unitsPerPack,
+              unitId: l.unitId,
+              conversionFactorDecimal: l.conversionFactorDecimal,
+              quantityDecimal: l.quantityDecimal,
+              baseQuantityDecimal: l.baseQuantityDecimal,
               quantity: l.quantity,
               baseQuantity: l.baseQuantity,
               scrapBps: l.scrapBps,
@@ -1172,9 +1186,13 @@ export class ProductionEngineeringService {
           );
         }
 
+        const effectiveBaseQty =
+          line.baseQuantityDecimal !== null && line.baseQuantityDecimal !== undefined
+            ? Number(line.baseQuantityDecimal)
+            : line.baseQuantity;
         const netRequiredBaseQty = Math.max(
           1,
-          Math.ceil(line.baseQuantity * scale),
+          Math.ceil(effectiveBaseQty * scale),
         );
         const scrapAllowanceBaseQty =
           line.scrapBps > 0
@@ -2159,6 +2177,34 @@ export class ProductionEngineeringService {
         : [];
     const packMap = new Map(packs.map((p) => [p.id, p]));
 
+    const requestedUnitIds = Array.from(
+      new Set(lines.map((l) => l.unitId).filter((u): u is string => Boolean(u))),
+    );
+    const needsUnitLookup = requestedUnitIds.length > 0;
+    const orgUnits = needsUnitLookup
+      ? await tx.unitOfMeasure.findMany({
+          where: { organizationId },
+        })
+      : [];
+    const unitById = new Map(orgUnits.map((u) => [u.id, u]));
+    const unitByToken = new Map<string, (typeof orgUnits)[number]>();
+    for (const unit of orgUnits) {
+      unitByToken.set(unit.code.trim().toLowerCase(), unit);
+      unitByToken.set(unit.symbol.trim().toLowerCase(), unit);
+      unitByToken.set(unit.name.trim().toLowerCase(), unit);
+    }
+    const conversions = needsUnitLookup
+      ? await tx.unitConversion.findMany({
+          where: { organizationId, isActive: true },
+        })
+      : [];
+    const conversionEdges = conversions.map((c) => ({
+      fromUnitId: c.fromUnitId,
+      toUnitId: c.toUnitId,
+      factorMicro: parseDecimalToMicro(c.factor.toString()),
+      isExact: c.isExact,
+    }));
+
     return lines.map((line, index) => {
       const compItem = itemMap.get(line.componentItemId);
       if (!compItem) {
@@ -2193,14 +2239,92 @@ export class ProductionEngineeringService {
         unitsPerPack = Math.max(1, pack.unitsPerPack);
       }
 
+      let qtyMicro: bigint;
+      try {
+        const rawQty =
+          line.quantityDecimal !== undefined && line.quantityDecimal !== null
+            ? line.quantityDecimal
+            : (line.quantity ?? 0);
+        qtyMicro = parseDecimalToMicro(rawQty);
+      } catch (err) {
+        throw new BadRequestException(
+          err instanceof Error
+            ? err.message
+            : `Invalid quantity on component "${compItem.sku}".`,
+        );
+      }
+      if (qtyMicro <= 0n) {
+        throw new BadRequestException(
+          `BOM line quantity for "${compItem.sku}" must be greater than zero.`,
+        );
+      }
+
+      let resolvedUnitId: string | null = null;
+      let conversionFactorMicro = BigInt(unitsPerPack) * SCALE_FACTOR;
+
+      if (line.unitId) {
+        const selectedUnit = unitById.get(line.unitId);
+        if (!selectedUnit) {
+          throw new BadRequestException(
+            `Unit "${line.unitId}" was not found for component SKU "${compItem.sku}".`,
+          );
+        }
+        resolvedUnitId = selectedUnit.id;
+        const baseToken = (compItem.unitOfMeasure || "").trim().toLowerCase();
+        const baseUnit = baseToken ? unitByToken.get(baseToken) : undefined;
+        if (baseUnit && baseUnit.id !== selectedUnit.id) {
+          if (selectedUnit.dimension !== baseUnit.dimension) {
+            throw new BadRequestException(
+              `Unit "${selectedUnit.symbol}" (${selectedUnit.dimension}) is incompatible with "${compItem.sku}" base unit "${baseUnit.symbol}" (${baseUnit.dimension}).`,
+            );
+          }
+          const path = findConversionFactor(
+            selectedUnit.id,
+            baseUnit.id,
+            conversionEdges,
+          );
+          if (!path) {
+            throw new BadRequestException(
+              `No unit conversion configured from "${selectedUnit.symbol}" to "${baseUnit.symbol}" for "${compItem.sku}".`,
+            );
+          }
+          conversionFactorMicro = path.factorMicro;
+        } else if (baseUnit && baseUnit.id === selectedUnit.id) {
+          conversionFactorMicro = SCALE_FACTOR;
+        } else if (
+          baseToken &&
+          selectedUnit.code.trim().toLowerCase() !== baseToken &&
+          selectedUnit.symbol.trim().toLowerCase() !== baseToken &&
+          selectedUnit.name.trim().toLowerCase() !== baseToken
+        ) {
+          throw new BadRequestException(
+            `Base unit "${compItem.unitOfMeasure}" for "${compItem.sku}" does not match a configured unit. Configure it under Units before converting from "${selectedUnit.symbol}".`,
+          );
+        } else {
+          conversionFactorMicro = SCALE_FACTOR;
+        }
+      }
+
+      const baseQtyMicro = mulMicro(qtyMicro, conversionFactorMicro);
+      const qtyNum = microToNumber(qtyMicro);
+      const baseQtyNum = microToNumber(baseQtyMicro);
+
       return {
         organizationId,
         lineNumber: line.lineNumber ?? index + 1,
         componentItemId: compItem.id,
         packId: line.packId ?? null,
         unitsPerPack,
-        quantity: line.quantity,
-        baseQuantity: line.quantity * unitsPerPack,
+        unitId: resolvedUnitId,
+        conversionFactorDecimal: new Prisma.Decimal(
+          microToDecimalString(conversionFactorMicro, 6),
+        ),
+        quantityDecimal: new Prisma.Decimal(microToDecimalString(qtyMicro, 6)),
+        baseQuantityDecimal: new Prisma.Decimal(
+          microToDecimalString(baseQtyMicro, 6),
+        ),
+        quantity: Math.max(1, Math.round(qtyNum)),
+        baseQuantity: Math.max(1, Math.ceil(baseQtyNum)),
         scrapBps: line.scrapBps ?? 0,
         issueMethod: line.issueMethod ?? BomIssueMethod.MANUAL,
         subAssemblyStrategy:
@@ -2305,6 +2429,17 @@ export class ProductionEngineeringService {
               name: true,
               unitOfMeasure: true,
               unitsPerPack: true,
+            },
+          },
+          unit: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              symbol: true,
+              dimension: true,
+              allowDecimals: true,
+              decimalPlaces: true,
             },
           },
         },

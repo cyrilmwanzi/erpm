@@ -39,11 +39,25 @@ import {
 import { Input } from "@scace/ui/input";
 import { Label } from "@scace/ui/label";
 import { Progress } from "@scace/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@scace/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@scace/ui/sheet";
 import { Switch } from "@scace/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import { Textarea } from "@scace/ui/textarea";
+import {
+  findUnitByToken,
+  formatQtyNumber,
+  getCompatibleUnitsForItem,
+  getItemAvailableStock,
+  resolveUnitConversionFactor,
+} from "@/src/lib/unitMath";
 import type {
   BakeryIngredientLot,
   BakeryRecipe,
@@ -257,13 +271,19 @@ export function BakeryRecipesPage() {
 }
 
 export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
-  const { bakeryRecipes, updateBakeryRecipe, navigate } = useScace();
+  const { bakeryRecipes, catalogItems, units, unitConversions, bakeryLots, updateBakeryRecipe, navigate } = useScace();
   const recipe = bakeryRecipes.find((r) => r.id === recipeId) ?? bakeryRecipes[0];
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<BakeryRecipe>(recipe);
   const [batchYield, setBatchYield] = useState<number>(recipe?.defaultYield ?? 120);
   const [savedBanner, setSavedBanner] = useState<number | null>(null);
+  const [savingRecipe, setSavingRecipe] = useState(false);
+
+  const ingredientCatalog = useMemo(
+    () => catalogItems.filter((item) => item.type !== "SERVICE"),
+    [catalogItems],
+  );
 
   useEffect(() => {
     if (recipe) {
@@ -287,9 +307,6 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
   }
 
   const activeData = editing ? draft : recipe;
-  const totalPct = activeData.ingredients.reduce((acc, ing) => acc + (Number(ing.bakersPct) || 0), 0);
-  const totalDoughG = Math.max(1, batchYield) * activeData.unitWeightG;
-  const flourBaseG = totalPct > 0 ? totalDoughG / (totalPct / 100) : totalDoughG;
 
   const toggleAllergen = (allergen: string) => {
     setDraft((prev) => {
@@ -313,7 +330,17 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
       ...prev,
       ingredients: [
         ...prev.ingredients,
-        { name: "New Ingredient", spec: "Standard Spec", bakersPct: 1.0, weightKg: 0.5 },
+        {
+          componentItemId: "",
+          name: "",
+          spec: "",
+          bakersPct: 0,
+          weightKg: 1,
+          unitId: null,
+          unitSymbol: "",
+          baseUnit: "",
+          scrapBps: 0,
+        },
       ],
     }));
   };
@@ -325,19 +352,19 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
     }));
   };
 
-  const handleSave = () => {
-    const nextRev = recipe.revision + 1;
-    const recalcFlourBaseKg = (draft.defaultYield * draft.unitWeightG) / 1000 / Math.max(1, totalPct / 100);
-    const normalized: BakeryRecipe = {
-      ...draft,
-      ingredients: draft.ingredients.map((ing) => ({
-        ...ing,
-        weightKg: Number(((recalcFlourBaseKg * (Number(ing.bakersPct) || 0)) / 100).toFixed(2)),
-      })),
-    };
-    updateBakeryRecipe(normalized);
-    setEditing(false);
-    setSavedBanner(nextRev);
+  const handleSave = async () => {
+    setSavingRecipe(true);
+    try {
+      const ok = await updateBakeryRecipe(draft, {
+        includeLines: draft.status === "DRAFT",
+      });
+      if (ok) {
+        setEditing(false);
+        setSavedBanner(recipe.revision);
+      }
+    } finally {
+      setSavingRecipe(false);
+    }
   };
 
   return (
@@ -364,9 +391,9 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
               >
                 Discard Changes
               </Button>
-              <Button onClick={handleSave}>
+              <Button onClick={() => void handleSave()} disabled={savingRecipe}>
                 <Save className="h-3.5 w-3.5" />
-                Save Revision {recipe.revision + 1}
+                {savingRecipe ? "Saving..." : "Save Changes"}
               </Button>
             </>
           ) : (
@@ -630,96 +657,210 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Ingredient</TableHead>
-                    <TableHead>Spec / Lot Class</TableHead>
-                    <TableHead className="text-right">Baker&apos;s %</TableHead>
-                    <TableHead className="text-right">Per Unit (g)</TableHead>
-                    <TableHead className="text-right">Batch Weight (kg)</TableHead>
+                    <TableHead>SKU</TableHead>
+                    <TableHead className="text-right">Recipe Qty</TableHead>
+                    <TableHead>Unit</TableHead>
+                    <TableHead className="text-right">Base Stock Usage</TableHead>
+                    <TableHead className="text-right">For {batchYield} {activeData.yieldUnit}</TableHead>
                     {editing && <TableHead className="w-10" />}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {activeData.ingredients.map((ing, i) => {
-                    const batchG = flourBaseG * ((Number(ing.bakersPct) || 0) / 100);
-                    const perUnitG = batchG / Math.max(1, batchYield);
+                    const selectedItem = ingredientCatalog.find(
+                      (ci) => ci.id === ing.componentItemId,
+                    );
+                    const compatibleUnits = getCompatibleUnitsForItem(
+                      selectedItem,
+                      units,
+                      unitConversions,
+                    );
+                    const baseUnitLabel = selectedItem?.unitOfMeasure || ing.baseUnit || ing.unitSymbol || "unit";
+                    const conv = resolveUnitConversionFactor(
+                      ing.unitId,
+                      baseUnitLabel,
+                      units,
+                      unitConversions,
+                    );
+                    const recipeQty = Number(ing.weightKg) || 0;
+                    const baseQty =
+                      editing && ing.unitId && conv.compatible
+                        ? recipeQty * conv.factor
+                        : Number(ing.baseQty ?? recipeQty * (ing.conversionFactor ?? 1));
+                    const scaleFactor = batchYield / Math.max(1, activeData.defaultYield || 1);
+                    const scaledBaseQty = baseQty * scaleFactor;
+                    const availStock = getItemAvailableStock(ing.componentItemId, bakeryLots);
+                    const displayUnit = ing.unitSymbol || baseUnitLabel;
+                    const canEditLines = editing && draft.status === "DRAFT";
                     return (
                       <TableRow key={i}>
-                        <TableCell className="font-medium">
-                          {editing ? (
-                            <Input
-                              value={ing.name}
-                              onChange={(e) => updateIngredient(i, { name: e.target.value })}
-                              className="h-7 text-xs"
-                            />
+                        <TableCell className="font-medium min-w-[200px]">
+                          {canEditLines ? (
+                            <Select
+                              value={ing.componentItemId || ""}
+                              onValueChange={(nextId) => {
+                                if (!nextId) return;
+                                const picked = ingredientCatalog.find((ci) => ci.id === nextId);
+                                if (!picked) return;
+                                const defaultUnit =
+                                  (picked.defaultProductionUnitId
+                                    ? units.find((u) => u.id === picked.defaultProductionUnitId)
+                                    : null) ?? findUnitByToken(picked.unitOfMeasure, units);
+                                updateIngredient(i, {
+                                  componentItemId: picked.id,
+                                  name: picked.name,
+                                  spec: picked.sku,
+                                  baseUnit: picked.unitOfMeasure,
+                                  unitId: defaultUnit?.id ?? null,
+                                  unitSymbol: defaultUnit?.symbol ?? picked.unitOfMeasure,
+                                });
+                              }}
+                            >
+                              <SelectTrigger className="h-8 text-xs w-full">
+                                <SelectValue placeholder="Select ingredient...">
+                                  {selectedItem
+                                    ? `${selectedItem.name} (${selectedItem.sku})`
+                                    : ing.name || undefined}
+                                </SelectValue>
+                              </SelectTrigger>
+                              <SelectContent>
+                                {ingredientCatalog.map((ci) => (
+                                  <SelectItem key={ci.id} value={ci.id}>
+                                    {ci.name} · {ci.sku} ({ci.unitOfMeasure})
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           ) : (
-                            <div className="flex items-center gap-1.5">
-                              <span>{ing.name}</span>
-                              {ing.allergen && (
-                                <Badge variant="tertiary" className="text-[9px]">
-                                  {ing.allergen}
-                                </Badge>
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span>{ing.name}</span>
+                                {ing.allergen && (
+                                  <Badge variant="tertiary" className="text-[9px]">
+                                    {ing.allergen}
+                                  </Badge>
+                                )}
+                              </div>
+                              {ing.componentItemId && (
+                                <div className="text-[10px] font-mono text-muted-foreground">
+                                  {formatQtyNumber(availStock, 2)} {baseUnitLabel} available
+                                </div>
                               )}
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="text-muted-foreground text-[11px]">
-                          {editing ? (
-                            <Input
-                              value={ing.spec}
-                              onChange={(e) => updateIngredient(i, { spec: e.target.value })}
-                              className="h-7 text-xs"
-                            />
-                          ) : (
-                            ing.spec
-                          )}
+                        <TableCell className="text-muted-foreground font-mono text-[11px]">
+                          {selectedItem?.sku || ing.spec || "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums">
-                          {editing ? (
+                          {canEditLines ? (
                             <Input
                               type="number"
-                              step="0.1"
-                              value={ing.bakersPct}
-                              onChange={(e) => updateIngredient(i, { bakersPct: Number(e.target.value) })}
-                              className="h-7 w-20 ml-auto text-right font-mono text-xs"
+                              step="any"
+                              min="0.001"
+                              value={ing.weightKg}
+                              onChange={(e) =>
+                                updateIngredient(i, { weightKg: Number(e.target.value) })
+                              }
+                              className="h-8 w-24 ml-auto text-right font-mono text-xs"
                             />
                           ) : (
-                            `${Number(ing.bakersPct).toFixed(1)}%`
+                            formatQtyNumber(recipeQty, 3)
                           )}
                         </TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">{perUnitG.toFixed(0)} g</TableCell>
+                        <TableCell className="text-xs">
+                          {canEditLines ? (
+                            <Select
+                              value={ing.unitId || "__base__"}
+                              onValueChange={(nextUnitId) => {
+                                if (!nextUnitId) return;
+                                if (nextUnitId === "__base__") {
+                                  updateIngredient(i, {
+                                    unitId: null,
+                                    unitSymbol: baseUnitLabel,
+                                  });
+                                  return;
+                                }
+                                const u = units.find((unit) => unit.id === nextUnitId);
+                                updateIngredient(i, {
+                                  unitId: nextUnitId,
+                                  unitSymbol: u?.symbol ?? baseUnitLabel,
+                                });
+                              }}
+                            >
+                              <SelectTrigger className="h-8 w-28 text-xs">
+                                <SelectValue placeholder={baseUnitLabel}>
+                                  {ing.unitId
+                                    ? (() => {
+                                        const u = units.find((unit) => unit.id === ing.unitId);
+                                        return u ? `${u.code} (${u.symbol})` : displayUnit;
+                                      })()
+                                    : baseUnitLabel}
+                                </SelectValue>
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__base__">Base ({baseUnitLabel})</SelectItem>
+                                {compatibleUnits.map((u) => (
+                                  <SelectItem key={u.id} value={u.id}>
+                                    {u.code} ({u.symbol})
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <span className="font-mono">{displayUnit}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums">
+                          {conv.compatible ? (
+                            `${formatQtyNumber(baseQty, 4)} ${baseUnitLabel}`
+                          ) : (
+                            <span className="text-destructive text-[10px]">No conversion</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right font-mono font-semibold tabular-nums">
-                          {(batchG / 1000).toFixed(2)} kg
+                          {formatQtyNumber(scaledBaseQty, 3)} {baseUnitLabel}
                         </TableCell>
                         {editing && (
                           <TableCell>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-destructive"
-                              onClick={() => removeIngredient(i)}
-                              disabled={draft.ingredients.length <= 1}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                            {canEditLines && (
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                className="text-destructive"
+                                onClick={() => removeIngredient(i)}
+                                disabled={draft.ingredients.length <= 1}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </TableCell>
                         )}
                       </TableRow>
                     );
                   })}
                   <TableRow className="bg-background font-semibold">
-                    <TableCell colSpan={2}>TOTAL (Yield {batchYield} {activeData.yieldUnit})</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{totalPct.toFixed(1)}%</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{activeData.unitWeightG} g</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{(totalDoughG / 1000).toFixed(2)} kg</TableCell>
+                    <TableCell colSpan={5}>
+                      Batch Yield: {batchYield} {activeData.yieldUnit} (base recipe: {activeData.defaultYield} {activeData.yieldUnit})
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums text-[11px] text-muted-foreground">
+                      {activeData.ingredients.length} ingredients
+                    </TableCell>
                     {editing && <TableCell />}
                   </TableRow>
                 </TableBody>
               </Table>
-              {editing && (
+              {editing && draft.status === "DRAFT" && (
                 <div className="p-3 border-t border-border">
                   <Button size="sm" variant="outline" onClick={addIngredient}>
                     <Plus className="h-3.5 w-3.5" />
                     Add Ingredient
                   </Button>
+                </div>
+              )}
+              {editing && draft.status !== "DRAFT" && (
+                <div className="p-3 border-t border-border bg-surface-container/50 text-[11px] text-muted-foreground">
+                  Ingredient lines on an active revision are locked for audit traceability. Metadata changes save directly; create a new draft revision to adjust ingredients or units.
                 </div>
               )}
             </CardContent>
@@ -813,72 +954,192 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
   );
 }
 
+interface RecipeDraftIngredientRow {
+  componentItemId: string;
+  quantity: string;
+  unitId: string;
+  scrapPct: string;
+}
+
 export function BakeryCreateRecipeSheetPage() {
-  const { createBakeryRecipe, navigate } = useScace();
+  const {
+    catalogItems,
+    units,
+    unitConversions,
+    bakeryLots,
+    createBakeryRecipe,
+    navigate,
+  } = useScace();
+
+  const physicalItems = useMemo(
+    () => catalogItems.filter((item) => item.type !== "SERVICE"),
+    [catalogItems],
+  );
+
+  const [outputItemId, setOutputItemId] = useState("");
   const [name, setName] = useState("");
   const [subtitle, setSubtitle] = useState("");
-  const [id, setId] = useState("");
+  const [code, setCode] = useState("");
   const [category, setCategory] = useState<BakeryRecipe["category"]>("ARTISAN_BREAD");
-  const [hydrationPct, setHydrationPct] = useState(0);
-  const [unitWeightG, setUnitWeightG] = useState(0);
-  const [defaultYield, setDefaultYield] = useState(0);
-  const [yieldUnit, setYieldUnit] = useState("units");
-  const [shelfLifeHours, setShelfLifeHours] = useState(0);
-  const [bakeTempC, setBakeTempC] = useState(0);
-  const [bakeMinutes, setBakeMinutes] = useState(0);
-  const [steamSeconds, setSteamSeconds] = useState(0);
-  const [coldProofHours, setColdProofHours] = useState(0);
+  const [hydrationPct, setHydrationPct] = useState(70);
+  const [unitWeightG, setUnitWeightG] = useState(800);
+  const [defaultYield, setDefaultYield] = useState(10);
+  const [shelfLifeHours, setShelfLifeHours] = useState(48);
+  const [bakeTempC, setBakeTempC] = useState(230);
+  const [bakeMinutes, setBakeMinutes] = useState(30);
+  const [steamSeconds, setSteamSeconds] = useState(10);
+  const [coldProofHours, setColdProofHours] = useState(12);
   const [allergens, setAllergens] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
-  const [ingredients, setIngredients] = useState<{ name: string; spec: string; bakersPct: number; allergen?: string }[]>([]);
+  const [publishActive, setPublishActive] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [ingredients, setIngredients] = useState<RecipeDraftIngredientRow[]>([
+    { componentItemId: "", quantity: "1", unitId: "__base__", scrapPct: "0" },
+  ]);
 
-  const totalPct = ingredients.reduce((s, r) => s + (Number(r.bakersPct) || 0), 0);
-  const totalDoughKg = (Math.max(1, defaultYield) * Math.max(1, unitWeightG)) / 1000;
-  const flourBaseKg = totalPct > 0 ? totalDoughKg / (totalPct / 100) : totalDoughKg;
+  const selectedOutputItem = useMemo(
+    () => physicalItems.find((i) => i.id === outputItemId) ?? null,
+    [physicalItems, outputItemId],
+  );
+
+  const ingredientOptions = useMemo(
+    () => physicalItems.filter((i) => i.id !== outputItemId),
+    [physicalItems, outputItemId],
+  );
 
   const toggleAllergen = (a: string) => {
     setAllergens((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSelectOutput = (nextId: string) => {
+    setOutputItemId(nextId);
+    const picked = physicalItems.find((i) => i.id === nextId);
+    if (picked) {
+      if (!name.trim()) {
+        setName(picked.name);
+      }
+      if (!code.trim()) {
+        setCode(`RCP-${picked.sku}`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "-").slice(0, 48));
+      }
+      setIngredients((prev) =>
+        prev.map((row) =>
+          row.componentItemId === nextId
+            ? { componentItemId: "", quantity: "1", unitId: "__base__", scrapPct: "0" }
+            : row,
+        ),
+      );
+    }
+  };
+
+  const handleSelectIngredient = (rowIndex: number, nextItemId: string) => {
+    const picked = ingredientOptions.find((i) => i.id === nextItemId);
+    const defaultUnit =
+      (picked?.defaultProductionUnitId
+        ? units.find((u) => u.id === picked.defaultProductionUnitId)
+        : null) ?? findUnitByToken(picked?.unitOfMeasure, units);
+    setIngredients((prev) =>
+      prev.map((row, idx) =>
+        idx === rowIndex
+          ? {
+              ...row,
+              componentItemId: nextItemId,
+              unitId: defaultUnit?.id ?? "__base__",
+            }
+          : row,
+      ),
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error("Recipe name is required");
+    if (!outputItemId) {
+      toast.error("Select the finished product this recipe produces.");
       return;
     }
-    const cleanId = id.trim().toUpperCase() || `RCP-${Date.now().toString().slice(-4)}`;
-    createBakeryRecipe({
-      id: cleanId,
-      name: name.trim(),
-      subtitle: subtitle.trim() || "Controlled bakery formula.",
-      category,
-      hydrationPct: Number(hydrationPct) || 70,
-      unitWeightG: Number(unitWeightG) || 800,
-      bakedWeightG: Math.round((Number(unitWeightG) || 800) * 0.9),
-      defaultYield: Number(defaultYield) || 100,
-      yieldUnit: yieldUnit.trim() || "units",
-      shelfLifeHours: Number(shelfLifeHours) || 72,
-      bakeTempC: Number(bakeTempC) || 235,
-      bakeMinutes: Number(bakeMinutes) || 30,
-      steamSeconds: Number(steamSeconds) || 0,
-      coldProofHours: Number(coldProofHours) || 16,
-      allergens: allergens.length ? allergens : ["Wheat"],
-      requireQaGate: true,
-      qaRequirementNote: `Core temp <35 °C, average unit weight verification, and ${allergens.join(", ") || "Wheat"} allergen declaration.`,
-      status: "ACTIVE",
-      ingredients: ingredients.map((ing) => ({
-        ...ing,
-        weightKg: Number(((flourBaseKg * (Number(ing.bakersPct) || 0)) / 100).toFixed(2)),
-      })),
-      processSteps: [
-        { num: 1, title: "Scaling & Autolyse", detail: `Hold flour and water at ${hydrationPct}% hydration for 40 min.` },
-        { num: 2, title: "Bulk Fermentation", detail: "Stretch & fold series until 40% volumetric rise." },
-        { num: 3, title: "Cold Retard Proof", detail: `Shape and hold at 4.0 °C for ${coldProofHours} hours.` },
-        { num: 4, title: "Bake & Steam Pulse", detail: `${bakeTempC} °C for ${bakeMinutes} min (${steamSeconds}s initial steam).` },
-      ],
-      notes,
-    });
-    navigate("b-recipe-detail", cleanId);
+    if (!name.trim()) {
+      toast.error("Recipe name is required.");
+      return;
+    }
+    const validRows = ingredients.filter(
+      (r) => r.componentItemId && Number.parseFloat(r.quantity) > 0,
+    );
+    if (validRows.length === 0) {
+      toast.error("Select at least one ingredient with a quantity greater than 0.");
+      return;
+    }
+    for (const row of validRows) {
+      const item = ingredientOptions.find((i) => i.id === row.componentItemId);
+      if (row.unitId !== "__base__" && item) {
+        const conv = resolveUnitConversionFactor(
+          row.unitId,
+          item.unitOfMeasure,
+          units,
+          unitConversions,
+        );
+        if (!conv.compatible) {
+          toast.error(`Selected unit is incompatible with ${item.name} (${item.unitOfMeasure}).`);
+          return;
+        }
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const cleanCode = (code.trim() || `RCP-${selectedOutputItem?.sku || Date.now().toString().slice(-4)}`)
+        .toUpperCase()
+        .replace(/[^A-Z0-9._-]+/g, "-")
+        .slice(0, 48);
+      const created = await createBakeryRecipe(
+        {
+          id: cleanCode,
+          code: cleanCode,
+          itemId: outputItemId,
+          name: name.trim(),
+          subtitle: subtitle.trim() || `${selectedOutputItem?.sku ?? ""} production recipe`.trim(),
+          category,
+          hydrationPct: Number(hydrationPct) || 70,
+          unitWeightG: Number(unitWeightG) || 800,
+          bakedWeightG: Math.round((Number(unitWeightG) || 800) * 0.9),
+          defaultYield: Math.max(1, Math.round(Number(defaultYield) || 1)),
+          yieldUnit: selectedOutputItem?.unitOfMeasure || "pcs",
+          shelfLifeHours: Number(shelfLifeHours) || 48,
+          bakeTempC: Number(bakeTempC) || 230,
+          bakeMinutes: Number(bakeMinutes) || 30,
+          steamSeconds: Number(steamSeconds) || 0,
+          coldProofHours: Number(coldProofHours) || 0,
+          allergens,
+          requireQaGate: true,
+          qaRequirementNote: `Core temp check, unit weight verification, and ${allergens.join(", ") || "standard"} allergen check.`,
+          status: publishActive ? "ACTIVE" : "DRAFT",
+          ingredients: validRows.map((row) => {
+            const item = ingredientOptions.find((i) => i.id === row.componentItemId)!;
+            const unitObj =
+              row.unitId !== "__base__" ? units.find((u) => u.id === row.unitId) : null;
+            const qtyNum = Number.parseFloat(row.quantity);
+            const scrapBps = Math.max(0, Math.min(9999, Math.round((Number.parseFloat(row.scrapPct) || 0) * 100)));
+            return {
+              componentItemId: item.id,
+              name: item.name,
+              spec: item.sku,
+              bakersPct: 0,
+              weightKg: qtyNum,
+              unitId: unitObj?.id ?? null,
+              unitSymbol: unitObj?.symbol ?? item.unitOfMeasure,
+              baseUnit: item.unitOfMeasure,
+              scrapBps,
+            };
+          }),
+          processSteps: [],
+          notes: notes.trim(),
+        },
+        { activate: publishActive },
+      );
+      if (created?.id) {
+        navigate("b-recipe-detail", created.id);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -890,37 +1151,251 @@ export function BakeryCreateRecipeSheetPage() {
           if (!open) navigate("b-recipes");
         }}
       >
-        <SheetContent className="sm:max-w-xl w-full flex flex-col">
+        <SheetContent className="sm:max-w-2xl w-full flex flex-col">
           <SheetHeader>
             <SheetTitle>Create New Recipe</SheetTitle>
             <SheetDescription>
-              Author a controlled Baker&apos;s Percentage formula (published as Revision 1).
+              Link a finished product to real inventory ingredients and units for accurate batch deduction.
             </SheetDescription>
           </SheetHeader>
-          <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto px-5 py-4 space-y-5">
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-1 flex-col overflow-y-auto px-5 py-4 space-y-5">
             {/* Section 1 */}
             <div className="space-y-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                1. Formula Identity &amp; Yield
+                1. Finished Product &amp; Yield
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5 col-span-2">
-                  <Label>Recipe Name</Label>
+                  <Label>Finished Product *</Label>
+                  <Select value={outputItemId} onValueChange={(v) => v && handleSelectOutput(v)}>
+                    <SelectTrigger className="h-9 text-xs w-full">
+                      <SelectValue placeholder="Select finished product from catalog...">
+                        {selectedOutputItem
+                          ? `${selectedOutputItem.name} · ${selectedOutputItem.sku} (${selectedOutputItem.unitOfMeasure})`
+                          : undefined}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {physicalItems.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.name} · {item.sku} ({item.unitOfMeasure})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5 col-span-2">
+                  <Label>Recipe Name *</Label>
                   <Input
-                    placeholder="e.g. Olive & Thyme Levain 850g"
+                    placeholder="e.g. Country Sourdough Loaf 850g"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    required
                   />
                 </div>
                 <div className="space-y-1.5 col-span-2">
-                  <Label>Subtitle</Label>
-                  <Input value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
+                  <Label>Description (Optional)</Label>
+                  <Input
+                    placeholder="Short production note or batch summary"
+                    value={subtitle}
+                    onChange={(e) => setSubtitle(e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Formula ID</Label>
-                  <Input className="font-mono" value={id} onChange={(e) => setId(e.target.value.toUpperCase())} />
+                  <Label>Recipe Code</Label>
+                  <Input
+                    className="font-mono"
+                    placeholder="Auto-generated from SKU"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  />
                 </div>
                 <div className="space-y-1.5">
+                  <Label>Batch Yield ({selectedOutputItem?.unitOfMeasure || "units"}) *</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    className="font-mono"
+                    value={defaultYield}
+                    onChange={(e) => setDefaultYield(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 2 */}
+            <div className="space-y-3 pt-3 border-t border-border">
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  2. Ingredients &amp; Units
+                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  {ingredients.filter((r) => r.componentItemId).length} linked to inventory
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {ingredients.map((row, i) => {
+                  const picked = ingredientOptions.find((item) => item.id === row.componentItemId);
+                  const compatibleUnits = getCompatibleUnitsForItem(
+                    picked,
+                    units,
+                    unitConversions,
+                  );
+                  const qtyNum = Number.parseFloat(row.quantity) || 0;
+                  const conv = picked
+                    ? resolveUnitConversionFactor(
+                        row.unitId === "__base__" ? null : row.unitId,
+                        picked.unitOfMeasure,
+                        units,
+                        unitConversions,
+                      )
+                    : { factor: 1, compatible: true, toUnit: null };
+                  const basePreview = picked && conv.compatible ? qtyNum * conv.factor : 0;
+                  const availStock = picked
+                    ? getItemAvailableStock(picked.id, bakeryLots)
+                    : 0;
+                  const chosenUnitLabel =
+                    row.unitId === "__base__"
+                      ? picked?.unitOfMeasure || "Unit"
+                      : units.find((u) => u.id === row.unitId)?.symbol || picked?.unitOfMeasure || "Unit";
+
+                  return (
+                    <div
+                      key={i}
+                      className="rounded-[4px] border border-border bg-background p-2.5 space-y-2"
+                    >
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <div className="col-span-12 sm:col-span-6">
+                          <Select
+                            value={row.componentItemId}
+                            onValueChange={(v) => v && handleSelectIngredient(i, v)}
+                          >
+                            <SelectTrigger className="h-8 text-xs w-full bg-card">
+                              <SelectValue placeholder="Select ingredient item...">
+                                {picked
+                                  ? `${picked.name} · ${picked.sku}`
+                                  : undefined}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {ingredientOptions.map((item) => (
+                                <SelectItem key={item.id} value={item.id}>
+                                  {item.name} · {item.sku} ({item.unitOfMeasure})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="col-span-4 sm:col-span-2">
+                          <Input
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            className="h-8 text-xs font-mono text-right bg-card"
+                            placeholder="Qty"
+                            value={row.quantity}
+                            onChange={(e) =>
+                              setIngredients((prev) =>
+                                prev.map((r, idx) =>
+                                  idx === i ? { ...r, quantity: e.target.value } : r,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="col-span-5 sm:col-span-3">
+                          <Select
+                            value={row.unitId}
+                            onValueChange={(v) =>
+                              v &&
+                              setIngredients((prev) =>
+                                prev.map((r, idx) => (idx === i ? { ...r, unitId: v } : r)),
+                              )
+                            }
+                            disabled={!picked}
+                          >
+                            <SelectTrigger className="h-8 text-xs w-full bg-card">
+                              <SelectValue placeholder="Unit">
+                                {row.unitId === "__base__"
+                                  ? picked
+                                    ? `Base (${picked.unitOfMeasure})`
+                                    : "Unit"
+                                  : (() => {
+                                      const u = units.find((unit) => unit.id === row.unitId);
+                                      return u ? `${u.code} (${u.symbol})` : chosenUnitLabel;
+                                    })()}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__base__">
+                                Base ({picked?.unitOfMeasure || "unit"})
+                              </SelectItem>
+                              {compatibleUnits.map((u) => (
+                                <SelectItem key={u.id} value={u.id}>
+                                  {u.code} ({u.symbol})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="col-span-3 sm:col-span-1 flex justify-end">
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            disabled={ingredients.length <= 1}
+                            onClick={() =>
+                              setIngredients((prev) => prev.filter((_, idx) => idx !== i))
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                      {picked && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground">
+                          <span>
+                            {conv.compatible ? (
+                              <>
+                                Deducts <span className="text-foreground font-semibold">{formatQtyNumber(basePreview, 4)} {picked.unitOfMeasure}</span> per batch
+                              </>
+                            ) : (
+                              <span className="text-destructive">Unit incompatible with {picked.unitOfMeasure}</span>
+                            )}
+                          </span>
+                          <span>
+                            Stock: <span className={availStock >= basePreview ? "text-success font-semibold" : "text-warning font-semibold"}>{formatQtyNumber(availStock, 2)} {picked.unitOfMeasure}</span>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setIngredients((prev) => [
+                    ...prev,
+                    { componentItemId: "", quantity: "1", unitId: "__base__", scrapPct: "0" },
+                  ])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Ingredient
+              </Button>
+            </div>
+
+            {/* Section 3 */}
+            <div className="space-y-3 pt-3 border-t border-border">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                3. Production Profile &amp; Notes
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="space-y-1">
                   <Label>Category</Label>
                   <select
                     value={category}
@@ -934,129 +1409,29 @@ export function BakeryCreateRecipeSheetPage() {
                     ))}
                   </select>
                 </div>
-                <div className="space-y-1.5">
-                  <Label>Unit Dough Weight (g)</Label>
-                  <Input
-                    type="number"
-                    className="font-mono"
-                    value={unitWeightG}
-                    onChange={(e) => setUnitWeightG(Number(e.target.value))}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Default Yield</Label>
-                  <div className="flex gap-1.5">
-                    <Input
-                      type="number"
-                      className="font-mono"
-                      value={defaultYield}
-                      onChange={(e) => setDefaultYield(Number(e.target.value))}
-                    />
-                    <Input
-                      value={yieldUnit}
-                      onChange={(e) => setYieldUnit(e.target.value)}
-                      className="w-24"
-                      placeholder="loaves"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Section 2 */}
-            <div className="space-y-2.5 pt-3 border-t border-border">
-              <div className="flex items-center justify-between">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  2. Baker&apos;s Percentage Ingredients
-                </div>
-                <span className="font-mono text-[11px] font-semibold text-primary">
-                  Total {totalPct.toFixed(1)}% · {totalDoughKg.toFixed(1)} kg
-                </span>
-              </div>
-              <div className="space-y-2">
-                {ingredients.map((row, i) => {
-                  const computedKg = (flourBaseKg * (Number(row.bakersPct) || 0)) / 100;
-                  return (
-                    <div key={i} className="grid grid-cols-12 gap-1.5 items-center">
-                      <Input
-                        className="col-span-5 h-7 text-xs"
-                        placeholder="Ingredient"
-                        value={row.name}
-                        onChange={(e) =>
-                          setIngredients((prev) =>
-                            prev.map((r, idx) => (idx === i ? { ...r, name: e.target.value } : r)),
-                          )
-                        }
-                      />
-                      <Input
-                        className="col-span-3 h-7 text-xs"
-                        placeholder="Spec"
-                        value={row.spec}
-                        onChange={(e) =>
-                          setIngredients((prev) =>
-                            prev.map((r, idx) => (idx === i ? { ...r, spec: e.target.value } : r)),
-                          )
-                        }
-                      />
-                      <Input
-                        type="number"
-                        step="0.1"
-                        className="col-span-2 h-7 text-xs font-mono text-right"
-                        value={row.bakersPct}
-                        onChange={(e) =>
-                          setIngredients((prev) =>
-                            prev.map((r, idx) => (idx === i ? { ...r, bakersPct: Number(e.target.value) } : r)),
-                          )
-                        }
-                      />
-                      <div className="col-span-1 font-mono text-[10px] text-muted-foreground text-right">
-                        {computedKg.toFixed(1)}k
-                      </div>
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        className="col-span-1 text-destructive"
-                        disabled={ingredients.length <= 1}
-                        onClick={() => setIngredients((prev) => prev.filter((_, idx) => idx !== i))}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setIngredients((prev) => [...prev, { name: "", spec: "", bakersPct: 1 }])}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Ingredient Row
-              </Button>
-            </div>
-
-            {/* Section 3 */}
-            <div className="space-y-3 pt-3 border-t border-border">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                3. Fermentation &amp; Oven Profile
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="space-y-1">
                   <Label>Hydration %</Label>
                   <Input
                     type="number"
-                    className="font-mono"
+                    className="font-mono h-8"
                     value={hydrationPct}
                     onChange={(e) => setHydrationPct(Number(e.target.value))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Unit Weight (g)</Label>
+                  <Input
+                    type="number"
+                    className="font-mono h-8"
+                    value={unitWeightG}
+                    onChange={(e) => setUnitWeightG(Number(e.target.value))}
                   />
                 </div>
                 <div className="space-y-1">
                   <Label>Oven °C</Label>
                   <Input
                     type="number"
-                    className="font-mono"
+                    className="font-mono h-8"
                     value={bakeTempC}
                     onChange={(e) => setBakeTempC(Number(e.target.value))}
                   />
@@ -1065,34 +1440,16 @@ export function BakeryCreateRecipeSheetPage() {
                   <Label>Bake min</Label>
                   <Input
                     type="number"
-                    className="font-mono"
+                    className="font-mono h-8"
                     value={bakeMinutes}
                     onChange={(e) => setBakeMinutes(Number(e.target.value))}
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Steam (s)</Label>
-                  <Input
-                    type="number"
-                    className="font-mono"
-                    value={steamSeconds}
-                    onChange={(e) => setSteamSeconds(Number(e.target.value))}
-                  />
-                </div>
-                <div className="space-y-1 col-span-2">
-                  <Label>Cold Retard Proof (hrs)</Label>
-                  <Input
-                    type="number"
-                    className="font-mono"
-                    value={coldProofHours}
-                    onChange={(e) => setColdProofHours(Number(e.target.value))}
-                  />
-                </div>
-                <div className="space-y-1 col-span-2">
                   <Label>Shelf Life (hrs)</Label>
                   <Input
                     type="number"
-                    className="font-mono"
+                    className="font-mono h-8"
                     value={shelfLifeHours}
                     onChange={(e) => setShelfLifeHours(Number(e.target.value))}
                   />
@@ -1122,17 +1479,33 @@ export function BakeryCreateRecipeSheetPage() {
                 </div>
               </div>
 
+              <div className="flex items-center justify-between rounded-[4px] border border-border bg-background px-3 py-2">
+                <div>
+                  <div className="text-xs font-medium">Publish immediately as Active</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Turn off to save as Draft so you can adjust ingredients later.
+                  </div>
+                </div>
+                <Switch checked={publishActive} onCheckedChange={setPublishActive} />
+              </div>
+
               <div className="space-y-1.5">
                 <Label>Production Notes</Label>
-                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
+                <Textarea
+                  placeholder="Optional mixing, proofing, or handling notes..."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
               </div>
             </div>
 
             <SheetFooter className="-mx-5 -mb-4">
-              <Button type="button" variant="outline" onClick={() => navigate("b-recipes")}>
+              <Button type="button" variant="outline" onClick={() => navigate("b-recipes")} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit">Save Recipe</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Saving..." : publishActive ? "Publish Recipe" : "Save Draft"}
+              </Button>
             </SheetFooter>
           </form>
         </SheetContent>

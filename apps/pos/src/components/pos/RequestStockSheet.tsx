@@ -243,7 +243,12 @@ export function RequestStockSheet({
                     onValueChange={(v) => v !== null && setSourceLocationId(v)}
                   >
                     <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="Select source branch..." />
+                      <SelectValue placeholder="Select source branch...">
+                        {(() => {
+                          const loc = sourceBranches.find((l) => l.id === sourceLocationId);
+                          return loc ? (loc.code ? `${loc.code} · ${loc.name}` : loc.name) : undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {sourceBranches.map((loc) => {
@@ -280,7 +285,12 @@ export function RequestStockSheet({
                 <Label className="text-xs text-muted-foreground">Requested Item / SKU</Label>
                 <Select value={sku} onValueChange={(v) => v !== null && setSku(v)}>
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Select catalog item..." />
+                    <SelectValue placeholder="Select catalog item...">
+                      {(() => {
+                        const p = physicalProducts.find((prod) => prod.sku === sku);
+                        return p ? `${p.sku} · ${p.name}` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {physicalProducts.map((p) => (

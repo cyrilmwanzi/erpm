@@ -260,7 +260,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="w-[210px] hidden sm:block">
                 <Select value={connection.branchId} onValueChange={(v) => v && setBranch(v)}>
                   <SelectTrigger className="h-8 bg-background text-[11px] font-medium">
-                    <SelectValue placeholder="Select location" />
+                    <SelectValue placeholder="Select location">
+                      {(() => {
+                        const loc = locations.find((l) => l.id === connection.branchId);
+                        return loc ? `${loc.code} · ${loc.name}` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {locations.map((loc) => (

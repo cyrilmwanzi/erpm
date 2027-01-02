@@ -2745,7 +2745,9 @@ export function SupplierDetailPage() {
                   onValueChange={(v) => v && setRestockPoMode(v as 'SUBMITTED' | 'DRAFT')}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {restockPoMode === 'DRAFT' ? 'Save as Draft' : 'Submit Immediately (Submitted)'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="SUBMITTED">Submit Immediately (Submitted)</SelectItem>
@@ -2761,7 +2763,12 @@ export function SupplierDetailPage() {
                 {availableRestockCandidates.length > 0 && (
                   <Select value={addRestockItemId} onValueChange={handleAddRestockLine}>
                     <SelectTrigger className="h-7 w-48 rounded-[4px] text-[11px]">
-                      <SelectValue placeholder="+ Add SKU line" />
+                      <SelectValue placeholder="+ Add SKU line">
+                        {(() => {
+                          const cand = availableRestockCandidates.find((c) => c.itemId === addRestockItemId);
+                          return cand ? `${cand.sku} — ${cand.name}` : undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {availableRestockCandidates.map((cand) => (
@@ -2911,7 +2918,12 @@ export function SupplierDetailPage() {
                     aria-label="Catalog item"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue placeholder="Choose item" />
+                    <SelectValue placeholder="Choose item">
+                      {(() => {
+                        const c = linkableCatalogItems.find((item) => item.id === skuItemId);
+                        return c ? `${c.sku} — ${c.name}` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {linkableCatalogItems.map((c) => (

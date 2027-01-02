@@ -475,7 +475,12 @@ function UnitsPage() {
           <Label className="text-[10px] uppercase text-muted-foreground">From</Label>
           <Select value={calcFromId} onValueChange={(v) => v && setCalcFromId(v)}>
             <SelectTrigger className="h-8 rounded-[4px] text-xs">
-              <SelectValue placeholder="Unit" />
+              <SelectValue placeholder="Unit">
+                {(() => {
+                  const u = activeUnits.find((unit) => unit.id === calcFromId);
+                  return u ? `${u.code} (${u.symbol})` : undefined;
+                })()}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {activeUnits.map((u) => (
@@ -491,7 +496,12 @@ function UnitsPage() {
           <Label className="text-[10px] uppercase text-muted-foreground">To</Label>
           <Select value={calcToId} onValueChange={(v) => v && setCalcToId(v)}>
             <SelectTrigger className="h-8 rounded-[4px] text-xs">
-              <SelectValue placeholder="Unit" />
+              <SelectValue placeholder="Unit">
+                {(() => {
+                  const u = activeUnits.find((unit) => unit.id === calcToId);
+                  return u ? `${u.code} (${u.symbol})` : undefined;
+                })()}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {activeUnits.map((u) => (
@@ -925,7 +935,12 @@ function UnitsPage() {
                 <Label className="text-xs">From Unit</Label>
                 <Select value={convFromId} onValueChange={(v) => v && setConvFromId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="Select unit" />
+                    <SelectValue placeholder="Select unit">
+                      {(() => {
+                        const u = activeUnits.find((unit) => unit.id === convFromId);
+                        return u ? `${u.code} (${u.symbol})` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {activeUnits.map((u) => (
@@ -940,7 +955,12 @@ function UnitsPage() {
                 <Label className="text-xs">To Unit</Label>
                 <Select value={convToId} onValueChange={(v) => v && setConvToId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="Select unit" />
+                    <SelectValue placeholder="Select unit">
+                      {(() => {
+                        const u = activeUnits.find((unit) => unit.id === convToId);
+                        return u ? `${u.code} (${u.symbol})` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {activeUnits.map((u) => (

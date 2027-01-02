@@ -85,28 +85,42 @@ const listWorkCentersQuerySchema = z.object({
   cursor: z.string().trim().min(1).optional(),
 });
 
-const bomLineSchema = z.object({
-  lineNumber: z.number().int().min(1).max(10_000).optional(),
-  componentItemId: z.string().trim().min(1),
-  packId: z.string().trim().min(1).nullable().optional(),
-  unitId: z.string().trim().min(1).nullable().optional(),
-  quantity: z.number().int().min(1).max(10_000_000),
-  quantityDecimal: z.union([z.number().positive(), z.string().trim().min(1).max(32)]).nullable().optional(),
-  scrapBps: z.number().int().min(0).max(9999).optional(),
-  issueMethod: z
-    .enum([BomIssueMethod.MANUAL, BomIssueMethod.BACKFLUSH])
-    .optional(),
-  subAssemblyStrategy: z
-    .enum([
-      SubAssemblyStrategy.CONSUME_STOCK_OR_EXPLODE,
-      SubAssemblyStrategy.ALWAYS_EXPLODE,
-      SubAssemblyStrategy.CONSUME_STOCK_ONLY,
-    ])
-    .optional(),
-  operationSequence: z.number().int().min(1).max(10_000).nullable().optional(),
-  isOptional: z.boolean().optional(),
-  notes: z.string().trim().max(500).nullable().optional(),
-});
+const bomLineSchema = z
+  .object({
+    lineNumber: z.number().int().min(1).max(10_000).optional(),
+    componentItemId: z.string().trim().min(1),
+    packId: z.string().trim().min(1).nullable().optional(),
+    unitId: z.string().trim().min(1).nullable().optional(),
+    quantity: z.number().int().min(0).max(10_000_000).optional(),
+    quantityDecimal: z
+      .union([z.number().positive(), z.string().trim().min(1).max(32)])
+      .nullable()
+      .optional(),
+    scrapBps: z.number().int().min(0).max(9999).optional(),
+    issueMethod: z
+      .enum([BomIssueMethod.MANUAL, BomIssueMethod.BACKFLUSH])
+      .optional(),
+    subAssemblyStrategy: z
+      .enum([
+        SubAssemblyStrategy.CONSUME_STOCK_OR_EXPLODE,
+        SubAssemblyStrategy.ALWAYS_EXPLODE,
+        SubAssemblyStrategy.CONSUME_STOCK_ONLY,
+      ])
+      .optional(),
+    operationSequence: z.number().int().min(1).max(10_000).nullable().optional(),
+    isOptional: z.boolean().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine(
+    (line) => {
+      if (line.quantityDecimal !== undefined && line.quantityDecimal !== null) {
+        const parsed = Number(line.quantityDecimal);
+        return Number.isFinite(parsed) && parsed > 0;
+      }
+      return typeof line.quantity === "number" && line.quantity >= 1;
+    },
+    { message: "Each BOM line requires a positive quantity or quantityDecimal." },
+  );
 
 const createBomSchema = z.object({
   code: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/),

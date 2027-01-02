@@ -157,8 +157,8 @@ function getRuntimeConfig(requestOrigin) {
       process.env.SCACE_PRODUCTION_OAUTH_CLIENT_ID ||
         process.env.SCACE_OAUTH_CLIENT_ID ||
         process.env.VITE_SCACE_OAUTH_CLIENT_ID ||
-        "scace_production",
-    ) || "scace_production";
+        "scace_production_web",
+    ) || "scace_production_web";
   const sentryDsn = stripMatchingOuterQuotes(
     process.env.VITE_SENTRY_DSN || process.env.SENTRY_DSN || "",
   );

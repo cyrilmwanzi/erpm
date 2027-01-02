@@ -2,11 +2,19 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { toast } from "sonner";
 import { isScaceApiError, type ScaceSdk } from "@scace/sdk";
 import {
+  applyWebOAuthSessionToClient,
+  clearWebOAuthSession,
   clearWebSessionToken,
+  completeWebOAuthCallback,
   createScaceApiClient,
   extractApiErrorMessage,
+  getStoredAuthPortalUrl,
+  getStoredWebOAuthSession,
+  hasPendingWebOAuthCallback,
   hasWebSessionToken,
   setWebSessionToken,
+  startWebOAuthSignIn,
+  updateWebOAuthSessionContext,
 } from "@/src/lib/scaceApi";
 import {
   checkInDesktopOperator,
@@ -74,6 +82,7 @@ import type {
   BakeryRecipe,
   BakeryRoute,
   BakerySettingsState,
+  CatalogItemSummary,
   ConnectionConfig,
   EngineeringSpec,
   FacilityMode,
@@ -90,6 +99,8 @@ import type {
   RouteId,
   ScrapReworkEntry,
   SessionUser,
+  UnitConversionSummary,
+  UnitOfMeasureSummary,
   WorkflowRule,
 } from "@/src/types/scace";
 import { formatBakeryBatchCode } from "@/src/lib/bakeryBatchUtils";
@@ -220,6 +231,10 @@ interface ScaceContextValue {
   startPasswordOtp: (email: string, password: string, rememberMe?: boolean) => Promise<PasswordOtpChallenge>;
   resendPasswordOtp: (challengeId: string, email: string) => Promise<PasswordOtpChallenge>;
   verifyPasswordOtp: (challengeId: string, email: string, otp: string, rememberMe?: boolean) => Promise<void>;
+  authPortalUrl: string;
+  oauthBusy: boolean;
+  oauthError: string | null;
+  startWebOAuth: (params?: { authPortalUrl?: string; organizationId?: string }) => Promise<void>;
   signInUser: (patch: Partial<SessionUser>) => void;
   signOut: () => Promise<void>;
   refreshAll: () => Promise<void>;
@@ -227,6 +242,9 @@ interface ScaceContextValue {
   api: ScaceSdk;
 
   // Live domain data
+  catalogItems: CatalogItemSummary[];
+  units: UnitOfMeasureSummary[];
+  unitConversions: UnitConversionSummary[];
   factoryOrders: FactoryOrder[];
   factoryBatches: FactoryBatch[];
   operatorTasks: OperatorTask[];
@@ -305,8 +323,8 @@ interface ScaceContextValue {
   updateTaskStatus: (taskId: string, status: OperatorTask["status"]) => void;
   toggleQaCheckpoint: (qaId: string, checkpointId: string) => void;
   setQaDisposition: (qaId: string, status: QaInspection["status"], notes: string, inspector?: string) => void;
-  createSpec: (spec: EngineeringSpec) => void;
-  updateSpec: (spec: EngineeringSpec) => void;
+  createSpec: (spec: EngineeringSpec, options?: { activate?: boolean }) => Promise<{ id: string } | null>;
+  updateSpec: (spec: EngineeringSpec, options?: { includeLines?: boolean }) => Promise<boolean>;
   receiveFactoryLot: (lot: InventoryLot) => void;
   adjustFactoryLotQty: (lotId: string, delta: number) => void;
   updateFactoryLotStatus: (lotId: string, status: InventoryLot["status"]) => void;
@@ -392,8 +410,11 @@ interface ScaceContextValue {
   unloadBatchToQa: (batchId: string, expiresAt?: string) => void;
   setBakeryQaDisposition: (qaId: string, status: BakeryQaCheck["status"], notes: string, inspector?: string) => void;
   toggleBakeryQaCheck: (qaId: string, checkId: string) => void;
-  createBakeryRecipe: (recipe: Omit<BakeryRecipe, "recentBatches" | "revision" | "updatedAt" | "updatedBy">) => void;
-  updateBakeryRecipe: (recipe: BakeryRecipe) => void;
+  createBakeryRecipe: (
+    recipe: Omit<BakeryRecipe, "recentBatches" | "revision" | "updatedAt" | "updatedBy">,
+    options?: { activate?: boolean },
+  ) => Promise<{ id: string } | null>;
+  updateBakeryRecipe: (recipe: BakeryRecipe, options?: { includeLines?: boolean }) => Promise<boolean>;
   receiveBakeryLot: (lot: BakeryIngredientLot) => void;
   adjustBakeryLotQty: (lotId: string, delta: number) => void;
   updateBakeryLotStatus: (lotId: string, status: BakeryIngredientLot["status"]) => void;
@@ -454,7 +475,14 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     () => initialPrefs.bakerySettings ?? DEFAULT_BAKERY_SETTINGS,
   );
 
+  const [authPortalUrl, setAuthPortalUrl] = useState<string>(() => getStoredAuthPortalUrl());
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+
   // Live operational state (zero mock fallbacks)
+  const [catalogItems, setCatalogItems] = useState<CatalogItemSummary[]>([]);
+  const [units, setUnits] = useState<UnitOfMeasureSummary[]>([]);
+  const [unitConversions, setUnitConversions] = useState<UnitConversionSummary[]>([]);
   const [factoryOrders, setFactoryOrders] = useState<FactoryOrder[]>([]);
   const [factoryBatches, setFactoryBatches] = useState<FactoryBatch[]>([]);
   const [operatorTasks, setOperatorTasks] = useState<OperatorTask[]>([]);
@@ -508,6 +536,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   });
 
   const resetOperationalState = useCallback(() => {
+    setCatalogItems([]);
+    setUnits([]);
+    setUnitConversions([]);
     setFactoryOrders([]);
     setFactoryBatches([]);
     setOperatorTasks([]);
@@ -557,7 +588,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const handleUnauthorized = useCallback(() => {
     if (unauthorizedHandledRef.current) return;
     unauthorizedHandledRef.current = true;
-    clearWebSessionToken();
+    clearWebOAuthSession();
     if (isTauriDesktop() && isDeviceProvisionedRef.current) {
       void checkOutDesktopOperator("Session expired").catch(() => undefined);
     } else {
@@ -634,6 +665,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       expiryAlertsRes,
       expiryLotsRes,
       notificationsRes,
+      itemsRes,
+      unitsRes,
+      conversionsRes,
     ] = await Promise.allSettled([
       api.production.listBatches({ limit: 100 }, reqOpts),
       api.engineering.listBoms({ limit: 100 }, reqOpts),
@@ -649,6 +683,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       api.expiry.listAlerts({ status: "OPEN", limit: 50 }, reqOpts),
       api.expiry.listLots({ limit: 100 }, reqOpts),
       api.notifications.list({ limit: 25 }, reqOpts),
+      api.items.listItems({ limit: 100 }, reqOpts),
+      api.units.listUnits(undefined, reqOpts),
+      api.units.listConversions(undefined, reqOpts),
     ]);
 
     if (fulSettingsRes.status === "fulfilled") {
@@ -787,6 +824,73 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         typeof nr.unreadCount === "number"
           ? nr.unreadCount
           : items.filter((n) => !n.readAt).length,
+      );
+    }
+
+    if (itemsRes.status === "fulfilled") {
+      const rawItems = extractList(itemsRes.value);
+      setCatalogItems(
+        rawItems
+          .map((item) => {
+            const rec = item as Record<string, unknown>;
+            return {
+              id: String(rec.id ?? ""),
+              sku: String(rec.sku ?? ""),
+              name: String(rec.name ?? "Unnamed Item"),
+              type: String(rec.type ?? "PHYSICAL"),
+              unitOfMeasure: String(rec.unitOfMeasure ?? "unit"),
+              costPriceCents: Number(rec.costPriceCents ?? 0) || 0,
+              sellable: typeof rec.sellable === "boolean" ? rec.sellable : undefined,
+              defaultProductionUnitId:
+                typeof rec.defaultProductionUnitId === "string"
+                  ? rec.defaultProductionUnitId
+                  : null,
+              status: typeof rec.status === "string" ? rec.status : undefined,
+            } satisfies CatalogItemSummary;
+          })
+          .filter((i) => i.id && i.status !== "ARCHIVED"),
+      );
+    } else {
+      nextErrors.items = extractApiErrorMessage(itemsRes.reason, "Failed to load catalog items.");
+    }
+
+    if (unitsRes.status === "fulfilled") {
+      const rawUnits = extractList(unitsRes.value);
+      setUnits(
+        rawUnits
+          .map((u) => {
+            const rec = u as Record<string, unknown>;
+            return {
+              id: String(rec.id ?? ""),
+              code: String(rec.code ?? ""),
+              name: String(rec.name ?? ""),
+              symbol: String(rec.symbol ?? rec.code ?? ""),
+              dimension: String(rec.dimension ?? "COUNT"),
+              allowDecimals: Boolean(rec.allowDecimals),
+              decimalPlaces: Number(rec.decimalPlaces ?? 2) || 0,
+              isActive: typeof rec.isActive === "boolean" ? rec.isActive : true,
+            } satisfies UnitOfMeasureSummary;
+          })
+          .filter((u) => u.id && u.isActive !== false),
+      );
+    }
+
+    if (conversionsRes.status === "fulfilled") {
+      const rawConvs = extractList(conversionsRes.value);
+      setUnitConversions(
+        rawConvs
+          .map((c) => {
+            const rec = c as Record<string, unknown>;
+            return {
+              id: String(rec.id ?? ""),
+              fromUnitId: String(rec.fromUnitId ?? ""),
+              toUnitId: String(rec.toUnitId ?? ""),
+              factor: Number(rec.factor ?? 0) || 0,
+              isExact: Boolean(rec.isExact),
+              isActive: typeof rec.isActive === "boolean" ? rec.isActive : true,
+            } satisfies UnitConversionSummary;
+          })
+          .filter((c) => c.id && c.isActive !== false && c.factor > 0),
       );
     }
 
@@ -1048,32 +1152,122 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             navigate("signin");
           }
         } else {
-          const hasTok = hasWebSessionToken();
-          if (hasTok && !cancelled) {
+          if (hasPendingWebOAuthCallback()) {
+            if (!cancelled) {
+              setOauthBusy(true);
+              setOauthError(null);
+            }
             try {
-              const resolvedOrgId = await hydrateSession(api, connectionRef.current.orgId || undefined);
+              const session = await completeWebOAuthCallback();
+              if (typeof window !== "undefined" && window.history?.replaceState) {
+                window.history.replaceState(
+                  {},
+                  "",
+                  `${window.location.pathname}${window.location.hash || "#/"}`,
+                );
+              }
+              if (session.authPortalUrl) {
+                setAuthPortalUrl(session.authPortalUrl);
+              }
+              if (session.apiBaseUrl) {
+                const normalized = normalizeApiBaseUrl(session.apiBaseUrl);
+                connectionRef.current = { ...connectionRef.current, baseUrl: normalized };
+                setConnection((prev) => ({ ...prev, baseUrl: normalized }));
+              }
+              applyWebOAuthSessionToClient(api, session, handleUnauthorized);
+              const resolvedOrgId = await hydrateSession(
+                api,
+                session.organizationId || connectionRef.current.orgId || undefined,
+              );
               if (!cancelled) {
                 if (!resolvedOrgId) {
                   navigate("setup");
-                } else if (nav.route === "signin") {
+                } else {
                   const target =
-                    pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
+                    pendingDeepLink ?? {
+                      route: getDefaultRouteForFacility(connectionRef.current.facilityMode),
+                    };
                   setPendingDeepLink(null);
                   navigate(target.route, target.entityId);
                 }
               }
             } catch (err) {
-              const status = isScaceApiError(err) ? err.statusCode : undefined;
-              if (status === 401 || status === 403) {
-                clearWebSessionToken();
+              if (typeof window !== "undefined" && window.history?.replaceState) {
+                window.history.replaceState(
+                  {},
+                  "",
+                  `${window.location.pathname}${window.location.hash || "#/signin"}`,
+                );
               }
-              setIsAuthenticated(false);
-              if (!isPublicRoute(nav.route)) navigate("signin");
+              clearWebOAuthSession();
+              if (!cancelled) {
+                setOauthError(
+                  extractApiErrorMessage(err, "Unable to complete Scace Auth sign-in."),
+                );
+                setIsAuthenticated(false);
+                navigate("signin");
+              }
+            } finally {
+              if (!cancelled) setOauthBusy(false);
             }
-          } else if (!cancelled && !isPublicRoute(nav.route) && nav.route !== "not-found") {
-            navigate("signin");
-          } else if (!cancelled && typeof window !== "undefined" && (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/")) {
-            window.location.hash = navToHash(nav);
+          } else {
+            const oauthSession = getStoredWebOAuthSession();
+            if (oauthSession && !cancelled) {
+              applyWebOAuthSessionToClient(api, oauthSession, handleUnauthorized);
+              try {
+                const resolvedOrgId = await hydrateSession(
+                  api,
+                  oauthSession.organizationId || connectionRef.current.orgId || undefined,
+                );
+                if (!cancelled) {
+                  if (!resolvedOrgId) {
+                    navigate("setup");
+                  } else if (nav.route === "signin") {
+                    const target =
+                      pendingDeepLink ?? {
+                        route: getDefaultRouteForFacility(connectionRef.current.facilityMode),
+                      };
+                    setPendingDeepLink(null);
+                    navigate(target.route, target.entityId);
+                  }
+                }
+              } catch (err) {
+                const status = isScaceApiError(err) ? err.statusCode : undefined;
+                if (status === 401 || status === 403) {
+                  clearWebOAuthSession();
+                }
+                setIsAuthenticated(false);
+                if (!isPublicRoute(nav.route)) navigate("signin");
+              }
+            } else {
+              const hasTok = hasWebSessionToken();
+              if (hasTok && !cancelled) {
+                try {
+                  const resolvedOrgId = await hydrateSession(api, connectionRef.current.orgId || undefined);
+                  if (!cancelled) {
+                    if (!resolvedOrgId) {
+                      navigate("setup");
+                    } else if (nav.route === "signin") {
+                      const target =
+                        pendingDeepLink ?? { route: getDefaultRouteForFacility(connectionRef.current.facilityMode) };
+                      setPendingDeepLink(null);
+                      navigate(target.route, target.entityId);
+                    }
+                  }
+                } catch (err) {
+                  const status = isScaceApiError(err) ? err.statusCode : undefined;
+                  if (status === 401 || status === 403) {
+                    clearWebSessionToken();
+                  }
+                  setIsAuthenticated(false);
+                  if (!isPublicRoute(nav.route)) navigate("signin");
+                }
+              } else if (!cancelled && !isPublicRoute(nav.route) && nav.route !== "not-found") {
+                navigate("signin");
+              } else if (!cancelled && typeof window !== "undefined" && (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/")) {
+                window.location.hash = navToHash(nav);
+              }
+            }
           }
         }
       } finally {
@@ -1308,6 +1502,28 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     [api, hydrateSession, navigate, pendingDeepLink],
   );
 
+  const startWebOAuth = useCallback(
+    async (params?: { authPortalUrl?: string; organizationId?: string }) => {
+      setOauthError(null);
+      setOauthBusy(true);
+      try {
+        const portal = params?.authPortalUrl?.trim() || authPortalUrl;
+        setAuthPortalUrl(portal);
+        const authorizeUrl = await startWebOAuthSignIn({
+          apiBaseUrl: connectionRef.current.baseUrl,
+          authPortalUrl: portal,
+          organizationId: params?.organizationId ?? (connectionRef.current.orgId || undefined),
+        });
+        window.location.assign(authorizeUrl);
+      } catch (err) {
+        setOauthBusy(false);
+        setOauthError(extractApiErrorMessage(err, "Unable to start Scace Auth sign-in."));
+        throw err;
+      }
+    },
+    [authPortalUrl],
+  );
+
   const signOut = useCallback(async () => {
     if (isTauriDesktop() && isDeviceProvisionedRef.current) {
       await checkOutDesktopOperator("Operator signed out").catch(() => undefined);
@@ -1318,12 +1534,17 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       toast.success("Signed out");
       return;
     }
-    try {
-      await api.auth.signOut();
-    } catch {
-      // Clear local credentials regardless of network error
+    const existingOAuth = getStoredWebOAuthSession();
+    if (existingOAuth?.authKind === "oauth2") {
+      clearWebOAuthSession({ revokeRemote: true });
+    } else {
+      try {
+        await api.auth.signOut();
+      } catch {
+        // Clear local credentials regardless of network error
+      }
+      clearWebOAuthSession();
     }
-    clearWebSessionToken();
     await clearDesktopSession().catch(() => undefined);
     setIsAuthenticated(false);
     setUser(EMPTY_USER);
@@ -1359,6 +1580,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         branchId: "",
         branchName: "",
       }));
+      updateWebOAuthSessionContext({ organizationId: org.id, locationId: null });
       await hydrateSession(api, org.id);
       toast.success(`Switched organization to ${org.name}`);
     },
@@ -1402,6 +1624,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         branchName: found.name,
       }));
       api.setLocationId(found.id);
+      updateWebOAuthSessionContext({ locationId: found.id });
       void refreshAll();
       toast.info(`Active location set to ${found.name}`);
     },
@@ -1862,22 +2085,97 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
 
   // Engineering / Specs
   const createSpec = useCallback(
-    (spec: EngineeringSpec) => {
-      if (!requirePerm("editSpecs", "creating BOM specs")) return;
-      toast.info(`Use Engineering BOM creation in Scace API to publish "${spec.name}" with linked catalog items.`);
+    async (spec: EngineeringSpec, options?: { activate?: boolean }): Promise<{ id: string } | null> => {
+      if (!requirePerm("editSpecs", "creating BOM specs")) return null;
+      if (!spec.itemId) {
+        toast.error("Select a finished product item for this BOM.");
+        return null;
+      }
+      const validLines = spec.bom.filter(
+        (l) => l.componentItemId && (Number(l.quantity ?? 0) > 0 || Number.parseFloat(l.qtyPerUnit) > 0),
+      );
+      if (validLines.length === 0) {
+        toast.error("Add at least one component item with a positive quantity.");
+        return null;
+      }
+      const codeBase = (spec.code || spec.name || "BOM")
+        .toUpperCase()
+        .replace(/[^A-Z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48);
+      const code = codeBase || `BOM-${Date.now().toString(36).toUpperCase()}`;
+      try {
+        const created = await api.engineering.createBom({
+          code,
+          name: spec.name.trim(),
+          description: spec.description?.trim() || null,
+          itemId: spec.itemId,
+          yieldQty: Math.max(1, Math.round(spec.yieldQty ?? 1)),
+          notes: spec.notes?.trim() || null,
+          activate: options?.activate ?? spec.status === "APPROVED",
+          lines: validLines.map((l, idx) => {
+            const qtyVal = Number(l.quantity ?? Number.parseFloat(l.qtyPerUnit));
+            return {
+              lineNumber: idx + 1,
+              componentItemId: l.componentItemId!,
+              unitId: l.unitId || null,
+              quantity: Math.max(1, Math.round(qtyVal)),
+              quantityDecimal: qtyVal,
+              scrapBps: Math.max(0, Math.min(9999, Math.round(l.scrapBps ?? 0))),
+              notes: l.notes?.trim() || null,
+            };
+          }),
+        });
+        toast.success(`Created BOM "${spec.name}".`);
+        await refreshAll();
+        return { id: String((created as { id?: string }).id ?? "") };
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to create BOM."));
+        return null;
+      }
     },
-    [requirePerm],
+    [api, refreshAll, requirePerm],
   );
 
   const updateSpec = useCallback(
-    (spec: EngineeringSpec) => {
-      if (!requirePerm("editSpecs", "updating BOM specs")) return;
-      void runMutation(
-        () => api.engineering.updateBom(spec.id, { name: spec.name }),
-        `Updated spec ${spec.id}`,
-      );
+    async (spec: EngineeringSpec, options?: { includeLines?: boolean }): Promise<boolean> => {
+      if (!requirePerm("editSpecs", "updating BOM specs")) return false;
+      const shouldSendLines =
+        options?.includeLines ?? spec.status === "DRAFT";
+      try {
+        await api.engineering.updateBom(spec.id, {
+          name: spec.name.trim(),
+          description: spec.description?.trim() || null,
+          yieldQty: Math.max(1, Math.round(spec.yieldQty ?? 1)),
+          notes: spec.notes?.trim() || null,
+          ...(shouldSendLines
+            ? {
+                lines: spec.bom
+                  .filter((l) => l.componentItemId && Number(l.quantity ?? 0) > 0)
+                  .map((l, idx) => {
+                    const qtyVal = Number(l.quantity ?? 1);
+                    return {
+                      lineNumber: idx + 1,
+                      componentItemId: l.componentItemId!,
+                      unitId: l.unitId || null,
+                      quantity: Math.max(1, Math.round(qtyVal)),
+                      quantityDecimal: qtyVal,
+                      scrapBps: Math.max(0, Math.min(9999, Math.round(l.scrapBps ?? 0))),
+                      notes: l.notes?.trim() || null,
+                    };
+                  }),
+              }
+            : {}),
+        });
+        toast.success(`Updated spec ${spec.name}.`);
+        await refreshAll();
+        return true;
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to update BOM."));
+        return false;
+      }
     },
-    [api, requirePerm, runMutation],
+    [api, refreshAll, requirePerm],
   );
 
   // Inventory & Expiry
@@ -2425,16 +2723,95 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
-  const createBakeryRecipe = useCallback(() => {
-    toast.info("Create BOM recipes in Scace ERP Engineering with linked catalog items.");
-  }, []);
+  const createBakeryRecipe = useCallback(
+    async (
+      recipe: Omit<BakeryRecipe, "recentBatches" | "revision" | "updatedAt" | "updatedBy">,
+      options?: { activate?: boolean },
+    ): Promise<{ id: string } | null> => {
+      if (!requirePerm("editSpecs", "creating recipes")) return null;
+      if (!recipe.itemId) {
+        toast.error("Select the finished product item this recipe produces.");
+        return null;
+      }
+      const validLines = recipe.ingredients.filter(
+        (ing) => ing.componentItemId && Number(ing.weightKg) > 0,
+      );
+      if (validLines.length === 0) {
+        toast.error("Add at least one ingredient from inventory with a quantity greater than 0.");
+        return null;
+      }
+      const codeBase = (recipe.code || recipe.name || "RECIPE")
+        .toUpperCase()
+        .replace(/[^A-Z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48);
+      const code = codeBase || `RCP-${Date.now().toString(36).toUpperCase()}`;
+      try {
+        const created = await api.engineering.createBom({
+          code,
+          name: recipe.name.trim(),
+          description: recipe.subtitle?.trim() || null,
+          itemId: recipe.itemId,
+          yieldQty: Math.max(1, Math.round(recipe.defaultYield || 1)),
+          notes: recipe.notes?.trim() || null,
+          activate: options?.activate ?? recipe.status === "ACTIVE",
+          lines: validLines.map((ing, idx) => ({
+            lineNumber: idx + 1,
+            componentItemId: ing.componentItemId!,
+            unitId: ing.unitId || null,
+            quantity: Math.max(1, Math.round(ing.weightKg)),
+            quantityDecimal: ing.weightKg,
+            scrapBps: Math.max(0, Math.min(9999, Math.round(ing.scrapBps ?? 0))),
+            notes: ing.notes?.trim() || null,
+          })),
+        });
+        toast.success(`Recipe "${recipe.name}" saved.`);
+        await refreshAll();
+        return { id: String((created as { id?: string }).id ?? "") };
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to save recipe."));
+        return null;
+      }
+    },
+    [api, refreshAll, requirePerm],
+  );
 
   const updateBakeryRecipe = useCallback(
-    (recipe: BakeryRecipe) => {
-      if (!requirePerm("editSpecs", "updating recipes")) return;
-      void runMutation(() => api.engineering.updateBom(recipe.id, { name: recipe.name }), `Recipe ${recipe.id} updated`);
+    async (recipe: BakeryRecipe, options?: { includeLines?: boolean }): Promise<boolean> => {
+      if (!requirePerm("editSpecs", "updating recipes")) return false;
+      const shouldSendLines =
+        options?.includeLines ?? recipe.status === "DRAFT";
+      try {
+        await api.engineering.updateBom(recipe.id, {
+          name: recipe.name.trim(),
+          description: recipe.subtitle?.trim() || null,
+          yieldQty: Math.max(1, Math.round(recipe.defaultYield || 1)),
+          notes: recipe.notes?.trim() || null,
+          ...(shouldSendLines
+            ? {
+                lines: recipe.ingredients
+                  .filter((ing) => ing.componentItemId && Number(ing.weightKg) > 0)
+                  .map((ing, idx) => ({
+                    lineNumber: idx + 1,
+                    componentItemId: ing.componentItemId!,
+                    unitId: ing.unitId || null,
+                    quantity: Math.max(1, Math.round(ing.weightKg)),
+                    quantityDecimal: ing.weightKg,
+                    scrapBps: Math.max(0, Math.min(9999, Math.round(ing.scrapBps ?? 0))),
+                    notes: ing.notes?.trim() || null,
+                  })),
+              }
+            : {}),
+        });
+        toast.success(`Recipe "${recipe.name}" updated.`);
+        await refreshAll();
+        return true;
+      } catch (err) {
+        toast.error(extractApiErrorMessage(err, "Failed to update recipe."));
+        return false;
+      }
     },
-    [api, requirePerm, runMutation],
+    [api, refreshAll, requirePerm],
   );
 
   const receiveBakeryLot = useCallback(
@@ -2543,11 +2920,18 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         startPasswordOtp,
         resendPasswordOtp,
         verifyPasswordOtp,
+        authPortalUrl,
+        oauthBusy,
+        oauthError,
+        startWebOAuth,
         signInUser,
         signOut,
         refreshAll,
         resetDemoData,
         api,
+        catalogItems,
+        units,
+        unitConversions,
         factoryOrders,
         factoryBatches,
         operatorTasks,

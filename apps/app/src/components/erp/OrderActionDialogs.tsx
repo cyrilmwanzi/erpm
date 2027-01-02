@@ -686,7 +686,12 @@ export function EditDraftOrderDialog({
                           }}
                         >
                           <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                            <SelectValue />
+                            <SelectValue placeholder="Select product or service">
+                              {(() => {
+                                const selected = catalogItems.find((ci) => ci.id === line.itemId);
+                                return selected ? `${selected.sku} — ${selected.name}` : undefined;
+                              })()}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             {catalogItems.map((ci) => (

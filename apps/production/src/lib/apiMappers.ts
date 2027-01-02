@@ -422,8 +422,17 @@ export function mapBomsToSpecs(rawBoms: unknown[]): EngineeringSpec[] {
     const outItem = asRec(bom.outputItem ?? bom.item);
     const lines = asArr(bom.lines ?? bom.components);
     const st = str(bom.status).toUpperCase();
+    const outUnit = str(outItem.unitOfMeasure, "pcs");
     return {
       id: str(bom.id),
+      code: str(bom.code, ""),
+      itemId: str(bom.itemId ?? outItem.id, ""),
+      outputSku: str(outItem.sku, ""),
+      outputName: str(outItem.name, ""),
+      outputUnit: outUnit,
+      yieldQty: num(bom.yieldQty ?? bom.outputQty ?? bom.baseOutputQty, 1),
+      description: str(bom.description, ""),
+      notes: str(bom.notes, ""),
       name: str(bom.name, str(outItem.name, str(bom.code, "BOM Spec"))),
       revision: `v${num(bom.version, 1)}`,
       category: str(outItem.type, "PRODUCTION"),
@@ -434,10 +443,31 @@ export function mapBomsToSpecs(rawBoms: unknown[]): EngineeringSpec[] {
       bom: lines.map((l) => {
         const line = asRec(l);
         const item = asRec(line.item ?? line.componentItem);
+        const unit = asRec(line.unit);
+        const baseUnit = str(item.unitOfMeasure, "unit");
+        const unitSymbol = str(unit.symbol, str(unit.code, baseUnit));
+        const decQty = line.quantityDecimal !== undefined && line.quantityDecimal !== null
+          ? Number(line.quantityDecimal)
+          : num(line.qtyPerBatch ?? line.quantity ?? line.qty, 0);
+        const baseQty = line.baseQuantityDecimal !== undefined && line.baseQuantityDecimal !== null
+          ? Number(line.baseQuantityDecimal)
+          : num(line.baseQuantity, decQty);
+        const factor = line.conversionFactorDecimal !== undefined && line.conversionFactorDecimal !== null
+          ? Number(line.conversionFactorDecimal)
+          : 1;
         return {
-          sku: str(item.sku, str(line.itemId, "—")),
+          componentItemId: str(line.componentItemId ?? item.id, ""),
+          sku: str(item.sku, str(line.componentItemId, "—")),
           material: str(item.name, "Component"),
-          qtyPerUnit: `${num(line.qtyPerBatch ?? line.quantity ?? line.qty, 0)} ${str(item.unitOfMeasure, "unit")}`,
+          qtyPerUnit: `${Number.isFinite(decQty) ? decQty : 0} ${unitSymbol}`,
+          quantity: Number.isFinite(decQty) ? decQty : 0,
+          unitId: unit.id ? str(unit.id) : line.unitId ? str(line.unitId) : null,
+          unitSymbol,
+          baseUnit,
+          baseQuantity: Number.isFinite(baseQty) ? baseQty : 0,
+          conversionFactor: Number.isFinite(factor) ? factor : 1,
+          scrapBps: num(line.scrapBps, 0),
+          notes: str(line.notes, ""),
           lotClass: str(line.allocationStrategy, "FEFO"),
         };
       }),
@@ -453,6 +483,10 @@ export function mapBomsToRecipes(rawBoms: unknown[]): BakeryRecipe[] {
     const st = str(bom.status).toUpperCase();
     return {
       id: str(bom.id),
+      code: str(bom.code, ""),
+      itemId: str(bom.itemId ?? outItem.id, ""),
+      outputSku: str(outItem.sku, ""),
+      outputName: str(outItem.name, ""),
       name: str(bom.name, str(outItem.name, str(bom.code, "Recipe Formula"))),
       subtitle: str(bom.description, str(outItem.sku, "")),
       category: "ARTISAN_BREAD",
@@ -462,7 +496,7 @@ export function mapBomsToRecipes(rawBoms: unknown[]): BakeryRecipe[] {
       hydrationPct: 0,
       unitWeightG: 0,
       bakedWeightG: 0,
-      defaultYield: num(bom.outputQty ?? bom.baseOutputQty, 1),
+      defaultYield: num(bom.yieldQty ?? bom.outputQty ?? bom.baseOutputQty, 1),
       yieldUnit: str(outItem.unitOfMeasure, "pcs"),
       shelfLifeHours: 48,
       bakeTempC: 230,
@@ -472,16 +506,35 @@ export function mapBomsToRecipes(rawBoms: unknown[]): BakeryRecipe[] {
       allergens: [],
       requireQaGate: true,
       qaRequirementNote: "Managed via unified Scace QC checkpoints.",
-      status: st === "ACTIVE" ? "ACTIVE" : st === "ARCHIVED" ? "ARCHIVED" : "DRAFT",
+      status: st === "ACTIVE" ? "ACTIVE" : st === "ARCHIVED" || st === "OBSOLETE" ? "ARCHIVED" : "DRAFT",
       ingredients: lines.map((l) => {
         const line = asRec(l);
         const item = asRec(line.item ?? line.componentItem);
-        const qty = num(line.qtyPerBatch ?? line.quantity ?? line.qty, 0);
+        const unit = asRec(line.unit);
+        const baseUnit = str(item.unitOfMeasure, "unit");
+        const unitSymbol = str(unit.symbol, str(unit.code, baseUnit));
+        const decQty = line.quantityDecimal !== undefined && line.quantityDecimal !== null
+          ? Number(line.quantityDecimal)
+          : num(line.qtyPerBatch ?? line.quantity ?? line.qty, 0);
+        const baseQty = line.baseQuantityDecimal !== undefined && line.baseQuantityDecimal !== null
+          ? Number(line.baseQuantityDecimal)
+          : num(line.baseQuantity, decQty);
+        const factor = line.conversionFactorDecimal !== undefined && line.conversionFactorDecimal !== null
+          ? Number(line.conversionFactorDecimal)
+          : 1;
         return {
+          componentItemId: str(line.componentItemId ?? item.id, ""),
           name: str(item.name, "Ingredient"),
           spec: str(item.sku, str(line.allocationStrategy, "FEFO")),
           bakersPct: 0,
-          weightKg: qty,
+          weightKg: Number.isFinite(decQty) ? decQty : 0,
+          unitId: unit.id ? str(unit.id) : line.unitId ? str(line.unitId) : null,
+          unitSymbol,
+          baseUnit,
+          baseQty: Number.isFinite(baseQty) ? baseQty : 0,
+          conversionFactor: Number.isFinite(factor) ? factor : 1,
+          scrapBps: num(line.scrapBps, 0),
+          notes: str(line.notes, ""),
         };
       }),
       processSteps: [],

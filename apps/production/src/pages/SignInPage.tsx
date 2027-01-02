@@ -35,10 +35,15 @@ export function SignInPage() {
     startPasswordOtp,
     resendPasswordOtp,
     verifyPasswordOtp,
+    authPortalUrl,
+    oauthBusy,
+    oauthError,
+    startWebOAuth,
   } = useScace();
 
   const isBakery = connection.facilityMode === "bakery";
   const desktop = isTauriDesktop();
+  const [showEmailFallback, setShowEmailFallback] = useState(false);
 
   // Desktop setup (unprovisioned) state
   const [setupCredential, setSetupCredential] = useState("");
@@ -444,14 +449,44 @@ export function SignInPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {errorMsg && (
+              {(errorMsg || oauthError) && (
                 <div className="flex items-start gap-2 rounded-[6px] border border-destructive/40 bg-destructive-bg/60 p-3 text-xs text-destructive-fg">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{errorMsg}</span>
+                  <span>{errorMsg || oauthError}</span>
                 </div>
               )}
 
-              {!challenge ? (
+              {!challenge && !showEmailFallback ? (
+                <div className="space-y-3.5">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    size="lg"
+                    disabled={oauthBusy || submitting}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      void startWebOAuth({ authPortalUrl }).catch((err) => {
+                        setErrorMsg(extractApiErrorMessage(err, "Unable to open Scace Auth portal."));
+                      });
+                    }}
+                  >
+                    <LogIn className="h-4 w-4" />
+                    {oauthBusy ? "Connecting to Scace Auth..." : "Sign in with Scace Auth"}
+                  </Button>
+                  <p className="text-[11px] text-center text-muted-foreground">
+                    Uses your Scace Auth portal session ({authPortalUrl})
+                  </p>
+                  <div className="pt-2 border-t border-border text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowEmailFallback(true)}
+                      className="text-[11px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      Sign in with email code instead
+                    </button>
+                  </div>
+                </div>
+              ) : !challenge ? (
                 <form onSubmit={handleStart} className="space-y-3.5">
                   <div className="space-y-1.5">
                     <Label htmlFor="work-email">Work Email</Label>
@@ -493,6 +528,16 @@ export function SignInPage() {
                   <Button type="submit" className="w-full" size="lg" disabled={submitting}>
                     <LogIn className="h-4 w-4" />
                     {submitting ? "Verifying password..." : "Continue with Email Code"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    disabled={submitting}
+                    onClick={() => setShowEmailFallback(false)}
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back to Scace Auth sign-in
                   </Button>
                 </form>
               ) : (

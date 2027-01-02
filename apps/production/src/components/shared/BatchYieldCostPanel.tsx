@@ -356,7 +356,9 @@ export function BatchYieldCostPanel({
                 <Label className="text-xs">Event Type</Label>
                 <Select value={entryType} onValueChange={(v) => setEntryType(v as "SCRAP" | "REWORK")}>
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue>
+                      {entryType === "REWORK" ? "Rework (Recoverable)" : "Scrap (Discard)"}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="SCRAP">Scrap (Discard)</SelectItem>

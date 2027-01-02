@@ -638,7 +638,12 @@ function RepackOrdersPage() {
               <Label className="text-xs">Source Item (Bulk)</Label>
               <Select value={sourceItemId} onValueChange={(v) => v && handleSourceItemChange(v)}>
                 <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                  <SelectValue placeholder="Select source SKU" />
+                  <SelectValue placeholder="Select source SKU">
+                    {(() => {
+                      const it = physicalItems.find((item) => item.id === sourceItemId);
+                      return it ? `${it.sku} — ${it.name} (${it.unit})` : undefined;
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {physicalItems.map((it) => (
@@ -655,7 +660,14 @@ function RepackOrdersPage() {
                 <Label className="text-xs">Source Unit (Optional)</Label>
                 <Select value={sourceUnitId} onValueChange={(v) => v && setSourceUnitId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="Base unit" />
+                    <SelectValue placeholder="Base unit">
+                      {sourceUnitId === NO_SELECTION
+                        ? 'Item base unit'
+                        : (() => {
+                            const u = units.find((unit) => unit.id === sourceUnitId);
+                            return u ? `${u.code} (${u.symbol})` : undefined;
+                          })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_SELECTION}>Item base unit</SelectItem>
@@ -671,7 +683,14 @@ function RepackOrdersPage() {
                 <Label className="text-xs">Source Pack (Optional)</Label>
                 <Select value={sourcePackId} onValueChange={(v) => v && setSourcePackId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="No pack" />
+                    <SelectValue placeholder="No pack">
+                      {sourcePackId === NO_SELECTION
+                        ? 'None / loose'
+                        : (() => {
+                            const p = (sourceDetail?.packs ?? []).find((pack) => pack.id === sourcePackId);
+                            return p ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})` : undefined;
+                          })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_SELECTION}>None / loose</SelectItem>
@@ -715,7 +734,12 @@ function RepackOrdersPage() {
                             onValueChange={(v) => v && updateLine(line.key, { targetItemId: v })}
                           >
                             <SelectTrigger className="h-8 rounded-[4px] text-xs bg-card">
-                              <SelectValue placeholder="Target SKU" />
+                              <SelectValue placeholder="Target SKU">
+                                {(() => {
+                                  const it = physicalItems.find((item) => item.id === line.targetItemId);
+                                  return it ? `${it.sku} — ${it.name}` : undefined;
+                                })()}
+                              </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
                               {physicalItems.map((it) => (
@@ -753,7 +777,14 @@ function RepackOrdersPage() {
                           onValueChange={(v) => v && updateLine(line.key, { targetUnitId: v })}
                         >
                           <SelectTrigger className="h-7 rounded-[4px] text-[11px] bg-card">
-                            <SelectValue placeholder="Unit" />
+                            <SelectValue placeholder="Unit">
+                              {line.targetUnitId === NO_SELECTION
+                                ? 'Base unit'
+                                : (() => {
+                                    const u = units.find((unit) => unit.id === line.targetUnitId);
+                                    return u ? `${u.code} (${u.symbol})` : undefined;
+                                  })()}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value={NO_SELECTION}>Base unit</SelectItem>
@@ -769,7 +800,14 @@ function RepackOrdersPage() {
                           onValueChange={(v) => v && updateLine(line.key, { targetPackId: v })}
                         >
                           <SelectTrigger className="h-7 rounded-[4px] text-[11px] bg-card">
-                            <SelectValue placeholder="Pack" />
+                            <SelectValue placeholder="Pack">
+                              {line.targetPackId === NO_SELECTION
+                                ? 'No pack'
+                                : (() => {
+                                    const p = (targetDetail?.packs ?? []).find((pack) => pack.id === line.targetPackId);
+                                    return p ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})` : undefined;
+                                  })()}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value={NO_SELECTION}>No pack</SelectItem>

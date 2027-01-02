@@ -374,7 +374,12 @@ export function CreatePurchaseOrderPage() {
                       aria-label="Supplier"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue placeholder="Select supplier" />
+                      <SelectValue placeholder="Select supplier">
+                        {(() => {
+                          const s = suppliers.find((sup) => sup.id === supplierId);
+                          return s ? `${s.code ? `${s.code} — ` : ''}${s.name}` : undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {suppliers.map((s) => (
@@ -511,7 +516,9 @@ export function CreatePurchaseOrderPage() {
                               onValueChange={(v) => v && handleLineItemChange(line.key, v)}
                             >
                               <SelectTrigger className="h-8 rounded-[4px] text-xs w-full min-w-[200px]">
-                                <SelectValue />
+                                <SelectValue placeholder="Select item">
+                                  {foundItem ? `${foundItem.sku} — ${foundItem.name}` : undefined}
+                                </SelectValue>
                               </SelectTrigger>
                               <SelectContent>
                                 {items.map((i) => (
@@ -528,7 +535,16 @@ export function CreatePurchaseOrderPage() {
                               onValueChange={(v) => v && handleLineSelectionChange(line.key, v)}
                             >
                               <SelectTrigger className="h-8 rounded-[4px] text-xs w-40">
-                                <SelectValue />
+                                <SelectValue placeholder="Select unit">
+                                  {selectedPack
+                                    ? `${selectedPack.name} (×${formatDecimalQty(selectedPack.conversionFactorDecimal)})`
+                                    : line.unitId !== BASE_UNIT_VALUE
+                                      ? (() => {
+                                          const u = units.find((unit) => unit.id === line.unitId);
+                                          return u ? `${u.code} (${u.symbol})` : undefined;
+                                        })()
+                                      : `Base (${foundItem?.unit ?? 'unit'})`}
+                                </SelectValue>
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value={BASE_UNIT_VALUE}>

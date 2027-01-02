@@ -236,8 +236,64 @@ export interface QaInspection {
   notes: string;
 }
 
+export interface CatalogItemSummary {
+  id: string;
+  sku: string;
+  name: string;
+  type: string;
+  unitOfMeasure: string;
+  costPriceCents: number;
+  sellable?: boolean;
+  defaultProductionUnitId?: string | null;
+  status?: string;
+}
+
+export interface UnitOfMeasureSummary {
+  id: string;
+  code: string;
+  name: string;
+  symbol: string;
+  dimension: string;
+  allowDecimals: boolean;
+  decimalPlaces: number;
+  isActive?: boolean;
+}
+
+export interface UnitConversionSummary {
+  id: string;
+  fromUnitId: string;
+  toUnitId: string;
+  factor: number;
+  isExact: boolean;
+  isActive?: boolean;
+}
+
+export interface EngineeringSpecBomLine {
+  componentItemId?: string;
+  sku: string;
+  material: string;
+  qtyPerUnit: string;
+  quantity?: number;
+  unitId?: string | null;
+  unitSymbol?: string;
+  baseUnit?: string;
+  baseQuantity?: number;
+  conversionFactor?: number;
+  scrapBps?: number;
+  notes?: string;
+  lotClass: string;
+}
+
 export interface EngineeringSpec {
   id: string;
+  code?: string;
+  itemId?: string;
+  outputSku?: string;
+  outputName?: string;
+  outputUnit?: string;
+  yieldQty?: number;
+  description?: string;
+  notes?: string;
   name: string;
   revision: string;
   category: string;
@@ -245,7 +301,7 @@ export interface EngineeringSpec {
   updatedAt: string;
   owner: string;
   tolerances: { param: string; nominal: string; tol: string; method: string }[];
-  bom: { sku: string; material: string; qtyPerUnit: string; lotClass: string }[];
+  bom: EngineeringSpecBomLine[];
 }
 
 export interface InventoryLot {
@@ -452,15 +508,27 @@ export interface BakeryBatch {
 }
 
 export interface BakeryRecipeIngredient {
+  componentItemId?: string;
   name: string;
   spec: string;
   bakersPct: number;
   weightKg: number;
+  unitId?: string | null;
+  unitSymbol?: string;
+  baseUnit?: string;
+  baseQty?: number;
+  conversionFactor?: number;
+  scrapBps?: number;
+  notes?: string;
   allergen?: string;
 }
 
 export interface BakeryRecipe {
   id: string;
+  code?: string;
+  itemId?: string;
+  outputSku?: string;
+  outputName?: string;
   name: string;
   subtitle: string;
   category: "ARTISAN_BREAD" | "VIENNOISERIE" | "RYE_HERITAGE" | "ENRICHED_PASTRY";

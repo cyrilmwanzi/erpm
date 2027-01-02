@@ -851,7 +851,12 @@ export function CreateOrderPage() {
                             }}
                           >
                             <SelectTrigger className="h-8 rounded-[4px] text-xs w-full max-w-xs">
-                              <SelectValue />
+                              <SelectValue placeholder="Select product or service">
+                                {(() => {
+                                  const selected = catalogItems.find((ci) => ci.id === line.itemId);
+                                  return selected ? `${selected.sku} — ${selected.name}` : undefined;
+                                })()}
+                              </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
                               {catalogItems.map((ci) => (

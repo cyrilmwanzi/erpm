@@ -1515,7 +1515,12 @@ function ItemDetailPage() {
                     id="edit-item-supplier"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue />
+                    <SelectValue>
+                      {editSupplierId === NO_SUPPLIER_VALUE
+                        ? 'No Primary Supplier'
+                        : (suppliers.find((s) => s.id === editSupplierId)?.name ??
+                          'No Primary Supplier')}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_SUPPLIER_VALUE}>No Primary Supplier</SelectItem>
@@ -1663,7 +1668,11 @@ function ItemDetailPage() {
                     id="edit-bundle-assembly"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue />
+                    <SelectValue>
+                      {editBundleAssembly === 'physical'
+                        ? 'Pre-Assembled Bundle (track bundle stock)'
+                        : 'Virtual Kit (deduct components on sale)'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="virtual">Virtual Kit (deduct components on sale)</SelectItem>
@@ -1726,7 +1735,10 @@ function ItemDetailPage() {
                       id="edit-kra-tax-code"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {KRA_TAX_CODE_OPTIONS.find((opt) => opt.value === editKraTaxCode)?.label ??
+                          editKraTaxCode}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {KRA_TAX_CODE_OPTIONS.map((opt) => (
@@ -1749,7 +1761,10 @@ function ItemDetailPage() {
                       id="edit-kra-item-type"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {KRA_ITEM_TYPE_OPTIONS.find((opt) => opt.value === editKraItemTypeCode)
+                          ?.label ?? editKraItemTypeCode}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {KRA_ITEM_TYPE_OPTIONS.map((opt) => (

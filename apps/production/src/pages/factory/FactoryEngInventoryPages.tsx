@@ -29,47 +29,141 @@ import {
 } from "@scace/ui/dialog";
 import { Input } from "@scace/ui/input";
 import { Label } from "@scace/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@scace/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
+import {
+  findUnitByToken,
+  formatQtyNumber,
+  getCompatibleUnitsForItem,
+  getItemAvailableStock,
+  resolveUnitConversionFactor,
+} from "@/src/lib/unitMath";
 import type { EngineeringSpec, InventoryLot } from "@/src/types/scace";
 
 export function FactoryEngineeringPage() {
-  const { user, specs, createSpec, navigate } = useScace();
+  const { user, specs, catalogItems, units, unitConversions, lots, createSpec, navigate } = useScace();
   const perms = resolveUserPermissions(user);
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
 
+  const physicalItems = useMemo(
+    () => catalogItems.filter((item) => item.type !== "SERVICE"),
+    [catalogItems],
+  );
+
+  const [outputItemId, setOutputItemId] = useState("");
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
-  const [newCategory, setNewCategory] = useState("");
-  const [newOwner, setNewOwner] = useState(user.name !== "Signed Out" ? user.name : "");
+  const [newYieldQty, setNewYieldQty] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+  const [bomRows, setBomRows] = useState<Array<{ componentItemId: string; quantity: string; unitId: string }>>([
+    { componentItemId: "", quantity: "1", unitId: "__base__" },
+  ]);
+
+  const selectedOutput = useMemo(
+    () => physicalItems.find((i) => i.id === outputItemId) ?? null,
+    [physicalItems, outputItemId],
+  );
+  const componentOptions = useMemo(
+    () => physicalItems.filter((i) => i.id !== outputItemId),
+    [physicalItems, outputItemId],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return specs.filter((s) => `${s.id} ${s.name} ${s.category} ${s.owner}`.toLowerCase().includes(q));
+    return specs.filter((s) => `${s.id} ${s.code ?? ""} ${s.name} ${s.category} ${s.owner}`.toLowerCase().includes(q));
   }, [specs, query]);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleSelectOutput = (nextId: string) => {
+    setOutputItemId(nextId);
+    const picked = physicalItems.find((i) => i.id === nextId);
+    if (picked) {
+      if (!newName.trim()) setNewName(picked.name);
+      if (!newId.trim()) {
+        setNewId(`BOM-${picked.sku}`.toUpperCase().replace(/[^A-Z0-9._-]+/g, "-").slice(0, 48));
+      }
+      setBomRows((prev) =>
+        prev.map((row) =>
+          row.componentItemId === nextId
+            ? { componentItemId: "", quantity: "1", unitId: "__base__" }
+            : row,
+        ),
+      );
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) {
-      toast.error("Spec name is required");
+    if (!outputItemId) {
+      toast.error("Select the finished product item for this BOM.");
       return;
     }
-    const cleanId = newId.trim().toUpperCase() || `SPEC-${Date.now().toString().slice(-4)}`;
-    createSpec({
-      id: cleanId,
-      name: newName.trim(),
-      revision: "Rev 1.0",
-      category: newCategory.trim() || "Assembly",
-      status: "DRAFT",
-      updatedAt: new Date().toISOString().slice(0, 10),
-      owner: newOwner.trim() || (user.name !== "Signed Out" ? user.name : ""),
-      tolerances: [],
-      bom: [],
-    });
-    setCreateOpen(false);
-    setNewName("");
-    navigate("f-spec-detail", cleanId);
+    if (!newName.trim()) {
+      toast.error("BOM name is required.");
+      return;
+    }
+    const validRows = bomRows.filter(
+      (r) => r.componentItemId && Number.parseFloat(r.quantity) > 0,
+    );
+    if (validRows.length === 0) {
+      toast.error("Select at least one component item with a positive quantity.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const cleanCode = (newId.trim() || `BOM-${selectedOutput?.sku || Date.now().toString().slice(-4)}`)
+        .toUpperCase()
+        .replace(/[^A-Z0-9._-]+/g, "-")
+        .slice(0, 48);
+      const created = await createSpec({
+        id: cleanCode,
+        code: cleanCode,
+        itemId: outputItemId,
+        yieldQty: Math.max(1, Math.round(Number(newYieldQty) || 1)),
+        outputUnit: selectedOutput?.unitOfMeasure || "pcs",
+        name: newName.trim(),
+        revision: "v1",
+        category: selectedOutput?.type || "PRODUCTION",
+        status: "DRAFT",
+        updatedAt: new Date().toISOString().slice(0, 10),
+        owner: user.name !== "Signed Out" ? user.name : "Engineering",
+        tolerances: [],
+        bom: validRows.map((r) => {
+          const item = componentOptions.find((i) => i.id === r.componentItemId)!;
+          const unitObj = r.unitId !== "__base__" ? units.find((u) => u.id === r.unitId) : null;
+          const qty = Number.parseFloat(r.quantity);
+          return {
+            componentItemId: item.id,
+            sku: item.sku,
+            material: item.name,
+            qtyPerUnit: `${qty} ${unitObj?.symbol ?? item.unitOfMeasure}`,
+            quantity: qty,
+            unitId: unitObj?.id ?? null,
+            unitSymbol: unitObj?.symbol ?? item.unitOfMeasure,
+            baseUnit: item.unitOfMeasure,
+            lotClass: "FEFO",
+          };
+        }),
+      });
+      if (created?.id) {
+        setCreateOpen(false);
+        setOutputItemId("");
+        setNewId("");
+        setNewName("");
+        setNewYieldQty(1);
+        setBomRows([{ componentItemId: "", quantity: "1", unitId: "__base__" }]);
+        navigate("f-spec-detail", created.id);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -141,33 +235,193 @@ export function FactoryEngineeringPage() {
       </Card>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Create Engineering Spec</DialogTitle>
-            <DialogDescription>Author a new controlled BOM and tolerance revision (starts as DRAFT).</DialogDescription>
+            <DialogTitle>Create Engineering BOM</DialogTitle>
+            <DialogDescription>Link a finished product to component items and units (starts as DRAFT).</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreate} className="space-y-3">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3.5 max-h-[70vh] overflow-y-auto pr-1">
             <div className="space-y-1.5">
-              <Label>Spec ID</Label>
-              <Input className="font-mono" value={newId} onChange={(e) => setNewId(e.target.value.toUpperCase())} />
+              <Label>Finished Product *</Label>
+              <Select value={outputItemId} onValueChange={(v) => v && handleSelectOutput(v)}>
+                <SelectTrigger className="h-9 text-xs w-full">
+                  <SelectValue placeholder="Select finished product...">
+                    {selectedOutput
+                      ? `${selectedOutput.name} · ${selectedOutput.sku} (${selectedOutput.unitOfMeasure})`
+                      : undefined}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {physicalItems.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name} · {item.sku} ({item.unitOfMeasure})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Assembly Name</Label>
-              <Input placeholder="e.g. Hydraulic Manifold Valve v4" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <Label>BOM Name *</Label>
+              <Input
+                placeholder="e.g. Hydraulic Manifold Valve v4"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Category</Label>
-                <Input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} />
+                <Label>BOM Code</Label>
+                <Input className="font-mono" value={newId} onChange={(e) => setNewId(e.target.value.toUpperCase())} />
               </div>
               <div className="space-y-1.5">
-                <Label>Owner</Label>
-                <Input value={newOwner} onChange={(e) => setNewOwner(e.target.value)} />
+                <Label>Yield Qty ({selectedOutput?.unitOfMeasure || "units"})</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  className="font-mono"
+                  value={newYieldQty}
+                  onChange={(e) => setNewYieldQty(Math.max(1, Number(e.target.value) || 1))}
+                />
               </div>
             </div>
+            <div className="space-y-2 pt-2 border-t border-border">
+              <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                Component Materials
+              </Label>
+              {bomRows.map((row, i) => {
+                const picked = componentOptions.find((item) => item.id === row.componentItemId);
+                const compatibleUnits = getCompatibleUnitsForItem(picked, units, unitConversions);
+                const qtyNum = Number.parseFloat(row.quantity) || 0;
+                const conv = picked
+                  ? resolveUnitConversionFactor(
+                      row.unitId === "__base__" ? null : row.unitId,
+                      picked.unitOfMeasure,
+                      units,
+                      unitConversions,
+                    )
+                  : { factor: 1, compatible: true, toUnit: null };
+                const stock = picked ? getItemAvailableStock(picked.id, lots) : 0;
+                return (
+                  <div key={i} className="rounded-[4px] border border-border bg-background p-2 space-y-1.5">
+                    <div className="grid grid-cols-12 gap-1.5 items-center">
+                      <div className="col-span-6">
+                        <Select
+                          value={row.componentItemId}
+                          onValueChange={(v) => {
+                            if (!v) return;
+                            const item = componentOptions.find((ci) => ci.id === v);
+                            const defaultUnit =
+                              (item?.defaultProductionUnitId
+                                ? units.find((u) => u.id === item.defaultProductionUnitId)
+                                : null) ?? findUnitByToken(item?.unitOfMeasure, units);
+                            setBomRows((prev) =>
+                              prev.map((r, idx) =>
+                                idx === i ? { ...r, componentItemId: v, unitId: defaultUnit?.id ?? "__base__" } : r,
+                              ),
+                            );
+                          }}
+                        >
+                          <SelectTrigger className="h-8 text-xs w-full bg-card">
+                            <SelectValue placeholder="Select component...">
+                              {picked ? `${picked.name} · ${picked.sku}` : undefined}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {componentOptions.map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.name} · {item.sku} ({item.unitOfMeasure})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Input
+                        type="number"
+                        step="any"
+                        min="0.001"
+                        className="col-span-2 h-8 text-xs font-mono text-right bg-card"
+                        value={row.quantity}
+                        onChange={(e) =>
+                          setBomRows((prev) =>
+                            prev.map((r, idx) => (idx === i ? { ...r, quantity: e.target.value } : r)),
+                          )
+                        }
+                      />
+                      <div className="col-span-3">
+                        <Select
+                          value={row.unitId}
+                          onValueChange={(v) =>
+                            v &&
+                            setBomRows((prev) =>
+                              prev.map((r, idx) => (idx === i ? { ...r, unitId: v } : r)),
+                            )
+                          }
+                          disabled={!picked}
+                        >
+                          <SelectTrigger className="h-8 text-xs w-full bg-card">
+                            <SelectValue placeholder="Unit">
+                              {row.unitId === "__base__"
+                                ? picked?.unitOfMeasure || "Unit"
+                                : (() => {
+                                    const u = units.find((unit) => unit.id === row.unitId);
+                                    return u ? `${u.code} (${u.symbol})` : undefined;
+                                  })()}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__base__">Base ({picked?.unitOfMeasure || "unit"})</SelectItem>
+                            {compatibleUnits.map((u) => (
+                              <SelectItem key={u.id} value={u.id}>
+                                {u.code} ({u.symbol})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        className="col-span-1 text-destructive"
+                        disabled={bomRows.length <= 1}
+                        onClick={() => setBomRows((prev) => prev.filter((_, idx) => idx !== i))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    {picked && (
+                      <div className="flex justify-between text-[10px] font-mono text-muted-foreground">
+                        <span>
+                          {conv.compatible
+                            ? `Deducts ${formatQtyNumber(qtyNum * conv.factor, 4)} ${picked.unitOfMeasure}`
+                            : "Incompatible unit"}
+                        </span>
+                        <span>Stock: {formatQtyNumber(stock, 2)} {picked.unitOfMeasure}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setBomRows((prev) => [...prev, { componentItemId: "", quantity: "1", unitId: "__base__" }])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Component
+              </Button>
+            </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button type="submit">Create Spec</Button>
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={submitting}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Creating..." : "Create BOM"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -187,17 +441,24 @@ function scaleQtyLabel(qtyPerUnit: string, scale: number): string {
 }
 
 export function FactorySpecDetailPage({ specId }: { specId?: string }) {
-  const { user, specs, updateSpec, navigate } = useScace();
+  const { user, specs, catalogItems, units, unitConversions, lots, updateSpec, navigate } = useScace();
   const perms = resolveUserPermissions(user);
   const spec = specs.find((s) => s.id === specId) ?? specs[0];
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<EngineeringSpec>(spec);
-  const [scaleUnits, setScaleUnits] = useState(50);
+  const [scaleUnits, setScaleUnits] = useState(spec?.yieldQty ?? 50);
+
+  const componentCatalog = useMemo(
+    () => catalogItems.filter((item) => item.type !== "SERVICE" && item.id !== spec?.itemId),
+    [catalogItems, spec?.itemId],
+  );
 
   useEffect(() => {
     if (spec) {
       setDraft(spec);
       setEditing(false);
+      setScaleUnits(spec.yieldQty ?? 50);
     }
   }, [spec?.id]);
 
@@ -211,13 +472,22 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
     return `Rev ${m[1]}.${Number(m[2]) + 1}`;
   };
 
-  const handleSave = () => {
-    updateSpec({
-      ...draft,
-      revision: bumpRevLabel(spec.revision),
-      updatedAt: new Date().toISOString().slice(0, 10),
-    });
-    setEditing(false);
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const ok = await updateSpec(
+        {
+          ...draft,
+          updatedAt: new Date().toISOString().slice(0, 10),
+        },
+        { includeLines: draft.status === "DRAFT" },
+      );
+      if (ok) {
+        setEditing(false);
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -234,9 +504,9 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
               <Button variant="outline" onClick={() => { setDraft(spec); setEditing(false); }}>
                 Discard
               </Button>
-              <Button onClick={handleSave}>
+              <Button onClick={() => void handleSave()} disabled={saving}>
                 <Save className="h-3.5 w-3.5" />
-                Save {bumpRevLabel(spec.revision)}
+                {saving ? "Saving..." : `Save ${bumpRevLabel(spec.revision)}`}
               </Button>
             </>
           ) : (
@@ -399,87 +669,197 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>SKU</TableHead>
-                  <TableHead>Material</TableHead>
-                  <TableHead className="text-right">Qty / Unit</TableHead>
-                  <TableHead className="text-right">For {scaleUnits} u</TableHead>
-                  <TableHead>Class</TableHead>
+                  <TableHead>Component</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead>Unit</TableHead>
+                  <TableHead className="text-right">Base Usage</TableHead>
+                  <TableHead className="text-right">For {scaleUnits} {active.outputUnit || "u"}</TableHead>
                   {editing && <TableHead className="w-9" />}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {active.bom.map((b, i) => (
-                  <TableRow key={i}>
-                    <TableCell className="font-mono text-[11px] text-primary font-semibold">
-                      {editing ? (
-                        <Input
-                          className="h-7 w-24 text-[11px] font-mono"
-                          value={b.sku}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              bom: draft.bom.map((row, idx) => (idx === i ? { ...row, sku: e.target.value } : row)),
-                            })
-                          }
-                        />
-                      ) : (
-                        b.sku
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {editing ? (
-                        <Input
-                          className="h-7 text-xs"
-                          value={b.material}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              bom: draft.bom.map((row, idx) => (idx === i ? { ...row, material: e.target.value } : row)),
-                            })
-                          }
-                        />
-                      ) : (
-                        b.material
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">
-                      {editing ? (
-                        <Input
-                          className="h-7 w-20 ml-auto text-right font-mono text-xs"
-                          value={b.qtyPerUnit}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              bom: draft.bom.map((row, idx) => (idx === i ? { ...row, qtyPerUnit: e.target.value } : row)),
-                            })
-                          }
-                        />
-                      ) : (
-                        b.qtyPerUnit
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right font-mono font-semibold text-primary tabular-nums whitespace-nowrap">
-                      {scaleQtyLabel(b.qtyPerUnit, scaleUnits)}
-                    </TableCell>
-                    <TableCell><StatusBadge status={b.lotClass} tone="secondary" /></TableCell>
-                    {editing && (
-                      <TableCell>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          disabled={draft.bom.length <= 1}
-                          onClick={() => setDraft({ ...draft, bom: draft.bom.filter((_, idx) => idx !== i) })}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                {active.bom.map((b, i) => {
+                  const picked = componentCatalog.find((ci) => ci.id === b.componentItemId);
+                  const compatibleUnits = getCompatibleUnitsForItem(picked, units, unitConversions);
+                  const baseUnitLabel = picked?.unitOfMeasure || b.baseUnit || b.unitSymbol || "unit";
+                  const qtyNum = Number(b.quantity ?? Number.parseFloat(b.qtyPerUnit)) || 0;
+                  const conv = resolveUnitConversionFactor(
+                    b.unitId,
+                    baseUnitLabel,
+                    units,
+                    unitConversions,
+                  );
+                  const baseQty =
+                    editing && b.unitId && conv.compatible
+                      ? qtyNum * conv.factor
+                      : Number(b.baseQuantity ?? qtyNum * (b.conversionFactor ?? 1));
+                  const scaledBase =
+                    (baseQty * scaleUnits) / Math.max(1, active.yieldQty || 1);
+                  const stock = getItemAvailableStock(b.componentItemId, lots);
+                  const canEditLines = editing && draft.status === "DRAFT";
+                  return (
+                    <TableRow key={i}>
+                      <TableCell className="min-w-[180px]">
+                        {canEditLines ? (
+                          <Select
+                            value={b.componentItemId || ""}
+                            onValueChange={(nextId) => {
+                              if (!nextId) return;
+                              const item = componentCatalog.find((ci) => ci.id === nextId);
+                              if (!item) return;
+                              const defaultUnit =
+                                (item.defaultProductionUnitId
+                                  ? units.find((u) => u.id === item.defaultProductionUnitId)
+                                  : null) ?? findUnitByToken(item.unitOfMeasure, units);
+                              setDraft({
+                                ...draft,
+                                bom: draft.bom.map((row, idx) =>
+                                  idx === i
+                                    ? {
+                                        ...row,
+                                        componentItemId: item.id,
+                                        sku: item.sku,
+                                        material: item.name,
+                                        baseUnit: item.unitOfMeasure,
+                                        unitId: defaultUnit?.id ?? null,
+                                        unitSymbol: defaultUnit?.symbol ?? item.unitOfMeasure,
+                                      }
+                                    : row,
+                                ),
+                              });
+                            }}
+                          >
+                            <SelectTrigger className="h-8 text-xs w-full">
+                              <SelectValue placeholder="Select component...">
+                                {picked ? `${picked.name} · ${picked.sku}` : b.material || undefined}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {componentCatalog.map((ci) => (
+                                <SelectItem key={ci.id} value={ci.id}>
+                                  {ci.name} · {ci.sku} ({ci.unitOfMeasure})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <div>
+                            <div className="font-medium text-xs">{b.material}</div>
+                            <div className="font-mono text-[10px] text-muted-foreground">
+                              {b.sku} · {formatQtyNumber(stock, 2)} {baseUnitLabel} avail
+                            </div>
+                          </div>
+                        )}
                       </TableCell>
-                    )}
-                  </TableRow>
-                ))}
+                      <TableCell className="text-right font-mono tabular-nums">
+                        {canEditLines ? (
+                          <Input
+                            type="number"
+                            step="any"
+                            min="0.001"
+                            className="h-8 w-20 ml-auto text-right font-mono text-xs"
+                            value={qtyNum}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                bom: draft.bom.map((row, idx) =>
+                                  idx === i
+                                    ? {
+                                        ...row,
+                                        quantity: Number(e.target.value),
+                                        qtyPerUnit: `${e.target.value} ${row.unitSymbol || baseUnitLabel}`,
+                                      }
+                                    : row,
+                                ),
+                              })
+                            }
+                          />
+                        ) : (
+                          formatQtyNumber(qtyNum, 3)
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {canEditLines ? (
+                          <Select
+                            value={b.unitId || "__base__"}
+                            onValueChange={(nextUnitId) => {
+                              if (!nextUnitId) return;
+                              const u =
+                                nextUnitId === "__base__"
+                                  ? null
+                                  : units.find((unit) => unit.id === nextUnitId);
+                              setDraft({
+                                ...draft,
+                                bom: draft.bom.map((row, idx) =>
+                                  idx === i
+                                    ? {
+                                        ...row,
+                                        unitId: u?.id ?? null,
+                                        unitSymbol: u?.symbol ?? baseUnitLabel,
+                                        qtyPerUnit: `${row.quantity ?? qtyNum} ${u?.symbol ?? baseUnitLabel}`,
+                                      }
+                                    : row,
+                                ),
+                              });
+                            }}
+                          >
+                            <SelectTrigger className="h-8 w-24 text-xs">
+                              <SelectValue placeholder={baseUnitLabel}>
+                                {b.unitId
+                                  ? (() => {
+                                      const u = units.find((unit) => unit.id === b.unitId);
+                                      return u ? `${u.code} (${u.symbol})` : b.unitSymbol;
+                                    })()
+                                  : baseUnitLabel}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__base__">Base ({baseUnitLabel})</SelectItem>
+                              {compatibleUnits.map((u) => (
+                                <SelectItem key={u.id} value={u.id}>
+                                  {u.code} ({u.symbol})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <span className="font-mono">{b.unitSymbol || baseUnitLabel}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {conv.compatible
+                          ? `${formatQtyNumber(baseQty, 4)} ${baseUnitLabel}`
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono font-semibold text-primary tabular-nums whitespace-nowrap">
+                        {formatQtyNumber(scaledBase, 3)} {baseUnitLabel}
+                      </TableCell>
+                      {editing && (
+                        <TableCell>
+                          {canEditLines && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              disabled={draft.bom.length <= 1}
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  bom: draft.bom.filter((_, idx) => idx !== i),
+                                })
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
-            {editing && (
+            {editing && draft.status === "DRAFT" && (
               <div className="p-3 border-t border-border">
                 <Button
                   size="sm"
@@ -489,7 +869,17 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
                       ...draft,
                       bom: [
                         ...draft.bom,
-                        { sku: "CMP-NEW", material: "New Component", qtyPerUnit: "1 ea", lotClass: "STANDARD" },
+                        {
+                          componentItemId: "",
+                          sku: "",
+                          material: "",
+                          qtyPerUnit: "1 ea",
+                          quantity: 1,
+                          unitId: null,
+                          unitSymbol: "",
+                          baseUnit: "",
+                          lotClass: "FEFO",
+                        },
                       ],
                     })
                   }
@@ -497,6 +887,11 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
                   <Plus className="h-3.5 w-3.5" />
                   Add BOM Component
                 </Button>
+              </div>
+            )}
+            {editing && draft.status !== "DRAFT" && (
+              <div className="p-3 border-t border-border bg-surface-container/50 text-[11px] text-muted-foreground">
+                Active BOM revisions lock component lines for audit history. Clone a new draft version to modify components or units.
               </div>
             )}
           </CardContent>

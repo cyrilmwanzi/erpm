@@ -39,12 +39,20 @@ import { extractTenantAppSlugFromHost } from "../customer-auth/customer-auth.uti
 
 const FIRST_PARTY_POS_WEB_CLIENT_ID = "scace_pos_web";
 const FIRST_PARTY_POS_DESKTOP_CLIENT_ID = "scace_pos_desktop";
+const FIRST_PARTY_PRODUCTION_WEB_CLIENT_ID = "scace_production_web";
 export const FIRST_PARTY_ANDROID_CLIENT_ID = "scace_android";
 export const FIRST_PARTY_ERP_CLIENT_ID = "scace_erp";
 export const DYNAMIC_MCP_CLIENT_PREFIX = "scace_dcr_";
 
 function isFirstPartyErpClientId(clientId: string): boolean {
   return clientId === FIRST_PARTY_ERP_CLIENT_ID || clientId === "scace-erp";
+}
+
+function isFirstPartyProductionWebClientId(clientId: string): boolean {
+  return (
+    clientId === FIRST_PARTY_PRODUCTION_WEB_CLIENT_ID ||
+    clientId === "scace_production"
+  );
 }
 
 export function isDynamicRegisteredClientId(clientId: string): boolean {
@@ -77,6 +85,10 @@ export function buildFirstPartyAndroidOrgClientId(organizationId: string): strin
 
 export function buildFirstPartyErpOrgClientId(organizationId: string): string {
   return `${FIRST_PARTY_ERP_CLIENT_ID}_${organizationId}`;
+}
+
+export function buildFirstPartyProductionOrgClientId(organizationId: string): string {
+  return `${FIRST_PARTY_PRODUCTION_WEB_CLIENT_ID}_${organizationId}`;
 }
 
 export function isAllowedFirstPartyAndroidRedirectUri(rawUri: string): boolean {
@@ -1426,6 +1438,34 @@ export class OAuthProviderService {
     );
   }
 
+  private isAllowedFirstPartyProductionRedirectUri(rawUri: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUri);
+    } catch {
+      return false;
+    }
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash
+    ) {
+      return false;
+    }
+    const env = getEnv();
+    if (env.PRODUCTION_APP_URL && parsed.origin === env.PRODUCTION_APP_URL) {
+      return true;
+    }
+    if (isOriginAllowedByTrustedEnv(parsed.origin, env)) {
+      return true;
+    }
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    );
+  }
+
   private async ensureFirstPartyPosClient(
     organizationId: string,
     kind: "web" | "desktop",
@@ -1623,6 +1663,66 @@ export class OAuthProviderService {
     }
   }
 
+  private async ensureFirstPartyProductionClient(
+    organizationId: string,
+    redirectUri?: string,
+  ): Promise<ClientAuthResult["client"]> {
+    const clientId = buildFirstPartyProductionOrgClientId(organizationId);
+    const existing = await this.prismaService.raw.oAuthClient.findUnique({
+      where: { clientId },
+    });
+
+    if (existing) {
+      if (existing.status !== "ACTIVE") {
+        this.oauthError(
+          "unauthorized_client",
+          "First-party Scace Production OAuth2 client is inactive for this organization.",
+        );
+      }
+      if (redirectUri && !existing.redirectUris.includes(redirectUri)) {
+        return this.prismaService.raw.oAuthClient.update({
+          where: { id: existing.id },
+          data: {
+            redirectUris: [...existing.redirectUris, redirectUri],
+          },
+        });
+      }
+      return existing;
+    }
+
+    try {
+      return await this.prismaService.raw.oAuthClient.create({
+        data: {
+          organizationId,
+          clientId,
+          name: "Scace Production Web",
+          description: "First-party Scace Production web application",
+          clientType: "PUBLIC_PKCE",
+          appCategory: "PRODUCTION_SYSTEM",
+          status: "ACTIVE",
+          authMethods: ["none"],
+          allowedGrantTypes: ["authorization_code", "refresh_token"],
+          redirectUris: redirectUri ? [redirectUri] : [],
+          allowedScopes: [...ALL_SUPPORTED_OAUTH_SCOPES],
+          serviceRole: "member",
+          isFirstParty: true,
+          requireConsent: false,
+        },
+      });
+    } catch {
+      const raced = await this.prismaService.raw.oAuthClient.findUnique({
+        where: { clientId },
+      });
+      if (raced && raced.status === "ACTIVE") {
+        return raced;
+      }
+      this.oauthError(
+        "unauthorized_client",
+        "Unable to provision first-party Scace Production OAuth2 client.",
+      );
+    }
+  }
+
   async previewAuthorizationRequest(
     actor: {
       userId: string;
@@ -1654,10 +1754,12 @@ export class OAuthProviderService {
     if (
       input.clientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
       input.clientId === FIRST_PARTY_ANDROID_CLIENT_ID ||
-      isFirstPartyErpClientId(input.clientId)
+      isFirstPartyErpClientId(input.clientId) ||
+      isFirstPartyProductionWebClientId(input.clientId)
     ) {
       const isAndroidFirstParty = input.clientId === FIRST_PARTY_ANDROID_CLIENT_ID;
       const isErpFirstParty = isFirstPartyErpClientId(input.clientId);
+      const isProductionFirstParty = isFirstPartyProductionWebClientId(input.clientId);
       if (isAndroidFirstParty) {
         if (!isAllowedFirstPartyAndroidRedirectUri(input.redirectUri)) {
           this.oauthError(
@@ -1670,6 +1772,13 @@ export class OAuthProviderService {
           this.oauthError(
             "invalid_request",
             "redirect_uri origin is not allowed for Scace ERP.",
+          );
+        }
+      } else if (isProductionFirstParty) {
+        if (!this.isAllowedFirstPartyProductionRedirectUri(input.redirectUri)) {
+          this.oauthError(
+            "invalid_request",
+            "redirect_uri origin is not allowed for Scace Production.",
           );
         }
       } else if (!this.isAllowedFirstPartyPosRedirectUri(input.redirectUri)) {
@@ -1745,11 +1854,16 @@ export class OAuthProviderService {
               activeMembership.organizationId,
               input.redirectUri,
             )
-          : await this.ensureFirstPartyPosClient(
-              activeMembership.organizationId,
-              "web",
-              input.redirectUri,
-            );
+          : isProductionFirstParty
+            ? await this.ensureFirstPartyProductionClient(
+                activeMembership.organizationId,
+                input.redirectUri,
+              )
+            : await this.ensureFirstPartyPosClient(
+                activeMembership.organizationId,
+                "web",
+                input.redirectUri,
+              );
       const scopes = this.resolveRequestedScopes(input.scope, client.allowedScopes);
 
       return {
@@ -1758,7 +1872,9 @@ export class OAuthProviderService {
             ? FIRST_PARTY_ANDROID_CLIENT_ID
             : isErpFirstParty
               ? FIRST_PARTY_ERP_CLIENT_ID
-              : FIRST_PARTY_POS_WEB_CLIENT_ID,
+              : isProductionFirstParty
+                ? FIRST_PARTY_PRODUCTION_WEB_CLIENT_ID
+                : FIRST_PARTY_POS_WEB_CLIENT_ID,
           name: client.name,
           description: client.description,
           clientType: client.clientType,
@@ -2002,6 +2118,17 @@ export class OAuthProviderService {
         );
       }
       client = await this.ensureFirstPartyErpClient(
+        tenant.organizationId,
+        input.redirectUri,
+      );
+    } else if (isFirstPartyProductionWebClientId(input.clientId)) {
+      if (!this.isAllowedFirstPartyProductionRedirectUri(input.redirectUri)) {
+        this.oauthError(
+          "invalid_request",
+          "redirect_uri origin is not allowed for Scace Production.",
+        );
+      }
+      client = await this.ensureFirstPartyProductionClient(
         tenant.organizationId,
         input.redirectUri,
       );
@@ -2388,19 +2515,25 @@ export class OAuthProviderService {
       (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
         requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID ||
         requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID ||
-        isFirstPartyErpClientId(requestedClientId))
+        isFirstPartyErpClientId(requestedClientId) ||
+        isFirstPartyProductionWebClientId(requestedClientId))
     ) {
       const expectedKind =
         requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID
           ? "android"
           : isFirstPartyErpClientId(requestedClientId)
             ? "erp"
-            : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
-              ? "web"
-              : "desktop";
+            : isFirstPartyProductionWebClientId(requestedClientId)
+              ? "production_web"
+              : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
+                ? "web"
+                : "desktop";
 
       if (
-        (expectedKind === "web" || expectedKind === "android" || expectedKind === "erp") &&
+        (expectedKind === "web" ||
+          expectedKind === "android" ||
+          expectedKind === "erp" ||
+          expectedKind === "production_web") &&
         grantType === "authorization_code"
       ) {
         const code = typeof body.code === "string" ? body.code : "";
@@ -2419,7 +2552,9 @@ export class OAuthProviderService {
             ? buildFirstPartyAndroidOrgClientId(authCode.oauthClient.organizationId)
             : expectedKind === "erp"
               ? buildFirstPartyErpOrgClientId(authCode.oauthClient.organizationId)
-              : buildFirstPartyPosOrgClientId(authCode.oauthClient.organizationId, "web")
+              : expectedKind === "production_web"
+                ? buildFirstPartyProductionOrgClientId(authCode.oauthClient.organizationId)
+                : buildFirstPartyPosOrgClientId(authCode.oauthClient.organizationId, "web")
           : null;
         if (
           !authCode?.oauthClient ||
@@ -2482,10 +2617,14 @@ export class OAuthProviderService {
               ? buildFirstPartyErpOrgClientId(
                   existingRefresh.oauthClient.organizationId,
                 )
-              : buildFirstPartyPosOrgClientId(
-                  existingRefresh.oauthClient.organizationId,
-                  expectedKind,
-                )
+              : expectedKind === "production_web"
+                ? buildFirstPartyProductionOrgClientId(
+                    existingRefresh.oauthClient.organizationId,
+                  )
+                : buildFirstPartyPosOrgClientId(
+                    existingRefresh.oauthClient.organizationId,
+                    expectedKind,
+                  )
           : null;
         if (
           !existingRefresh?.oauthClient ||
@@ -3194,7 +3333,8 @@ export class OAuthProviderService {
       (requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID ||
         requestedClientId === FIRST_PARTY_POS_DESKTOP_CLIENT_ID ||
         requestedClientId === FIRST_PARTY_ANDROID_CLIENT_ID ||
-        isFirstPartyErpClientId(requestedClientId))
+        isFirstPartyErpClientId(requestedClientId) ||
+        isFirstPartyProductionWebClientId(requestedClientId))
     ) {
       if (!token) {
         return { revoked: true };
@@ -3204,9 +3344,11 @@ export class OAuthProviderService {
           ? `${FIRST_PARTY_ANDROID_CLIENT_ID}_`
           : isFirstPartyErpClientId(requestedClientId)
             ? `${FIRST_PARTY_ERP_CLIENT_ID}_`
-            : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
-              ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_`
-              : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_`;
+            : isFirstPartyProductionWebClientId(requestedClientId)
+              ? `${FIRST_PARTY_PRODUCTION_WEB_CLIENT_ID}_`
+              : requestedClientId === FIRST_PARTY_POS_WEB_CLIENT_ID
+                ? `${FIRST_PARTY_POS_WEB_CLIENT_ID}_`
+                : `${FIRST_PARTY_POS_DESKTOP_CLIENT_ID}_`;
       const decoded = decodeJwt(token);
       if (
         decoded &&

@@ -346,7 +346,14 @@ export function ItemUnitsPanel({
                 onValueChange={(v) => v && field.setter(v)}
               >
                 <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                  <SelectValue placeholder="Unassigned" />
+                  <SelectValue placeholder="Unassigned">
+                    {field.value === NO_UNIT
+                      ? `Unassigned (${baseUnitLabel})`
+                      : (() => {
+                          const u = units.find((unit) => unit.id === field.value);
+                          return u ? `${u.code} — ${u.name} (${u.symbol})` : undefined;
+                        })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_UNIT}>Unassigned ({baseUnitLabel})</SelectItem>
@@ -531,7 +538,14 @@ export function ItemUnitsPanel({
                 <Label className="text-xs">Linked Unit (Optional)</Label>
                 <Select value={packUnitId} onValueChange={(v) => v && setPackUnitId(v)}>
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue placeholder="None" />
+                    <SelectValue placeholder="None">
+                      {packUnitId === NO_UNIT
+                        ? 'Custom pack'
+                        : (() => {
+                            const u = units.find((unit) => unit.id === packUnitId);
+                            return u ? `${u.code} (${u.symbol})` : undefined;
+                          })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_UNIT}>Custom pack</SelectItem>

@@ -992,7 +992,12 @@ function CreateItemPage() {
                     disabled={existingItems.filter((i) => i.type !== 'bundle').length === 0}
                   >
                     <SelectTrigger className="h-8 w-52 rounded-[4px] text-xs">
-                      <SelectValue placeholder="Select component SKU..." />
+                      <SelectValue placeholder="Select component SKU...">
+                        {(() => {
+                          const selected = existingItems.find((i) => i.id === addCompId);
+                          return selected ? `${selected.sku} — ${selected.name}` : undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {existingItems

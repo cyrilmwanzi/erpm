@@ -838,7 +838,12 @@ export function PreorderCreateSheet({
                                 }
                               >
                                 <SelectTrigger className="h-7 text-[11px] bg-card">
-                                  <SelectValue placeholder="Choose variant..." />
+                                  <SelectValue placeholder="Choose variant...">
+                                    {(() => {
+                                      const v = variants.find((variant) => variant.id === (item.variantId ?? variants[0]?.id));
+                                      return v ? `${v.label} · ${formatKsh(v.unitPrice)}` : undefined;
+                                    })()}
+                                  </SelectValue>
                                 </SelectTrigger>
                                 <SelectContent>
                                   {variants.map((v) => (
