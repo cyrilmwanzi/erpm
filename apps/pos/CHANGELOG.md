@@ -1,5 +1,13 @@
 # pos
 
+## 1.2.24
+
+### Patch Changes
+
+- c928053: Trigger patch release to update the last digit of version for workspace packages
+- Updated dependencies [c928053]
+  - @scace/sdk@1.2.24
+
 ## 1.2.23
 
 ### Patch Changes
