@@ -23,17 +23,35 @@ export const Route = createFileRoute("/docs/$slug")({
       });
     }
 
+    const title =
+      guide.seoTitle ??
+      (guide.title.includes("Scace") ? guide.title : `${guide.title} | Scace Docs`);
+
+    const rawLead = guide.lead.trim();
     const description =
       guide.seoDescription ??
-      (guide.lead.length > 156 ? `${guide.lead.slice(0, 153)}...` : guide.lead);
+      (rawLead.length >= 120 && rawLead.length <= 160
+        ? rawLead
+        : rawLead.length > 160
+          ? `${rawLead.slice(0, 155).trimEnd()}...`
+          : `${rawLead} Official Scace guide for workspace operations and workflows.`.slice(0, 158));
 
     return buildDocsHead({
-      title: guide.seoTitle ?? `${guide.title} — Scace Docs`,
+      title,
       description,
       pathname: `/docs/${guide.slug}`,
       ogType: "article",
       schemaType: guide.schemaType ?? "TechArticle",
       sectionName: guide.groupTitle,
+      keywords: [
+        guide.title,
+        guide.groupTitle,
+        guide.subtitle,
+        TAB_CRUMB_LABEL[guide.tab],
+        "Scace Docs",
+        "user guide",
+        "enterprise operations",
+      ],
       breadcrumbs: [
         { name: "Docs", pathname: "/" },
         {

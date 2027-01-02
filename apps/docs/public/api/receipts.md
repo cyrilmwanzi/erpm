@@ -306,8 +306,8 @@ curl -X GET "https://api.scace.io/api/v1/orders/{orderId}/receipt/pdf" \
 | `refundMethod` | `"AIRTEL_MONEY" \| "CARD" \| "CASH" \| "MPESA_MANUAL" \| "ORIGINAL"` | yes | enum: AIRTEL_MONEY, CARD, CASH, MPESA_MANUAL, ORIGINAL |
 | `voidedAt` | `string` | yes | - |
 | `reason` | `string` | yes | - |
-| `kraCreditNote` | `{ status: unknown; provider: null \| string; environment: null \| string; cuInvoiceNumber: null \| string; sdcId: null \| string; mrcNo: null...` | yes | nullable |
-| `kraCreditNote.status` | `unknown` | yes | - |
+| `kraCreditNote` | `{ status: "FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"; provider: null \| stri...` | yes | nullable |
+| `kraCreditNote.status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
 | `kraCreditNote.provider` | `string` | yes | nullable |
 | `kraCreditNote.environment` | `string` | yes | nullable |
 | `kraCreditNote.cuInvoiceNumber` | `string` | yes | nullable |

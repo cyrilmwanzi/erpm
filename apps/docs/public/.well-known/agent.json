@@ -23,8 +23,8 @@
       "baseUrl": "https://api.scace.io",
       "openApi": "https://docs.scace.io/openapi.json",
       "catalog": "https://docs.scace.io/api-catalog.json",
-      "endpointCount": 816,
-      "namespaceCount": 74
+      "endpointCount": 840,
+      "namespaceCount": 76
     },
     "mcp": {
       "endpoint": "https://api.scace.io/mcp",

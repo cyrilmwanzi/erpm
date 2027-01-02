@@ -1,6 +1,6 @@
 {
   "name": "Scace Documentation Agent Index",
-  "generatedAt": "2027-01-01T12:37:58.894Z",
+  "generatedAt": "2027-01-02T11:19:38.621Z",
   "docsUrl": "https://docs.scace.io",
   "apiUrl": "https://api.scace.io",
   "mcpUrl": "https://api.scace.io/mcp",
@@ -8,8 +8,8 @@
   "llmsFullTxtUrl": "https://docs.scace.io/llms-full.txt",
   "openApiUrl": "https://docs.scace.io/openapi.json",
   "agentsMdUrl": "https://docs.scace.io/AGENTS.md",
-  "endpointCount": 816,
-  "namespaceCount": 74,
+  "endpointCount": 840,
+  "namespaceCount": 76,
   "guideCount": 37,
   "entries": [
     {
@@ -27,10 +27,10 @@
       "kind": "api-index",
       "title": "Scace REST API Reference Directory",
       "category": "API Reference",
-      "summary": "816 endpoints across 74 @scace/sdk namespaces.",
+      "summary": "840 endpoints across 76 @scace/sdk namespaces.",
       "url": "https://docs.scace.io/api",
       "markdownUrl": "https://docs.scace.io/api.md",
-      "approxTokens": 2001
+      "approxTokens": 2051
     },
     {
       "id": "guide:user-workspace-guide",
@@ -797,7 +797,7 @@
       "endpointCount": 7,
       "url": "https://docs.scace.io/api/items",
       "markdownUrl": "https://docs.scace.io/api/items.md",
-      "approxTokens": 8674
+      "approxTokens": 9367
     },
     {
       "id": "api:kra",
@@ -809,7 +809,7 @@
       "endpointCount": 11,
       "url": "https://docs.scace.io/api/kra",
       "markdownUrl": "https://docs.scace.io/api/kra.md",
-      "approxTokens": 4453
+      "approxTokens": 8542
     },
     {
       "id": "api:systemKra",
@@ -821,7 +821,7 @@
       "endpointCount": 6,
       "url": "https://docs.scace.io/api/systemKra",
       "markdownUrl": "https://docs.scace.io/api/systemKra.md",
-      "approxTokens": 2987
+      "approxTokens": 3332
     },
     {
       "id": "api:inventory",
@@ -929,7 +929,7 @@
       "endpointCount": 9,
       "url": "https://docs.scace.io/api/invoices",
       "markdownUrl": "https://docs.scace.io/api/invoices.md",
-      "approxTokens": 12492
+      "approxTokens": 12736
     },
     {
       "id": "api:orders",
@@ -941,7 +941,7 @@
       "endpointCount": 13,
       "url": "https://docs.scace.io/api/orders",
       "markdownUrl": "https://docs.scace.io/api/orders.md",
-      "approxTokens": 14233
+      "approxTokens": 14330
     },
     {
       "id": "api:payments",
@@ -965,7 +965,7 @@
       "endpointCount": 7,
       "url": "https://docs.scace.io/api/receipts",
       "markdownUrl": "https://docs.scace.io/api/receipts.md",
-      "approxTokens": 2743
+      "approxTokens": 2792
     },
     {
       "id": "api:invitations",
@@ -1088,6 +1088,18 @@
       "approxTokens": 4180
     },
     {
+      "id": "api:b2BSchedules",
+      "kind": "api-namespace",
+      "namespace": "b2BSchedules",
+      "title": "B2 BSchedules API Reference",
+      "category": "API Reference",
+      "summary": "9 endpoints via sdk.b2BSchedules",
+      "endpointCount": 9,
+      "url": "https://docs.scace.io/api/b2BSchedules",
+      "markdownUrl": "https://docs.scace.io/api/b2BSchedules.md",
+      "approxTokens": 8578
+    },
+    {
       "id": "api:engineering",
       "kind": "api-namespace",
       "namespace": "engineering",
@@ -1097,7 +1109,7 @@
       "endpointCount": 25,
       "url": "https://docs.scace.io/api/engineering",
       "markdownUrl": "https://docs.scace.io/api/engineering.md",
-      "approxTokens": 20966
+      "approxTokens": 20965
     },
     {
       "id": "api:production",
@@ -1105,11 +1117,23 @@
       "namespace": "production",
       "title": "Production Batches API Reference",
       "category": "Supply Chain & Production",
-      "summary": "37 endpoints via sdk.production",
-      "endpointCount": 37,
+      "summary": "38 endpoints via sdk.production",
+      "endpointCount": 38,
       "url": "https://docs.scace.io/api/production",
       "markdownUrl": "https://docs.scace.io/api/production.md",
-      "approxTokens": 30697
+      "approxTokens": 32233
+    },
+    {
+      "id": "api:productionTasks",
+      "kind": "api-namespace",
+      "namespace": "productionTasks",
+      "title": "Production Tasks API Reference",
+      "category": "API Reference",
+      "summary": "14 endpoints via sdk.productionTasks",
+      "endpointCount": 14,
+      "url": "https://docs.scace.io/api/productionTasks",
+      "markdownUrl": "https://docs.scace.io/api/productionTasks.md",
+      "approxTokens": 7603
     },
     {
       "id": "api:replenishment",
@@ -1313,7 +1337,7 @@
       "endpointCount": 20,
       "url": "https://docs.scace.io/api/variants",
       "markdownUrl": "https://docs.scace.io/api/variants.md",
-      "approxTokens": 26756
+      "approxTokens": 27796
     },
     {
       "id": "api:workItems",

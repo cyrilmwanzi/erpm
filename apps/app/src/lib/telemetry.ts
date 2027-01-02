@@ -114,6 +114,13 @@ function attachGlobalFallbackListeners(): void {
   globalListenersAttached = true;
 
   window.addEventListener('error', (event: ErrorEvent) => {
+    if (status.posthogEnabled) {
+      try {
+        posthog.startSessionRecording?.(true);
+      } catch {
+        // ignore session recording errors
+      }
+    }
     const err = event.error ?? new Error(event.message || 'Uncaught window error');
     captureAppError(err, {
       source: 'window.onerror',
@@ -130,6 +137,13 @@ function attachGlobalFallbackListeners(): void {
   });
 
   window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => {
+    if (status.posthogEnabled) {
+      try {
+        posthog.startSessionRecording?.(true);
+      } catch {
+        // ignore session recording errors
+      }
+    }
     captureAppError(event.reason, {
       source: 'window.unhandledrejection',
       skipSentry: status.sentryEnabled,
@@ -174,6 +188,7 @@ export function initTelemetry(router?: unknown, configOverride?: TelemetryConfig
       autocapture: true,
       capture_pageview: 'history_change',
       capture_pageleave: true,
+      disable_session_recording: true,
       person_profiles: 'identified_only',
       capture_exceptions: {
         capture_unhandled_errors: true,
@@ -221,14 +236,21 @@ export function captureAppError(error: unknown, context: ErrorCaptureContext = {
     });
   }
 
-  if (status.posthogEnabled && !context.skipPosthog) {
-    posthog.captureException(normalized, {
-      ...(context.source ? { source: context.source } : {}),
-      ...(context.componentStack ? { component_stack: context.componentStack } : {}),
-      ...(route ? { route } : {}),
-      ...context.tags,
-      ...context.extra,
-    });
+  if (status.posthogEnabled) {
+    try {
+      posthog.startSessionRecording?.(true);
+    } catch {
+      // ignore session recording errors
+    }
+    if (!context.skipPosthog) {
+      posthog.captureException(normalized, {
+        ...(context.source ? { source: context.source } : {}),
+        ...(context.componentStack ? { component_stack: context.componentStack } : {}),
+        ...(route ? { route } : {}),
+        ...context.tags,
+        ...context.extra,
+      });
+    }
   }
 
   return normalized;

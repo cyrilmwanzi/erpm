@@ -19,7 +19,7 @@ Fetch clean Markdown instead of HTML whenever possible:
 
 | Service | URL | Notes |
 | --- | --- | --- |
-| REST API | `https://api.scace.io` | Base URL for `/api/v1/*` and `@scace/sdk` (816 endpoints) |
+| REST API | `https://api.scace.io` | Base URL for `/api/v1/*` and `@scace/sdk` (840 endpoints) |
 | MCP Server | `https://api.scace.io/mcp` | Streamable HTTP JSON-RPC 2.0 (protocol `2025-03-26`) |
 | Auth Portal | `https://auth.scace.io` | OAuth 2.1 PKCE consent, Device Code, Passkeys & SSO |
 | ERP Web App | `https://app.scace.io` | Organization dashboard, PATs, POS pairing, MCP policy |

@@ -13,24 +13,25 @@
 
 | Method | Path | SDK Method | Auth |
 | --- | --- | --- | --- |
-| GET | `/api/v1/kra/entitlement` | `sdk.kra.getEntitlement` | authenticated |
-| GET | `/api/v1/kra/config` | `sdk.kra.getConfig` | authenticated |
-| PUT | `/api/v1/kra/config` | `sdk.kra.upsertConfig` | authenticated |
-| PUT | `/api/v1/kra/branches` | `sdk.kra.upsertBranches` | authenticated |
-| POST | `/api/v1/kra/initialize` | `sdk.kra.initializeAndTest` | authenticated |
-| POST | `/api/v1/kra/test` | `sdk.kra.testConnection` | authenticated |
-| POST | `/api/v1/kra/items/:itemId/sync` | `sdk.kra.syncItem` | authenticated |
-| POST | `/api/v1/kra/items/sync-pending` | `sdk.kra.syncPendingItems` | authenticated |
-| GET | `/api/v1/kra/submissions` | `sdk.kra.listSubmissions` | authenticated |
-| POST | `/api/v1/kra/submissions/:submissionId/retry` | `sdk.kra.retrySubmission` | authenticated |
-| POST | `/api/v1/kra/submissions/retry-pending` | `sdk.kra.retryAllPending` | authenticated |
+| GET | `/api/v1/kra/entitlement` | `sdk.kra.getEntitlement` | organization |
+| GET | `/api/v1/kra/config` | `sdk.kra.getConfig` | organization |
+| PUT | `/api/v1/kra/config` | `sdk.kra.upsertConfig` | organization |
+| PUT | `/api/v1/kra/branches` | `sdk.kra.upsertBranches` | organization |
+| POST | `/api/v1/kra/initialize` | `sdk.kra.initializeAndTest` | organization |
+| POST | `/api/v1/kra/test` | `sdk.kra.testConnection` | organization |
+| POST | `/api/v1/kra/items/:itemId/sync` | `sdk.kra.syncItem` | organization |
+| POST | `/api/v1/kra/items/sync-pending` | `sdk.kra.syncPendingItems` | organization |
+| GET | `/api/v1/kra/submissions` | `sdk.kra.listSubmissions` | organization |
+| POST | `/api/v1/kra/submissions/:submissionId/retry` | `sdk.kra.retrySubmission` | organization |
+| POST | `/api/v1/kra/submissions/retry-pending` | `sdk.kra.retryAllPending` | organization |
 
 ## GET /api/v1/kra/entitlement
 
 ### Get Entitlement
 
 - SDK Method: `sdk.kra.getEntitlement`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[read]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Response Fields
@@ -39,13 +40,13 @@
 | --- | --- | --- | --- |
 | `platformAllowed` | `boolean` | yes | - |
 | `reason` | `string` | yes | nullable |
-| `availabilityMode` | `unknown` | yes | - |
+| `availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
 | `planCode` | `string` | yes | - |
 | `planName` | `string` | yes | - |
 | `planAllowsKra` | `boolean` | yes | - |
-| `allowedProviders` | `unknown[]` | yes | - |
-| `defaultProvider` | `unknown` | yes | - |
-| `defaultEnvironment` | `unknown` | yes | - |
+| `allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
 | `allowOrgCustomRest` | `boolean` | yes | - |
 
 #### TypeScript SDK Example
@@ -58,7 +59,8 @@ const result = await sdk.kra.getEntitlement();
 
 ```bash
 curl -X GET "https://api.scace.io/api/v1/kra/entitlement" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
 ## GET /api/v1/kra/config
@@ -66,43 +68,69 @@ curl -X GET "https://api.scace.io/api/v1/kra/entitlement" \
 ### Get Config
 
 - SDK Method: `sdk.kra.getConfig`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[read]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Response Fields
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `entitlement` | `unknown` | yes | - |
-| `config` | `{ id: unknown; organizationId: unknown; isEnabled: unknown; provider: unknown; environment: unknown; failureMode: unknown; autoSyncItems:...` | yes | nullable |
-| `config.id` | `unknown` | yes | - |
-| `config.organizationId` | `unknown` | yes | - |
-| `config.isEnabled` | `unknown` | yes | - |
-| `config.provider` | `unknown` | yes | - |
-| `config.environment` | `unknown` | yes | - |
-| `config.failureMode` | `unknown` | yes | - |
-| `config.autoSyncItems` | `unknown` | yes | - |
-| `config.autoSyncStock` | `unknown` | yes | - |
-| `config.kraPin` | `unknown` | yes | - |
-| `config.taxpayerName` | `unknown` | yes | - |
-| `config.defaultBranchId` | `unknown` | yes | - |
-| `config.deviceSerialNumber` | `unknown` | yes | - |
+| `entitlement` | `{ platformAllowed: boolean; reason: null \| string; availabilityMode: "ALL_ORGS" \| "PLAN_GATED"; planCode: string; planName: string; planA...` | yes | - |
+| `entitlement.platformAllowed` | `boolean` | yes | - |
+| `entitlement.reason` | `string` | yes | nullable |
+| `entitlement.availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
+| `entitlement.planCode` | `string` | yes | - |
+| `entitlement.planName` | `string` | yes | - |
+| `entitlement.planAllowsKra` | `boolean` | yes | - |
+| `entitlement.allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `entitlement.defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `entitlement.defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `entitlement.allowOrgCustomRest` | `boolean` | yes | - |
+| `config` | `{ id: string; organizationId: string; isEnabled: boolean; provider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; environment: "PRODUCTION"...` | yes | nullable |
+| `config.id` | `string` | yes | - |
+| `config.organizationId` | `string` | yes | - |
+| `config.isEnabled` | `boolean` | yes | - |
+| `config.provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `config.environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `config.failureMode` | `"ASYNC_RETRY" \| "STRICT_BLOCK"` | yes | enum: ASYNC_RETRY, STRICT_BLOCK |
+| `config.autoSyncItems` | `boolean` | yes | - |
+| `config.autoSyncStock` | `boolean` | yes | - |
+| `config.kraPin` | `string` | yes | nullable |
+| `config.taxpayerName` | `string` | yes | nullable |
+| `config.defaultBranchId` | `string` | yes | - |
+| `config.deviceSerialNumber` | `string` | yes | nullable |
 | `config.hasCmcKey` | `boolean` | yes | - |
 | `config.maskedCmcKey` | `string` | yes | nullable |
 | `config.hasApiKey` | `boolean` | yes | - |
 | `config.maskedApiKey` | `string` | yes | nullable |
 | `config.hasApiSecret` | `boolean` | yes | - |
 | `config.maskedApiSecret` | `string` | yes | nullable |
-| `config.customEndpointUrl` | `unknown` | yes | - |
+| `config.customEndpointUrl` | `string` | yes | nullable |
 | `config.hasCustomWebhookSecret` | `boolean` | yes | - |
 | `config.maskedCustomWebhookSecret` | `string` | yes | nullable |
-| `config.lastInitializedAt` | `unknown` | yes | - |
-| `config.lastConnectionTestAt` | `unknown` | yes | - |
-| `config.lastConnectionStatus` | `unknown` | yes | - |
-| `config.lastConnectionError` | `unknown` | yes | - |
-| `config.createdAt` | `unknown` | yes | - |
-| `config.updatedAt` | `unknown` | yes | - |
-| `branches` | `unknown` | yes | - |
+| `config.lastInitializedAt` | `string` | yes | nullable |
+| `config.lastConnectionTestAt` | `string` | yes | nullable |
+| `config.lastConnectionStatus` | `string` | yes | nullable |
+| `config.lastConnectionError` | `string` | yes | nullable |
+| `config.createdAt` | `string` | yes | - |
+| `config.updatedAt` | `string` | yes | - |
+| `branches` | `({ id: string; locationId: null \| string; locationName: null \| string; locationCode: null \| string; branchId: string; branchName: null \| ...` | yes | - |
+| `branches.id` | `string` | yes | - |
+| `branches.locationId` | `string` | yes | nullable |
+| `branches.locationName` | `string` | yes | nullable |
+| `branches.locationCode` | `string` | yes | nullable |
+| `branches.branchId` | `string` | yes | - |
+| `branches.branchName` | `string` | yes | nullable |
+| `branches.deviceSerialNumber` | `string` | yes | nullable |
+| `branches.sdcId` | `string` | yes | nullable |
+| `branches.mrcNo` | `string` | yes | nullable |
+| `branches.hasCmcKey` | `boolean` | yes | - |
+| `branches.maskedCmcKey` | `string` | yes | nullable |
+| `branches.lastInvoiceSequence` | `number` | yes | - |
+| `branches.lastReceiptSequence` | `number` | yes | - |
+| `branches.isInitialized` | `boolean` | yes | - |
+| `branches.lastInitializedAt` | `string` | yes | nullable |
 | `stats` | `{ fiscalized: number; pending: number; failed: number; total: number; }` | yes | - |
 | `stats.fiscalized` | `number` | yes | - |
 | `stats.pending` | `number` | yes | - |
@@ -119,7 +147,8 @@ const result = await sdk.kra.getConfig();
 
 ```bash
 curl -X GET "https://api.scace.io/api/v1/kra/config" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
 ## PUT /api/v1/kra/config
@@ -127,7 +156,8 @@ curl -X GET "https://api.scace.io/api/v1/kra/config" \
 ### Upsert Config
 
 - SDK Method: `sdk.kra.upsertConfig`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[configure]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Request Body (optional)
@@ -135,9 +165,9 @@ curl -X GET "https://api.scace.io/api/v1/kra/config" \
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `isEnabled` | `boolean` | no | - |
-| `provider` | `unknown` | no | - |
-| `environment` | `unknown` | no | - |
-| `failureMode` | `unknown` | no | - |
+| `provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | no | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `environment` | `"PRODUCTION" \| "SANDBOX"` | no | enum: PRODUCTION, SANDBOX |
+| `failureMode` | `"ASYNC_RETRY" \| "STRICT_BLOCK"` | no | enum: ASYNC_RETRY, STRICT_BLOCK |
 | `autoSyncItems` | `boolean` | no | - |
 | `autoSyncStock` | `boolean` | no | - |
 | `kraPin` | `string` | no | nullable |
@@ -154,36 +184,61 @@ curl -X GET "https://api.scace.io/api/v1/kra/config" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `entitlement` | `unknown` | yes | - |
-| `config` | `{ id: unknown; organizationId: unknown; isEnabled: unknown; provider: unknown; environment: unknown; failureMode: unknown; autoSyncItems:...` | yes | nullable |
-| `config.id` | `unknown` | yes | - |
-| `config.organizationId` | `unknown` | yes | - |
-| `config.isEnabled` | `unknown` | yes | - |
-| `config.provider` | `unknown` | yes | - |
-| `config.environment` | `unknown` | yes | - |
-| `config.failureMode` | `unknown` | yes | - |
-| `config.autoSyncItems` | `unknown` | yes | - |
-| `config.autoSyncStock` | `unknown` | yes | - |
-| `config.kraPin` | `unknown` | yes | - |
-| `config.taxpayerName` | `unknown` | yes | - |
-| `config.defaultBranchId` | `unknown` | yes | - |
-| `config.deviceSerialNumber` | `unknown` | yes | - |
+| `entitlement` | `{ platformAllowed: boolean; reason: null \| string; availabilityMode: "ALL_ORGS" \| "PLAN_GATED"; planCode: string; planName: string; planA...` | yes | - |
+| `entitlement.platformAllowed` | `boolean` | yes | - |
+| `entitlement.reason` | `string` | yes | nullable |
+| `entitlement.availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
+| `entitlement.planCode` | `string` | yes | - |
+| `entitlement.planName` | `string` | yes | - |
+| `entitlement.planAllowsKra` | `boolean` | yes | - |
+| `entitlement.allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `entitlement.defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `entitlement.defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `entitlement.allowOrgCustomRest` | `boolean` | yes | - |
+| `config` | `{ id: string; organizationId: string; isEnabled: boolean; provider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; environment: "PRODUCTION"...` | yes | nullable |
+| `config.id` | `string` | yes | - |
+| `config.organizationId` | `string` | yes | - |
+| `config.isEnabled` | `boolean` | yes | - |
+| `config.provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `config.environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `config.failureMode` | `"ASYNC_RETRY" \| "STRICT_BLOCK"` | yes | enum: ASYNC_RETRY, STRICT_BLOCK |
+| `config.autoSyncItems` | `boolean` | yes | - |
+| `config.autoSyncStock` | `boolean` | yes | - |
+| `config.kraPin` | `string` | yes | nullable |
+| `config.taxpayerName` | `string` | yes | nullable |
+| `config.defaultBranchId` | `string` | yes | - |
+| `config.deviceSerialNumber` | `string` | yes | nullable |
 | `config.hasCmcKey` | `boolean` | yes | - |
 | `config.maskedCmcKey` | `string` | yes | nullable |
 | `config.hasApiKey` | `boolean` | yes | - |
 | `config.maskedApiKey` | `string` | yes | nullable |
 | `config.hasApiSecret` | `boolean` | yes | - |
 | `config.maskedApiSecret` | `string` | yes | nullable |
-| `config.customEndpointUrl` | `unknown` | yes | - |
+| `config.customEndpointUrl` | `string` | yes | nullable |
 | `config.hasCustomWebhookSecret` | `boolean` | yes | - |
 | `config.maskedCustomWebhookSecret` | `string` | yes | nullable |
-| `config.lastInitializedAt` | `unknown` | yes | - |
-| `config.lastConnectionTestAt` | `unknown` | yes | - |
-| `config.lastConnectionStatus` | `unknown` | yes | - |
-| `config.lastConnectionError` | `unknown` | yes | - |
-| `config.createdAt` | `unknown` | yes | - |
-| `config.updatedAt` | `unknown` | yes | - |
-| `branches` | `unknown` | yes | - |
+| `config.lastInitializedAt` | `string` | yes | nullable |
+| `config.lastConnectionTestAt` | `string` | yes | nullable |
+| `config.lastConnectionStatus` | `string` | yes | nullable |
+| `config.lastConnectionError` | `string` | yes | nullable |
+| `config.createdAt` | `string` | yes | - |
+| `config.updatedAt` | `string` | yes | - |
+| `branches` | `({ id: string; locationId: null \| string; locationName: null \| string; locationCode: null \| string; branchId: string; branchName: null \| ...` | yes | - |
+| `branches.id` | `string` | yes | - |
+| `branches.locationId` | `string` | yes | nullable |
+| `branches.locationName` | `string` | yes | nullable |
+| `branches.locationCode` | `string` | yes | nullable |
+| `branches.branchId` | `string` | yes | - |
+| `branches.branchName` | `string` | yes | nullable |
+| `branches.deviceSerialNumber` | `string` | yes | nullable |
+| `branches.sdcId` | `string` | yes | nullable |
+| `branches.mrcNo` | `string` | yes | nullable |
+| `branches.hasCmcKey` | `boolean` | yes | - |
+| `branches.maskedCmcKey` | `string` | yes | nullable |
+| `branches.lastInvoiceSequence` | `number` | yes | - |
+| `branches.lastReceiptSequence` | `number` | yes | - |
+| `branches.isInitialized` | `boolean` | yes | - |
+| `branches.lastInitializedAt` | `string` | yes | nullable |
 | `stats` | `{ fiscalized: number; pending: number; failed: number; total: number; }` | yes | - |
 | `stats.fiscalized` | `number` | yes | - |
 | `stats.pending` | `number` | yes | - |
@@ -195,9 +250,9 @@ curl -X GET "https://api.scace.io/api/v1/kra/config" \
 ```ts
 const result = await sdk.kra.upsertConfig({
   "isEnabled": true,
-  "provider": "string",
-  "environment": "string",
-  "failureMode": "string",
+  "provider": "CUSTOM_REST",
+  "environment": "PRODUCTION",
+  "failureMode": "ASYNC_RETRY",
   "autoSyncItems": true
 });
 ```
@@ -207,12 +262,13 @@ const result = await sdk.kra.upsertConfig({
 ```bash
 curl -X PUT "https://api.scace.io/api/v1/kra/config" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
   -H "Content-Type: application/json" \
   -d '{
   "isEnabled": true,
-  "provider": "string",
-  "environment": "string",
-  "failureMode": "string",
+  "provider": "CUSTOM_REST",
+  "environment": "PRODUCTION",
+  "failureMode": "ASYNC_RETRY",
   "autoSyncItems": true
 }'
 ```
@@ -222,7 +278,8 @@ curl -X PUT "https://api.scace.io/api/v1/kra/config" \
 ### Upsert Branches
 
 - SDK Method: `sdk.kra.upsertBranches`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[configure]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Request Body
@@ -240,36 +297,61 @@ curl -X PUT "https://api.scace.io/api/v1/kra/config" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `entitlement` | `unknown` | yes | - |
-| `config` | `{ id: unknown; organizationId: unknown; isEnabled: unknown; provider: unknown; environment: unknown; failureMode: unknown; autoSyncItems:...` | yes | nullable |
-| `config.id` | `unknown` | yes | - |
-| `config.organizationId` | `unknown` | yes | - |
-| `config.isEnabled` | `unknown` | yes | - |
-| `config.provider` | `unknown` | yes | - |
-| `config.environment` | `unknown` | yes | - |
-| `config.failureMode` | `unknown` | yes | - |
-| `config.autoSyncItems` | `unknown` | yes | - |
-| `config.autoSyncStock` | `unknown` | yes | - |
-| `config.kraPin` | `unknown` | yes | - |
-| `config.taxpayerName` | `unknown` | yes | - |
-| `config.defaultBranchId` | `unknown` | yes | - |
-| `config.deviceSerialNumber` | `unknown` | yes | - |
+| `entitlement` | `{ platformAllowed: boolean; reason: null \| string; availabilityMode: "ALL_ORGS" \| "PLAN_GATED"; planCode: string; planName: string; planA...` | yes | - |
+| `entitlement.platformAllowed` | `boolean` | yes | - |
+| `entitlement.reason` | `string` | yes | nullable |
+| `entitlement.availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
+| `entitlement.planCode` | `string` | yes | - |
+| `entitlement.planName` | `string` | yes | - |
+| `entitlement.planAllowsKra` | `boolean` | yes | - |
+| `entitlement.allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `entitlement.defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `entitlement.defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `entitlement.allowOrgCustomRest` | `boolean` | yes | - |
+| `config` | `{ id: string; organizationId: string; isEnabled: boolean; provider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; environment: "PRODUCTION"...` | yes | nullable |
+| `config.id` | `string` | yes | - |
+| `config.organizationId` | `string` | yes | - |
+| `config.isEnabled` | `boolean` | yes | - |
+| `config.provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `config.environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `config.failureMode` | `"ASYNC_RETRY" \| "STRICT_BLOCK"` | yes | enum: ASYNC_RETRY, STRICT_BLOCK |
+| `config.autoSyncItems` | `boolean` | yes | - |
+| `config.autoSyncStock` | `boolean` | yes | - |
+| `config.kraPin` | `string` | yes | nullable |
+| `config.taxpayerName` | `string` | yes | nullable |
+| `config.defaultBranchId` | `string` | yes | - |
+| `config.deviceSerialNumber` | `string` | yes | nullable |
 | `config.hasCmcKey` | `boolean` | yes | - |
 | `config.maskedCmcKey` | `string` | yes | nullable |
 | `config.hasApiKey` | `boolean` | yes | - |
 | `config.maskedApiKey` | `string` | yes | nullable |
 | `config.hasApiSecret` | `boolean` | yes | - |
 | `config.maskedApiSecret` | `string` | yes | nullable |
-| `config.customEndpointUrl` | `unknown` | yes | - |
+| `config.customEndpointUrl` | `string` | yes | nullable |
 | `config.hasCustomWebhookSecret` | `boolean` | yes | - |
 | `config.maskedCustomWebhookSecret` | `string` | yes | nullable |
-| `config.lastInitializedAt` | `unknown` | yes | - |
-| `config.lastConnectionTestAt` | `unknown` | yes | - |
-| `config.lastConnectionStatus` | `unknown` | yes | - |
-| `config.lastConnectionError` | `unknown` | yes | - |
-| `config.createdAt` | `unknown` | yes | - |
-| `config.updatedAt` | `unknown` | yes | - |
-| `branches` | `unknown` | yes | - |
+| `config.lastInitializedAt` | `string` | yes | nullable |
+| `config.lastConnectionTestAt` | `string` | yes | nullable |
+| `config.lastConnectionStatus` | `string` | yes | nullable |
+| `config.lastConnectionError` | `string` | yes | nullable |
+| `config.createdAt` | `string` | yes | - |
+| `config.updatedAt` | `string` | yes | - |
+| `branches` | `({ id: string; locationId: null \| string; locationName: null \| string; locationCode: null \| string; branchId: string; branchName: null \| ...` | yes | - |
+| `branches.id` | `string` | yes | - |
+| `branches.locationId` | `string` | yes | nullable |
+| `branches.locationName` | `string` | yes | nullable |
+| `branches.locationCode` | `string` | yes | nullable |
+| `branches.branchId` | `string` | yes | - |
+| `branches.branchName` | `string` | yes | nullable |
+| `branches.deviceSerialNumber` | `string` | yes | nullable |
+| `branches.sdcId` | `string` | yes | nullable |
+| `branches.mrcNo` | `string` | yes | nullable |
+| `branches.hasCmcKey` | `boolean` | yes | - |
+| `branches.maskedCmcKey` | `string` | yes | nullable |
+| `branches.lastInvoiceSequence` | `number` | yes | - |
+| `branches.lastReceiptSequence` | `number` | yes | - |
+| `branches.isInitialized` | `boolean` | yes | - |
+| `branches.lastInitializedAt` | `string` | yes | nullable |
 | `stats` | `{ fiscalized: number; pending: number; failed: number; total: number; }` | yes | - |
 | `stats.fiscalized` | `number` | yes | - |
 | `stats.pending` | `number` | yes | - |
@@ -289,6 +371,7 @@ const result = await sdk.kra.upsertBranches({
 ```bash
 curl -X PUT "https://api.scace.io/api/v1/kra/branches" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
   -H "Content-Type: application/json" \
   -d '{
   "branches": "string"
@@ -300,7 +383,8 @@ curl -X PUT "https://api.scace.io/api/v1/kra/branches" \
 ### Initialize And Test
 
 - SDK Method: `sdk.kra.initializeAndTest`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[configure]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Request Body (optional)
@@ -314,8 +398,8 @@ curl -X PUT "https://api.scace.io/api/v1/kra/branches" \
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `ok` | `boolean` | yes | - |
-| `provider` | `unknown` | yes | - |
-| `environment` | `unknown` | yes | - |
+| `provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
 | `mode` | `"live" \| "sandbox_simulated"` | yes | enum: live, sandbox_simulated |
 | `branchId` | `string` | yes | - |
 | `sdcId` | `string` | yes | - |
@@ -335,6 +419,7 @@ const result = await sdk.kra.initializeAndTest({
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/initialize" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
   -H "Content-Type: application/json" \
   -d '{
   "branchId": "branch_01J9XYZ"
@@ -346,7 +431,8 @@ curl -X POST "https://api.scace.io/api/v1/kra/initialize" \
 ### Test Connection
 
 - SDK Method: `sdk.kra.testConnection`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[configure]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Request Body (optional)
@@ -360,8 +446,8 @@ curl -X POST "https://api.scace.io/api/v1/kra/initialize" \
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `ok` | `boolean` | yes | - |
-| `provider` | `unknown` | yes | - |
-| `environment` | `unknown` | yes | - |
+| `provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
 | `mode` | `"live" \| "sandbox_simulated"` | yes | enum: live, sandbox_simulated |
 | `branchId` | `string` | yes | - |
 | `sdcId` | `string` | yes | - |
@@ -381,6 +467,7 @@ const result = await sdk.kra.testConnection({
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/test" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
   -H "Content-Type: application/json" \
   -d '{
   "branchId": "branch_01J9XYZ"
@@ -392,7 +479,8 @@ curl -X POST "https://api.scace.io/api/v1/kra/test" \
 ### Sync Item
 
 - SDK Method: `sdk.kra.syncItem`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[sync]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Path Parameters
@@ -405,9 +493,68 @@ curl -X POST "https://api.scace.io/api/v1/kra/test" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `item` | `unknown` | yes | - |
-| `submission` | `{ status: unknown; provider: null \| string; environment: null \| string; cuInvoiceNumber: null \| string; sdcId: null \| string; mrcNo: null...` | yes | nullable |
-| `submission.status` | `unknown` | yes | - |
+| `item` | `{ id: string; organizationId: string; sku: string; name: string; description: null \| string; type: "CONSUMABLE" \| "MERCH" \| "RAW_MATERIAL...` | yes | - |
+| `item.id` | `string` | yes | - |
+| `item.organizationId` | `string` | yes | - |
+| `item.sku` | `string` | yes | - |
+| `item.name` | `string` | yes | - |
+| `item.description` | `string` | yes | nullable |
+| `item.type` | `"CONSUMABLE" \| "MERCH" \| "RAW_MATERIAL" \| "SELLABLE" \| "SERVICE"` | yes | enum: CONSUMABLE, MERCH, RAW_MATERIAL, SELLABLE, SERVICE |
+| `item.status` | `"ACTIVE" \| "ARCHIVED" \| "DRAFT"` | yes | enum: ACTIVE, ARCHIVED, DRAFT |
+| `item.unitOfMeasure` | `string` | yes | - |
+| `item.baseUnitId` | `string` | yes | nullable |
+| `item.defaultPurchaseUnitId` | `string` | yes | nullable |
+| `item.defaultSalesUnitId` | `string` | yes | nullable |
+| `item.defaultProductionUnitId` | `string` | yes | nullable |
+| `item.currency` | `string` | yes | - |
+| `item.salePriceCents` | `number` | yes | - |
+| `item.costPriceCents` | `number` | yes | - |
+| `item.trackInventory` | `boolean` | yes | - |
+| `item.allowNegativeStock` | `boolean` | yes | - |
+| `item.reorderPoint` | `number` | yes | nullable |
+| `item.targetStockQty` | `number` | yes | nullable |
+| `item.trackExpiry` | `boolean` | yes | - |
+| `item.shelfLifeDays` | `number` | yes | nullable |
+| `item.expiryWarningDays` | `number` | yes | nullable |
+| `item.expiryCriticalDays` | `number` | yes | nullable |
+| `item.lotAllocationStrategy` | `"FEFO" \| "FIFO" \| "MANUAL"` | yes | enum: FEFO, FIFO, MANUAL |
+| `item.isBundle` | `boolean` | yes | - |
+| `item.variantKind` | `"STANDARD" \| "TEMPLATE" \| "VARIANT"` | yes | enum: STANDARD, TEMPLATE, VARIANT |
+| `item.parentItemId` | `string` | yes | nullable |
+| `item.variantKey` | `string` | yes | nullable |
+| `item.inheritParentPricing` | `boolean` | yes | - |
+| `item.salePriceOverrideCents` | `number` | yes | nullable |
+| `item.costPriceOverrideCents` | `number` | yes | nullable |
+| `item.barcode` | `string` | yes | nullable |
+| `item.imageUrl` | `string` | yes | nullable |
+| `item.weightGrams` | `number` | yes | nullable |
+| `item.lengthMm` | `number` | yes | nullable |
+| `item.widthMm` | `number` | yes | nullable |
+| `item.heightMm` | `number` | yes | nullable |
+| `item.shippingClass` | `string` | yes | nullable |
+| `item.visibleInPos` | `boolean` | yes | - |
+| `item.visibleInB2b` | `boolean` | yes | - |
+| `item.visibleOnline` | `boolean` | yes | - |
+| `item.tags` | `string[]` | yes | - |
+| `item.metadata` | `JsonValue` | yes | - |
+| `item.version` | `number` | yes | - |
+| `item.createdByUserId` | `string` | yes | nullable |
+| `item.updatedByUserId` | `string` | yes | nullable |
+| `item.archivedAt` | `string` | yes | nullable |
+| `item.archivedByUserId` | `string` | yes | nullable |
+| `item.createdAt` | `string` | yes | - |
+| `item.updatedAt` | `string` | yes | - |
+| `item.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `item.kraItemClassCode` | `string` | yes | nullable |
+| `item.kraItemTypeCode` | `string` | yes | nullable |
+| `item.kraPackagingUnitCode` | `string` | yes | nullable |
+| `item.kraQuantityUnitCode` | `string` | yes | nullable |
+| `item.kraOriginNationCode` | `string` | yes | nullable |
+| `item.kraRegisteredItemCode` | `string` | yes | nullable |
+| `item.kraLastSyncedAt` | `string` | yes | nullable |
+| `item.kraLastSyncError` | `string` | yes | nullable |
+| `submission` | `{ status: "FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"; provider: null \| stri...` | yes | nullable |
+| `submission.status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
 | `submission.provider` | `string` | yes | nullable |
 | `submission.environment` | `string` | yes | nullable |
 | `submission.cuInvoiceNumber` | `string` | yes | nullable |
@@ -432,7 +579,8 @@ const result = await sdk.kra.syncItem("itemId");
 
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/items/{itemId}/sync" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
 ## POST /api/v1/kra/items/sync-pending
@@ -440,7 +588,8 @@ curl -X POST "https://api.scace.io/api/v1/kra/items/{itemId}/sync" \
 ### Sync Pending Items
 
 - SDK Method: `sdk.kra.syncPendingItems`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[sync]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Request Body (optional)
@@ -474,6 +623,7 @@ const result = await sdk.kra.syncPendingItems({
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/items/sync-pending" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
   -H "Content-Type: application/json" \
   -d '{
   "limit": 25
@@ -485,15 +635,16 @@ curl -X POST "https://api.scace.io/api/v1/kra/items/sync-pending" \
 ### List Submissions
 
 - SDK Method: `sdk.kra.listSubmissions`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[read]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Query Parameters
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `documentType` | `unknown` | no | - |
-| `status` | `unknown` | no | - |
+| `documentType` | `"CREDIT_NOTE_INVOICE_VOID" \| "CREDIT_NOTE_RECEIPT_REFUND" \| "ITEM_REGISTRATION" \| "POS_RECEIPT" \| "SALES_INVOICE" \| "STOCK_MOVEMENT"` | no | enum: CREDIT_NOTE_INVOICE_VOID, CREDIT_NOTE_RECEIPT_REFUND, ITEM_REGISTRATION, POS_RECEIPT, SALES_INVOICE, STOCK_MOVEMENT |
+| `status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | no | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
 | `search` | `string` | no | - |
 | `limit` | `number` | no | - |
 | `cursor` | `string` | no | - |
@@ -502,8 +653,45 @@ curl -X POST "https://api.scace.io/api/v1/kra/items/sync-pending" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `items` | `unknown` | yes | - |
-| `nextCursor` | `unknown` | yes | - |
+| `items` | `({ id: string; organizationId: string; kraConfigurationId: null \| string; salesInvoiceId: null \| string; paymentReceiptId: null \| string;...` | yes | - |
+| `items.id` | `string` | yes | - |
+| `items.organizationId` | `string` | yes | - |
+| `items.kraConfigurationId` | `string` | yes | nullable |
+| `items.salesInvoiceId` | `string` | yes | nullable |
+| `items.paymentReceiptId` | `string` | yes | nullable |
+| `items.documentType` | `"CREDIT_NOTE_INVOICE_VOID" \| "CREDIT_NOTE_RECEIPT_REFUND" \| "ITEM_REGISTRATION" \| "POS_RECEIPT" \| "SALES_INVOICE" \| "STOCK_MOVEMENT"` | yes | enum: CREDIT_NOTE_INVOICE_VOID, CREDIT_NOTE_RECEIPT_REFUND, ITEM_REGISTRATION, POS_RECEIPT, SALES_INVOICE, STOCK_MOVEMENT |
+| `items.entityType` | `string` | yes | - |
+| `items.entityId` | `string` | yes | - |
+| `items.documentNumber` | `string` | yes | nullable |
+| `items.provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `items.environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `items.status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
+| `items.idempotencyKey` | `string` | yes | - |
+| `items.branchId` | `string` | yes | - |
+| `items.currency` | `string` | yes | - |
+| `items.subtotalCents` | `number` | yes | - |
+| `items.taxCents` | `number` | yes | - |
+| `items.totalCents` | `number` | yes | - |
+| `items.cuInvoiceNumber` | `string` | yes | nullable |
+| `items.sdcId` | `string` | yes | nullable |
+| `items.mrcNo` | `string` | yes | nullable |
+| `items.internalData` | `string` | yes | nullable |
+| `items.receiptSignature` | `string` | yes | nullable |
+| `items.qrCodePayload` | `string` | yes | nullable |
+| `items.verificationUrl` | `string` | yes | nullable |
+| `items.originalCuInvoiceNo` | `string` | yes | nullable |
+| `items.requestPayload` | `JsonValue` | yes | - |
+| `items.responsePayload` | `JsonValue` | yes | - |
+| `items.attemptCount` | `number` | yes | - |
+| `items.maxAttempts` | `number` | yes | - |
+| `items.nextRetryAt` | `string` | yes | nullable |
+| `items.lastErrorCode` | `string` | yes | nullable |
+| `items.lastErrorMessage` | `string` | yes | nullable |
+| `items.fiscalizedAt` | `string` | yes | nullable |
+| `items.createdByUserId` | `string` | yes | nullable |
+| `items.createdAt` | `string` | yes | - |
+| `items.updatedAt` | `string` | yes | - |
+| `nextCursor` | `string` | yes | nullable |
 
 #### TypeScript SDK Example
 
@@ -515,7 +703,8 @@ const result = await sdk.kra.listSubmissions({});
 
 ```bash
 curl -X GET "https://api.scace.io/api/v1/kra/submissions" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
 ## POST /api/v1/kra/submissions/:submissionId/retry
@@ -523,7 +712,8 @@ curl -X GET "https://api.scace.io/api/v1/kra/submissions" \
 ### Retry Submission
 
 - SDK Method: `sdk.kra.retrySubmission`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[retry]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Path Parameters
@@ -532,11 +722,47 @@ curl -X GET "https://api.scace.io/api/v1/kra/submissions" \
 | --- | --- |
 | `submissionId` | `string` |
 
-#### Response Type
+#### Response Fields
 
-```ts
-unknown
-```
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | `string` | yes | - |
+| `organizationId` | `string` | yes | - |
+| `kraConfigurationId` | `string` | yes | nullable |
+| `salesInvoiceId` | `string` | yes | nullable |
+| `paymentReceiptId` | `string` | yes | nullable |
+| `documentType` | `"CREDIT_NOTE_INVOICE_VOID" \| "CREDIT_NOTE_RECEIPT_REFUND" \| "ITEM_REGISTRATION" \| "POS_RECEIPT" \| "SALES_INVOICE" \| "STOCK_MOVEMENT"` | yes | enum: CREDIT_NOTE_INVOICE_VOID, CREDIT_NOTE_RECEIPT_REFUND, ITEM_REGISTRATION, POS_RECEIPT, SALES_INVOICE, STOCK_MOVEMENT |
+| `entityType` | `string` | yes | - |
+| `entityId` | `string` | yes | - |
+| `documentNumber` | `string` | yes | nullable |
+| `provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
+| `idempotencyKey` | `string` | yes | - |
+| `branchId` | `string` | yes | - |
+| `currency` | `string` | yes | - |
+| `subtotalCents` | `number` | yes | - |
+| `taxCents` | `number` | yes | - |
+| `totalCents` | `number` | yes | - |
+| `cuInvoiceNumber` | `string` | yes | nullable |
+| `sdcId` | `string` | yes | nullable |
+| `mrcNo` | `string` | yes | nullable |
+| `internalData` | `string` | yes | nullable |
+| `receiptSignature` | `string` | yes | nullable |
+| `qrCodePayload` | `string` | yes | nullable |
+| `verificationUrl` | `string` | yes | nullable |
+| `originalCuInvoiceNo` | `string` | yes | nullable |
+| `requestPayload` | `JsonValue` | yes | - |
+| `responsePayload` | `JsonValue` | yes | - |
+| `attemptCount` | `number` | yes | - |
+| `maxAttempts` | `number` | yes | - |
+| `nextRetryAt` | `string` | yes | nullable |
+| `lastErrorCode` | `string` | yes | nullable |
+| `lastErrorMessage` | `string` | yes | nullable |
+| `fiscalizedAt` | `string` | yes | nullable |
+| `createdByUserId` | `string` | yes | nullable |
+| `createdAt` | `string` | yes | - |
+| `updatedAt` | `string` | yes | - |
 
 #### TypeScript SDK Example
 
@@ -548,7 +774,8 @@ const result = await sdk.kra.retrySubmission("submissionId");
 
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/submissions/{submissionId}/retry" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
 ## POST /api/v1/kra/submissions/retry-pending
@@ -556,14 +783,15 @@ curl -X POST "https://api.scace.io/api/v1/kra/submissions/{submissionId}/retry" 
 ### Retry All Pending
 
 - SDK Method: `sdk.kra.retryAllPending`
-- Auth Mode: `authenticated`
+- Auth Mode: `organization`
+- Required Permissions: `kra:[retry]`
 - Controller: `KraController` (`apps/api/src/kra/kra.controller.ts`)
 
 #### Response Fields
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `attempted` | `unknown` | yes | - |
+| `attempted` | `number` | yes | - |
 | `fiscalized` | `number` | yes | - |
 | `remaining` | `number` | yes | - |
 
@@ -577,5 +805,6 @@ const result = await sdk.kra.retryAllPending();
 
 ```bash
 curl -X POST "https://api.scace.io/api/v1/kra/submissions/retry-pending" \
-  -H "Authorization: Bearer $SCACE_TOKEN"
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID"
 ```

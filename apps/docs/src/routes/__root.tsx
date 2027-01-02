@@ -16,22 +16,35 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Scace Docs — User Guides, MCP, POS Setup & API Reference" },
+      { title: "Scace Docs — User Guides, MCP, POS & API Reference" },
       {
         name: "description",
         content:
           "Official Scace documentation for workspace operators, MCP AI integrations, POS terminal pairing, M-Pesa billing, and the REST API at api.scace.io.",
       },
       {
-        name: "robots",
-        content: "index, follow, max-snippet:-1, max-image-preview:large",
+        name: "keywords",
+        content:
+          "Scace Docs, Scace ERP, REST API reference, @scace/sdk, MCP Server, Model Context Protocol, POS hardware setup, inventory management, agentic development",
       },
+      { name: "author", content: "Scace Technologies" },
+      {
+        name: "robots",
+        content: "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
+      },
+      {
+        name: "googlebot",
+        content: "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1",
+      },
+      { name: "theme-color", content: "#090d16" },
+      { name: "application-name", content: "Scace Docs" },
+      { name: "apple-mobile-web-app-title", content: "Scace Docs" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Scace Documentation" },
       { property: "og:locale", content: "en_US" },
       {
         property: "og:title",
-        content: "Scace Docs — User Guides, MCP, POS Setup & API Reference",
+        content: "Scace Docs — User Guides, MCP, POS & API Reference",
       },
       {
         property: "og:description",
@@ -40,10 +53,17 @@ export const Route = createRootRoute({
       },
       { property: "og:url", content: "https://docs.scace.io" },
       { property: "og:image", content: "https://docs.scace.io/og-scace-docs.jpg" },
+      { property: "og:image:secure_url", content: "https://docs.scace.io/og-scace-docs.jpg" },
+      { property: "og:image:type", content: "image/jpeg" },
+      { property: "og:image:width", content: "1376" },
+      { property: "og:image:height", content: "768" },
+      { property: "og:image:alt", content: "Scace Documentation" },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:site", content: "@ScacePlatform" },
+      { name: "twitter:creator", content: "@ScacePlatform" },
       {
         name: "twitter:title",
-        content: "Scace Docs — User Guides, MCP, POS Setup & API Reference",
+        content: "Scace Docs — User Guides, MCP, POS & API Reference",
       },
       {
         name: "twitter:description",
@@ -51,8 +71,10 @@ export const Route = createRootRoute({
           "Official Scace documentation for workspace operators, MCP AI integrations, POS terminal pairing, and the REST API.",
       },
       { name: "twitter:image", content: "https://docs.scace.io/og-scace-docs.jpg" },
+      { name: "twitter:image:alt", content: "Scace Documentation" },
     ],
     links: [
+      { rel: "canonical", href: "https://docs.scace.io" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico" },
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "icon", type: "image/png", sizes: "16x16", href: "/favicon-16x16.png" },

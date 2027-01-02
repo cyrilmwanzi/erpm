@@ -17,6 +17,7 @@ const posthogMocks = vi.hoisted(() => ({
   capture: vi.fn(),
   register: vi.fn(),
   addExceptionStep: vi.fn(),
+  startSessionRecording: vi.fn(),
 }));
 
 vi.mock('@sentry/react', async () => {
@@ -99,6 +100,7 @@ describe('PostHog and Sentry telemetry wiring', () => {
       'phc_test_123456',
       expect.objectContaining({
         api_host: 'https://us.i.posthog.com',
+        disable_session_recording: true,
         capture_exceptions: expect.objectContaining({
           capture_unhandled_errors: true,
           capture_unhandled_rejections: true,
@@ -136,6 +138,21 @@ describe('PostHog and Sentry telemetry wiring', () => {
       err,
       expect.objectContaining({ source: 'workspace_storage.write', branch: 'BR-EWR-01' }),
     );
+    expect(posthogMocks.startSessionRecording).toHaveBeenCalledWith(true);
+  });
+
+  it('only starts PostHog session recording when errors occur and not during standard usage', () => {
+    initTelemetry(undefined, {
+      posthogKey: 'phc_test_123456',
+    });
+
+    // On initial configuration and regular events, recording is not started
+    expect(posthogMocks.startSessionRecording).not.toHaveBeenCalled();
+
+    // Triggering an app error starts session recording
+    captureAppError(new Error('Payment gateway timeout'), { source: 'checkout' });
+    expect(posthogMocks.startSessionRecording).toHaveBeenCalledTimes(1);
+    expect(posthogMocks.startSessionRecording).toHaveBeenCalledWith(true);
   });
 
   it('catches React render errors in AppErrorBoundary and forwards component stack to PostHog', () => {
@@ -161,6 +178,7 @@ describe('PostHog and Sentry telemetry wiring', () => {
         component_stack: expect.any(String),
       }),
     );
+    expect(posthogMocks.startSessionRecording).toHaveBeenCalledWith(true);
 
     consoleSpy.mockRestore();
   });

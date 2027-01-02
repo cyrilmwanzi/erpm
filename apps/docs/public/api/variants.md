@@ -502,6 +502,15 @@ curl -X PATCH "https://api.scace.io/api/v1/variants/options/{optionId}/values/{v
 | `template.archivedByUserId` | `string` | yes | nullable |
 | `template.createdAt` | `string` | yes | - |
 | `template.updatedAt` | `string` | yes | - |
+| `template.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `template.kraItemClassCode` | `string` | yes | nullable |
+| `template.kraItemTypeCode` | `string` | yes | nullable |
+| `template.kraPackagingUnitCode` | `string` | yes | nullable |
+| `template.kraQuantityUnitCode` | `string` | yes | nullable |
+| `template.kraOriginNationCode` | `string` | yes | nullable |
+| `template.kraRegisteredItemCode` | `string` | yes | nullable |
+| `template.kraLastSyncedAt` | `string` | yes | nullable |
+| `template.kraLastSyncError` | `string` | yes | nullable |
 | `revision` | `{ id: string; organizationId: string; itemId: string; version: number; action: "ARCHIVED" \| "CREATED" \| "RESTORED" \| "UPDATED"; changes: ...` | yes | - |
 | `revision.id` | `string` | yes | - |
 | `revision.organizationId` | `string` | yes | - |
@@ -640,6 +649,15 @@ curl -X POST "https://api.scace.io/api/v1/variants/templates" \
 | `template.archivedByUserId` | `string` | yes | nullable |
 | `template.createdAt` | `string` | yes | - |
 | `template.updatedAt` | `string` | yes | - |
+| `template.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `template.kraItemClassCode` | `string` | yes | nullable |
+| `template.kraItemTypeCode` | `string` | yes | nullable |
+| `template.kraPackagingUnitCode` | `string` | yes | nullable |
+| `template.kraQuantityUnitCode` | `string` | yes | nullable |
+| `template.kraOriginNationCode` | `string` | yes | nullable |
+| `template.kraRegisteredItemCode` | `string` | yes | nullable |
+| `template.kraLastSyncedAt` | `string` | yes | nullable |
+| `template.kraLastSyncError` | `string` | yes | nullable |
 | `templateOptions` | `(({ allowedValues: ({ optionValue: JsonValue; } & { id: JsonValue; organizationId: JsonValue; templateOptionId: JsonValue; optionValueId:...` | yes | - |
 | `generatedMatrix` | `{ organizationId: string; templateId: string; createdCount: number; existingSkippedCount: number; conflictSkippedCount: number; createdVa...` | yes | nullable |
 | `generatedMatrix.organizationId` | `string` | yes | - |
@@ -752,6 +770,15 @@ curl -X POST "https://api.scace.io/api/v1/variants/templates/{itemId}/promote" \
 | `templates.archivedByUserId` | `string` | yes | nullable |
 | `templates.createdAt` | `string` | yes | - |
 | `templates.updatedAt` | `string` | yes | - |
+| `templates.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `templates.kraItemClassCode` | `string` | yes | nullable |
+| `templates.kraItemTypeCode` | `string` | yes | nullable |
+| `templates.kraPackagingUnitCode` | `string` | yes | nullable |
+| `templates.kraQuantityUnitCode` | `string` | yes | nullable |
+| `templates.kraOriginNationCode` | `string` | yes | nullable |
+| `templates.kraRegisteredItemCode` | `string` | yes | nullable |
+| `templates.kraLastSyncedAt` | `string` | yes | nullable |
+| `templates.kraLastSyncError` | `string` | yes | nullable |
 | `templates.variantCount` | `number` | yes | - |
 | `templates.activeVariantCount` | `number` | yes | - |
 | `templates.stockSummary` | `{ totalOnHandQty: number; totalReservedQty: number; totalAvailableQty: number; }` | yes | - |
@@ -859,6 +886,15 @@ curl -X GET "https://api.scace.io/api/v1/variants/templates" \
 | `template.archivedByUserId` | `string` | yes | nullable |
 | `template.createdAt` | `string` | yes | - |
 | `template.updatedAt` | `string` | yes | - |
+| `template.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `template.kraItemClassCode` | `string` | yes | nullable |
+| `template.kraItemTypeCode` | `string` | yes | nullable |
+| `template.kraPackagingUnitCode` | `string` | yes | nullable |
+| `template.kraQuantityUnitCode` | `string` | yes | nullable |
+| `template.kraOriginNationCode` | `string` | yes | nullable |
+| `template.kraRegisteredItemCode` | `string` | yes | nullable |
+| `template.kraLastSyncedAt` | `string` | yes | nullable |
+| `template.kraLastSyncError` | `string` | yes | nullable |
 | `template.addonGroups` | `({ id: string; code: string; name: string; description: null \| string; selectionMode: "MULTIPLE" \| "SINGLE"; minSelections: number; maxSe...` | yes | - |
 | `template.addonGroups.id` | `string` | yes | - |
 | `template.addonGroups.code` | `string` | yes | - |
@@ -980,6 +1016,15 @@ curl -X GET "https://api.scace.io/api/v1/variants/templates" \
 | `template.variants.archivedByUserId` | `string` | yes | nullable |
 | `template.variants.createdAt` | `string` | yes | - |
 | `template.variants.updatedAt` | `string` | yes | - |
+| `template.variants.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `template.variants.kraItemClassCode` | `string` | yes | nullable |
+| `template.variants.kraItemTypeCode` | `string` | yes | nullable |
+| `template.variants.kraPackagingUnitCode` | `string` | yes | nullable |
+| `template.variants.kraQuantityUnitCode` | `string` | yes | nullable |
+| `template.variants.kraOriginNationCode` | `string` | yes | nullable |
+| `template.variants.kraRegisteredItemCode` | `string` | yes | nullable |
+| `template.variants.kraLastSyncedAt` | `string` | yes | nullable |
+| `template.variants.kraLastSyncError` | `string` | yes | nullable |
 | `template.variants.effectivePricing` | `{ inheritParentPricing: boolean; templateBaseSaleCents: number; templateBaseCostCents: number; templateBaseWeightGrams: null \| number; sa...` | yes | - |
 | `template.variants.effectivePricing.inheritParentPricing` | `boolean` | yes | - |
 | `template.variants.effectivePricing.templateBaseSaleCents` | `number` | yes | - |
@@ -1566,6 +1611,15 @@ curl -X POST "https://api.scace.io/api/v1/variants/templates/{templateId}/varian
 | `variants.archivedByUserId` | `string` | yes | nullable |
 | `variants.createdAt` | `string` | yes | - |
 | `variants.updatedAt` | `string` | yes | - |
+| `variants.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `variants.kraItemClassCode` | `string` | yes | nullable |
+| `variants.kraItemTypeCode` | `string` | yes | nullable |
+| `variants.kraPackagingUnitCode` | `string` | yes | nullable |
+| `variants.kraQuantityUnitCode` | `string` | yes | nullable |
+| `variants.kraOriginNationCode` | `string` | yes | nullable |
+| `variants.kraRegisteredItemCode` | `string` | yes | nullable |
+| `variants.kraLastSyncedAt` | `string` | yes | nullable |
+| `variants.kraLastSyncError` | `string` | yes | nullable |
 
 #### TypeScript SDK Example
 
@@ -1757,6 +1811,15 @@ curl -X POST "https://api.scace.io/api/v1/variants/templates/{templateId}/recalc
 | `variant.archivedByUserId` | `string` | yes | nullable |
 | `variant.createdAt` | `string` | yes | - |
 | `variant.updatedAt` | `string` | yes | - |
+| `variant.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `variant.kraItemClassCode` | `string` | yes | nullable |
+| `variant.kraItemTypeCode` | `string` | yes | nullable |
+| `variant.kraPackagingUnitCode` | `string` | yes | nullable |
+| `variant.kraQuantityUnitCode` | `string` | yes | nullable |
+| `variant.kraOriginNationCode` | `string` | yes | nullable |
+| `variant.kraRegisteredItemCode` | `string` | yes | nullable |
+| `variant.kraLastSyncedAt` | `string` | yes | nullable |
+| `variant.kraLastSyncError` | `string` | yes | nullable |
 | `variant.addonGroups` | `({ id: string; code: string; name: string; description: null \| string; selectionMode: "MULTIPLE" \| "SINGLE"; minSelections: number; maxSe...` | yes | - |
 | `variant.addonGroups.id` | `string` | yes | - |
 | `variant.addonGroups.code` | `string` | yes | - |

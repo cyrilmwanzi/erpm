@@ -17,12 +17,21 @@ import { buildDocsHead } from "../lib/seo.js";
 export const Route = createFileRoute("/")({
   head: () =>
     buildDocsHead({
-      title: "Scace Docs — User Guides, MCP, POS Setup & API Reference",
+      title: "Scace Docs — User Guides, MCP, POS & API Reference",
       description:
-        "Official Scace documentation for workspace operations, MCP AI integrations at api.scace.io/mcp, POS hardware pairing, and REST API reference.",
+        "Official Scace documentation for workspace operators, MCP AI integrations at api.scace.io/mcp, POS hardware pairing, and REST API reference.",
       pathname: "/",
       ogType: "website",
       schemaType: "WebSite",
+      keywords: [
+        "Scace documentation",
+        "Scace ERP",
+        "MCP AI integration",
+        "POS terminal pairing",
+        "REST API reference",
+        "agentic development",
+        "inventory workflows",
+      ],
     }),
   component: DocsHomePage,
 });

@@ -87,7 +87,11 @@ export function resolveDocsExampleBaseUrl(): string {
 
 export function resolveDocsSiteUrl(): string {
   const cfg = getDocsRuntimeConfig();
-  return cfg.docsUrl || DEFAULT_DOCS_URL;
+  if (cfg.docsUrl) return cfg.docsUrl;
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return DEFAULT_DOCS_URL;
 }
 
 export function resolveAuthPortalUrl(): string {

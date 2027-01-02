@@ -15,16 +15,49 @@ export function SearchModal() {
   const index = useMemo(() => buildSearchIndex(), []);
 
   const results = useMemo<SearchEntry[]>(() => {
-    const trimmed = query.trim().toLowerCase();
-    if (!trimmed) {
+    const rawTrimmed = query.trim().toLowerCase();
+    if (!rawTrimmed) {
       return index
         .filter((item) => !item.hash || item.kind === "endpoint")
         .slice(0, 14);
     }
-    const tokens = trimmed.split(/\s+/).filter(Boolean);
-    return index
-      .filter((entry) => tokens.every((tok) => entry.keywords.includes(tok)))
-      .slice(0, 24);
+
+    // Support common phonetic/typo variations (e.g., 'serch' -> 'search')
+    const normalized = rawTrimmed.replace(/\bserch\b/g, "search");
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+
+    const scored: { entry: SearchEntry; score: number }[] = [];
+
+    for (const entry of index) {
+      const lowerTitle = entry.title.toLowerCase();
+      const lowerSub = entry.subtitle.toLowerCase();
+      const kw = entry.keywords;
+
+      const matchesAll = tokens.every(
+        (tok) =>
+          lowerTitle.includes(tok) ||
+          lowerSub.includes(tok) ||
+          kw.includes(tok),
+      );
+
+      if (!matchesAll) continue;
+
+      let score = 0;
+      if (lowerTitle === normalized) score += 120;
+      else if (lowerTitle.startsWith(normalized)) score += 60;
+      else if (lowerTitle.includes(normalized)) score += 30;
+
+      if (lowerSub.includes(normalized)) score += 20;
+
+      // Prioritize top-level guides and direct endpoints over small anchor hashes
+      if (entry.kind === "guide" && !entry.hash) score += 15;
+      if (entry.kind === "endpoint") score += 10;
+
+      scored.push({ entry, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((s) => s.entry).slice(0, 24);
   }, [index, query]);
 
   useEffect(() => {

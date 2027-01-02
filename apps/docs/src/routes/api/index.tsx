@@ -14,11 +14,20 @@ export const Route = createFileRoute("/api/")({
   head: () =>
     buildDocsHead({
       title: "Scace API Reference — REST Endpoints & @scace/sdk",
-      description: `Browse ${API_CATALOG.endpointCount} Scace REST API endpoints across ${API_CATALOG.namespaces.length} @scace/sdk namespaces on https://api.scace.io with live schemas and Try-It requests.`,
+      description: `Browse ${API_CATALOG.endpointCount} Scace REST API endpoints across ${API_CATALOG.namespaces.length} @scace/sdk namespaces on api.scace.io with live schemas and interactive playground.`,
       pathname: "/api",
       ogType: "website",
-      schemaType: "CollectionPage",
+      schemaType: "APIReference",
       sectionName: "API Reference",
+      keywords: [
+        "Scace API",
+        "Scace API reference",
+        "REST API endpoints",
+        "@scace/sdk",
+        "MCP server endpoints",
+        "ERP integration API",
+        "OpenAPI 3.1",
+      ],
       breadcrumbs: [
         { name: "Docs", pathname: "/" },
         { name: "API Reference", pathname: "/api" },

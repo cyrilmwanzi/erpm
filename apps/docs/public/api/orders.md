@@ -196,8 +196,8 @@
 | `receipt.issuedAt` | `string` | yes | - |
 | `receipt.issuedByUserId` | `string` | yes | nullable |
 | `receipt.createdAt` | `string` | yes | - |
-| `kraFiscal` | `{ status: unknown; provider: null \| string; environment: null \| string; cuInvoiceNumber: null \| string; sdcId: null \| string; mrcNo: null...` | yes | nullable |
-| `kraFiscal.status` | `unknown` | yes | - |
+| `kraFiscal` | `{ status: "FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"; provider: null \| stri...` | yes | nullable |
+| `kraFiscal.status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
 | `kraFiscal.provider` | `string` | yes | nullable |
 | `kraFiscal.environment` | `string` | yes | nullable |
 | `kraFiscal.cuInvoiceNumber` | `string` | yes | nullable |
@@ -1033,8 +1033,8 @@ curl -X POST "https://api.scace.io/api/v1/orders/{orderId}/cancel" \
 | `createdAt` | `string` | yes | - |
 | `updatedAt` | `string` | yes | - |
 | `balanceDueCents` | `number` | yes | - |
-| `kraFiscal` | `{ status: unknown; provider: null \| string; environment: null \| string; cuInvoiceNumber: null \| string; sdcId: null \| string; mrcNo: null...` | yes | nullable |
-| `kraFiscal.status` | `unknown` | yes | - |
+| `kraFiscal` | `{ status: "FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"; provider: null \| stri...` | yes | nullable |
+| `kraFiscal.status` | `"FAILED_PERMANENT" \| "FAILED_RETRYABLE" \| "FISCALIZED" \| "PENDING" \| "QUEUED" \| "SKIPPED" \| "SUBMITTING"` | yes | enum: FAILED_PERMANENT, FAILED_RETRYABLE, FISCALIZED, PENDING, QUEUED, SKIPPED, SUBMITTING |
 | `kraFiscal.provider` | `string` | yes | nullable |
 | `kraFiscal.environment` | `string` | yes | nullable |
 | `kraFiscal.cuInvoiceNumber` | `string` | yes | nullable |

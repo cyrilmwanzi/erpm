@@ -18,20 +18,31 @@ export const Route = createFileRoute("/api/$namespace")({
     const group = getNamespaceBySlug(params.namespace);
     if (!group) {
       return buildDocsHead({
-        title: "API Namespace Not Found — Scace API Reference",
+        title: "API Namespace Not Found — Scace Docs",
         description:
-          "Browse all Scace REST API namespaces and typed @scace/sdk endpoints for https://api.scace.io.",
+          "Browse all Scace REST API namespaces and typed @scace/sdk endpoints for api.scace.io.",
         pathname: `/api/${params.namespace}`,
       });
     }
 
+    const title = `${group.title} API Reference | Scace Docs`;
+    const description = `Explore ${group.endpointCount} ${group.title} endpoints in Scace API (${group.category}) on api.scace.io with typed schemas, cURL, and @scace/sdk examples.`.slice(0, 158);
+
     return buildDocsHead({
-      title: `${group.title} API Reference — Scace API`,
-      description: `Explore ${group.endpointCount} ${group.title} endpoints in Scace API (${group.category}) on https://api.scace.io via sdk.${group.namespace} or cURL.`,
+      title,
+      description,
       pathname: `/api/${group.slug}`,
       ogType: "article",
-      schemaType: "TechArticle",
+      schemaType: "APIReference",
       sectionName: group.category,
+      keywords: [
+        group.title,
+        `${group.title} API`,
+        group.category,
+        `sdk.${group.namespace}`,
+        "Scace API reference",
+        "REST endpoint",
+      ],
       breadcrumbs: [
         { name: "Docs", pathname: "/" },
         { name: "API Reference", pathname: "/api" },

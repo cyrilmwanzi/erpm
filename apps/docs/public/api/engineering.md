@@ -270,12 +270,12 @@ curl -X PATCH "https://api.scace.io/api/v1/production/work-centers/{workCenterId
 | `standardOverheadCents` | `number` | no | - |
 | `notes` | `string` | no | nullable |
 | `activate` | `boolean` | no | - |
-| `lines` | `({ lineNumber?: number; componentItemId: string; packId?: null \| string; unitId?: null \| string; quantity: number; quantityDecimal?: null...` | yes | - |
+| `lines` | `({ lineNumber?: number; componentItemId: string; packId?: null \| string; unitId?: null \| string; quantity?: number; quantityDecimal?: nul...` | yes | - |
 | `lines.lineNumber` | `number` | no | - |
 | `lines.componentItemId` | `string` | yes | - |
 | `lines.packId` | `string` | no | nullable |
 | `lines.unitId` | `string` | no | nullable |
-| `lines.quantity` | `number` | yes | - |
+| `lines.quantity` | `number` | no | - |
 | `lines.quantityDecimal` | `string \| number` | no | nullable |
 | `lines.scrapBps` | `number` | no | - |
 | `lines.issueMethod` | `"BACKFLUSH" \| "MANUAL"` | no | enum: BACKFLUSH, MANUAL |
@@ -287,7 +287,7 @@ curl -X PATCH "https://api.scace.io/api/v1/production/work-centers/{workCenterId
 #### Response Type
 
 ```ts
-({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; }) & ({ id: string; organizationId: string; bomId: string; lineNumber: number; componentItemId: string; packId: null | string; unitsPerPack: number; unitId: null | string; c...
+({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; unit: null | { allowDecimals: JsonValue; code: JsonValue; decimalPlaces: JsonValue; dimension: JsonValue; id: JsonValue; name: JsonValue; symbol: JsonValue; }; }) & ({ id: s...
 ```
 
 #### TypeScript SDK Example
@@ -379,7 +379,7 @@ curl -X GET "https://api.scace.io/api/v1/production/boms" \
 #### Response Type
 
 ```ts
-({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; }) & ({ id: string; organizationId: string; bomId: string; lineNumber: number; componentItemId: string; packId: null | string; unitsPerPack: number; unitId: null | string; c...
+({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; unit: null | { allowDecimals: JsonValue; code: JsonValue; decimalPlaces: JsonValue; dimension: JsonValue; id: JsonValue; name: JsonValue; symbol: JsonValue; }; }) & ({ id: s...
 ```
 
 #### TypeScript SDK Example
@@ -425,12 +425,12 @@ curl -X GET "https://api.scace.io/api/v1/production/boms/{bomId}" \
 | `effectiveTo` | `string` | no | nullable |
 | `standardOverheadCents` | `number` | no | - |
 | `notes` | `string` | no | nullable |
-| `lines` | `({ lineNumber?: number; componentItemId: string; packId?: null \| string; unitId?: null \| string; quantity: number; quantityDecimal?: null...` | no | - |
+| `lines` | `({ lineNumber?: number; componentItemId: string; packId?: null \| string; unitId?: null \| string; quantity?: number; quantityDecimal?: nul...` | no | - |
 | `lines.lineNumber` | `number` | no | - |
 | `lines.componentItemId` | `string` | yes | - |
 | `lines.packId` | `string` | no | nullable |
 | `lines.unitId` | `string` | no | nullable |
-| `lines.quantity` | `number` | yes | - |
+| `lines.quantity` | `number` | no | - |
 | `lines.quantityDecimal` | `string \| number` | no | nullable |
 | `lines.scrapBps` | `number` | no | - |
 | `lines.issueMethod` | `"BACKFLUSH" \| "MANUAL"` | no | enum: BACKFLUSH, MANUAL |
@@ -442,7 +442,7 @@ curl -X GET "https://api.scace.io/api/v1/production/boms/{bomId}" \
 #### Response Type
 
 ```ts
-({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; }) & ({ id: string; organizationId: string; bomId: string; lineNumber: number; componentItemId: string; packId: null | string; unitsPerPack: number; unitId: null | string; c...
+({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; unit: null | { allowDecimals: JsonValue; code: JsonValue; decimalPlaces: JsonValue; dimension: JsonValue; id: JsonValue; name: JsonValue; symbol: JsonValue; }; }) & ({ id: s...
 ```
 
 #### TypeScript SDK Example
@@ -498,7 +498,7 @@ curl -X PATCH "https://api.scace.io/api/v1/production/boms/{bomId}" \
 #### Response Type
 
 ```ts
-({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; }) & ({ id: string; organizationId: string; bomId: string; lineNumber: number; componentItemId: string; packId: null | string; unitsPerPack: number; unitId: null | string; c...
+({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; unit: null | { allowDecimals: JsonValue; code: JsonValue; decimalPlaces: JsonValue; dimension: JsonValue; id: JsonValue; name: JsonValue; symbol: JsonValue; }; }) & ({ id: s...
 ```
 
 #### TypeScript SDK Example
@@ -540,7 +540,7 @@ curl -X POST "https://api.scace.io/api/v1/production/boms/{bomId}/activate" \
 #### Response Type
 
 ```ts
-({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; }) & ({ id: string; organizationId: string; bomId: string; lineNumber: number; componentItemId: string; packId: null | string; unitsPerPack: number; unitId: null | string; c...
+({ item: { costPriceCents: number; id: string; name: string; sku: string; type: "CONSUMABLE" | "MERCH" | "RAW_MATERIAL" | "SELLABLE" | "SERVICE"; unitOfMeasure: string; }; lines: (({ componentItem: { costPriceCents: number; id: string; name: string; sku: string; type: JsonValue; unitOfMeasure: string; }; pack: null | { code: JsonValue; id: JsonValue; name: JsonValue; unitOfMeasure: JsonValue; unitsPerPack: JsonValue; }; unit: null | { allowDecimals: JsonValue; code: JsonValue; decimalPlaces: JsonValue; dimension: JsonValue; id: JsonValue; name: JsonValue; symbol: JsonValue; }; }) & ({ id: s...
 ```
 
 #### TypeScript SDK Example

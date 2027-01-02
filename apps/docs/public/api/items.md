@@ -58,7 +58,7 @@
 | `tags` | `string[]` | no | - |
 | `metadata` | `Record<string, unknown>` | no | nullable |
 | `reason` | `string` | no | - |
-| `kraTaxCode` | `unknown` | no | - |
+| `kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | no | enum: A, B, C, D, E |
 | `kraItemClassCode` | `string` | no | nullable |
 | `kraItemTypeCode` | `string` | no | nullable |
 | `kraPackagingUnitCode` | `string` | no | nullable |
@@ -120,6 +120,15 @@
 | `item.archivedByUserId` | `string` | yes | nullable |
 | `item.createdAt` | `string` | yes | - |
 | `item.updatedAt` | `string` | yes | - |
+| `item.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `item.kraItemClassCode` | `string` | yes | nullable |
+| `item.kraItemTypeCode` | `string` | yes | nullable |
+| `item.kraPackagingUnitCode` | `string` | yes | nullable |
+| `item.kraQuantityUnitCode` | `string` | yes | nullable |
+| `item.kraOriginNationCode` | `string` | yes | nullable |
+| `item.kraRegisteredItemCode` | `string` | yes | nullable |
+| `item.kraLastSyncedAt` | `string` | yes | nullable |
+| `item.kraLastSyncError` | `string` | yes | nullable |
 | `revision` | `{ id: string; organizationId: string; itemId: string; version: number; action: "ARCHIVED" \| "CREATED" \| "RESTORED" \| "UPDATED"; changes: ...` | yes | - |
 | `revision.id` | `string` | yes | - |
 | `revision.organizationId` | `string` | yes | - |
@@ -274,6 +283,15 @@ curl -X GET "https://api.scace.io/api/v1/items" \
 | `archivedByUserId` | `string` | yes | nullable |
 | `createdAt` | `string` | yes | - |
 | `updatedAt` | `string` | yes | - |
+| `kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `kraItemClassCode` | `string` | yes | nullable |
+| `kraItemTypeCode` | `string` | yes | nullable |
+| `kraPackagingUnitCode` | `string` | yes | nullable |
+| `kraQuantityUnitCode` | `string` | yes | nullable |
+| `kraOriginNationCode` | `string` | yes | nullable |
+| `kraRegisteredItemCode` | `string` | yes | nullable |
+| `kraLastSyncedAt` | `string` | yes | nullable |
+| `kraLastSyncError` | `string` | yes | nullable |
 | `parentItem` | `{ costPriceCents: number; id: string; name: string; salePriceCents: number; sku: string; variantKind: "STANDARD" \| "TEMPLATE" \| "VARIANT"; }` | yes | nullable |
 | `parentItem.costPriceCents` | `number` | yes | - |
 | `parentItem.id` | `string` | yes | - |
@@ -405,7 +423,7 @@ curl -X GET "https://api.scace.io/api/v1/items/{itemId}" \
 | `metadata` | `Record<string, unknown>` | no | nullable |
 | `expectedVersion` | `number` | no | - |
 | `reason` | `string` | no | - |
-| `kraTaxCode` | `unknown` | no | - |
+| `kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | no | enum: A, B, C, D, E |
 | `kraItemClassCode` | `string` | no | nullable |
 | `kraItemTypeCode` | `string` | no | nullable |
 | `kraPackagingUnitCode` | `string` | no | nullable |
@@ -467,6 +485,15 @@ curl -X GET "https://api.scace.io/api/v1/items/{itemId}" \
 | `item.archivedByUserId` | `string` | yes | nullable |
 | `item.createdAt` | `string` | yes | - |
 | `item.updatedAt` | `string` | yes | - |
+| `item.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `item.kraItemClassCode` | `string` | yes | nullable |
+| `item.kraItemTypeCode` | `string` | yes | nullable |
+| `item.kraPackagingUnitCode` | `string` | yes | nullable |
+| `item.kraQuantityUnitCode` | `string` | yes | nullable |
+| `item.kraOriginNationCode` | `string` | yes | nullable |
+| `item.kraRegisteredItemCode` | `string` | yes | nullable |
+| `item.kraLastSyncedAt` | `string` | yes | nullable |
+| `item.kraLastSyncError` | `string` | yes | nullable |
 | `revision` | `{ id: string; organizationId: string; itemId: string; version: number; action: "ARCHIVED" \| "CREATED" \| "RESTORED" \| "UPDATED"; changes: ...` | yes | nullable |
 | `revision.id` | `string` | yes | - |
 | `revision.organizationId` | `string` | yes | - |
@@ -583,6 +610,15 @@ curl -X PATCH "https://api.scace.io/api/v1/items/{itemId}" \
 | `item.archivedByUserId` | `string` | yes | nullable |
 | `item.createdAt` | `string` | yes | - |
 | `item.updatedAt` | `string` | yes | - |
+| `item.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `item.kraItemClassCode` | `string` | yes | nullable |
+| `item.kraItemTypeCode` | `string` | yes | nullable |
+| `item.kraPackagingUnitCode` | `string` | yes | nullable |
+| `item.kraQuantityUnitCode` | `string` | yes | nullable |
+| `item.kraOriginNationCode` | `string` | yes | nullable |
+| `item.kraRegisteredItemCode` | `string` | yes | nullable |
+| `item.kraLastSyncedAt` | `string` | yes | nullable |
+| `item.kraLastSyncError` | `string` | yes | nullable |
 | `revision` | `{ id: string; organizationId: string; itemId: string; version: number; action: "ARCHIVED" \| "CREATED" \| "RESTORED" \| "UPDATED"; changes: ...` | yes | - |
 | `revision.id` | `string` | yes | - |
 | `revision.organizationId` | `string` | yes | - |
@@ -691,6 +727,15 @@ curl -X POST "https://api.scace.io/api/v1/items/{itemId}/archive" \
 | `item.archivedByUserId` | `string` | yes | nullable |
 | `item.createdAt` | `string` | yes | - |
 | `item.updatedAt` | `string` | yes | - |
+| `item.kraTaxCode` | `"A" \| "B" \| "C" \| "D" \| "E"` | yes | enum: A, B, C, D, E |
+| `item.kraItemClassCode` | `string` | yes | nullable |
+| `item.kraItemTypeCode` | `string` | yes | nullable |
+| `item.kraPackagingUnitCode` | `string` | yes | nullable |
+| `item.kraQuantityUnitCode` | `string` | yes | nullable |
+| `item.kraOriginNationCode` | `string` | yes | nullable |
+| `item.kraRegisteredItemCode` | `string` | yes | nullable |
+| `item.kraLastSyncedAt` | `string` | yes | nullable |
+| `item.kraLastSyncError` | `string` | yes | nullable |
 | `revision` | `{ id: string; organizationId: string; itemId: string; version: number; action: "ARCHIVED" \| "CREATED" \| "RESTORED" \| "UPDATED"; changes: ...` | yes | - |
 | `revision.id` | `string` | yes | - |
 | `revision.organizationId` | `string` | yes | - |

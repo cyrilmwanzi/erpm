@@ -64,7 +64,7 @@
 - [Inter-Location Transfers & Packing Lists](https://docs.scace.io/docs/inventory-transfers.md): Approval-gated transfer requests, stock reservations, partial dispatch/receive with variance tracking, PDF/CSV packing lists, and MCP tools
 - [CustomerMates CRM](https://docs.scace.io/docs/customermates-crm.md): Single-instance auto-provisioning, BYO overrides, Docker setup, and webhooks
 
-## REST API Reference (816 endpoints / 74 namespaces)
+## REST API Reference (840 endpoints / 76 namespaces)
 
 - [API Directory (Markdown)](https://docs.scace.io/api.md)
 - [OpenAPI 3.1 Specification](https://docs.scace.io/openapi.json)

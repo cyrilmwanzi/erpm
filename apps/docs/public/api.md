@@ -1,6 +1,6 @@
 # Scace REST API Reference
 
-> Auto-generated from 69 NestJS controllers covering 816 endpoints across 74 @scace/sdk namespaces.
+> Auto-generated from 71 NestJS controllers covering 840 endpoints across 76 @scace/sdk namespaces.
 
 - Production API Base URL: https://api.scace.io
 - OpenAPI 3.1 Spec: https://docs.scace.io/openapi.json
@@ -24,6 +24,7 @@ export const sdk = createScaceClient({
 ## API Reference
 
 - [Addons](https://docs.scace.io/api/addons.md) (`sdk.addons`, 12 endpoints)
+- [B2 BSchedules](https://docs.scace.io/api/b2BSchedules.md) (`sdk.b2BSchedules`, 9 endpoints)
 - [Customer Po](https://docs.scace.io/api/customerPo.md) (`sdk.customerPo`, 7 endpoints)
 - [Erp Auth](https://docs.scace.io/api/erpAuth.md) (`sdk.erpAuth`, 3 endpoints)
 - [Kra](https://docs.scace.io/api/kra.md) (`sdk.kra`, 11 endpoints)
@@ -32,6 +33,7 @@ export const sdk = createScaceClient({
 - [Notifications](https://docs.scace.io/api/notifications.md) (`sdk.notifications`, 9 endpoints)
 - [Passkeys](https://docs.scace.io/api/passkeys.md) (`sdk.passkeys`, 8 endpoints)
 - [Platform Mpesa Webhook](https://docs.scace.io/api/platformMpesaWebhook.md) (`sdk.platformMpesaWebhook`, 1 endpoints)
+- [Production Tasks](https://docs.scace.io/api/productionTasks.md) (`sdk.productionTasks`, 14 endpoints)
 - [Public Storage Assets](https://docs.scace.io/api/publicStorageAssets.md) (`sdk.publicStorageAssets`, 1 endpoints)
 - [Repack Orders](https://docs.scace.io/api/repackOrders.md) (`sdk.repackOrders`, 2 endpoints)
 - [Replenishment](https://docs.scace.io/api/replenishment.md) (`sdk.replenishment`, 21 endpoints)
@@ -126,7 +128,7 @@ export const sdk = createScaceClient({
 
 - [BOM & Work Centers](https://docs.scace.io/api/engineering.md) (`sdk.engineering`, 25 endpoints)
 - [Goods Receiving](https://docs.scace.io/api/deliveries.md) (`sdk.deliveries`, 13 endpoints)
-- [Production Batches](https://docs.scace.io/api/production.md) (`sdk.production`, 37 endpoints)
+- [Production Batches](https://docs.scace.io/api/production.md) (`sdk.production`, 38 endpoints)
 - [Purchase Orders](https://docs.scace.io/api/purchaseOrders.md) (`sdk.purchaseOrders`, 10 endpoints)
 - [Suppliers](https://docs.scace.io/api/suppliers.md) (`sdk.suppliers`, 9 endpoints)
 - [Vendor Bills](https://docs.scace.io/api/vendorBills.md) (`sdk.vendorBills`, 7 endpoints)

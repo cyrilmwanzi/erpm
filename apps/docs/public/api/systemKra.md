@@ -32,21 +32,21 @@
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `availabilityMode` | `unknown` | yes | - |
-| `allowedProviders` | `unknown` | yes | - |
-| `effectiveAllowedProviders` | `unknown[]` | yes | - |
-| `defaultProvider` | `unknown` | yes | - |
-| `defaultEnvironment` | `unknown` | yes | - |
-| `allowOrgCustomRest` | `unknown` | yes | - |
+| `availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
+| `allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `effectiveAllowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `allowOrgCustomRest` | `boolean` | yes | - |
 | `hasPlatformApiKey` | `boolean` | yes | - |
 | `maskedPlatformApiKey` | `string` | yes | nullable |
-| `platformEtimsBaseUrl` | `unknown` | yes | - |
-| `platformDigitaxBaseUrl` | `unknown` | yes | - |
-| `platformCustomRestUrl` | `unknown` | yes | - |
-| `updatedAt` | `unknown` | yes | - |
-| `envConfig` | `{ enabledProviders: unknown[]; defaultProvider: unknown; defaultAvailability: "ALL_ORGS" \| "PLAN_GATED"; requestTimeoutMs: number; allowP...` | yes | - |
-| `envConfig.enabledProviders` | `unknown[]` | yes | - |
-| `envConfig.defaultProvider` | `unknown` | yes | - |
+| `platformEtimsBaseUrl` | `string` | yes | nullable |
+| `platformDigitaxBaseUrl` | `string` | yes | nullable |
+| `platformCustomRestUrl` | `string` | yes | nullable |
+| `updatedAt` | `string` | yes | - |
+| `envConfig` | `{ enabledProviders: ("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]; defaultProvider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; defaultA...` | yes | - |
+| `envConfig.enabledProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `envConfig.defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
 | `envConfig.defaultAvailability` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
 | `envConfig.requestTimeoutMs` | `number` | yes | - |
 | `envConfig.allowPrivateUrls` | `boolean` | yes | - |
@@ -83,10 +83,10 @@ curl -X GET "https://api.scace.io/api/v1/system/kra" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `availabilityMode` | `unknown` | no | - |
-| `allowedProviders` | `unknown[]` | no | - |
-| `defaultProvider` | `unknown` | no | - |
-| `defaultEnvironment` | `unknown` | no | - |
+| `availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | no | enum: ALL_ORGS, PLAN_GATED |
+| `allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | no | - |
+| `defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | no | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | no | enum: PRODUCTION, SANDBOX |
 | `platformApiKey` | `string` | no | nullable |
 | `platformEtimsBaseUrl` | `string` | no | nullable |
 | `platformDigitaxBaseUrl` | `string` | no | nullable |
@@ -97,21 +97,21 @@ curl -X GET "https://api.scace.io/api/v1/system/kra" \
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `availabilityMode` | `unknown` | yes | - |
-| `allowedProviders` | `unknown` | yes | - |
-| `effectiveAllowedProviders` | `unknown[]` | yes | - |
-| `defaultProvider` | `unknown` | yes | - |
-| `defaultEnvironment` | `unknown` | yes | - |
-| `allowOrgCustomRest` | `unknown` | yes | - |
+| `availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
+| `allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `effectiveAllowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `allowOrgCustomRest` | `boolean` | yes | - |
 | `hasPlatformApiKey` | `boolean` | yes | - |
 | `maskedPlatformApiKey` | `string` | yes | nullable |
-| `platformEtimsBaseUrl` | `unknown` | yes | - |
-| `platformDigitaxBaseUrl` | `unknown` | yes | - |
-| `platformCustomRestUrl` | `unknown` | yes | - |
-| `updatedAt` | `unknown` | yes | - |
-| `envConfig` | `{ enabledProviders: unknown[]; defaultProvider: unknown; defaultAvailability: "ALL_ORGS" \| "PLAN_GATED"; requestTimeoutMs: number; allowP...` | yes | - |
-| `envConfig.enabledProviders` | `unknown[]` | yes | - |
-| `envConfig.defaultProvider` | `unknown` | yes | - |
+| `platformEtimsBaseUrl` | `string` | yes | nullable |
+| `platformDigitaxBaseUrl` | `string` | yes | nullable |
+| `platformCustomRestUrl` | `string` | yes | nullable |
+| `updatedAt` | `string` | yes | - |
+| `envConfig` | `{ enabledProviders: ("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]; defaultProvider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; defaultA...` | yes | - |
+| `envConfig.enabledProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `envConfig.defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
 | `envConfig.defaultAvailability` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
 | `envConfig.requestTimeoutMs` | `number` | yes | - |
 | `envConfig.allowPrivateUrls` | `boolean` | yes | - |
@@ -127,12 +127,12 @@ curl -X GET "https://api.scace.io/api/v1/system/kra" \
 
 ```ts
 const result = await sdk.systemKra.upsertPlatformConfig({
-  "availabilityMode": "string",
+  "availabilityMode": "ALL_ORGS",
   "allowedProviders": [
-    "string"
+    "CUSTOM_REST"
   ],
-  "defaultProvider": "string",
-  "defaultEnvironment": "string",
+  "defaultProvider": "CUSTOM_REST",
+  "defaultEnvironment": "PRODUCTION",
   "platformApiKey": "string"
 });
 ```
@@ -144,12 +144,12 @@ curl -X PUT "https://api.scace.io/api/v1/system/kra" \
   -H "Authorization: Bearer $SCACE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-  "availabilityMode": "string",
+  "availabilityMode": "ALL_ORGS",
   "allowedProviders": [
-    "string"
+    "CUSTOM_REST"
   ],
-  "defaultProvider": "string",
-  "defaultEnvironment": "string",
+  "defaultProvider": "CUSTOM_REST",
+  "defaultEnvironment": "PRODUCTION",
   "platformApiKey": "string"
 }'
 ```
@@ -270,14 +270,14 @@ curl -X PUT "https://api.scace.io/api/v1/system/kra/plans/{planId}" \
 | `items.planCode` | `string` | yes | - |
 | `items.platformAllowed` | `boolean` | yes | - |
 | `items.overrideKraCompliance` | `boolean` | yes | nullable |
-| `items.orgConfig` | `{ isEnabled: unknown; provider: unknown; environment: unknown; failureMode: unknown; kraPin: unknown; lastConnectionStatus: unknown; last...` | yes | nullable |
-| `items.orgConfig.isEnabled` | `unknown` | yes | - |
-| `items.orgConfig.provider` | `unknown` | yes | - |
-| `items.orgConfig.environment` | `unknown` | yes | - |
-| `items.orgConfig.failureMode` | `unknown` | yes | - |
-| `items.orgConfig.kraPin` | `unknown` | yes | - |
-| `items.orgConfig.lastConnectionStatus` | `unknown` | yes | - |
-| `items.orgConfig.lastConnectionTestAt` | `unknown` | yes | - |
+| `items.orgConfig` | `{ isEnabled: boolean; provider: "CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"; environment: "PRODUCTION" \| "SANDBOX"; failureMode: "ASYNC_RE...` | yes | nullable |
+| `items.orgConfig.isEnabled` | `boolean` | yes | - |
+| `items.orgConfig.provider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `items.orgConfig.environment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
+| `items.orgConfig.failureMode` | `"ASYNC_RETRY" \| "STRICT_BLOCK"` | yes | enum: ASYNC_RETRY, STRICT_BLOCK |
+| `items.orgConfig.kraPin` | `string` | yes | nullable |
+| `items.orgConfig.lastConnectionStatus` | `string` | yes | nullable |
+| `items.orgConfig.lastConnectionTestAt` | `string` | yes | nullable |
 | `items.counts` | `{ fiscalized: number; pending: number; failed: number; }` | yes | - |
 | `items.counts.fiscalized` | `number` | yes | - |
 | `items.counts.pending` | `number` | yes | - |
@@ -324,13 +324,13 @@ curl -X GET "https://api.scace.io/api/v1/system/kra/organizations" \
 | --- | --- | --- | --- |
 | `platformAllowed` | `boolean` | yes | - |
 | `reason` | `string` | yes | nullable |
-| `availabilityMode` | `unknown` | yes | - |
+| `availabilityMode` | `"ALL_ORGS" \| "PLAN_GATED"` | yes | enum: ALL_ORGS, PLAN_GATED |
 | `planCode` | `string` | yes | - |
 | `planName` | `string` | yes | - |
 | `planAllowsKra` | `boolean` | yes | - |
-| `allowedProviders` | `unknown[]` | yes | - |
-| `defaultProvider` | `unknown` | yes | - |
-| `defaultEnvironment` | `unknown` | yes | - |
+| `allowedProviders` | `("CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS")[]` | yes | - |
+| `defaultProvider` | `"CUSTOM_REST" \| "DIGITAX" \| "DIRECT_ETIMS"` | yes | enum: CUSTOM_REST, DIGITAX, DIRECT_ETIMS |
+| `defaultEnvironment` | `"PRODUCTION" \| "SANDBOX"` | yes | enum: PRODUCTION, SANDBOX |
 | `allowOrgCustomRest` | `boolean` | yes | - |
 
 #### TypeScript SDK Example

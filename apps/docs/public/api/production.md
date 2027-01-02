@@ -1,6 +1,6 @@
 # Production Batches API Reference
 
-> Scace REST API namespace `sdk.production` (Supply Chain & Production) — 37 endpoints.
+> Scace REST API namespace `sdk.production` (Supply Chain & Production) — 38 endpoints.
 
 - Base URL: https://api.scace.io
 - SDK Namespace: `sdk.production`
@@ -35,6 +35,7 @@
 | POST | `/api/v1/production/batches/:batchId/cost-entries` | `sdk.production.addCostEntry` | organization |
 | POST | `/api/v1/production/batches/:batchId/close` | `sdk.production.closeBatch` | organization |
 | GET | `/api/v1/production/batches/:batchId/batch-record` | `sdk.production.getElectronicBatchRecord` | organization |
+| POST | `/api/v1/production/batches/check-availability` | `sdk.production.checkAvailability` | organization |
 | POST | `/api/v1/production/batches` | `sdk.production.createBatch` | organization |
 | GET | `/api/v1/production/batches` | `sdk.production.listBatches` | organization |
 | GET | `/api/v1/production/batches/:batchId` | `sdk.production.getBatch` | organization |
@@ -1480,6 +1481,11 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/close" \
 | `consumedLots.conversionFactorDecimal` | `string \| number` | yes | nullable |
 | `consumedLots.consumedQtyDecimal` | `string \| number` | yes | nullable |
 | `consumedLots.consumedBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumedLots.plannedBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumedLots.varianceBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumedLots.variancePercent` | `string \| number` | yes | nullable |
+| `consumedLots.varianceCostCents` | `number` | yes | nullable |
+| `consumedLots.varianceReason` | `string` | yes | nullable |
 | `consumedLots.packQty` | `number` | yes | - |
 | `consumedLots.looseBaseQty` | `number` | yes | - |
 | `consumedLots.consumedBaseQty` | `number` | yes | - |
@@ -1643,6 +1649,100 @@ curl -X GET "https://api.scace.io/api/v1/production/batches/{batchId}/batch-reco
   -H "X-Organization-Id: $SCACE_ORG_ID"
 ```
 
+## POST /api/v1/production/batches/check-availability
+
+### Check Availability
+
+- SDK Method: `sdk.production.checkAvailability`
+- Auth Mode: `organization`
+- Required Permissions: `production:[view]`
+- Billing Feature: `production`
+- Controller: `ProductionController` (`apps/api/src/production/production.controller.ts`)
+
+#### Request Body
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `locationId` | `string` | yes | - |
+| `bomId` | `string` | yes | - |
+| `plannedOutputQty` | `number` | no | - |
+| `plannedOutputQtyDecimal` | `string \| number` | no | nullable |
+
+#### Response Fields
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `ready` | `boolean` | yes | - |
+| `locationId` | `string` | yes | - |
+| `locationCode` | `string` | yes | - |
+| `bomId` | `string` | yes | nullable |
+| `plannedOutputQtyDecimal` | `string` | yes | - |
+| `scaleFactorDecimal` | `string` | yes | - |
+| `shortages` | `({ itemId: string; sku: string; name: string; locationId: string; locationCode: string; unitId: null \| string; unitSymbol: string; baseUn...` | yes | - |
+| `shortages.itemId` | `string` | yes | - |
+| `shortages.sku` | `string` | yes | - |
+| `shortages.name` | `string` | yes | - |
+| `shortages.locationId` | `string` | yes | - |
+| `shortages.locationCode` | `string` | yes | - |
+| `shortages.unitId` | `string` | yes | nullable |
+| `shortages.unitSymbol` | `string` | yes | - |
+| `shortages.baseUnitSymbol` | `string` | yes | - |
+| `shortages.conversionFactorDecimal` | `string` | yes | - |
+| `shortages.requiredQtyDecimal` | `string` | yes | - |
+| `shortages.requiredBaseQtyDecimal` | `string` | yes | - |
+| `shortages.scrapAllowanceBaseQtyDecimal` | `string` | yes | - |
+| `shortages.availableBaseQtyDecimal` | `string` | yes | - |
+| `shortages.shortageBaseQtyDecimal` | `string` | yes | - |
+| `shortages.shortageQtyDecimal` | `string` | yes | - |
+| `shortages.bomLineId` | `string` | yes | nullable |
+| `shortages.allowNegativeStock` | `boolean` | yes | - |
+| `shortages.trackInventory` | `boolean` | yes | - |
+| `items` | `({ bomLineId: string; itemId: string; sku: string; name: string; unitId: null \| string; unitSymbol: string; baseUnitSymbol: string; conve...` | yes | - |
+| `items.bomLineId` | `string` | yes | - |
+| `items.itemId` | `string` | yes | - |
+| `items.sku` | `string` | yes | - |
+| `items.name` | `string` | yes | - |
+| `items.unitId` | `string` | yes | nullable |
+| `items.unitSymbol` | `string` | yes | - |
+| `items.baseUnitSymbol` | `string` | yes | - |
+| `items.conversionFactorDecimal` | `string` | yes | - |
+| `items.netRequiredBaseQtyDecimal` | `string` | yes | - |
+| `items.scrapAllowanceBaseQtyDecimal` | `string` | yes | - |
+| `items.grossRequiredBaseQtyDecimal` | `string` | yes | - |
+| `items.availableBaseQtyDecimal` | `string` | yes | - |
+| `items.shortageBaseQtyDecimal` | `string` | yes | - |
+| `items.sufficient` | `boolean` | yes | - |
+| `items.trackInventory` | `boolean` | yes | - |
+| `items.allowNegativeStock` | `boolean` | yes | - |
+| `items.issueMethod` | `string` | yes | - |
+| `items.operationSequence` | `number` | yes | nullable |
+
+#### TypeScript SDK Example
+
+```ts
+const result = await sdk.production.checkAvailability({
+  "locationId": "location_01J9XYZ",
+  "bomId": "bom_01J9XYZ",
+  "plannedOutputQty": 10,
+  "plannedOutputQtyDecimal": "string"
+});
+```
+
+#### cURL Example
+
+```bash
+curl -X POST "https://api.scace.io/api/v1/production/batches/check-availability" \
+  -H "Authorization: Bearer $SCACE_TOKEN" \
+  -H "X-Organization-Id: $SCACE_ORG_ID" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "locationId": "location_01J9XYZ",
+  "bomId": "bom_01J9XYZ",
+  "plannedOutputQty": 10,
+  "plannedOutputQtyDecimal": "string"
+}'
+```
+
 ## POST /api/v1/production/batches
 
 ### Create Batch
@@ -1671,6 +1771,7 @@ curl -X GET "https://api.scace.io/api/v1/production/batches/{batchId}/batch-reco
 | `plannedOutputQty` | `number` | no | - |
 | `outputUnitId` | `string` | no | nullable |
 | `plannedOutputQtyDecimal` | `string \| number` | no | nullable |
+| `autoReserveMaterials` | `boolean` | no | - |
 | `priority` | `"HIGH" \| "LOW" \| "NORMAL" \| "URGENT"` | no | enum: HIGH, LOW, NORMAL, URGENT |
 | `templateItemId` | `string` | no | nullable |
 | `variantAttributes` | `{ optionId?: string; optionCode?: string; optionValueId?: string; valueCode?: string; }[]` | no | - |
@@ -1693,6 +1794,20 @@ curl -X GET "https://api.scace.io/api/v1/production/batches/{batchId}/batch-reco
 | `attachments.storedObjectId` | `string` | yes | - |
 | `attachments.documentType` | `"BILL_OF_LADING" \| "COA" \| "INSPECTION_REPORT" \| "OTHER" \| "PACKING_SLIP" \| "POD_PHOTO" \| "POD_SIGNATURE" \| "QC_PHOTO" \| "SAFETY_DATA_SHE...` | no | enum: BILL_OF_LADING, COA, INSPECTION_REPORT, OTHER, PACKING_SLIP, POD_PHOTO, POD_SIGNATURE, QC_PHOTO, SAFETY_DATA_SHEET, SHIPPING_LABEL, SUPPLIER_INVOICE, WAYBILL |
 | `attachments.caption` | `string` | no | nullable |
+| `taskAssignments` | `({ sourceTemplateId?: null \| string; parentTaskRef?: null \| string; sourceType?: "AD_HOC" \| "RECIPE" \| "ROUTING_OPERATION"; routingOperat...` | no | - |
+| `taskAssignments.sourceTemplateId` | `string` | no | nullable |
+| `taskAssignments.parentTaskRef` | `string` | no | nullable |
+| `taskAssignments.sourceType` | `"AD_HOC" \| "RECIPE" \| "ROUTING_OPERATION"` | no | enum: AD_HOC, RECIPE, ROUTING_OPERATION |
+| `taskAssignments.routingOperationId` | `string` | no | nullable |
+| `taskAssignments.productionOperationId` | `string` | no | nullable |
+| `taskAssignments.sequence` | `number` | no | - |
+| `taskAssignments.title` | `string` | no | - |
+| `taskAssignments.instructions` | `string` | no | nullable |
+| `taskAssignments.estimatedMinutes` | `number` | no | - |
+| `taskAssignments.isRequired` | `boolean` | no | - |
+| `taskAssignments.assignedStaffId` | `string` | no | nullable |
+| `taskAssignments.dueAt` | `string` | no | nullable |
+| `taskAssignments.applyToSubtasks` | `boolean` | no | - |
 
 #### Response Type
 
@@ -2021,6 +2136,9 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/suggest-l
 | `itemId` | `string` | yes | - |
 | `locationId` | `string` | no | - |
 | `packId` | `string` | no | nullable |
+| `unitId` | `string` | no | nullable |
+| `quantityDecimal` | `string \| number` | no | nullable |
+| `varianceReason` | `string` | no | nullable |
 | `packQty` | `number` | no | - |
 | `looseBaseQty` | `number` | no | - |
 | `baseQty` | `number` | no | - |
@@ -2030,10 +2148,13 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/suggest-l
 | `notes` | `string` | no | nullable |
 | `productionOperationId` | `string` | no | nullable |
 | `reservationId` | `string` | no | nullable |
-| `} \| { lines` | `({ itemId: string; locationId?: string; packId?: null \| string; packQty?: number; looseBaseQty?: number; baseQty?: number; stockLotId?: n...` | yes | - |
+| `} \| { lines` | `({ itemId: string; locationId?: string; packId?: null \| string; unitId?: null \| string; quantityDecimal?: null \| string \| number; varianc...` | yes | - |
 | `} \| { lines.itemId` | `string` | yes | - |
 | `} \| { lines.locationId` | `string` | no | - |
 | `} \| { lines.packId` | `string` | no | nullable |
+| `} \| { lines.unitId` | `string` | no | nullable |
+| `} \| { lines.quantityDecimal` | `string \| number` | no | nullable |
+| `} \| { lines.varianceReason` | `string` | no | nullable |
 | `} \| { lines.packQty` | `number` | no | - |
 | `} \| { lines.looseBaseQty` | `number` | no | - |
 | `} \| { lines.baseQty` | `number` | no | - |
@@ -2057,8 +2178,8 @@ const result = await sdk.production.consumeMaterials("batchId", {
   "itemId": "item_01J9XYZ",
   "locationId": "location_01J9XYZ",
   "packId": "pack_01J9XYZ",
-  "packQty": 10,
-  "looseBaseQty": 10
+  "unitId": "unit_01J9XYZ",
+  "quantityDecimal": "string"
 });
 ```
 
@@ -2073,8 +2194,8 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/consume" 
   "itemId": "item_01J9XYZ",
   "locationId": "location_01J9XYZ",
   "packId": "pack_01J9XYZ",
-  "packQty": 10,
-  "looseBaseQty": 10
+  "unitId": "unit_01J9XYZ",
+  "quantityDecimal": "string"
 }'
 ```
 
@@ -2099,7 +2220,9 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/consume" 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `actualOutputQty` | `number` | no | - |
+| `actualOutputQtyDecimal` | `string \| number` | no | nullable |
 | `scrapQty` | `number` | no | - |
+| `scrapQtyDecimal` | `string \| number` | no | nullable |
 | `createOutputLot` | `boolean` | no | - |
 | `outputLotNumber` | `string` | no | nullable |
 | `outputBatchCode` | `string` | no | nullable |
@@ -2120,10 +2243,10 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/consume" 
 ```ts
 const result = await sdk.production.completeBatch("batchId", {
   "actualOutputQty": 10,
+  "actualOutputQtyDecimal": "string",
   "scrapQty": 10,
-  "createOutputLot": true,
-  "outputLotNumber": "string",
-  "outputBatchCode": "string"
+  "scrapQtyDecimal": "string",
+  "createOutputLot": true
 });
 ```
 
@@ -2136,10 +2259,10 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/complete"
   -H "Content-Type: application/json" \
   -d '{
   "actualOutputQty": 10,
+  "actualOutputQtyDecimal": "string",
   "scrapQty": 10,
-  "createOutputLot": true,
-  "outputLotNumber": "string",
-  "outputBatchCode": "string"
+  "scrapQtyDecimal": "string",
+  "createOutputLot": true
 }'
 ```
 
@@ -2280,6 +2403,11 @@ curl -X POST "https://api.scace.io/api/v1/production/batches/{batchId}/cancel" \
 | `consumptions.conversionFactorDecimal` | `string \| number` | yes | nullable |
 | `consumptions.consumedQtyDecimal` | `string \| number` | yes | nullable |
 | `consumptions.consumedBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumptions.plannedBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumptions.varianceBaseQtyDecimal` | `string \| number` | yes | nullable |
+| `consumptions.variancePercent` | `string \| number` | yes | nullable |
+| `consumptions.varianceCostCents` | `number` | yes | nullable |
+| `consumptions.varianceReason` | `string` | yes | nullable |
 | `consumptions.packQty` | `number` | yes | - |
 | `consumptions.looseBaseQty` | `number` | yes | - |
 | `consumptions.consumedBaseQty` | `number` | yes | - |
