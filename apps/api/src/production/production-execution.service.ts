@@ -49,6 +49,29 @@ import {
 import { TemporalService } from "../temporal/temporal.service.js";
 import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import {
+  SCALE_FACTOR,
+  microToDecimalString,
+  mulMicro,
+  parseDecimalToMicro,
+} from "../units/units.math.js";
+import {
+  type MaterialShortageItem,
+  computeConsumptionVariance,
+  computeLineCostCentsFromMicro,
+  computeRatioMicro,
+  decimalLikeToMicro,
+  getStockBalanceAvailableMicro,
+  getStockBalanceOnHandMicro,
+  getStockBalanceReservedMicro,
+  getStockLotOnHandMicro,
+  getStockLotQuarantinedMicro,
+  microToIntCeil,
+  microToIntFloor,
+  microToIntRound,
+  resolveUnitFactorMicroForItemTx,
+  throwInsufficientMaterialShortage,
+} from "./production-material.utils.js";
+import {
   allocateProducedStockToLinkedOrderInTx,
   markOrderLinkedBatchAttentionInTx,
   type LinkedOrderCompletionSyncResult,
@@ -135,6 +158,9 @@ export interface ConsumeLineTxInput extends BulkQuantityInput {
   itemId: string;
   locationId?: string;
   packId?: string | null;
+  unitId?: string | null;
+  quantityDecimal?: number | string | null;
+  varianceReason?: string | null;
   stockLotId?: string | null;
   allocationStrategy?: "FEFO" | "FIFO";
   includeExpired?: boolean;
@@ -185,27 +211,34 @@ export class ProductionExecutionService {
             id: true,
             sku: true,
             name: true,
+            unitOfMeasure: true,
             trackInventory: true,
             allowNegativeStock: true,
           },
         },
+        unit: { select: { id: true, symbol: true } },
         location: { select: { id: true, code: true } },
       },
       orderBy: { createdAt: "asc" },
     });
 
+    const shortages: MaterialShortageItem[] = [];
+    const runningClaimedByKey = new Map<string, bigint>();
+    const plannedUpdates: Array<{
+      res: (typeof reservations)[number];
+      reserveMicro: bigint;
+    }> = [];
+
     for (const res of reservations) {
-      const targetToReserve = Math.max(
-        0,
-        res.requiredBaseQty - res.issuedBaseQty - res.reservedBaseQty,
-      );
-      if (targetToReserve <= 0) continue;
+      const reqMicro = decimalLikeToMicro(res.requiredBaseQtyDecimal, res.requiredBaseQty);
+      const scrapMicro = decimalLikeToMicro(res.scrapAllowanceQtyDecimal, res.scrapAllowanceQty);
+      const issuedMicro = decimalLikeToMicro(res.issuedBaseQtyDecimal, res.issuedBaseQty);
+      const reservedMicro = decimalLikeToMicro(res.reservedBaseQtyDecimal, res.reservedBaseQty);
+      const targetToReserveMicro = reqMicro - issuedMicro - reservedMicro;
+      if (targetToReserveMicro <= 0n) continue;
 
       if (!res.item.trackInventory) {
-        await tx.productionMaterialReservation.update({
-          where: { id: res.id },
-          data: { reservedBaseQty: { increment: targetToReserve } },
-        });
+        plannedUpdates.push({ res, reserveMicro: targetToReserveMicro });
         continue;
       }
 
@@ -219,23 +252,66 @@ export class ProductionExecutionService {
         },
       });
 
-      const available = Math.max(
-        0,
-        (bal?.onHandQty ?? 0) - (bal?.reservedQty ?? 0),
-      );
+      const key = `${res.itemId}::${res.locationId}`;
+      const priorClaimed = runningClaimedByKey.get(key) ?? 0n;
+      const availableTotalMicro = getStockBalanceAvailableMicro(bal);
+      const availableMicro =
+        availableTotalMicro > priorClaimed ? availableTotalMicro - priorClaimed : 0n;
 
-      if (strictStockCheck && !res.item.allowNegativeStock && available < targetToReserve) {
-        throw new BadRequestException(
-          `Insufficient unreserved stock to reserve SKU "${res.item.sku}" at "${res.location.code}" (needed: ${targetToReserve}, available: ${available}).`,
-        );
+      if (
+        strictStockCheck &&
+        !res.item.allowNegativeStock &&
+        availableMicro < targetToReserveMicro
+      ) {
+        const shortageMicro = targetToReserveMicro - availableMicro;
+        const factorMicro = decimalLikeToMicro(res.conversionFactorDecimal, 1);
+        const safeFactor = factorMicro > 0n ? factorMicro : SCALE_FACTOR;
+        shortages.push({
+          itemId: res.itemId,
+          sku: res.item.sku,
+          name: res.item.name,
+          locationId: res.locationId,
+          locationCode: res.location.code,
+          unitId: res.unitId ?? null,
+          unitSymbol: res.unit?.symbol ?? res.item.unitOfMeasure,
+          baseUnitSymbol: res.item.unitOfMeasure,
+          conversionFactorDecimal: microToDecimalString(safeFactor),
+          requiredQtyDecimal: microToDecimalString(computeRatioMicro(targetToReserveMicro, safeFactor)),
+          requiredBaseQtyDecimal: microToDecimalString(targetToReserveMicro),
+          scrapAllowanceBaseQtyDecimal: microToDecimalString(scrapMicro),
+          availableBaseQtyDecimal: microToDecimalString(availableMicro),
+          shortageBaseQtyDecimal: microToDecimalString(shortageMicro),
+          shortageQtyDecimal: microToDecimalString(computeRatioMicro(shortageMicro, safeFactor)),
+          bomLineId: res.bomLineId ?? null,
+          allowNegativeStock: res.item.allowNegativeStock,
+          trackInventory: res.item.trackInventory,
+        });
+        runningClaimedByKey.set(key, priorClaimed + availableMicro);
+        continue;
       }
 
-      const reserveQty = res.item.allowNegativeStock
-        ? targetToReserve
-        : Math.min(targetToReserve, available);
+      const reserveMicro = res.item.allowNegativeStock
+        ? targetToReserveMicro
+        : targetToReserveMicro < availableMicro
+          ? targetToReserveMicro
+          : availableMicro;
 
-      if (reserveQty > 0) {
-        await tx.stockBalance.upsert({
+      runningClaimedByKey.set(key, priorClaimed + reserveMicro);
+      plannedUpdates.push({ res, reserveMicro });
+    }
+
+    if (strictStockCheck && shortages.length > 0) {
+      throwInsufficientMaterialShortage(shortages, "reserve materials for this production batch");
+    }
+
+    for (const { res, reserveMicro } of plannedUpdates) {
+      if (reserveMicro <= 0n) continue;
+      const currentReservedMicro = decimalLikeToMicro(res.reservedBaseQtyDecimal, res.reservedBaseQty);
+      const nextResReservedMicro = currentReservedMicro + reserveMicro;
+      const nextResReservedInt = microToIntRound(nextResReservedMicro);
+
+      if (res.item.trackInventory) {
+        const existingBal = await tx.stockBalance.findUnique({
           where: {
             organizationId_itemId_locationId: {
               organizationId,
@@ -243,23 +319,40 @@ export class ProductionExecutionService {
               locationId: res.locationId,
             },
           },
-          create: {
-            organizationId,
-            itemId: res.itemId,
-            locationId: res.locationId,
-            onHandQty: 0,
-            reservedQty: reserveQty,
-          },
-          update: {
-            reservedQty: { increment: reserveQty },
-          },
         });
+        const balReservedMicro = getStockBalanceReservedMicro(existingBal);
+        const nextBalReservedMicro = balReservedMicro + reserveMicro;
 
-        await tx.productionMaterialReservation.update({
-          where: { id: res.id },
-          data: { reservedBaseQty: { increment: reserveQty } },
-        });
+        if (existingBal) {
+          await tx.stockBalance.update({
+            where: { id: existingBal.id },
+            data: {
+              reservedQty: microToIntRound(nextBalReservedMicro),
+              reservedQtyDecimal: microToDecimalString(nextBalReservedMicro),
+            },
+          });
+        } else {
+          await tx.stockBalance.create({
+            data: {
+              organizationId,
+              itemId: res.itemId,
+              locationId: res.locationId,
+              onHandQty: 0,
+              reservedQty: microToIntRound(reserveMicro),
+              onHandQtyDecimal: "0",
+              reservedQtyDecimal: microToDecimalString(reserveMicro),
+            },
+          });
+        }
       }
+
+      await tx.productionMaterialReservation.update({
+        where: { id: res.id },
+        data: {
+          reservedBaseQty: nextResReservedInt,
+          reservedBaseQtyDecimal: microToDecimalString(nextResReservedMicro),
+        },
+      });
     }
   }
 
@@ -273,7 +366,8 @@ export class ProductionExecutionService {
     });
 
     for (const res of activeReservations) {
-      if (res.reservedBaseQty > 0) {
+      const reservedMicro = decimalLikeToMicro(res.reservedBaseQtyDecimal, res.reservedBaseQty);
+      if (reservedMicro > 0n) {
         const bal = await tx.stockBalance.findUnique({
           where: {
             organizationId_itemId_locationId: {
@@ -283,18 +377,25 @@ export class ProductionExecutionService {
             },
           },
         });
-        if (bal && bal.reservedQty > 0) {
-          const releaseAmount = Math.min(bal.reservedQty, res.reservedBaseQty);
-          await tx.stockBalance.update({
-            where: { id: bal.id },
-            data: { reservedQty: { decrement: releaseAmount } },
-          });
+        if (bal) {
+          const balReservedMicro = getStockBalanceReservedMicro(bal);
+          if (balReservedMicro > 0n) {
+            const releaseMicro = balReservedMicro < reservedMicro ? balReservedMicro : reservedMicro;
+            const nextBalReservedMicro = balReservedMicro - releaseMicro;
+            await tx.stockBalance.update({
+              where: { id: bal.id },
+              data: {
+                reservedQty: microToIntRound(nextBalReservedMicro),
+                reservedQtyDecimal: microToDecimalString(nextBalReservedMicro),
+              },
+            });
+          }
         }
       }
 
       await tx.productionMaterialReservation.update({
         where: { id: res.id },
-        data: { reservedBaseQty: 0, isReleased: true },
+        data: { reservedBaseQty: 0, reservedBaseQtyDecimal: "0", isReleased: true },
       });
     }
   }
@@ -369,13 +470,53 @@ export class ProductionExecutionService {
 
     const unitsPerPack = pack?.unitsPerPack ?? 1;
     const packLabel = pack?.unitOfMeasure ?? pack?.name ?? null;
-    const normalized = normalizeBulkQuantity(reqLine, {
-      unitsPerPack,
-      packLabel,
-      baseLabel: item.unitOfMeasure,
-      allowZero: false,
-      fieldLabel: `consumption for SKU "${item.sku}"`,
-    });
+
+    let enteredQtyMicro: bigint;
+    let totalBaseMicro: bigint;
+    let resolvedUnitId: string | null = null;
+    let resolvedUnitSymbol = item.unitOfMeasure;
+    let resolvedFactorMicro = SCALE_FACTOR;
+
+    if (reqLine.quantityDecimal !== undefined && reqLine.quantityDecimal !== null && String(reqLine.quantityDecimal).trim() !== "") {
+      enteredQtyMicro = parseDecimalToMicro(reqLine.quantityDecimal);
+      if (enteredQtyMicro <= 0n) {
+        throw new BadRequestException(
+          `Consumption quantity for SKU "${item.sku}" must be greater than zero.`,
+        );
+      }
+      const resolved = await resolveUnitFactorMicroForItemTx(
+        tx,
+        organizationId,
+        reqLine.unitId,
+        item.unitOfMeasure,
+      );
+      if (!resolved.compatible) {
+        throw new BadRequestException(
+          `Selected unit is incompatible with SKU "${item.sku}" base unit (${item.unitOfMeasure}).`,
+        );
+      }
+      resolvedUnitId = resolved.unitId;
+      resolvedUnitSymbol = resolved.unitSymbol;
+      resolvedFactorMicro = resolved.factorMicro;
+      totalBaseMicro = mulMicro(enteredQtyMicro, resolvedFactorMicro);
+      if (totalBaseMicro <= 0n) {
+        throw new BadRequestException(
+          `Converted consumption quantity for SKU "${item.sku}" must be greater than zero.`,
+        );
+      }
+    } else {
+      const normalized = normalizeBulkQuantity(reqLine, {
+        unitsPerPack,
+        packLabel,
+        baseLabel: item.unitOfMeasure,
+        allowZero: false,
+        fieldLabel: `consumption for SKU "${item.sku}"`,
+      });
+      enteredQtyMicro = BigInt(normalized.totalBaseQty) * SCALE_FACTOR;
+      totalBaseMicro = enteredQtyMicro;
+    }
+
+    const totalBaseIntForFallback = Math.max(1, microToIntRound(totalBaseMicro));
 
     const policy = await resolveEffectiveExpiryPolicyTx(tx, organizationId);
     const includeExpired = reqLine.includeExpired ?? false;
@@ -390,8 +531,14 @@ export class ProductionExecutionService {
 
     let allocationStrategy: LotAllocationStrategy;
     const plan: Array<{
-      lot: { id: string; lotNumber: string; onHandQty: number; quarantinedQty: number };
-      takeQty: number;
+      lot: {
+        id: string;
+        lotNumber: string;
+        onHandMicro: bigint;
+        quarantinedMicro: bigint;
+        consumedQty: number;
+      };
+      takeMicro: bigint;
     }> = [];
 
     if (reqLine.stockLotId) {
@@ -421,19 +568,21 @@ export class ProductionExecutionService {
           `Stock lot "${manualLot.lotNumber}" expired on ${manualLot.expiresAt.toISOString()}. Pass includeExpired: true to override.`,
         );
       }
-      if (manualLot.onHandQty < normalized.totalBaseQty) {
+      const lotAvailMicro = getStockLotOnHandMicro(manualLot);
+      if (lotAvailMicro < totalBaseMicro) {
         throw new BadRequestException(
-          `Stock lot "${manualLot.lotNumber}" only has ${manualLot.onHandQty} base unit(s) on hand (requested: ${normalized.totalBaseQty}).`,
+          `Stock lot "${manualLot.lotNumber}" only has ${microToDecimalString(lotAvailMicro)} ${item.unitOfMeasure} on hand (requested: ${microToDecimalString(totalBaseMicro)} ${item.unitOfMeasure}).`,
         );
       }
       plan.push({
         lot: {
           id: manualLot.id,
           lotNumber: manualLot.lotNumber,
-          onHandQty: manualLot.onHandQty,
-          quarantinedQty: manualLot.quarantinedQty,
+          onHandMicro: lotAvailMicro,
+          quarantinedMicro: getStockLotQuarantinedMicro(manualLot),
+          consumedQty: Number(manualLot.consumedQty ?? 0),
         },
-        takeQty: normalized.totalBaseQty,
+        takeMicro: totalBaseMicro,
       });
     } else {
       allocationStrategy =
@@ -450,9 +599,13 @@ export class ProductionExecutionService {
           organizationId,
           itemId: item.id,
           locationId: location.id,
-          onHandQty: { gt: 0 },
+          OR: [{ onHandQtyDecimal: { gt: 0 } }, { onHandQty: { gt: 0 } }],
           ...(!includeExpired
-            ? { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }
+            ? {
+                AND: [
+                  { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+                ],
+              }
             : {}),
         },
       });
@@ -476,27 +629,28 @@ export class ProductionExecutionService {
         return a.id.localeCompare(b.id);
       });
 
-      let remaining = normalized.totalBaseQty;
+      let remainingMicro = totalBaseMicro;
       for (const candidate of sortedLots) {
-        if (remaining <= 0) break;
-        const takeQty = Math.min(candidate.onHandQty, remaining);
-        if (takeQty > 0) {
-          plan.push({
-            lot: {
-              id: candidate.id,
-              lotNumber: candidate.lotNumber,
-              onHandQty: candidate.onHandQty,
-              quarantinedQty: candidate.quarantinedQty,
-            },
-            takeQty,
-          });
-          remaining -= takeQty;
-        }
+        if (remainingMicro <= 0n) break;
+        const candOnHandMicro = getStockLotOnHandMicro(candidate);
+        if (candOnHandMicro <= 0n) continue;
+        const takeMicro = candOnHandMicro < remainingMicro ? candOnHandMicro : remainingMicro;
+        plan.push({
+          lot: {
+            id: candidate.id,
+            lotNumber: candidate.lotNumber,
+            onHandMicro: candOnHandMicro,
+            quarantinedMicro: getStockLotQuarantinedMicro(candidate),
+            consumedQty: Number(candidate.consumedQty ?? 0),
+          },
+          takeMicro,
+        });
+        remainingMicro -= takeMicro;
       }
 
-      if (remaining > 0) {
+      if (remainingMicro > 0n) {
         throw new BadRequestException(
-          `Insufficient eligible stock lots for SKU "${item.sku}" at "${location.code}" using ${allocationStrategy} (requested: ${normalized.totalBaseQty}, available: ${normalized.totalBaseQty - remaining}).`,
+          `Insufficient eligible stock lots for SKU "${item.sku}" at "${location.code}" using ${allocationStrategy} (requested: ${microToDecimalString(totalBaseMicro)} ${item.unitOfMeasure}, available: ${microToDecimalString(totalBaseMicro - remainingMicro)} ${item.unitOfMeasure}).`,
         );
       }
     }
@@ -506,13 +660,18 @@ export class ProductionExecutionService {
       itemId: string;
       stockLotId: string;
       consumedBaseQty: number;
+      consumedBaseQtyDecimal: string;
+      plannedBaseQtyDecimal: string | null;
+      varianceBaseQtyDecimal: string | null;
+      variancePercent: number | null;
+      varianceCostCents: number | null;
       unitCostCents: number;
       totalCostCents: number;
       allocationStrategy: LotAllocationStrategy;
     }> = [];
 
-    // Locate matching reservation (if any) so we release reservedQty smoothly
-    let remainingToUnreserveFromBatch = normalized.totalBaseQty;
+    // Locate matching reservation(s) so we release reservedQty smoothly and compute planned vs actual variance.
+    let remainingToUnreserveMicro = totalBaseMicro;
     const matchingReservations = await tx.productionMaterialReservation.findMany({
       where: {
         organizationId,
@@ -525,43 +684,65 @@ export class ProductionExecutionService {
       orderBy: { createdAt: "asc" },
     });
 
-    let totalUnreserved = 0;
+    let totalUnreservedMicro = 0n;
+    let totalPlannedSnapshotMicro = 0n;
+    let priorIssuedTotalMicro = 0n;
+    let hasMatchedReservation = false;
+
     for (const res of matchingReservations) {
-      if (remainingToUnreserveFromBatch <= 0) break;
-      const issueDelta = remainingToUnreserveFromBatch;
-      const unreserveDelta = Math.min(res.reservedBaseQty, issueDelta);
+      hasMatchedReservation = true;
+      const resReqMicro = decimalLikeToMicro(res.requiredBaseQtyDecimal, res.requiredBaseQty);
+      const resIssuedMicro = decimalLikeToMicro(res.issuedBaseQtyDecimal, res.issuedBaseQty);
+      const resReservedMicro = decimalLikeToMicro(res.reservedBaseQtyDecimal, res.reservedBaseQty);
+      totalPlannedSnapshotMicro += resReqMicro;
+      priorIssuedTotalMicro += resIssuedMicro;
+
+      if (remainingToUnreserveMicro <= 0n) continue;
+      const issueDeltaMicro = remainingToUnreserveMicro;
+      const unreserveDeltaMicro =
+        resReservedMicro < issueDeltaMicro ? resReservedMicro : issueDeltaMicro;
+      const nextReservedMicro = resReservedMicro - unreserveDeltaMicro;
+      const nextIssuedMicro = resIssuedMicro + issueDeltaMicro;
+
       await tx.productionMaterialReservation.update({
         where: { id: res.id },
         data: {
-          reservedBaseQty: { decrement: unreserveDelta },
-          issuedBaseQty: { increment: issueDelta },
+          reservedBaseQty: microToIntRound(nextReservedMicro),
+          issuedBaseQty: microToIntRound(nextIssuedMicro),
+          reservedBaseQtyDecimal: microToDecimalString(nextReservedMicro),
+          issuedBaseQtyDecimal: microToDecimalString(nextIssuedMicro),
         },
       });
-      totalUnreserved += unreserveDelta;
-      remainingToUnreserveFromBatch -= issueDelta;
+      totalUnreservedMicro += unreserveDeltaMicro;
+      remainingToUnreserveMicro -= issueDeltaMicro;
     }
 
-    let pendingUnreserveOnBalance = totalUnreserved;
+    let pendingUnreserveOnBalanceMicro = totalUnreservedMicro;
+    let runningStepIndex = 0;
 
     for (const step of plan) {
+      const nextLotOnHandMicro = step.lot.onHandMicro - step.takeMicro;
+      const nextLotConsumed =
+        step.lot.consumedQty + Number(microToDecimalString(step.takeMicro, 4));
       const lotUpdate = await tx.stockLot.updateMany({
         where: {
           id: step.lot.id,
           organizationId,
-          onHandQty: { gte: step.takeQty },
+          ...(step.lot.onHandMicro >= step.takeMicro ? {} : { id: "__impossible__" }),
         },
         data: {
-          onHandQty: { decrement: step.takeQty },
-          consumedQty: { increment: step.takeQty },
+          onHandQty: microToIntFloor(nextLotOnHandMicro),
+          onHandQtyDecimal: microToDecimalString(nextLotOnHandMicro),
+          consumedQty: nextLotConsumed.toFixed(4),
         },
       });
       if (lotUpdate.count !== 1) {
         throw new ConflictException(
-          `Stock lot "${step.lot.lotNumber}" no longer has ${step.takeQty} base unit(s) available.`,
+          `Stock lot "${step.lot.lotNumber}" no longer has ${microToDecimalString(step.takeMicro)} ${item.unitOfMeasure} available.`,
         );
       }
 
-      if (step.lot.onHandQty - step.takeQty === 0 && step.lot.quarantinedQty === 0) {
+      if (nextLotOnHandMicro <= 0n && step.lot.quarantinedMicro <= 0n) {
         await tx.stockExpiryAlert.updateMany({
           where: {
             organizationId,
@@ -582,7 +763,7 @@ export class ProductionExecutionService {
         organizationId,
         step.lot.id,
       );
-      const totalCostCents = unitCostCents * step.takeQty;
+      const totalCostCents = computeLineCostCentsFromMicro(unitCostCents, step.takeMicro);
 
       if (item.trackInventory) {
         const existingBal = await tx.stockBalance.findUnique({
@@ -595,31 +776,30 @@ export class ProductionExecutionService {
           },
         });
 
-        const currentBalQty = existingBal?.onHandQty ?? 0;
-        const nextBalQty = currentBalQty - step.takeQty;
-        if (nextBalQty < 0 && !item.allowNegativeStock) {
+        const currentBalMicro = getStockBalanceOnHandMicro(existingBal);
+        const nextBalMicro = currentBalMicro - step.takeMicro;
+        if (nextBalMicro < 0n && !item.allowNegativeStock) {
           throw new BadRequestException(
-            `Insufficient stock balance for SKU "${item.sku}" at "${location.code}" (on hand: ${currentBalQty}, consuming: ${step.takeQty}).`,
+            `Insufficient stock balance for SKU "${item.sku}" at "${location.code}" (on hand: ${microToDecimalString(currentBalMicro)} ${item.unitOfMeasure}, consuming: ${microToDecimalString(step.takeMicro)} ${item.unitOfMeasure}).`,
           );
         }
 
-        const unreserveBalDelta = Math.min(
-          existingBal?.reservedQty ?? 0,
-          pendingUnreserveOnBalance,
-        );
-        pendingUnreserveOnBalance = Math.max(
-          0,
-          pendingUnreserveOnBalance - unreserveBalDelta,
-        );
+        const currentReservedBalMicro = getStockBalanceReservedMicro(existingBal);
+        const unreserveBalDeltaMicro =
+          currentReservedBalMicro < pendingUnreserveOnBalanceMicro
+            ? currentReservedBalMicro
+            : pendingUnreserveOnBalanceMicro;
+        pendingUnreserveOnBalanceMicro -= unreserveBalDeltaMicro;
+        const nextReservedBalMicro = currentReservedBalMicro - unreserveBalDeltaMicro;
 
         const updatedBal = existingBal
           ? await tx.stockBalance.update({
               where: { id: existingBal.id },
               data: {
-                onHandQty: nextBalQty,
-                ...(unreserveBalDelta > 0
-                  ? { reservedQty: { decrement: unreserveBalDelta } }
-                  : {}),
+                onHandQty: microToIntFloor(nextBalMicro),
+                onHandQtyDecimal: microToDecimalString(nextBalMicro),
+                reservedQty: microToIntRound(nextReservedBalMicro),
+                reservedQtyDecimal: microToDecimalString(nextReservedBalMicro),
               },
             })
           : await tx.stockBalance.create({
@@ -627,10 +807,17 @@ export class ProductionExecutionService {
                 organizationId,
                 itemId: item.id,
                 locationId: location.id,
-                onHandQty: nextBalQty,
+                onHandQty: microToIntFloor(nextBalMicro),
+                onHandQtyDecimal: microToDecimalString(nextBalMicro),
                 reservedQty: 0,
+                reservedQtyDecimal: "0",
               },
             });
+
+        const stepEnteredMicro =
+          resolvedFactorMicro > 0n
+            ? computeRatioMicro(step.takeMicro, resolvedFactorMicro)
+            : step.takeMicro;
 
         await tx.stockMovement.create({
           data: {
@@ -638,23 +825,54 @@ export class ProductionExecutionService {
             itemId: item.id,
             locationId: location.id,
             type: StockMovementType.PRODUCTION_CONSUMPTION,
-            quantityDelta: -step.takeQty,
+            quantityDelta: -microToIntRound(step.takeMicro),
             balanceAfter: updatedBal.onHandQty,
+            quantityDeltaDecimal: microToDecimalString(-step.takeMicro),
+            balanceAfterDecimal: microToDecimalString(nextBalMicro),
+            enteredQtyDecimal: microToDecimalString(-stepEnteredMicro),
+            unitId: resolvedUnitId,
+            unitCode: resolvedUnitSymbol,
             stockLotId: step.lot.id,
             referenceType: "ProductionBatch",
             referenceId: batch.id,
-            reason: `Consumed ${step.takeQty} ${item.unitOfMeasure} from lot ${step.lot.lotNumber} in batch ${batch.batchNumber}`,
+            reason: `Consumed ${microToDecimalString(step.takeMicro)} ${item.unitOfMeasure} from lot ${step.lot.lotNumber} in batch ${batch.batchNumber}`,
             actorUserId: tenant.userId,
           },
         });
       }
 
+      const stepIntQty = Math.max(0, microToIntRound(step.takeMicro));
       const stepBreakdown = decomposeBaseToBulk(
-        step.takeQty,
+        stepIntQty,
         unitsPerPack,
         packLabel,
         item.unitOfMeasure,
       );
+
+      // Record cumulative variance on the final lot step of this consumption line.
+      let plannedBaseQtyDecimal: string | null = null;
+      let varianceBaseQtyDecimal: string | null = null;
+      let variancePercent: number | null = null;
+      let varianceCostCents: number | null = null;
+      const isLastStep = runningStepIndex === plan.length - 1;
+      if (hasMatchedReservation && isLastStep) {
+        const cumulativeIssuedMicro = priorIssuedTotalMicro + totalBaseMicro;
+        const variance = computeConsumptionVariance({
+          plannedBaseMicro: totalPlannedSnapshotMicro,
+          actualBaseMicro: cumulativeIssuedMicro,
+          unitCostCents,
+        });
+        plannedBaseQtyDecimal = microToDecimalString(totalPlannedSnapshotMicro);
+        varianceBaseQtyDecimal = variance.varianceBaseQtyDecimal;
+        variancePercent = variance.variancePercent;
+        varianceCostCents = variance.varianceCostCents;
+      }
+      runningStepIndex += 1;
+
+      const stepEnteredForRecord =
+        resolvedFactorMicro > 0n
+          ? computeRatioMicro(step.takeMicro, resolvedFactorMicro)
+          : step.takeMicro;
 
       const consumption = await tx.productionConsumption.create({
         data: {
@@ -666,10 +884,19 @@ export class ProductionExecutionService {
           locationId: location.id,
           packId: pack?.id ?? null,
           unitsPerPack,
+          unitId: resolvedUnitId,
+          conversionFactorDecimal: microToDecimalString(resolvedFactorMicro),
+          consumedQtyDecimal: microToDecimalString(stepEnteredForRecord),
+          consumedBaseQtyDecimal: microToDecimalString(step.takeMicro),
+          plannedBaseQtyDecimal,
+          varianceBaseQtyDecimal,
+          variancePercent,
+          varianceCostCents,
+          varianceReason: reqLine.varianceReason?.trim() || null,
           packQty: unitsPerPack > 1 ? stepBreakdown.packQty : 0,
           looseBaseQty:
-            unitsPerPack > 1 ? stepBreakdown.looseBaseQty : step.takeQty,
-          consumedBaseQty: step.takeQty,
+            unitsPerPack > 1 ? stepBreakdown.looseBaseQty : stepIntQty,
+          consumedBaseQty: Math.max(0, stepIntQty || (totalBaseIntForFallback > 0 ? 1 : 0)),
           unitCostCents,
           totalCostCents,
           allocationStrategy,
@@ -684,6 +911,11 @@ export class ProductionExecutionService {
         itemId: consumption.itemId,
         stockLotId: consumption.stockLotId,
         consumedBaseQty: consumption.consumedBaseQty,
+        consumedBaseQtyDecimal: microToDecimalString(step.takeMicro),
+        plannedBaseQtyDecimal,
+        varianceBaseQtyDecimal,
+        variancePercent,
+        varianceCostCents,
         unitCostCents: consumption.unitCostCents,
         totalCostCents: consumption.totalCostCents,
         allocationStrategy: consumption.allocationStrategy,
@@ -720,11 +952,10 @@ export class ProductionExecutionService {
 
     const allConsumptions = [];
     for (const res of reservations) {
-      const remainingToIssue = Math.max(
-        0,
-        res.requiredBaseQty - res.issuedBaseQty,
-      );
-      if (remainingToIssue <= 0) continue;
+      const reqMicro = decimalLikeToMicro(res.requiredBaseQtyDecimal, res.requiredBaseQty);
+      const issuedMicro = decimalLikeToMicro(res.issuedBaseQtyDecimal, res.issuedBaseQty);
+      const remainingMicro = reqMicro - issuedMicro;
+      if (remainingMicro <= 0n) continue;
 
       const created = await this.consumeMaterialLineTx(
         tx,
@@ -734,7 +965,7 @@ export class ProductionExecutionService {
           itemId: res.itemId,
           locationId: res.locationId,
           packId: null,
-          baseQty: remainingToIssue,
+          quantityDecimal: microToDecimalString(remainingMicro),
           stockLotId: res.stockLotId,
           allocationStrategy:
             res.allocationStrategy === LotAllocationStrategy.FIFO

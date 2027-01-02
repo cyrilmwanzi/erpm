@@ -28,6 +28,7 @@ import {
 } from "@/src/lib/bakeryBatchUtils";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { BatchYieldCostPanel } from "@/src/components/shared/BatchYieldCostPanel";
+import { BatchConsumptionVarianceLoader } from "@/src/components/shared/MaterialShortageBlockerDialog";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
@@ -302,6 +303,7 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
     updateBakeryBatchCostParams,
     unloadBatchToQa,
     startBakeryBatch,
+    refreshAll,
     navigate,
   } = useScace();
   const perms = resolveUserPermissions(user);
@@ -964,6 +966,8 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
         onUpdateCostParams={(patch) => updateBakeryBatchCostParams(batch.id, patch)}
         onLotClick={() => navigate("b-inventory")}
       />
+
+      <BatchConsumptionVarianceLoader batchId={batch.id} onConsumed={() => void refreshAll()} />
 
       {/* Pause Modal */}
       <Dialog open={pauseOpen} onOpenChange={setPauseOpen}>

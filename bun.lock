@@ -12,7 +12,7 @@
     },
     "apps/api": {
       "name": "@scace/api",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.1176.0",
         "@aws-sdk/s3-request-presigner": "^3.1176.0",
@@ -53,7 +53,7 @@
     },
     "apps/app": {
       "name": "app",
-      "version": "0.1.11",
+      "version": "0.1.20",
       "dependencies": {
         "@biomejs/biome": "^2.6.10",
         "@fontsource-variable/geist": "^5.3.1",
@@ -96,7 +96,7 @@
     },
     "apps/auth": {
       "name": "@scace/auth",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "dependencies": {
         "@scace/sdk": "*",
         "@simplewebauthn/browser": "^13.3.0",
@@ -120,7 +120,7 @@
     },
     "apps/docs": {
       "name": "@scace/docs",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "dependencies": {
         "@tanstack/react-router": "^1.170.46",
         "@tanstack/react-start": "^1.169.7",
@@ -143,7 +143,7 @@
     },
     "apps/pos": {
       "name": "pos",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "dependencies": {
         "@scace/sdk": "*",
         "@scace/ui": "*",
@@ -208,7 +208,7 @@
     },
     "packages/db": {
       "name": "@scace/db",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "dependencies": {
         "@prisma/adapter-pg": "^7.10.1",
         "@prisma/client": "^7.10.1",
@@ -225,7 +225,7 @@
     },
     "packages/sdk": {
       "name": "@scace/sdk",
-      "version": "1.2.13",
+      "version": "1.2.22",
       "devDependencies": {
         "@scace/typescript-config": "*",
         "@types/node": "^22.14.0",

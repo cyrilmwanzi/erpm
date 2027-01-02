@@ -14,6 +14,7 @@ import {
   MaterialSummaryChip,
 } from "@/src/components/shared/MaterialReadinessBanner";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
+import { B2BSchedulesPanel } from "@/src/components/shared/B2BSchedulesPanel";
 import { Badge } from "@scace/ui/badge";
 import { Button } from "@scace/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
@@ -33,7 +34,7 @@ import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import type { FactoryOrder, FactoryOrderLineItem } from "@/src/types/scace";
 
 export function FactoryOrdersPage() {
-  const { connection, factoryOrders, factoryBatches, navigate } = useScace();
+  const { connection, factoryOrders, factoryBatches, refreshAll, navigate } = useScace();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
@@ -179,6 +180,8 @@ export function FactoryOrdersPage() {
           )}
         </CardContent>
       </Card>
+
+      <B2BSchedulesPanel onBatchGenerated={() => void refreshAll()} />
     </div>
   );
 }

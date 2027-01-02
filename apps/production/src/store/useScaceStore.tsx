@@ -17,6 +17,10 @@ import {
   updateWebOAuthSessionContext,
 } from "@/src/lib/scaceApi";
 import {
+  extractShortagesFromApiError,
+  type BackendMaterialShortageItem,
+} from "@/src/components/shared/MaterialShortageBlockerDialog";
+import {
   checkInDesktopOperator,
   checkOutDesktopOperator,
   clearDesktopSession,
@@ -240,6 +244,8 @@ interface ScaceContextValue {
   refreshAll: () => Promise<void>;
   resetDemoData: () => void;
   api: ScaceSdk;
+  shortageBlock: { targetLabel: string; shortages: BackendMaterialShortageItem[] } | null;
+  clearShortageBlock: () => void;
 
   // Live domain data
   catalogItems: CatalogItemSummary[];
@@ -467,6 +473,11 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
   const [sectionErrors, setSectionErrors] = useState<Record<string, string>>({});
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [shortageBlock, setShortageBlock] = useState<{
+    targetLabel: string;
+    shortages: BackendMaterialShortageItem[];
+  } | null>(null);
+  const clearShortageBlock = useCallback(() => setShortageBlock(null), []);
 
   const [factorySettings, setFactorySettings] = useState<FactorySettingsState>(
     () => initialPrefs.factorySettings ?? DEFAULT_FACTORY_SETTINGS,
@@ -1655,13 +1666,27 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
 
   // ---------- Live API Mutation Helpers ----------
   const runMutation = useCallback(
-    async <T,>(fn: () => Promise<T>, successMsg: string, reloadAfter = true): Promise<T | null> => {
+    async <T,>(
+      fn: () => Promise<T>,
+      successMsg: string,
+      reloadAfter = true,
+      targetLabel?: string,
+    ): Promise<T | null> => {
       try {
         const result = await fn();
         if (successMsg) toast.success(successMsg);
         if (reloadAfter) await refreshAll();
         return result;
       } catch (err) {
+        const shortages = extractShortagesFromApiError(err);
+        if (shortages.length > 0) {
+          setShortageBlock({
+            targetLabel: targetLabel ?? "Production batch",
+            shortages,
+          });
+          toast.error(`Batch blocked: ${shortages.length} raw material shortage(s).`);
+          return null;
+        }
         toast.error(extractApiErrorMessage(err));
         return null;
       }
@@ -1812,6 +1837,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             notes: payload.overrideReason ? `Override: ${payload.overrideReason}` : undefined,
           }),
         `Batch created for ${payload.product}`,
+        true,
+        `${payload.outputTarget}× ${payload.product}`,
       );
       return null;
     },
@@ -2505,6 +2532,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
               notes: `Wave: ${payload.wave} · Station: ${payload.station}`,
             }),
           `Bake batch submitted`,
+          true,
+          `${payload.yieldTarget}× ${recipe?.name ?? "Bake Batch"}`,
         );
       }
       return {
@@ -2959,6 +2988,8 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         inAppNotifications,
         unreadNotificationsCount,
         runExpiryScan,
+        shortageBlock,
+        clearShortageBlock,
         updateExpiryEnforcementMode,
         markNotificationRead,
         markAllNotificationsRead,

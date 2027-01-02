@@ -57,6 +57,23 @@ import {
 import { TemporalService } from "../temporal/temporal.service.js";
 import { FulfillmentNotificationsService } from "../fulfillments/fulfillment-notifications.service.js";
 import {
+  SCALE_FACTOR,
+  microToDecimalString,
+  parseDecimalToMicro,
+} from "../units/units.math.js";
+import {
+  computeLineCostCentsFromMicro,
+  computeRatioMicro,
+  computeScaledBomRequirementMicro,
+  decimalLikeToMicro,
+  evaluateBomAvailabilityTx,
+  getStockBalanceOnHandMicro,
+  microToIntCeil,
+  microToIntFloor,
+  microToIntRound,
+  serializeAvailabilityReport,
+} from "./production-material.utils.js";
+import {
   allocateProducedStockToLinkedOrderInTx,
   markOrderLinkedBatchAttentionInTx,
   type LinkedOrderCompletionSyncResult,
@@ -91,6 +108,9 @@ export interface CreateProductionBatchInput {
   autoCreateSubAssemblyBatches?: boolean;
   parentBatchId?: string | null;
   plannedOutputQty?: number;
+  plannedOutputQtyDecimal?: number | string | null;
+  outputUnitId?: string | null;
+  autoReserveMaterials?: boolean;
   priority?: ProductionPriority;
   requiresFinalQcRelease?: boolean;
   scheduledStartAt?: string | null;
@@ -98,6 +118,13 @@ export interface CreateProductionBatchInput {
   metadata?: Record<string, unknown> | null;
   addonSelections?: AddonSelectionInput[];
   attachments?: AttachmentInput[];
+}
+
+export interface CheckBatchAvailabilityInput {
+  locationId: string;
+  bomId: string;
+  plannedOutputQty?: number;
+  plannedOutputQtyDecimal?: number | string | null;
 }
 
 export interface ReleaseProductionBatchInput {
@@ -120,6 +147,9 @@ export interface ConsumeMaterialLineInput extends BulkQuantityInput {
   itemId: string;
   locationId?: string;
   packId?: string | null;
+  unitId?: string | null;
+  quantityDecimal?: number | string | null;
+  varianceReason?: string | null;
   stockLotId?: string | null;
   allocationStrategy?: "FEFO" | "FIFO";
   includeExpired?: boolean;
@@ -134,7 +164,9 @@ export interface ConsumeMaterialsInput {
 
 export interface CompleteProductionBatchInput {
   actualOutputQty?: number;
+  actualOutputQtyDecimal?: number | string | null;
   scrapQty?: number;
+  scrapQtyDecimal?: number | string | null;
   createOutputLot?: boolean;
   outputLotNumber?: string | null;
   outputBatchCode?: string | null;
@@ -440,9 +472,15 @@ export class ProductionService {
       itemId: string;
       locationId: string;
       packId: string | null;
+      unitId: string | null;
+      conversionFactorDecimal: string;
       unitsPerPack: number;
       requiredBaseQty: number;
       scrapAllowanceQty: number;
+      requiredBaseQtyDecimal: string;
+      scrapAllowanceQtyDecimal: string;
+      reservedBaseQtyDecimal: string;
+      issuedBaseQtyDecimal: string;
       issueMethod: any;
       allocationStrategy: LotAllocationStrategy;
       operationSequence: number | null;
@@ -454,25 +492,36 @@ export class ProductionService {
       qty: number;
     }> = [];
 
+    const plannedOutputMicro =
+      input.plannedOutputQtyDecimal !== undefined &&
+      input.plannedOutputQtyDecimal !== null &&
+      String(input.plannedOutputQtyDecimal).trim() !== ""
+        ? parseDecimalToMicro(input.plannedOutputQtyDecimal)
+        : BigInt(Math.max(1, plannedOutputQty || bom?.yieldQty || 1)) * SCALE_FACTOR;
+
     if (bom) {
-      const effectiveTargetQty = Math.max(1, plannedOutputQty || bom.yieldQty);
-      const scale = effectiveTargetQty / Math.max(1, bom.yieldQty);
+      const yieldMicro = BigInt(Math.max(1, bom.yieldQty)) * SCALE_FACTOR;
+      const scaleMicro = computeRatioMicro(
+        plannedOutputMicro > 0n ? plannedOutputMicro : yieldMicro,
+        yieldMicro,
+      );
 
       for (const line of bom.lines) {
-        const effectiveBaseQty =
-          line.baseQuantityDecimal !== null && line.baseQuantityDecimal !== undefined
-            ? Number(line.baseQuantityDecimal)
-            : line.baseQuantity;
-        const netReq = Math.max(1, Math.ceil(effectiveBaseQty * scale));
-        const scrapAllowanceQty =
-          line.scrapBps > 0 ? Math.ceil((netReq * line.scrapBps) / 10000) : 0;
-        const grossReq = netReq + scrapAllowanceQty;
+        const lineBaseMicro = decimalLikeToMicro(
+          line.baseQuantityDecimal,
+          line.baseQuantity,
+        );
+        const { netReqMicro, scrapAllowanceMicro, grossReqMicro } =
+          computeScaledBomRequirementMicro(lineBaseMicro, scaleMicro, line.scrapBps);
+
         const unitCost = await resolveItemStandardUnitCostCents(
           tx,
           organizationId,
           line.componentItemId,
         );
-        standardMaterialCostCents += unitCost * grossReq;
+        standardMaterialCostCents += computeLineCostCentsFromMicro(unitCost, grossReqMicro);
+
+        const factorMicro = decimalLikeToMicro(line.conversionFactorDecimal, 1);
 
         reservationCreates.push({
           organizationId,
@@ -480,9 +529,15 @@ export class ProductionService {
           itemId: line.componentItemId,
           locationId: location.id,
           packId: line.packId,
+          unitId: line.unitId ?? null,
+          conversionFactorDecimal: microToDecimalString(factorMicro > 0n ? factorMicro : SCALE_FACTOR),
           unitsPerPack: line.unitsPerPack,
-          requiredBaseQty: grossReq,
-          scrapAllowanceQty,
+          requiredBaseQty: Math.max(0, microToIntCeil(grossReqMicro)),
+          scrapAllowanceQty: Math.max(0, microToIntCeil(scrapAllowanceMicro)),
+          requiredBaseQtyDecimal: microToDecimalString(grossReqMicro),
+          scrapAllowanceQtyDecimal: microToDecimalString(scrapAllowanceMicro),
+          reservedBaseQtyDecimal: "0",
+          issuedBaseQtyDecimal: "0",
           issueMethod: line.issueMethod,
           allocationStrategy: LotAllocationStrategy.FEFO,
           operationSequence: line.operationSequence,
@@ -507,7 +562,7 @@ export class ProductionService {
             if (
               line.subAssemblyStrategy === SubAssemblyStrategy.ALWAYS_EXPLODE
             ) {
-              childQty = grossReq;
+              childQty = Math.max(1, microToIntCeil(grossReqMicro));
             } else {
               const bal = await tx.stockBalance.findUnique({
                 where: {
@@ -518,11 +573,10 @@ export class ProductionService {
                   },
                 },
               });
-              const avail = Math.max(
-                0,
-                (bal?.onHandQty ?? 0) - (bal?.reservedQty ?? 0),
-              );
-              childQty = Math.max(0, grossReq - avail);
+              const availMicro = decimalLikeToMicro(bal?.onHandQtyDecimal, bal?.onHandQty ?? 0) -
+                decimalLikeToMicro(bal?.reservedQtyDecimal, bal?.reservedQty ?? 0);
+              const netShortMicro = grossReqMicro - (availMicro > 0n ? availMicro : 0n);
+              childQty = netShortMicro > 0n ? microToIntCeil(netShortMicro) : 0;
             }
             if (childQty > 0) {
               subAssemblyPlan.push({
@@ -720,9 +774,13 @@ export class ProductionService {
         workflowProfileId: workflowProfile?.id ?? null,
         parentBatchId: input.parentBatchId ?? null,
         outputItemId: resolvedOutputItemId,
-        plannedOutputQty,
+        outputUnitId: input.outputUnitId ?? null,
+        plannedOutputQty: Math.max(1, microToIntRound(plannedOutputMicro)),
+        plannedOutputQtyDecimal: microToDecimalString(plannedOutputMicro),
         actualOutputQty: 0,
+        actualOutputQtyDecimal: "0",
         scrapQty: 0,
+        scrapQtyDecimal: "0",
         status: ProductionBatchStatus.PLANNED,
         priority: input.priority ?? ProductionPriority.NORMAL,
         qcStatus: hasQcGates
@@ -871,6 +929,16 @@ export class ProductionService {
       }
     }
 
+    // Auto-reserve exact decimal raw materials on batch creation (strict shortage blocker by default).
+    if (input.autoReserveMaterials !== false && (reservationCreates.length > 0 || resolvedAddons.length > 0)) {
+      await this.executionService.reserveBatchMaterialsTx(
+        tx,
+        tenant,
+        created.id,
+        true,
+      );
+    }
+
     // Recursively spawn sub-assembly batches if requested
     if (subAssemblyPlan.length > 0 && resolvedOutputItemId) {
       const nextVisited = new Set(visitedItems);
@@ -920,6 +988,36 @@ export class ProductionService {
     });
 
     return created;
+  }
+
+  async checkBatchAvailability(
+    tenant: AuthenticatedOrganization,
+    input: CheckBatchAvailabilityInput,
+  ) {
+    const organizationId = this.resolveVerifiedOrganizationId(tenant);
+    return this.prismaService.raw.$transaction(async (tx) => {
+      const location = await tx.location.findFirst({
+        where: { id: input.locationId, organizationId },
+        select: { id: true, code: true, status: true },
+      });
+      if (!location || location.status !== LocationStatus.ACTIVE) {
+        throw new BadRequestException("Location must exist and be ACTIVE.");
+      }
+      const targetQty =
+        input.plannedOutputQtyDecimal !== undefined &&
+        input.plannedOutputQtyDecimal !== null &&
+        String(input.plannedOutputQtyDecimal).trim() !== ""
+          ? input.plannedOutputQtyDecimal
+          : Math.max(1, input.plannedOutputQty ?? 1);
+      const report = await evaluateBomAvailabilityTx(tx, {
+        organizationId,
+        locationId: location.id,
+        locationCode: location.code,
+        bomId: input.bomId,
+        plannedOutputQtyDecimal: targetQty,
+      });
+      return serializeAvailabilityReport(report);
+    });
   }
 
   async releaseBatch(
@@ -1367,8 +1465,28 @@ export class ProductionService {
       }
 
       const now = new Date();
-      const actualOutputQty = input.actualOutputQty ?? batch.plannedOutputQty;
-      const scrapQty = input.scrapQty ?? batch.scrapQty;
+      const plannedOutputMicro = decimalLikeToMicro(
+        batch.plannedOutputQtyDecimal,
+        batch.plannedOutputQty,
+      );
+      const actualOutputMicro =
+        input.actualOutputQtyDecimal !== undefined &&
+        input.actualOutputQtyDecimal !== null &&
+        String(input.actualOutputQtyDecimal).trim() !== ""
+          ? parseDecimalToMicro(input.actualOutputQtyDecimal)
+          : input.actualOutputQty !== undefined
+            ? BigInt(input.actualOutputQty) * SCALE_FACTOR
+            : plannedOutputMicro;
+      const scrapMicro =
+        input.scrapQtyDecimal !== undefined &&
+        input.scrapQtyDecimal !== null &&
+        String(input.scrapQtyDecimal).trim() !== ""
+          ? parseDecimalToMicro(input.scrapQtyDecimal)
+          : input.scrapQty !== undefined
+            ? BigInt(input.scrapQty) * SCALE_FACTOR
+            : decimalLikeToMicro(batch.scrapQtyDecimal, batch.scrapQty);
+      const actualOutputQty = Math.max(0, microToIntRound(actualOutputMicro));
+      const scrapQty = Math.max(0, microToIntRound(scrapMicro));
 
       // 1. Auto-backflush any remaining BACKFLUSH material reservations
       if (input.backflushRemaining !== false) {
@@ -1423,6 +1541,8 @@ export class ProductionService {
           completedAt: now,
           actualOutputQty,
           scrapQty,
+          actualOutputQtyDecimal: microToDecimalString(actualOutputMicro > 0n ? actualOutputMicro : 0n),
+          scrapQtyDecimal: microToDecimalString(scrapMicro > 0n ? scrapMicro : 0n),
           ...(input.notes !== undefined
             ? { notes: input.notes?.trim() || null }
             : {}),
@@ -1441,7 +1561,7 @@ export class ProductionService {
 
       let outputLotId: string | null = batch.outputLotId;
 
-      if (batch.outputItem && actualOutputQty > 0) {
+      if (batch.outputItem && actualOutputMicro > 0n) {
         const manufacturedAt = input.manufacturedAt
           ? new Date(input.manufacturedAt)
           : now;
@@ -1457,6 +1577,9 @@ export class ProductionService {
           );
         }
 
+        const outQtyStr = microToDecimalString(actualOutputMicro);
+        const outQtyInt = Math.max(0, microToIntFloor(actualOutputMicro));
+
         if (input.createOutputLot !== false) {
           const outLot = await tx.stockLot.create({
             data: {
@@ -1469,10 +1592,12 @@ export class ProductionService {
               batchCode: input.outputBatchCode?.trim() || batch.batchNumber,
               manufacturedAt,
               expiresAt,
-              initialQty: actualOutputQty,
-              onHandQty: holdForQc ? 0 : actualOutputQty,
-              quarantinedQty: holdForQc ? actualOutputQty : 0,
-              consumedQty: 0,
+              initialQty: microToDecimalString(actualOutputMicro, 4),
+              onHandQty: holdForQc ? 0 : outQtyInt,
+              quarantinedQty: holdForQc ? outQtyInt : 0,
+              onHandQtyDecimal: holdForQc ? "0" : outQtyStr,
+              quarantinedQtyDecimal: holdForQc ? outQtyStr : "0",
+              consumedQty: "0",
               unitCostCents: actualUnitCostCents,
             },
           });
@@ -1486,7 +1611,7 @@ export class ProductionService {
 
         // Only credit sellable StockBalance immediately if NOT held for QC release
         if (!holdForQc && batch.outputItem.trackInventory) {
-          const bal = await tx.stockBalance.upsert({
+          const existingBal = await tx.stockBalance.findUnique({
             where: {
               organizationId_itemId_locationId: {
                 organizationId,
@@ -1494,17 +1619,27 @@ export class ProductionService {
                 locationId: batch.locationId,
               },
             },
-            create: {
-              organizationId,
-              itemId: batch.outputItem.id,
-              locationId: batch.locationId,
-              onHandQty: actualOutputQty,
-              reservedQty: 0,
-            },
-            update: {
-              onHandQty: { increment: actualOutputQty },
-            },
           });
+          const nextOnHandMicro = getStockBalanceOnHandMicro(existingBal) + actualOutputMicro;
+          const bal = existingBal
+            ? await tx.stockBalance.update({
+                where: { id: existingBal.id },
+                data: {
+                  onHandQty: microToIntFloor(nextOnHandMicro),
+                  onHandQtyDecimal: microToDecimalString(nextOnHandMicro),
+                },
+              })
+            : await tx.stockBalance.create({
+                data: {
+                  organizationId,
+                  itemId: batch.outputItem.id,
+                  locationId: batch.locationId,
+                  onHandQty: outQtyInt,
+                  onHandQtyDecimal: outQtyStr,
+                  reservedQty: 0,
+                  reservedQtyDecimal: "0",
+                },
+              });
 
           await tx.stockMovement.create({
             data: {
@@ -1512,12 +1647,17 @@ export class ProductionService {
               itemId: batch.outputItem.id,
               locationId: batch.locationId,
               type: StockMovementType.PRODUCTION_OUTPUT,
-              quantityDelta: actualOutputQty,
+              quantityDelta: microToIntRound(actualOutputMicro),
               balanceAfter: bal.onHandQty,
+              quantityDeltaDecimal: outQtyStr,
+              balanceAfterDecimal: microToDecimalString(nextOnHandMicro),
+              enteredQtyDecimal: outQtyStr,
+              unitId: batch.outputUnitId ?? null,
+              unitCode: batch.outputItem.unitOfMeasure,
               stockLotId: outputLotId,
               referenceType: "ProductionBatch",
               referenceId: batch.id,
-              reason: `Completed production batch ${batch.batchNumber}`,
+              reason: `Completed production batch ${batch.batchNumber} (+${outQtyStr} ${batch.outputItem.unitOfMeasure})`,
               actorUserId: tenant.userId,
             },
           });
@@ -1537,6 +1677,20 @@ export class ProductionService {
             now,
           })
         : null;
+
+      if (!holdForQc) {
+        await tx.b2BProductionScheduleRun.updateMany({
+          where: {
+            organizationId,
+            productionBatchId: completed.id,
+            status: { in: ["GENERATED", "BLOCKED_SHORTAGE"] },
+          },
+          data: {
+            status: "COMPLETED",
+            completedAt: now,
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -2416,6 +2570,9 @@ export class ProductionService {
         include: {
           item: {
             select: { id: true, sku: true, name: true, unitOfMeasure: true },
+          },
+          unit: {
+            select: { id: true, code: true, symbol: true, name: true },
           },
         },
         orderBy: { createdAt: "asc" as const },

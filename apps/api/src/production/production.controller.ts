@@ -70,6 +70,7 @@ const createBatchSchema = z.object({
   plannedOutputQty: z.number().int().min(0).max(10_000_000).optional(),
   outputUnitId: z.string().trim().min(1).nullable().optional(),
   plannedOutputQtyDecimal: z.union([z.number().nonnegative(), z.string().trim().min(1).max(32)]).nullable().optional(),
+  autoReserveMaterials: z.boolean().optional(),
   priority: priorityEnum.optional(),
   templateItemId: z.string().trim().min(1).nullable().optional(),
   variantAttributes: z.array(variantAttributeSelectorSchema).min(1).max(20).optional(),
@@ -79,6 +80,16 @@ const createBatchSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
   attachments: z.array(attachStoredObjectSchema).max(20).optional(),
+});
+
+const checkAvailabilitySchema = z.object({
+  locationId: z.string().trim().min(1),
+  bomId: z.string().trim().min(1),
+  plannedOutputQty: z.number().int().min(1).max(10_000_000).optional(),
+  plannedOutputQtyDecimal: z
+    .union([z.number().positive(), z.string().trim().min(1).max(32)])
+    .nullable()
+    .optional(),
 });
 
 const releaseBatchSchema = z.object({
@@ -122,6 +133,12 @@ const consumeMaterialLineSchema = z.object({
   itemId: z.string().trim().min(1),
   locationId: z.string().trim().min(1).optional(),
   packId: z.string().trim().min(1).nullable().optional(),
+  unitId: z.string().trim().min(1).nullable().optional(),
+  quantityDecimal: z
+    .union([z.number().positive(), z.string().trim().min(1).max(32)])
+    .nullable()
+    .optional(),
+  varianceReason: z.string().trim().max(300).nullable().optional(),
   packQty: z.number().int().min(0).max(1_000_000).optional(),
   looseBaseQty: z.number().int().min(0).max(10_000_000).optional(),
   baseQty: z.number().int().min(1).max(10_000_000).optional(),
@@ -142,7 +159,15 @@ const consumeMaterialsSchema = z.union([
 
 const completeBatchSchema = z.object({
   actualOutputQty: z.number().int().min(0).max(10_000_000).optional(),
+  actualOutputQtyDecimal: z
+    .union([z.number().nonnegative(), z.string().trim().min(1).max(32)])
+    .nullable()
+    .optional(),
   scrapQty: z.number().int().min(0).max(10_000_000).optional(),
+  scrapQtyDecimal: z
+    .union([z.number().nonnegative(), z.string().trim().min(1).max(32)])
+    .nullable()
+    .optional(),
   createOutputLot: z.boolean().optional(),
   outputLotNumber: z.string().trim().max(80).nullable().optional(),
   outputBatchCode: z.string().trim().max(80).nullable().optional(),
@@ -165,6 +190,21 @@ export class ProductionController {
     @Inject(ProductionService)
     private readonly productionService: ProductionService,
   ) {}
+
+  @Post("batches/check-availability")
+  @RequiredOrgPermissions({ production: ["view"] })
+  async checkAvailability(
+    @CurrentOrganization() tenant: AuthenticatedOrganization,
+    @Body() body: unknown,
+  ) {
+    const parsed = checkAvailabilitySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? "Invalid availability check payload.",
+      );
+    }
+    return this.productionService.checkBatchAvailability(tenant, parsed.data);
+  }
 
   @Post("batches")
   @RequiredOrgPermissions({ production: ["create"] })

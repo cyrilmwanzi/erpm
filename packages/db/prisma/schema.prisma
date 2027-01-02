@@ -273,6 +273,8 @@ model Organization {
   kraConfiguration              KraConfiguration?
   kraBranchUnits                KraBranchUnit[]
   kraSubmissions                KraComplianceSubmission[]
+  b2bProductionSchedules        B2BProductionSchedule[]
+  b2bProductionScheduleRuns     B2BProductionScheduleRun[]
 
   @@map("organization")
 }
@@ -484,6 +486,7 @@ model Item {
   productWorkflowProfiles        ProductWorkflowProfile[]
   repackSourceOrders             RepackOrder[]             @relation("RepackSourceItem")
   repackTargetLines              RepackOrderLine[]         @relation("RepackTargetItem")
+  b2bScheduleLines               B2BProductionScheduleLine[] @relation("B2BScheduleLineItem")
   kraTaxCode                     KraTaxTypeCode            @default(A)
   kraItemClassCode               String?
   kraItemTypeCode                String?                   @default("2")
@@ -661,6 +664,7 @@ model Location {
   timesheetPeriods          TimesheetPeriod[]
   repackOrders              RepackOrder[]
   kraBranchUnits            KraBranchUnit[]
+  b2bProductionSchedules    B2BProductionSchedule[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -2356,6 +2360,7 @@ model Customer {
   fulfillments         OrderFulfillment[]
   notifications        CustomerNotification[]
   portalAccounts       CustomerAccount[]
+  b2bProductionSchedules B2BProductionSchedule[]
 
   @@unique([organizationId, code])
   @@index([organizationId, status, type])
@@ -2493,6 +2498,7 @@ model Order {
   workItems          WorkItem[]
   capacityReservations OrderCapacityReservation[]
   productionBatches  ProductionBatch[]
+  b2bScheduleRuns    B2BProductionScheduleRun[]
 
   @@unique([organizationId, orderNumber])
   @@index([organizationId, channel, status])
@@ -3836,6 +3842,7 @@ model BillOfMaterial {
   updatedAt             DateTime          @updatedAt
   lines                 BomLine[]
   productionBatches     ProductionBatch[]
+  b2bScheduleLines      B2BProductionScheduleLine[]
 
   @@unique([organizationId, code])
   @@index([organizationId, itemId, status])
@@ -4002,6 +4009,7 @@ model ProductionBatch {
   timeLogs                  ProductionTimeLog[]
   workItems                 WorkItem[]
   addons                    ProductionBatchAddon[]
+  b2bScheduleRuns           B2BProductionScheduleRun[]
 
   @@unique([organizationId, batchNumber])
   @@index([organizationId, status, priority])
@@ -4031,12 +4039,19 @@ model ProductionMaterialReservation {
   stockLotId             String?
   stockLot               StockLot?             @relation(fields: [stockLotId], references: [id], onDelete: SetNull)
   routingOperationId     String?
-  unitsPerPack           Int                   @default(1)
-  requiredBaseQty        Int
-  scrapAllowanceQty      Int                   @default(0)
-  reservedBaseQty        Int                   @default(0)
-  issuedBaseQty          Int                   @default(0)
-  issueMethod            BomIssueMethod        @default(MANUAL)
+  unitsPerPack             Int                   @default(1)
+  unitId                   String?
+  unit                     UnitOfMeasure?        @relation("ReservationUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal  Decimal?              @db.Decimal(18, 6)
+  requiredBaseQty          Int
+  scrapAllowanceQty        Int                   @default(0)
+  reservedBaseQty          Int                   @default(0)
+  issuedBaseQty            Int                   @default(0)
+  requiredBaseQtyDecimal   Decimal?              @db.Decimal(18, 6)
+  scrapAllowanceQtyDecimal Decimal?              @db.Decimal(18, 6)
+  reservedBaseQtyDecimal   Decimal?              @db.Decimal(18, 6)
+  issuedBaseQtyDecimal     Decimal?              @db.Decimal(18, 6)
+  issueMethod              BomIssueMethod        @default(MANUAL)
   subAssemblyStrategy    SubAssemblyStrategy   @default(CONSUME_STOCK_OR_EXPLODE)
   allocationStrategy     LotAllocationStrategy @default(FEFO)
   operationSequence      Int?
@@ -4209,6 +4224,11 @@ model ProductionConsumption {
   conversionFactorDecimal Decimal?              @db.Decimal(18, 6)
   consumedQtyDecimal      Decimal?              @db.Decimal(18, 6)
   consumedBaseQtyDecimal  Decimal?              @db.Decimal(18, 6)
+  plannedBaseQtyDecimal   Decimal?              @db.Decimal(18, 6)
+  varianceBaseQtyDecimal  Decimal?              @db.Decimal(18, 6)
+  variancePercent         Decimal?              @db.Decimal(9, 4)
+  varianceCostCents       Int?
+  varianceReason          String?
   packQty                 Int                   @default(0)
   looseBaseQty            Int                   @default(0)
   consumedBaseQty         Int
@@ -4436,6 +4456,7 @@ model ProductWorkflowProfile {
   updatedAt         DateTime                   @updatedAt
   operations        ProductWorkflowOperation[]
   productionBatches ProductionBatch[]
+  b2bProductionSchedules B2BProductionSchedule[]
 
   @@unique([organizationId, code])
   @@index([organizationId, itemId, isActive, priority])
@@ -6756,9 +6777,11 @@ model UnitOfMeasure {
   orderLines          OrderLine[]             @relation("OrderLineUnit")
   bomLines            BomLine[]               @relation("BomLineUnit")
   productionBatches   ProductionBatch[]       @relation("BatchOutputUnit")
+  materialReservations ProductionMaterialReservation[] @relation("ReservationUnit")
   consumptions        ProductionConsumption[] @relation("ConsumptionUnit")
   repackSourceOrders  RepackOrder[]           @relation("RepackSourceUnit")
   repackTargetLines   RepackOrderLine[]       @relation("RepackTargetUnit")
+  b2bScheduleLines    B2BProductionScheduleLine[] @relation("B2BScheduleLineUnit")
 
   @@unique([organizationId, code])
   @@index([organizationId, dimension, isActive])
@@ -7041,4 +7064,116 @@ model KraComplianceSubmission {
   @@index([paymentReceiptId])
   @@map("kra_compliance_submission")
 }
+
+// ==========================================
+// Recurring B2B Production Schedules
+// ==========================================
+
+enum B2BScheduleStatus {
+  ACTIVE
+  PAUSED
+  ENDED
+}
+
+enum B2BScheduleRunStatus {
+  GENERATED
+  BLOCKED_SHORTAGE
+  SKIPPED
+  COMPLETED
+  FAILED
+}
+
+model B2BProductionSchedule {
+  id                  String                   @id @default(cuid())
+  organizationId      String
+  organization        Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  code                String
+  name                String
+  customerId          String
+  customer            Customer                 @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  locationId          String
+  location            Location                 @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  workflowProfileId   String?
+  workflowProfile     ProductWorkflowProfile?  @relation(fields: [workflowProfileId], references: [id], onDelete: SetNull)
+  status              B2BScheduleStatus        @default(ACTIVE)
+  daysOfWeek          Int[]
+  intervalWeeks       Int                      @default(1)
+  timezone            String                   @default("UTC")
+  cutoffTime          String                   @default("14:00")
+  targetReadyTime     String                   @default("06:00")
+  leadHours           Int                      @default(12)
+  autoCreateBatches   Boolean                  @default(true)
+  autoRetryOnRestock  Boolean                  @default(false)
+  priority            ProductionPriority       @default(NORMAL)
+  startsOn            DateTime                 @default(now())
+  endsOn              DateTime?
+  nextRunDate         DateTime?
+  lastGeneratedAt     DateTime?
+  notes               String?
+  createdByUserId     String?
+  updatedByUserId     String?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  lines               B2BProductionScheduleLine[]
+  runs                B2BProductionScheduleRun[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, status, nextRunDate])
+  @@index([organizationId, customerId])
+  @@index([organizationId, locationId])
+  @@map("b2b_production_schedule")
+}
+
+model B2BProductionScheduleLine {
+  id                      String                @id @default(cuid())
+  scheduleId              String
+  schedule                B2BProductionSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  itemId                  String
+  item                    Item                  @relation("B2BScheduleLineItem", fields: [itemId], references: [id], onDelete: Restrict)
+  bomId                   String?
+  bom                     BillOfMaterial?       @relation(fields: [bomId], references: [id], onDelete: SetNull)
+  unitId                  String?
+  unit                    UnitOfMeasure?        @relation("B2BScheduleLineUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  conversionFactorDecimal Decimal?              @db.Decimal(18, 6)
+  quantityDecimal         Decimal               @db.Decimal(18, 6)
+  baseQuantityDecimal     Decimal               @db.Decimal(18, 6)
+  unitPriceCentsOverride  Int?
+  notes                   String?
+  sortOrder               Int                   @default(0)
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+
+  @@index([scheduleId])
+  @@index([itemId])
+  @@map("b2b_production_schedule_line")
+}
+
+model B2BProductionScheduleRun {
+  id                  String                @id @default(cuid())
+  organizationId      String
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scheduleId          String
+  schedule            B2BProductionSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  scheduledForDate    String
+  status              B2BScheduleRunStatus  @default(GENERATED)
+  orderId             String?
+  order               Order?                @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  productionBatchId   String?
+  productionBatch     ProductionBatch?      @relation(fields: [productionBatchId], references: [id], onDelete: SetNull)
+  shortageSnapshot    Json?
+  errorMessage        String?
+  attemptCount        Int                   @default(1)
+  triggeredByUserId   String?
+  lastAttemptAt       DateTime              @default(now())
+  completedAt         DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  @@unique([scheduleId, scheduledForDate])
+  @@index([organizationId, status, scheduledForDate])
+  @@index([organizationId, orderId])
+  @@index([organizationId, productionBatchId])
+  @@map("b2b_production_schedule_run")
+}
+
 

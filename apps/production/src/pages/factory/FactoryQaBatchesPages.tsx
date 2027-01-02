@@ -15,6 +15,7 @@ import { resolveUserPermissions } from "@/src/lib/permissions";
 import { computeFactoryBatchCosting, formatCurrency } from "@/src/lib/productionMetrics";
 import { PageHeader } from "@/src/components/shared/PageHeader";
 import { BatchYieldCostPanel } from "@/src/components/shared/BatchYieldCostPanel";
+import { BatchConsumptionVarianceLoader } from "@/src/components/shared/MaterialShortageBlockerDialog";
 import { KpiCard } from "@/src/components/shared/KpiCard";
 import { StatusBadge } from "@/src/components/shared/StatusBadge";
 import { PrintDocumentModal, type PrintableDocument } from "@/src/components/shared/PrintDocumentModal";
@@ -646,6 +647,7 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
     logFactoryScrapRework,
     updateFactoryBatchCostParams,
     unloadFactoryBatchToQa,
+    refreshAll,
     navigate,
   } = useScace();
   const perms = resolveUserPermissions(user);
@@ -866,6 +868,8 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
         onUpdateCostParams={(patch) => updateFactoryBatchCostParams(batch.id, patch)}
         onLotClick={(lotId) => navigate("f-lot-detail", lotId)}
       />
+
+      <BatchConsumptionVarianceLoader batchId={batch.id} onConsumed={() => void refreshAll()} />
 
       <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
         <DialogContent className="sm:max-w-sm">

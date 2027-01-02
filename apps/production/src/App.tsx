@@ -7,6 +7,7 @@ import { SetupPage } from "@/src/pages/SetupPage";
 import { SignInPage } from "@/src/pages/SignInPage";
 import { NotFoundPage } from "@/src/pages/NotFoundPage";
 import { ShortageBoardPage } from "@/src/pages/ShortageBoardPage";
+import { MaterialShortageBlockerDialog } from "@/src/components/shared/MaterialShortageBlockerDialog";
 import { FactoryCommandPage } from "@/src/pages/factory/FactoryCommandPage";
 import { FactoryOrderDetailPage, FactoryOrdersPage } from "@/src/pages/factory/FactoryOrdersPages";
 import {
@@ -62,7 +63,15 @@ import {
 import { isPublicRoute } from "@/src/lib/routing";
 
 function ScaceRouter() {
-  const { nav, authChecked, isAuthenticated, connection } = useScace();
+  const {
+    nav,
+    authChecked,
+    isAuthenticated,
+    connection,
+    shortageBlock,
+    clearShortageBlock,
+    navigate,
+  } = useScace();
 
   if (nav.route === "setup") return <SetupPage />;
   if (nav.route === "not-found") return <NotFoundPage />;
@@ -183,7 +192,22 @@ function ScaceRouter() {
     }
   };
 
-  return <AppShell>{renderPage()}</AppShell>;
+  return (
+    <AppShell>
+      {renderPage()}
+      <MaterialShortageBlockerDialog
+        open={Boolean(shortageBlock)}
+        onOpenChange={(open) => {
+          if (!open) clearShortageBlock();
+        }}
+        targetLabel={shortageBlock?.targetLabel ?? "Batch"}
+        shortages={shortageBlock?.shortages ?? []}
+        onOpenInventory={() =>
+          navigate(connection.facilityMode === "bakery" ? "b-inventory" : "f-inventory")
+        }
+      />
+    </AppShell>
+  );
 }
 
 export default function App() {

@@ -25,6 +25,7 @@ import {
   MaterialRequirementsTable,
   MaterialSummaryChip,
 } from "@/src/components/shared/MaterialReadinessBanner";
+import { B2BSchedulesPanel } from "@/src/components/shared/B2BSchedulesPanel";
 import { Badge } from "@scace/ui/badge";
 import { Button } from "@scace/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@scace/ui/card";
@@ -297,7 +298,7 @@ export function BakeryCommandPage() {
 }
 
 export function BakeryOrdersPage() {
-  const { bakeryOrders, navigate } = useScace();
+  const { bakeryOrders, refreshAll, navigate } = useScace();
   const [channelFilter, setChannelFilter] = useState("ALL");
   const [query, setQuery] = useState("");
 
@@ -438,6 +439,8 @@ export function BakeryOrdersPage() {
           )}
         </CardContent>
       </Card>
+
+      <B2BSchedulesPanel onBatchGenerated={() => void refreshAll()} />
     </div>
   );
 }
