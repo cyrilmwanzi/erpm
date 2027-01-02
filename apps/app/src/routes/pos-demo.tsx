@@ -1,4 +1,4 @@
-import { Button } from '@scace/ui/button';
+import { Button, buttonVariants } from '@scace/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -185,12 +185,15 @@ function PosDemoPage() {
             <span>Embed Code</span>
           </Button>
 
-          <Button type="button" size="sm" className="h-7 px-2.5 text-[11px] gap-1" asChild>
-            <a href={standaloneHref} target="_blank" rel="noreferrer">
-              <ExternalLink className="size-3" />
-              <span className="hidden md:inline">Standalone</span>
-            </a>
-          </Button>
+          <a
+            href={standaloneHref}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ size: 'sm', className: 'h-7 px-2.5 text-[11px] gap-1' })}
+          >
+            <ExternalLink className="size-3" />
+            <span className="hidden md:inline">Standalone</span>
+          </a>
         </div>
       </header>
 
