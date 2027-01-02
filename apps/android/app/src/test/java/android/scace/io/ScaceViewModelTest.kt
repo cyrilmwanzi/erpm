@@ -21,11 +21,14 @@ import android.scace.io.ui.theme.TextSizeOption
 import android.scace.io.ui.theme.ThemeMode
 import android.scace.io.viewmodel.ScaceViewModel
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -33,6 +36,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -97,12 +101,20 @@ class ScaceViewModelTest {
 
     @After
     fun tearDown() {
+        val viewModelJob = viewModel.viewModelScope.coroutineContext[Job]
+        val prefsJob = prefsStoreScope.coroutineContext[Job]
+        val tokenJob = tokenStoreScope.coroutineContext[Job]
         viewModelStore.clear()
         mockWebServer.shutdown()
+        runBlocking {
+            withTimeoutOrNull(5000) {
+                viewModelJob?.cancelAndJoin()
+                prefsJob?.cancelAndJoin()
+                tokenJob?.cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         database.close()
-        prefsStoreScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        tokenStoreScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
     private fun jsonResponse(body: String, code: Int = 200): MockResponse =
@@ -1398,7 +1410,7 @@ class ScaceViewModelTest {
             )
             viewModel.toggleClockInOut(pendingShift, qrVerified = true)
             withTimeout(5000) {
-                while (clockInBody.isEmpty()) delay(20)
+                viewModel.bannerMessage.first { it == "QR & GPS verified clock-in for Evening Shift." }
             }
             assertTrue("Expected clockInBody to contain shiftId shf_self", clockInBody.contains("shf_self"))
             assertTrue("Expected clockInBody to contain verificationMethod KIOSK_BADGE", clockInBody.contains("KIOSK_BADGE"))
@@ -1416,7 +1428,7 @@ class ScaceViewModelTest {
                 steps = emptyList()
             )
             withTimeout(5000) {
-                while (createTaskBody.isEmpty()) delay(20)
+                viewModel.bannerMessage.first { it == "Task \"Shelf Audit\" created." }
             }
             assertTrue("Expected createTaskBody to contain priority NORMAL", createTaskBody.contains("NORMAL"))
 
@@ -1441,13 +1453,13 @@ class ScaceViewModelTest {
 
             viewModel.reviewWorkItem(task, approve = true, note = "Verified")
             withTimeout(5000) {
-                while (reviewItemApproveBody.isEmpty()) delay(20)
+                viewModel.bannerMessage.first { it == "WI-801 approved." }
             }
             assertTrue("Expected reviewItemApproveBody to contain decision APPROVE", reviewItemApproveBody.contains("APPROVE"))
 
             viewModel.reviewWorkItem(task, approve = false, note = "Retake photo")
             withTimeout(5000) {
-                while (reviewItemRejectBody.isEmpty()) delay(20)
+                viewModel.bannerMessage.first { it == "WI-801 returned for rework." }
             }
             assertTrue("Expected reviewItemRejectBody to contain decision REJECT", reviewItemRejectBody.contains("REJECT"))
             assertTrue("Expected reviewItemRejectBody to contain targetStatus IN_PROGRESS", reviewItemRejectBody.contains("IN_PROGRESS"))
@@ -1455,7 +1467,7 @@ class ScaceViewModelTest {
             // Verify attachTaskProof uploads storage object and persists metadata.photoProofUrl via PATCH
             viewModel.attachTaskProof(task, Uri.fromFile(proofTempFile))
             withTimeout(5000) {
-                while (proofPatchBody.isEmpty()) delay(20)
+                viewModel.bannerMessage.first { it == "QA photo proof uploaded for WI-801." }
             }
             assertTrue("Expected photoProofUrl in patch body", proofPatchBody.contains("photoProofUrl"))
             val patchMeta = JSONObject(proofPatchBody).optJSONObject("metadata")
