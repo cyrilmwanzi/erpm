@@ -17,7 +17,7 @@ import {
   Prisma,
   ProductionPriority,
 } from "@scace/db";
-import type { AuthenticatedOrganization } from "../auth/auth.types.js";
+import type { AuthenticatedOrganization } from "../organizations/organization.decorators.js";
 import { PrismaService } from "../database/prisma.service.js";
 import {
   SCALE_FACTOR,
@@ -620,11 +620,11 @@ export class B2BSchedulesService {
     }
 
     // 2. Create confirmed B2B Order + OrderLines for this schedule occurrence.
-    const org = await this.prismaService.raw.organization.findUnique({
-      where: { id: organizationId },
+    const orgSettings = await this.prismaService.raw.organizationSettings.findUnique({
+      where: { organizationId },
       select: { defaultCurrency: true },
     });
-    const currency = org?.defaultCurrency || "USD";
+    const currency = orgSettings?.defaultCurrency || "USD";
     const orderNumber = `B2B-${schedule.code}-${scheduledForDate.replace(/-/g, "")}`.slice(0, 60);
 
     let subtotalCents = 0;
@@ -667,8 +667,10 @@ export class B2BSchedulesService {
         organizationId,
         orderNumber,
         channel: OrderChannel.B2B,
-        orderType: OrderType.PRODUCTION_PREORDER,
-        planningStatus: OrderPlanningStatus.PENDING_PRODUCTION,
+        orderType: OrderType.PREORDER,
+        planningStatus: schedule.autoCreateBatches
+          ? OrderPlanningStatus.SCHEDULED
+          : OrderPlanningStatus.PENDING_REVIEW,
         status: OrderStatus.CONFIRMED,
         locationId: schedule.locationId,
         customerId: schedule.customerId,
@@ -689,7 +691,9 @@ export class B2BSchedulesService {
         lines: { create: orderLinesData },
       },
       update: {
-        planningStatus: OrderPlanningStatus.PENDING_PRODUCTION,
+        planningStatus: schedule.autoCreateBatches
+          ? OrderPlanningStatus.SCHEDULED
+          : OrderPlanningStatus.PENDING_REVIEW,
       },
     });
 

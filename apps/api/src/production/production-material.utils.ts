@@ -315,12 +315,13 @@ export async function resolveUnitFactorMicroForItemTx(
 
   const conversions = await tx.unitConversion.findMany({
     where: { organizationId, isActive: true },
-    select: { fromUnitId: true, toUnitId: true, factor: true },
+    select: { fromUnitId: true, toUnitId: true, factor: true, isExact: true },
   });
   const edges = conversions.map((c) => ({
     fromUnitId: c.fromUnitId,
     toUnitId: c.toUnitId,
     factorMicro: parseDecimalToMicro(c.factor.toString()),
+    isExact: c.isExact,
   }));
   const found = findConversionFactor(fromUnit.id, baseUnit.id, edges);
   if (found === null) {
@@ -337,7 +338,7 @@ export async function resolveUnitFactorMicroForItemTx(
     unitId: fromUnit.id,
     unitSymbol: fromUnit.symbol,
     baseUnitSymbol: baseUnit.symbol,
-    factorMicro: found,
+    factorMicro: found.factorMicro,
     compatible: true,
   };
 }

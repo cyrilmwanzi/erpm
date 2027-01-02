@@ -57,13 +57,13 @@ describe("production-tasks-sync.utils", () => {
     ]);
 
     assert.equal(entries.length, 3);
-    assert.equal(entries[0].id, "sub-1");
-    assert.equal(entries[0].batchSubtaskId, "sub-1");
-    assert.equal(entries[0].label, "Verify flour weight");
-    assert.equal(entries[0].done, true);
-    assert.equal(entries[0].completed, true);
-    assert.equal(entries[1].done, true);
-    assert.equal(entries[2].done, false);
+    assert.equal(entries[0]?.id, "sub-1");
+    assert.equal(entries[0]?.batchSubtaskId, "sub-1");
+    assert.equal(entries[0]?.label, "Verify flour weight");
+    assert.equal(entries[0]?.done, true);
+    assert.equal(entries[0]?.completed, true);
+    assert.equal(entries[1]?.done, true);
+    assert.equal(entries[2]?.done, false);
   });
 
   it("maps statuses cleanly between ProductionBatchTask and WorkItem", () => {
@@ -203,8 +203,8 @@ describe("ProductionTasksService completion gate, waiver RBAC, and template snap
         };
         assert.equal(response.code, "REQUIRED_TASKS_INCOMPLETE");
         assert.equal(response.blockingTasks.length, 1);
-        assert.equal(response.blockingTasks[0].id, "sub-open");
-        assert.equal(response.blockingTasks[0].parentTitle, "Mixing");
+        assert.equal(response.blockingTasks[0]?.id, "sub-open");
+        assert.equal(response.blockingTasks[0]?.parentTitle, "Mixing");
         return true;
       },
     );
@@ -367,13 +367,13 @@ describe("ProductionTasksService completion gate, waiver RBAC, and template snap
 
     assert.equal(createdTasks.length, 3); // 1 recipe root + 1 subtask + 1 routing op root
     assert.equal(createdEvents.length, 3);
-    assert.equal(createdTasks[0].assignedStaffId, "staff-1");
-    assert.equal(createdTasks[1].assignedStaffId, "staff-1"); // cascaded to subtask
-    assert.equal(createdTasks[2].productionOperationId, "pop-1");
+    assert.equal(createdTasks[0]?.assignedStaffId, "staff-1");
+    assert.equal(createdTasks[1]?.assignedStaffId, "staff-1"); // cascaded to subtask
+    assert.equal(createdTasks[2]?.productionOperationId, "pop-1");
     assert.equal(createdWorkItems.length, 1); // only assigned root synced to WorkItem
-    assert.equal(createdTasks[0].workItemId, "wi-1");
-    const checklist = createdWorkItems[0].checklist as Array<{ id: string }>;
+    assert.equal(createdTasks[0]?.workItemId, "wi-1");
+    const checklist = createdWorkItems[0]?.checklist as Array<{ id: string }>;
     assert.equal(checklist.length, 1);
-    assert.equal(checklist[0].id, createdTasks[1].id);
+    assert.equal(checklist[0]?.id, createdTasks[1]?.id);
   });
 });

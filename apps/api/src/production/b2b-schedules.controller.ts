@@ -11,10 +11,13 @@ import {
 } from "@nestjs/common";
 import { B2BScheduleRunStatus, B2BScheduleStatus, ProductionPriority } from "@scace/db";
 import { z } from "zod";
-import { CurrentOrganization, RequireActiveOrganization } from "../auth/auth.decorators.js";
-import type { AuthenticatedOrganization } from "../auth/auth.types.js";
-import { RequiredBillingFeature } from "../billing/billing.decorators.js";
-import { RequiredOrgPermissions } from "../auth/permissions.decorators.js";
+import {
+  CurrentOrganization,
+  RequireActiveOrganization,
+  RequiredBillingFeature,
+  RequiredOrgPermissions,
+  type AuthenticatedOrganization,
+} from "../organizations/organization.decorators.js";
 import { B2BSchedulesService } from "./b2b-schedules.service.js";
 
 const lineSchema = z.object({
@@ -103,7 +106,7 @@ export class B2BSchedulesController {
   ) {}
 
   @Get()
-  @RequiredOrgPermissions({ production: ["view"] })
+  @RequiredOrgPermissions({ production: ["read"] })
   async listSchedules(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Query("status") status?: string,
@@ -122,7 +125,7 @@ export class B2BSchedulesController {
   }
 
   @Get("runs")
-  @RequiredOrgPermissions({ production: ["view"] })
+  @RequiredOrgPermissions({ production: ["read"] })
   async listRuns(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Query("scheduleId") scheduleId?: string,
@@ -141,7 +144,7 @@ export class B2BSchedulesController {
   }
 
   @Get(":id")
-  @RequiredOrgPermissions({ production: ["view"] })
+  @RequiredOrgPermissions({ production: ["read"] })
   async getSchedule(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Param("id") id: string,

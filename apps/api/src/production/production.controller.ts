@@ -194,7 +194,7 @@ export class ProductionController {
   ) {}
 
   @Post("batches/check-availability")
-  @RequiredOrgPermissions({ production: ["view"] })
+  @RequiredOrgPermissions({ production: ["read"] })
   async checkAvailability(
     @CurrentOrganization() tenant: AuthenticatedOrganization,
     @Body() body: unknown,

@@ -337,6 +337,7 @@ export class ProductionTasksService {
     const createdRoots = [];
     for (let i = 0; i < params.templates.length; i++) {
       const tpl = params.templates[i];
+      if (!tpl) continue;
       const title = tpl.title.trim();
       if (!title) {
         throw new BadRequestException("Every task template must have a title.");
@@ -374,6 +375,7 @@ export class ProductionTasksService {
       const subtasksInput = tpl.subtasks ?? [];
       for (let j = 0; j < subtasksInput.length; j++) {
         const sub = subtasksInput[j];
+        if (!sub) continue;
         const subTitle = sub.title.trim();
         if (!subTitle) continue;
         const subData = {
@@ -747,6 +749,7 @@ export class ProductionTasksService {
       const subtaskIdsForSync: string[] = [];
       for (let j = 0; j < tpl.subtasks.length; j++) {
         const subTpl = tpl.subtasks[j];
+        if (!subTpl) continue;
         const subOverride = byTemplateId.get(subTpl.id);
         const subAssignedStaffId =
           subOverride?.assignedStaffId !== undefined
