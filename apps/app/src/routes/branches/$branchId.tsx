@@ -1388,7 +1388,13 @@ export function BranchDetailPage() {
                       id="br-default-zone"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue placeholder="No default zone">
+                        {(() => {
+                          if (settingsDefaultZone === 'NONE') return 'No default zone';
+                          const z = branch.zones.find((zone) => zone.code === settingsDefaultZone);
+                          return z ? `${z.code} — ${z.name}` : settingsDefaultZone;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="NONE">No default zone</SelectItem>

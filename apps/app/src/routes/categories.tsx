@@ -465,7 +465,11 @@ function CategoriesPage() {
               onValueChange={(v) => v && setScopeFilter(v as 'ALL_SCOPES' | CatalogCategoryScope)}
             >
               <SelectTrigger className="h-8 w-40 rounded-[4px] text-xs bg-card">
-                <SelectValue placeholder="Scope" />
+                <SelectValue placeholder="Scope">
+                  {scopeFilter === 'ALL_SCOPES'
+                    ? 'All Scopes'
+                    : (CATEGORY_SCOPE_LABELS[scopeFilter] ?? scopeFilter)}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL_SCOPES">All Scopes</SelectItem>
@@ -484,7 +488,15 @@ function CategoriesPage() {
               }
             >
               <SelectTrigger className="h-8 w-36 rounded-[4px] text-xs bg-card">
-                <SelectValue placeholder="Status" />
+                <SelectValue placeholder="Status">
+                  {statusFilter === 'ALL'
+                    ? 'All Statuses'
+                    : statusFilter === 'ACTIVE'
+                      ? 'Active'
+                      : statusFilter === 'ARCHIVED'
+                        ? 'Archived'
+                        : 'Discovered'}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Statuses</SelectItem>
@@ -683,7 +695,7 @@ function CategoriesPage() {
                   onValueChange={(v) => v && setFormScope(v as CatalogCategoryScope)}
                 >
                   <SelectTrigger id="category-scope" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>{CATEGORY_SCOPE_LABELS[formScope] ?? formScope}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {SCOPE_OPTIONS.map((scope) => (

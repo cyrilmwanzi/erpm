@@ -765,7 +765,15 @@ export function VariantMatrixStudio({
               onValueChange={(v) => setStatusFilter(v as 'ALL' | 'ACTIVE' | 'DRAFT' | 'ARCHIVED')}
             >
               <SelectTrigger className="h-8 w-32 text-xs rounded-[4px]">
-                <SelectValue />
+                <SelectValue>
+                  {statusFilter === 'ALL'
+                    ? 'All Status'
+                    : statusFilter === 'ACTIVE'
+                      ? 'Active'
+                      : statusFilter === 'DRAFT'
+                        ? 'Draft'
+                        : 'Archived'}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All Status</SelectItem>
@@ -774,27 +782,35 @@ export function VariantMatrixStudio({
                 <SelectItem value="ARCHIVED">Archived</SelectItem>
               </SelectContent>
             </Select>
-            {template?.templateOptions.map((to) => (
-              <Select
-                key={to.optionId}
-                value={optionFilters[to.optionId] ?? 'ALL'}
-                onValueChange={(v) =>
-                  setOptionFilters((prev) => ({ ...prev, [to.optionId]: v ?? 'ALL' }))
-                }
-              >
-                <SelectTrigger className="h-8 w-36 text-xs rounded-[4px]">
-                  <SelectValue placeholder={to.option.name} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All {to.option.name}</SelectItem>
-                  {to.allowedValues.map((av) => (
-                    <SelectItem key={av.optionValueId} value={av.optionValueId}>
-                      {av.optionValue.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ))}
+            {template?.templateOptions.map((to) => {
+              const selectedValId = optionFilters[to.optionId] ?? 'ALL';
+              const selectedLabel =
+                selectedValId === 'ALL'
+                  ? `All ${to.option.name}`
+                  : (to.allowedValues.find((av) => av.optionValueId === selectedValId)?.optionValue
+                      .label ?? undefined);
+              return (
+                <Select
+                  key={to.optionId}
+                  value={selectedValId}
+                  onValueChange={(v) =>
+                    setOptionFilters((prev) => ({ ...prev, [to.optionId]: v ?? 'ALL' }))
+                  }
+                >
+                  <SelectTrigger className="h-8 w-36 text-xs rounded-[4px]">
+                    <SelectValue placeholder={to.option.name}>{selectedLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All {to.option.name}</SelectItem>
+                    {to.allowedValues.map((av) => (
+                      <SelectItem key={av.optionValueId} value={av.optionValueId}>
+                        {av.optionValue.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              );
+            })}
           </div>
 
           {selectedIds.size > 0 && canEdit && (
@@ -1467,7 +1483,16 @@ export function VariantMatrixStudio({
                   onValueChange={(v) => setBulkStatus(v as 'UNCHANGED' | 'ACTIVE' | 'DRAFT')}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          { UNCHANGED: 'No change', ACTIVE: 'Active', DRAFT: 'Draft' } as Record<
+                            string,
+                            string
+                          >
+                        )[bulkStatus]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
@@ -1497,7 +1522,19 @@ export function VariantMatrixStudio({
                   }
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            UNCHANGED: 'No change',
+                            SET_FIXED: `Set fixed (${formatCurrencyCodeLabel(currency)})`,
+                            FLAT_DELTA: `Add/subtract (${formatCurrencyCodeLabel(currency)})`,
+                            PERCENT_DELTA: 'Adjust by %',
+                            RESET_TO_DELTA_CALC: 'Reset to delta calc',
+                          } as Record<string, string>
+                        )[bulkPriceMode]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
@@ -1533,7 +1570,19 @@ export function VariantMatrixStudio({
                   onValueChange={(v) => setBulkCostMode(v as 'UNCHANGED' | BulkPriceAdjustmentMode)}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            UNCHANGED: 'No change',
+                            SET_FIXED: `Set fixed (${formatCurrencyCodeLabel(currency)})`,
+                            FLAT_DELTA: `Add/subtract (${formatCurrencyCodeLabel(currency)})`,
+                            PERCENT_DELTA: 'Adjust by %',
+                            RESET_TO_DELTA_CALC: 'Reset to delta calc',
+                          } as Record<string, string>
+                        )[bulkCostMode]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
@@ -1583,7 +1632,16 @@ export function VariantMatrixStudio({
                   onValueChange={(v) => setBulkPos(v as 'UNCHANGED' | 'SHOW' | 'HIDE')}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          { UNCHANGED: 'No change', SHOW: 'Visible', HIDE: 'Hidden' } as Record<
+                            string,
+                            string
+                          >
+                        )[bulkPos]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
@@ -1599,7 +1657,16 @@ export function VariantMatrixStudio({
                   onValueChange={(v) => setBulkB2b(v as 'UNCHANGED' | 'SHOW' | 'HIDE')}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          { UNCHANGED: 'No change', SHOW: 'Visible', HIDE: 'Hidden' } as Record<
+                            string,
+                            string
+                          >
+                        )[bulkB2b]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>
@@ -1615,7 +1682,16 @@ export function VariantMatrixStudio({
                   onValueChange={(v) => setBulkOnline(v as 'UNCHANGED' | 'SHOW' | 'HIDE')}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          { UNCHANGED: 'No change', SHOW: 'Visible', HIDE: 'Hidden' } as Record<
+                            string,
+                            string
+                          >
+                        )[bulkOnline]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="UNCHANGED">No change</SelectItem>

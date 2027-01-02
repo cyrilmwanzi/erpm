@@ -361,7 +361,9 @@ export function VariantInspectorDrawer({
                   onValueChange={(v) => setStatus(v as 'DRAFT' | 'ACTIVE')}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {({ ACTIVE: 'Active', DRAFT: 'Draft' } as Record<string, string>)[status]}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ACTIVE">Active</SelectItem>
@@ -597,7 +599,12 @@ export function VariantInspectorDrawer({
                         onValueChange={(v) => setNewRuleBookId(v ?? '')}
                       >
                         <SelectTrigger className="h-8 text-xs rounded-[4px] bg-background">
-                          <SelectValue placeholder="Select price book" />
+                          <SelectValue placeholder="Select price book">
+                            {(() => {
+                              const pb = priceBooks.find((item) => item.id === newRuleBookId);
+                              return pb ? `${pb.name} (${pb.currency})` : undefined;
+                            })()}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {priceBooks.map((pb) => (

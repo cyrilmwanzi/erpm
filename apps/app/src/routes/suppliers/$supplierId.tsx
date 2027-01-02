@@ -1126,7 +1126,13 @@ export function SupplierDetailPage() {
                   aria-label="Vendor status"
                   className="h-8 w-32 rounded-[4px] text-xs bg-card"
                 >
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      ({ ACTIVE: 'Active', INACTIVE: 'Inactive' } as Record<string, string>)[
+                        supplier.apiStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE'
+                      ]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ACTIVE">Active</SelectItem>
@@ -1578,7 +1584,20 @@ export function SupplierDetailPage() {
                       aria-label="Filter PO status"
                       className="h-8 w-44 rounded-[4px] text-xs bg-card"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            {
+                              ALL: 'All PO Statuses',
+                              DRAFT: 'Draft',
+                              SUBMITTED: 'Submitted',
+                              PARTIALLY_RECEIVED: 'Partially Received',
+                              RECEIVED: 'Received',
+                              CANCELLED: 'Cancelled',
+                            } as Record<string, string>
+                          )[poStatusFilter]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="ALL">All PO Statuses</SelectItem>
@@ -2342,7 +2361,13 @@ export function SupplierDetailPage() {
                   onValueChange={(v) => v && setEditStatus(v as 'ACTIVE' | 'INACTIVE')}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        ({ ACTIVE: 'Active', INACTIVE: 'Inactive' } as Record<string, string>)[
+                          editStatus
+                        ]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ACTIVE">Active</SelectItem>

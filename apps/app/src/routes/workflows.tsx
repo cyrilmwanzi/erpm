@@ -919,7 +919,17 @@ export function WorkflowsPage() {
                 }
               >
                 <SelectTrigger className="h-8 w-40 text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          ALL: 'All states',
+                          CUSTOMIZED: 'Org customized',
+                          DISABLED: 'Disabled only',
+                        } as Record<string, string>
+                      )[policyStateFilter]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All states</SelectItem>
@@ -1283,22 +1293,41 @@ export function WorkflowsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Select value={runTypeFilter} onValueChange={(v) => setRunTypeFilter(v ?? 'ALL')}>
                 <SelectTrigger className="h-8 w-52 text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {runTypeFilter === 'ALL'
+                      ? 'All workflow types'
+                      : runTypeFilter === 'CUSTOM_RULE'
+                        ? 'Custom Rule'
+                        : ((overview?.policies ?? []).find((p) => p.workflowType === runTypeFilter)
+                            ?.title ?? runTypeFilter)}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All workflow types</SelectItem>
                   {(overview?.policies ?? []).map((p) => (
                     <SelectItem key={p.workflowType} value={p.workflowType}>
-                      {p.workflowType}
+                      {p.title}
                     </SelectItem>
                   ))}
-                  <SelectItem value="CUSTOM_RULE">CUSTOM_RULE</SelectItem>
+                  <SelectItem value="CUSTOM_RULE">Custom Rule</SelectItem>
                 </SelectContent>
               </Select>
 
               <Select value={runStatusFilter} onValueChange={(v) => setRunStatusFilter(v ?? 'ALL')}>
                 <SelectTrigger className="h-8 w-44 text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {runStatusFilter === 'ALL'
+                      ? 'All statuses'
+                      : runStatusFilter === 'RUNNING'
+                        ? 'Running'
+                        : runStatusFilter === 'COMPLETED'
+                          ? 'Completed'
+                          : runStatusFilter === 'FALLBACK_EXECUTED'
+                            ? 'Fallback Executed'
+                            : runStatusFilter === 'FAILED'
+                              ? 'Failed'
+                              : 'Cancelled'}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ALL">All statuses</SelectItem>
@@ -1823,7 +1852,10 @@ export function WorkflowsPage() {
                 }
               >
                 <SelectTrigger className="h-8 text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {(overview?.policies ?? []).find((p) => p.workflowType === startRunType)
+                      ?.title ?? startRunType}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {(overview?.policies ?? []).map((p) => (

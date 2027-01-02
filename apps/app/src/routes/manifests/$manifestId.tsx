@@ -687,7 +687,20 @@ export function StockManifestPage() {
                           }
                         >
                           <SelectTrigger className="h-8 rounded-[4px] text-xs bg-card w-full">
-                            <SelectValue />
+                            <SelectValue>
+                              {
+                                (
+                                  {
+                                    NONE: 'None',
+                                    SHORT_SHIPPED: 'Short Shipped',
+                                    DAMAGED_IN_TRANSIT: 'Damaged in Transit',
+                                    EXPIRED_ON_ARRIVAL: 'Expired on Arrival',
+                                    MISPICKED: 'Mispicked',
+                                    OTHER: 'Other',
+                                  } as Record<string, string>
+                                )[varianceByItem[l.itemId] ?? 'NONE']
+                              }
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="NONE">None</SelectItem>

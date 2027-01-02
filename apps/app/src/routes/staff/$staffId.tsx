@@ -994,7 +994,18 @@ function StaffDetailPage() {
                       onValueChange={(v) => v && setEmploymentType(v as ApiEmploymentType)}
                     >
                       <SelectTrigger className="h-9 rounded-[4px] text-xs w-full bg-card">
-                        <SelectValue />
+                        <SelectValue>
+                          {
+                            (
+                              {
+                                FULL_TIME: 'Full-Time',
+                                PART_TIME: 'Part-Time',
+                                CONTRACTOR: 'Contractor',
+                                INTERN: 'Intern',
+                              } as Record<string, string>
+                            )[employmentType]
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="FULL_TIME">Full-Time</SelectItem>
@@ -1011,7 +1022,18 @@ function StaffDetailPage() {
                       onValueChange={(v) => v && setStatus(v as ApiStaffStatus)}
                     >
                       <SelectTrigger className="h-9 rounded-[4px] text-xs w-full bg-card">
-                        <SelectValue />
+                        <SelectValue>
+                          {
+                            (
+                              {
+                                ACTIVE: 'Active',
+                                PREBOARDING: 'Preboarding',
+                                ON_LEAVE: 'On Leave',
+                                OFFBOARDED: 'Offboarded',
+                              } as Record<string, string>
+                            )[status]
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="ACTIVE">Active</SelectItem>
@@ -1075,7 +1097,13 @@ function StaffDetailPage() {
                     ) : (
                       <Select value={departmentId} onValueChange={(v) => v && setDepartmentId(v)}>
                         <SelectTrigger className="h-9 rounded-[4px] text-xs w-full bg-card">
-                          <SelectValue />
+                          <SelectValue placeholder="Unassigned">
+                            {(() => {
+                              if (departmentId === 'NONE') return 'Unassigned';
+                              const dept = departments.find((d) => d.id === departmentId);
+                              return dept ? `${dept.name} (${dept.code})` : undefined;
+                            })()}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="NONE">Unassigned</SelectItem>
@@ -1356,7 +1384,14 @@ function StaffDetailPage() {
                     onValueChange={(v) => v && setSelectedScheduleId(v)}
                   >
                     <SelectTrigger className="h-8 w-64 rounded-[4px] text-xs bg-card">
-                      <SelectValue placeholder="Select work schedule" />
+                      <SelectValue placeholder="Select work schedule">
+                        {(() => {
+                          const sched = schedules.find((s) => s.id === selectedScheduleId);
+                          return sched
+                            ? `${sched.name} (${Math.round(sched.weeklyCapacityMinutes / 60)}h/wk · ${sched.timezone})`
+                            : undefined;
+                        })()}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {schedules.map((sched) => (
@@ -1554,7 +1589,9 @@ function StaffDetailPage() {
                     onValueChange={(v) => v && setSelectedOrgRole(v as OrgRole)}
                   >
                     <SelectTrigger className="h-8 w-40 rounded-[4px] text-xs bg-card">
-                      <SelectValue />
+                      <SelectValue>
+                        {ORG_ROLE_LABELS[selectedOrgRole] ?? selectedOrgRole}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {availableRoles.map((roleKey) => (
@@ -1860,7 +1897,20 @@ function StaffDetailPage() {
               <Label className="text-xs">Leave Type</Label>
               <Select value={leaveType} onValueChange={(v) => v && setLeaveType(v as ApiLeaveType)}>
                 <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          VACATION: 'Vacation',
+                          SICK: 'Sick Leave',
+                          PERSONAL: 'Personal',
+                          PARENTAL: 'Parental',
+                          UNPAID: 'Unpaid',
+                          OTHER: 'Other',
+                        } as Record<string, string>
+                      )[leaveType]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="VACATION">Vacation</SelectItem>

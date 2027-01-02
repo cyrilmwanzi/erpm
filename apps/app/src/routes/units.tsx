@@ -556,7 +556,11 @@ function UnitsPage() {
             onValueChange={(v) => v && setDimensionFilter(v as 'ALL' | UnitDimension)}
           >
             <SelectTrigger className="h-8 w-40 rounded-[4px] text-xs">
-              <SelectValue />
+              <SelectValue>
+                {dimensionFilter === 'ALL'
+                  ? `All Dimensions (${units.length})`
+                  : `${UNIT_DIMENSION_LABELS[dimensionFilter]} (${dimensionCounts.get(dimensionFilter) ?? 0})`}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Dimensions ({units.length})</SelectItem>
@@ -838,7 +842,7 @@ function UnitsPage() {
                   onValueChange={(v) => v && setUnitDimension(v as UnitDimension)}
                 >
                   <SelectTrigger className="h-8 rounded-[4px] text-xs">
-                    <SelectValue />
+                    <SelectValue>{UNIT_DIMENSION_LABELS[unitDimension]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {UNIT_DIMENSIONS.map((dim) => (

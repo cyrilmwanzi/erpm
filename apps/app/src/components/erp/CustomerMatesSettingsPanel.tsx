@@ -1054,7 +1054,19 @@ export function CustomerMatesSettingsPanel({
                 </div>
                 <Select value={orgStatusFilter} onValueChange={(v) => v && setOrgStatusFilter(v)}>
                   <SelectTrigger className="h-8 w-40 rounded-[4px] text-xs">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            ALL: 'All Statuses',
+                            NOT_PROVISIONED: 'Not Provisioned',
+                            FAILED: 'Failed',
+                            PENDING: 'Pending',
+                            PROVISIONED: 'Provisioned',
+                          } as Record<string, string>
+                        )[orgStatusFilter]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Statuses</SelectItem>

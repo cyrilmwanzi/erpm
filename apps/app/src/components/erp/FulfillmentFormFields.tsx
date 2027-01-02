@@ -192,7 +192,16 @@ export function FulfillmentFormFields({
             disabled={lockType}
           >
             <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-              <SelectValue />
+              <SelectValue>
+                {
+                  (
+                    { DELIVERY: 'Delivery', PICKUP: 'Pickup', PREORDER: 'Preorder' } as Record<
+                      string,
+                      string
+                    >
+                  )[value.type]
+                }
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="DELIVERY">Delivery</SelectItem>
@@ -291,7 +300,16 @@ export function FulfillmentFormFields({
                 onValueChange={(v) => set('deliveryMode', v as DeliveryModeOption)}
               >
                 <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        { IN_HOUSE: 'In-House', THIRD_PARTY: 'Third-Party' } as Record<
+                          string,
+                          string
+                        >
+                      )[value.deliveryMode]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="IN_HOUSE">In-House</SelectItem>
@@ -306,7 +324,19 @@ export function FulfillmentFormFields({
                 onValueChange={(v) => set('requiredPodMethod', v as PodMethodOption)}
               >
                 <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          NONE: 'None',
+                          OTP: 'OTP Code',
+                          SIGNATURE: 'Signature',
+                          PHOTO: 'Photo',
+                          COMBINED: 'Combined',
+                        } as Record<string, string>
+                      )[value.requiredPodMethod]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="NONE">None</SelectItem>

@@ -574,7 +574,17 @@ function StaffDirectoryPage() {
                   onValueChange={(v) => v && setStatusFilter(v as 'ALL' | ApiStaffStatus)}
                 >
                   <SelectTrigger className="h-8 w-36 rounded-[4px] text-xs bg-card">
-                    <SelectValue placeholder="Status" />
+                    <SelectValue placeholder="Status">
+                      {statusFilter === 'ALL'
+                        ? 'All Statuses'
+                        : statusFilter === 'ACTIVE'
+                          ? 'Active'
+                          : statusFilter === 'PREBOARDING'
+                            ? 'Preboarding'
+                            : statusFilter === 'ON_LEAVE'
+                              ? 'On Leave'
+                              : 'Offboarded'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Statuses</SelectItem>
@@ -587,7 +597,13 @@ function StaffDirectoryPage() {
 
                 <Select value={departmentFilter} onValueChange={(v) => v && setDepartmentFilter(v)}>
                   <SelectTrigger className="h-8 w-44 rounded-[4px] text-xs bg-card">
-                    <SelectValue placeholder="Department" />
+                    <SelectValue placeholder="Department">
+                      {(() => {
+                        if (departmentFilter === 'ALL') return 'All Departments';
+                        const dept = departments.find((d) => d.id === departmentFilter);
+                        return dept ? `${dept.name} (${dept.code})` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ALL">All Departments</SelectItem>
@@ -985,7 +1001,18 @@ function StaffDirectoryPage() {
                   onValueChange={(v) => v && setEmploymentType(v as ApiEmploymentType)}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            FULL_TIME: 'Full-Time',
+                            PART_TIME: 'Part-Time',
+                            CONTRACTOR: 'Contractor',
+                            INTERN: 'Intern',
+                          } as Record<string, string>
+                        )[employmentType]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="FULL_TIME">Full-Time</SelectItem>
@@ -1002,7 +1029,13 @@ function StaffDirectoryPage() {
                   onValueChange={(v) => v && setInitialStatus(v as 'ACTIVE' | 'PREBOARDING')}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          { ACTIVE: 'Active', PREBOARDING: 'Preboarding' } as Record<string, string>
+                        )[initialStatus]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ACTIVE">Active</SelectItem>
@@ -1053,7 +1086,13 @@ function StaffDirectoryPage() {
               ) : (
                 <Select value={departmentId} onValueChange={(v) => v && setDepartmentId(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Select department" />
+                    <SelectValue placeholder="Select department">
+                      {(() => {
+                        if (departmentId === 'NONE') return 'Unassigned';
+                        const dept = departments.find((d) => d.id === departmentId);
+                        return dept ? `${dept.name} (${dept.code})` : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">Unassigned</SelectItem>
@@ -1095,7 +1134,15 @@ function StaffDirectoryPage() {
                 <Label className="text-xs">Work Schedule</Label>
                 <Select value={workScheduleId} onValueChange={(v) => v && setWorkScheduleId(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue placeholder="Default schedule" />
+                    <SelectValue placeholder="Default schedule">
+                      {(() => {
+                        if (workScheduleId === 'NONE') return 'Organization Default';
+                        const sched = schedules.find((s) => s.id === workScheduleId);
+                        return sched
+                          ? `${sched.name} (${Math.round(sched.weeklyCapacityMinutes / 60)}h)`
+                          : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">Organization Default</SelectItem>

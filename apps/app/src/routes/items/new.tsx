@@ -910,7 +910,17 @@ function CreateItemPage() {
                             ? 'No suppliers available'
                             : 'Select supplier'
                       }
-                    />
+                    >
+                      {(() => {
+                        if (!supplierId || supplierId === 'NONE') return 'No Primary Supplier';
+                        const sup = suppliers.find((s) => s.id === supplierId);
+                        return sup
+                          ? sup.code
+                            ? `${sup.code} — ${sup.name}`
+                            : sup.name
+                          : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">No Primary Supplier</SelectItem>
@@ -1297,7 +1307,10 @@ function CreateItemPage() {
                         id="item-kra-tax-code"
                         className="h-9 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {KRA_TAX_CODE_OPTIONS.find((opt) => opt.value === kraTaxCode)?.label ??
+                            kraTaxCode}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {KRA_TAX_CODE_OPTIONS.map((opt) => (
@@ -1321,7 +1334,10 @@ function CreateItemPage() {
                         id="item-kra-item-type"
                         className="h-9 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {KRA_ITEM_TYPE_OPTIONS.find((opt) => opt.value === kraItemTypeCode)
+                            ?.label ?? kraItemTypeCode}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {KRA_ITEM_TYPE_OPTIONS.map((opt) => (

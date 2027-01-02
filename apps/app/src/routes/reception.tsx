@@ -1191,7 +1191,18 @@ export function GoodsReceptionPage() {
                       }
                     >
                       <SelectTrigger className="h-8 text-xs bg-card w-full">
-                        <SelectValue />
+                        <SelectValue>
+                          {
+                            (
+                              {
+                                SUPPLIER_CLAIM: 'Supplier Claim',
+                                REOPEN_PO: 'Reopen PO Line',
+                                QUARANTINE: 'Move to Quarantine',
+                                SCRAP: 'Scrap Damaged',
+                              } as Record<string, string>
+                            )[line.rejectionDisposition]
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="SUPPLIER_CLAIM">Supplier Claim</SelectItem>
@@ -1296,7 +1307,17 @@ export function GoodsReceptionPage() {
                 onValueChange={(v) => v && setAcceptClaimType(v as ApiClaimType)}
               >
                 <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          CREDIT: 'Vendor Credit',
+                          REPLACEMENT: 'Replacement Shipment',
+                          RETURN: 'Return to Supplier',
+                        } as Record<string, string>
+                      )[acceptClaimType]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="CREDIT">Vendor Credit</SelectItem>
@@ -1345,7 +1366,18 @@ export function GoodsReceptionPage() {
                 onValueChange={(v) => v && setHoldResolution(v as ApiQuarantineResolution)}
               >
                 <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          RELEASE_TO_STOCK: 'Release to Stock',
+                          RETURN_TO_SUPPLIER: 'Return to Supplier',
+                          SUPPLIER_CLAIM: 'Create Supplier Claim',
+                          SCRAP: 'Scrap Units',
+                        } as Record<string, string>
+                      )[holdResolution]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="RELEASE_TO_STOCK">Release to Stock</SelectItem>
@@ -1374,7 +1406,17 @@ export function GoodsReceptionPage() {
                   onValueChange={(v) => v && setHoldClaimType(v as ApiClaimType)}
                 >
                   <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            CREDIT: 'Credit',
+                            REPLACEMENT: 'Replacement',
+                            RETURN: 'Return',
+                          } as Record<string, string>
+                        )[holdClaimType]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="CREDIT">Credit</SelectItem>
@@ -1425,7 +1467,19 @@ export function GoodsReceptionPage() {
                 onValueChange={(v) => v && setClaimStatus(v as ApiClaimStatus)}
               >
                 <SelectTrigger className="h-9 text-xs rounded-[4px] w-full">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        {
+                          OPEN: 'Open',
+                          SUBMITTED: 'Submitted',
+                          CREDITED: 'Credited',
+                          REPLACED: 'Replaced',
+                          CLOSED: 'Closed',
+                        } as Record<string, string>
+                      )[claimStatus]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="OPEN">Open</SelectItem>

@@ -435,7 +435,15 @@ export function WorkflowPolicySheet({
                             onValueChange={(next) => updateConfigField(field.key, next)}
                           >
                             <SelectTrigger id={`cfg-${field.key}`} className="h-8 w-44 text-xs">
-                              <SelectValue />
+                              <SelectValue>
+                                {(() => {
+                                  const selectedVal = String(value ?? field.defaultValue);
+                                  return (
+                                    field.options.find((opt) => opt.value === selectedVal)?.label ??
+                                    selectedVal
+                                  );
+                                })()}
+                              </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
                               {field.options.map((opt) => (

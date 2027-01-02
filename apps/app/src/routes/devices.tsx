@@ -525,7 +525,19 @@ function DevicesPage() {
 
           <Select value={statusFilter} onValueChange={(v) => v && setStatusFilter(v)}>
             <SelectTrigger className="h-8 w-[148px] text-xs bg-card">
-              <SelectValue placeholder="All statuses" />
+              <SelectValue placeholder="All statuses">
+                {
+                  (
+                    {
+                      ALL: 'All statuses',
+                      ACTIVE: 'Active',
+                      PENDING_INITIALIZATION: 'Pending Setup',
+                      SUSPENDED: 'Suspended',
+                      REVOKED: 'Revoked',
+                    } as Record<string, string>
+                  )[statusFilter]
+                }
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All statuses</SelectItem>
@@ -776,7 +788,7 @@ function DevicesPage() {
                   onValueChange={(v) => v && setRegisterType(v as RegisteredDeviceType)}
                 >
                   <SelectTrigger className="w-full text-xs">
-                    <SelectValue />
+                    <SelectValue>{formatDeviceTypeLabel(registerType)}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="POS_TERMINAL">POS Terminal</SelectItem>
@@ -830,7 +842,10 @@ function DevicesPage() {
                   onValueChange={(v) => v && setRegisterExpiryMins(v)}
                 >
                   <SelectTrigger className="w-full text-xs">
-                    <SelectValue />
+                    <SelectValue>
+                      {EXPIRY_OPTIONS.find((opt) => opt.value === registerExpiryMins)?.label ??
+                        registerExpiryMins}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {EXPIRY_OPTIONS.map((opt) => (
@@ -905,7 +920,10 @@ function DevicesPage() {
               <Label className="text-xs">Expires After</Label>
               <Select value={rotateExpiryMins} onValueChange={(v) => v && setRotateExpiryMins(v)}>
                 <SelectTrigger className="w-full text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {EXPIRY_OPTIONS.find((opt) => opt.value === rotateExpiryMins)?.label ??
+                      rotateExpiryMins}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {EXPIRY_OPTIONS.map((opt) => (

@@ -356,7 +356,19 @@ export function CustomWorkflowSheet({
                   </Label>
                   <Select value={category} onValueChange={(v) => setCategory(v ?? 'OPERATIONS')}>
                     <SelectTrigger id="cw-category" className="h-8 text-xs">
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            {
+                              OPERATIONS: 'Operations',
+                              INVENTORY: 'Inventory',
+                              PROCUREMENT: 'Procurement',
+                              WORKFORCE: 'Workforce & Approvals',
+                              COMPLIANCE: 'Compliance',
+                            } as Record<string, string>
+                          )[category]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="OPERATIONS">Operations</SelectItem>
@@ -414,7 +426,7 @@ export function CustomWorkflowSheet({
                     onValueChange={(v) => setTriggerType((v as CustomRuleTriggerType) ?? 'MANUAL')}
                   >
                     <SelectTrigger id="cw-trigger" className="h-8 text-xs">
-                      <SelectValue />
+                      <SelectValue>{CUSTOM_RULE_TRIGGER_LABELS[triggerType]}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {Object.entries(CUSTOM_RULE_TRIGGER_LABELS).map(([val, label]) => (
@@ -448,7 +460,9 @@ export function CustomWorkflowSheet({
                       }
                     >
                       <SelectTrigger className="h-8 text-xs">
-                        <SelectValue />
+                        <SelectValue>
+                          {scheduleMode === 'interval' ? 'Interval (minutes)' : 'Cron Expression'}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="interval">Interval (minutes)</SelectItem>
@@ -567,7 +581,7 @@ export function CustomWorkflowSheet({
                     }
                   >
                     <SelectTrigger className="h-7 w-48 text-xs">
-                      <SelectValue />
+                      <SelectValue>{CUSTOM_RULE_STEP_LABELS[nextStepType]}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {Object.entries(CUSTOM_RULE_STEP_LABELS).map(([val, label]) => (
@@ -714,7 +728,18 @@ export function CustomWorkflowSheet({
                           onValueChange={(val) => updateStepConfig(index, 'priority', val)}
                         >
                           <SelectTrigger className="h-8 text-xs">
-                            <SelectValue />
+                            <SelectValue>
+                              {(() => {
+                                const pr = String(step.config.priority ?? 'HIGH');
+                                return pr === 'LOW'
+                                  ? 'Low Priority'
+                                  : pr === 'MEDIUM'
+                                    ? 'Medium Priority'
+                                    : pr === 'URGENT'
+                                      ? 'Urgent Priority'
+                                      : 'High Priority';
+                              })()}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="LOW">Low Priority</SelectItem>
@@ -736,7 +761,12 @@ export function CustomWorkflowSheet({
                           onValueChange={(val) => updateStepConfig(index, 'workflowType', val)}
                         >
                           <SelectTrigger className="h-8 text-xs">
-                            <SelectValue />
+                            <SelectValue>
+                              {(() => {
+                                const wt = String(step.config.workflowType ?? 'EXPIRY_SCAN');
+                                return policies.find((p) => p.workflowType === wt)?.title ?? wt;
+                              })()}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             {policies.map((p) => (

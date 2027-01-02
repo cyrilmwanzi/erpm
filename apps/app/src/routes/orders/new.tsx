@@ -657,7 +657,16 @@ export function CreateOrderPage() {
                     onValueChange={(v) => v && setNewCustomerType(v as 'BUSINESS' | 'INDIVIDUAL')}
                   >
                     <SelectTrigger id="new-cust-type" className="h-8 rounded-[4px] text-xs bg-card">
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            { BUSINESS: 'Business / B2B', INDIVIDUAL: 'Individual' } as Record<
+                              string,
+                              string
+                            >
+                          )[newCustomerType]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="BUSINESS">Business / B2B</SelectItem>
@@ -1033,7 +1042,16 @@ export function CreateOrderPage() {
                         onValueChange={(v) => setInvoiceStatus(v as 'DRAFT' | 'ISSUED')}
                       >
                         <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                          <SelectValue />
+                          <SelectValue>
+                            {
+                              (
+                                { ISSUED: 'Issued (Open AR)', DRAFT: 'Draft' } as Record<
+                                  string,
+                                  string
+                                >
+                              )[invoiceStatus]
+                            }
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="ISSUED">Issued (Open AR)</SelectItem>

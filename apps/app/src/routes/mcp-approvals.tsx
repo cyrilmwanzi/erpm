@@ -43,6 +43,7 @@ import {
 import * as React from 'react';
 import { toast } from 'sonner';
 import { AccessDeniedState } from '@/components/erp/AccessDeniedState';
+import { McpActionPreviewSheet } from '@/components/erp/McpActionPreviewSheet';
 import { StatusBadge } from '@/components/erp/StatusBadge';
 import { isSessionAuthenticated } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-context';
@@ -148,50 +149,6 @@ function formatDateTime(value: string | null | undefined): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
   return date.toLocaleString();
-}
-
-function formatJson(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function formatCompactValue(value: unknown): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  try {
-    const raw = JSON.stringify(value);
-    return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
-  } catch {
-    return String(value);
-  }
-}
-
-interface SnapshotDiffRow {
-  field: string;
-  before: unknown;
-  after: unknown;
-}
-
-function computeSnapshotDiffs(
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-): SnapshotDiffRow[] {
-  if (!before || !after) return [];
-  const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)])).sort();
-  const diffs: SnapshotDiffRow[] = [];
-  for (const key of keys) {
-    if (key === 'updatedAt' || key === 'createdAt') continue;
-    const prev = before[key];
-    const next = after[key];
-    if (JSON.stringify(prev) !== JSON.stringify(next)) {
-      diffs.push({ field: key, before: prev, after: next });
-    }
-  }
-  return diffs;
 }
 
 function summarizeArgsPreview(args: Record<string, unknown> | null): string | null {
@@ -635,9 +592,7 @@ export function McpApprovalsPage() {
   const bulkEligibleTargets = React.useMemo(
     () =>
       bulkTargetActions.filter((row) =>
-        bulkMode === 'APPROVE_AND_PUBLISH'
-          ? isMcpDraftPublishable(row)
-          : isMcpDraftReviewable(row),
+        bulkMode === 'APPROVE_AND_PUBLISH' ? isMcpDraftPublishable(row) : isMcpDraftReviewable(row),
       ),
     [bulkTargetActions, bulkMode],
   );
@@ -693,9 +648,7 @@ export function McpApprovalsPage() {
       const toolName = preset.slice(5);
       setSelectedIds(
         new Set(
-          selectableVisibleActions
-            .filter((row) => row.toolName === toolName)
-            .map((row) => row.id),
+          selectableVisibleActions.filter((row) => row.toolName === toolName).map((row) => row.id),
         ),
       );
     }
@@ -802,14 +755,6 @@ export function McpApprovalsPage() {
       />
     );
   }
-
-  const selectedExpired = selectedAction ? isMcpDraftExpired(selectedAction) : false;
-  const selectedReviewable = selectedAction ? isMcpDraftReviewable(selectedAction) : false;
-  const selectedPublishable = selectedAction ? isMcpDraftPublishable(selectedAction) : false;
-  const selectedUndoable = selectedAction ? isMcpActionUndoable(selectedAction) : false;
-  const snapshotDiffs = selectedAction
-    ? computeSnapshotDiffs(selectedAction.beforeSnapshot, selectedAction.afterSnapshot)
-    : [];
 
   return (
     <div className="flex flex-col gap-5">
@@ -1403,335 +1348,31 @@ export function McpApprovalsPage() {
         )}
       </section>
 
-      {/* Action Detail / Review Dialog */}
-      <Dialog
-        open={selectedAction !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelectedAction(null);
-            setReviewNote('');
-            setUndoReason('');
-            setForceUndo(false);
-          }
+      {/* Action Detail / Proposed Changes Preview Sheet */}
+      <McpActionPreviewSheet
+        action={selectedAction}
+        onClose={() => {
+          setSelectedAction(null);
+          setReviewNote('');
+          setUndoReason('');
+          setForceUndo(false);
         }}
-      >
-        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto rounded-[8px]">
-          {selectedAction && (
-            <>
-              <DialogHeader>
-                <div className="flex flex-wrap items-center gap-2 pr-8">
-                  <DialogTitle className="font-mono text-base">
-                    {selectedAction.actionNumber}
-                  </DialogTitle>
-                  <StatusBadge
-                    label={
-                      selectedExpired ? 'Expired' : formatMcpStatusLabel(selectedAction.status)
-                    }
-                    tone={selectedExpired ? 'error' : getMcpStatusTone(selectedAction.status)}
-                  />
-                </div>
-                <DialogDescription className="text-xs">
-                  {formatMcpToolLabel(selectedAction.toolName)} ({selectedAction.toolName}) ·{' '}
-                  {formatMcpCategoryLabel(selectedAction.category)} · Source:{' '}
-                  {formatMcpPrincipalLabel(selectedAction)}
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] rounded-[6px] border border-border bg-surface-subtle p-3">
-                  <div>
-                    <span className="text-muted-foreground block">Execution Mode</span>
-                    <span className="font-medium text-foreground">
-                      {formatMcpExecutionModeLabel(selectedAction.executionMode)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Created</span>
-                    <span className="font-mono text-foreground">
-                      {formatDateTime(selectedAction.createdAt)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Expires</span>
-                    <span
-                      className={cn(
-                        'font-mono',
-                        selectedExpired ? 'text-status-error-fg' : 'text-foreground',
-                      )}
-                    >
-                      {formatDateTime(selectedAction.expiresAt)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Rollback Strategy</span>
-                    <span className="font-mono text-foreground">
-                      {selectedAction.rollbackStrategy ?? 'None'}
-                    </span>
-                  </div>
-                </div>
-
-                {selectedExpired && (
-                  <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg flex items-start gap-2">
-                    <AlertCircle className="size-4 shrink-0 mt-0.5" />
-                    <span>
-                      This staged draft has expired and cannot be published. You can reject it or
-                      ask the AI agent to propose a fresh draft.
-                    </span>
-                  </div>
-                )}
-
-                {selectedAction.errorMessage && (
-                  <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-3 py-2.5 text-xs text-status-error-fg flex items-start gap-2">
-                    <AlertCircle className="size-4 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold">Execution Error</p>
-                      <p className="mt-0.5">{selectedAction.errorMessage}</p>
-                    </div>
-                  </div>
-                )}
-
-                {(selectedAction.reviewedAt ||
-                  selectedAction.publishedAt ||
-                  selectedAction.undoneAt) && (
-                  <div className="rounded-[6px] border border-border bg-card p-3 space-y-1.5 text-xs">
-                    {selectedAction.reviewedAt && (
-                      <p>
-                        <span className="text-muted-foreground">Reviewed:</span>{' '}
-                        <span className="font-mono">
-                          {formatDateTime(selectedAction.reviewedAt)}
-                        </span>
-                        {selectedAction.reviewNote ? ` — "${selectedAction.reviewNote}"` : ''}
-                      </p>
-                    )}
-                    {selectedAction.publishedAt && (
-                      <p>
-                        <span className="text-muted-foreground">Published:</span>{' '}
-                        <span className="font-mono">
-                          {formatDateTime(selectedAction.publishedAt)}
-                        </span>
-                      </p>
-                    )}
-                    {selectedAction.undoneAt && (
-                      <p>
-                        <span className="text-muted-foreground">Undone:</span>{' '}
-                        <span className="font-mono">{formatDateTime(selectedAction.undoneAt)}</span>
-                        {selectedAction.undoReason ? ` — "${selectedAction.undoReason}"` : ''}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {selectedAction.previewSummary && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-semibold text-foreground">Preview Summary</h4>
-                    <pre className="rounded-[6px] border border-border bg-surface-subtle p-3 text-[11px] font-mono overflow-x-auto max-h-48">
-                      {formatJson(selectedAction.previewSummary)}
-                    </pre>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <h4 className="text-xs font-semibold text-foreground">Proposed Arguments</h4>
-                  <pre className="rounded-[6px] border border-border bg-surface-subtle p-3 text-[11px] font-mono overflow-x-auto max-h-56">
-                    {formatJson(selectedAction.inputArgs ?? {})}
-                  </pre>
-                </div>
-
-                {snapshotDiffs.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-semibold text-foreground">
-                      Changed Fields (Before → After)
-                    </h4>
-                    <div className="rounded-[6px] border border-border overflow-hidden">
-                      <Table>
-                        <TableHeader>
-                          <TableRow className="bg-surface-subtle">
-                            <TableHead className="text-[10px] uppercase">Field</TableHead>
-                            <TableHead className="text-[10px] uppercase">Before</TableHead>
-                            <TableHead className="text-[10px] uppercase">After</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {snapshotDiffs.map((diff) => (
-                            <TableRow key={diff.field}>
-                              <TableCell className="font-mono text-[11px] font-medium">
-                                {diff.field}
-                              </TableCell>
-                              <TableCell className="font-mono text-[11px] text-muted-foreground">
-                                {formatCompactValue(diff.before)}
-                              </TableCell>
-                              <TableCell className="font-mono text-[11px] text-status-success-fg">
-                                {formatCompactValue(diff.after)}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  </div>
-                )}
-
-                {(selectedAction.beforeSnapshot || selectedAction.afterSnapshot) && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <h4 className="text-xs font-semibold text-foreground">Before Snapshot</h4>
-                      <pre className="rounded-[6px] border border-border bg-surface-subtle p-3 text-[11px] font-mono overflow-x-auto max-h-48">
-                        {formatJson(selectedAction.beforeSnapshot ?? {})}
-                      </pre>
-                    </div>
-                    <div className="space-y-1.5">
-                      <h4 className="text-xs font-semibold text-foreground">After Snapshot</h4>
-                      <pre className="rounded-[6px] border border-border bg-surface-subtle p-3 text-[11px] font-mono overflow-x-auto max-h-48">
-                        {formatJson(selectedAction.afterSnapshot ?? {})}
-                      </pre>
-                    </div>
-                  </div>
-                )}
-
-                {selectedAction.resultSummary && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-semibold text-foreground">Execution Result</h4>
-                    <pre className="rounded-[6px] border border-border bg-surface-subtle p-3 text-[11px] font-mono overflow-x-auto max-h-48">
-                      {formatJson(selectedAction.resultSummary)}
-                    </pre>
-                  </div>
-                )}
-
-                {(selectedReviewable || selectedPublishable) && canPublish && (
-                  <div className="space-y-1.5 pt-2 border-t border-border">
-                    <Label htmlFor="mcp-review-note" className="text-xs font-medium">
-                      Review Note (optional)
-                    </Label>
-                    <Textarea
-                      id="mcp-review-note"
-                      value={reviewNote}
-                      onChange={(e) => setReviewNote(e.target.value)}
-                      placeholder="Add context for approving, publishing, or rejecting this draft..."
-                      className="text-xs min-h-[72px] rounded-[4px]"
-                    />
-                  </div>
-                )}
-
-                {selectedUndoable && canUndo && (
-                  <div className="space-y-2.5 pt-2 border-t border-border">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="mcp-undo-reason" className="text-xs font-medium">
-                        Undo Reason (optional)
-                      </Label>
-                      <Textarea
-                        id="mcp-undo-reason"
-                        value={undoReason}
-                        onChange={(e) => setUndoReason(e.target.value)}
-                        placeholder="Explain why this change is being reverted..."
-                        className="text-xs min-h-[68px] rounded-[4px]"
-                      />
-                    </div>
-                    {canConfigure && (
-                      <label
-                        htmlFor="mcp-force-undo"
-                        className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer"
-                      >
-                        <Checkbox
-                          id="mcp-force-undo"
-                          checked={forceUndo}
-                          onCheckedChange={(checked) => setForceUndo(Boolean(checked))}
-                        />
-                        <span>Force rollback even if subsequent changes exist</span>
-                      </label>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <DialogFooter className="flex-wrap gap-2">
-                {selectedReviewable && canPublish && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="rounded-[4px] gap-1.5 text-xs text-status-error-fg hover:text-status-error-fg"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleReview(selectedAction, false, false, reviewNote)}
-                    >
-                      {busyAction === `reject-${selectedAction.id}` ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <X className="size-3.5" />
-                      )}
-                      <span>Reject</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="rounded-[4px] gap-1.5 text-xs"
-                      disabled={busyAction !== null || selectedExpired}
-                      onClick={() => void handleReview(selectedAction, true, false, reviewNote)}
-                    >
-                      {busyAction === `approve-${selectedAction.id}` ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Check className="size-3.5" />
-                      )}
-                      <span>Approve Only</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="rounded-[4px] gap-1.5 text-xs"
-                      disabled={busyAction !== null || selectedExpired}
-                      onClick={() => void handleReview(selectedAction, true, true, reviewNote)}
-                    >
-                      {busyAction === `publish-${selectedAction.id}` ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Play className="size-3.5" />
-                      )}
-                      <span>Approve &amp; Publish</span>
-                    </Button>
-                  </>
-                )}
-
-                {!selectedReviewable && selectedPublishable && canPublish && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="rounded-[4px] gap-1.5 text-xs"
-                    disabled={busyAction !== null}
-                    onClick={() => void handlePublish(selectedAction, reviewNote)}
-                  >
-                    {busyAction === `publish-${selectedAction.id}` ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Play className="size-3.5" />
-                    )}
-                    <span>Publish Now</span>
-                  </Button>
-                )}
-
-                {selectedUndoable && canUndo && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-[4px] gap-1.5 text-xs"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleUndo(selectedAction)}
-                  >
-                    {busyAction === `undo-${selectedAction.id}` ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <RotateCcw className="size-3.5" />
-                    )}
-                    <span>Undo Action</span>
-                  </Button>
-                )}
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+        canPublish={canPublish}
+        canUndo={canUndo}
+        canConfigure={canConfigure}
+        busyAction={busyAction}
+        reviewNote={reviewNote}
+        onReviewNoteChange={setReviewNote}
+        undoReason={undoReason}
+        onUndoReasonChange={setUndoReason}
+        forceUndo={forceUndo}
+        onForceUndoChange={setForceUndo}
+        onReview={(action, approve, publishNow, note) =>
+          void handleReview(action, approve, publishNow, note)
+        }
+        onPublish={(action, note) => void handlePublish(action, note)}
+        onUndo={(action) => void handleUndo(action)}
+      />
 
       {/* MCP Policy Settings Dialog */}
       <Dialog open={policyDialogOpen} onOpenChange={setPolicyDialogOpen}>
@@ -1761,7 +1402,9 @@ export function McpApprovalsPage() {
                 }}
               >
                 <SelectTrigger id="mcp-default-mode" className="h-9 rounded-[4px] text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {formatMcpExecutionModeLabel(policyDraft.defaultExecutionMode)}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {MCP_EXECUTION_MODE_OPTIONS.map((option) => (
@@ -1934,7 +1577,10 @@ export function McpApprovalsPage() {
                 }}
               >
                 <SelectTrigger id="mcp-bulk-mode" className="h-9 rounded-[4px] text-xs">
-                  <SelectValue />
+                  <SelectValue>
+                    {BULK_MODE_OPTIONS.find((option) => option.value === bulkMode)?.label ??
+                      bulkMode}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {BULK_MODE_OPTIONS.map((option) => (
@@ -1948,10 +1594,9 @@ export function McpApprovalsPage() {
 
             {bulkSkippedCount > 0 && (
               <div className="rounded-[6px] border border-status-warning/40 bg-status-warning-bg/50 px-3 py-2 text-xs text-foreground">
-                {bulkSkippedCount} selected{' '}
-                {bulkSkippedCount === 1 ? 'request is' : 'requests are'} not eligible for{' '}
-                {BULK_MODE_OPTIONS.find((opt) => opt.value === bulkMode)?.label} and will be
-                skipped.
+                {bulkSkippedCount} selected {bulkSkippedCount === 1 ? 'request is' : 'requests are'}{' '}
+                not eligible for {BULK_MODE_OPTIONS.find((opt) => opt.value === bulkMode)?.label}{' '}
+                and will be skipped.
               </div>
             )}
 

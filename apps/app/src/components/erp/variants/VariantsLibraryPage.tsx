@@ -842,7 +842,18 @@ export function VariantsLibraryPage() {
                   onValueChange={(v) => setNewDisplayType(v as VariantOptionDisplayType)}
                 >
                   <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            SELECT: 'Select',
+                            COLOR: 'Color',
+                            SIZE: 'Size',
+                            TEXT: 'Text',
+                          } as Record<string, string>
+                        )[newDisplayType]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="SELECT">Select</SelectItem>
@@ -1083,7 +1094,16 @@ export function VariantsLibraryPage() {
                 onValueChange={(v) => setEditOptionDisplayType(v as VariantOptionDisplayType)}
               >
                 <SelectTrigger className="h-8 text-xs rounded-[4px]">
-                  <SelectValue />
+                  <SelectValue>
+                    {
+                      (
+                        { SELECT: 'Select', COLOR: 'Color', SIZE: 'Size', TEXT: 'Text' } as Record<
+                          string,
+                          string
+                        >
+                      )[editOptionDisplayType]
+                    }
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="SELECT">Select</SelectItem>

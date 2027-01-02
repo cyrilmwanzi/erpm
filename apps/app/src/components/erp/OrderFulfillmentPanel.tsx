@@ -922,7 +922,19 @@ export function OrderFulfillmentPanel({
                     onValueChange={(v) => setPodMethod(v as PodMethodOption)}
                   >
                     <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            {
+                              NONE: 'None',
+                              OTP: 'OTP Code',
+                              SIGNATURE: 'Signature',
+                              PHOTO: 'Photo',
+                              COMBINED: 'Combined',
+                            } as Record<string, string>
+                          )[podMethod]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="NONE">None</SelectItem>
@@ -1058,7 +1070,9 @@ export function OrderFulfillmentPanel({
                 <Label className="text-xs">Failure Reason</Label>
                 <Select value={failReason} onValueChange={(v) => setFailReason(v as FailedReason)}>
                   <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {FAILED_REASONS.find((r) => r.value === failReason)?.label ?? failReason}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {FAILED_REASONS.map((r) => (

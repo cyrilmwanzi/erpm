@@ -162,7 +162,17 @@ export function StockValuationPage() {
             }
           >
             <SelectTrigger className="h-8 w-44 rounded-[4px] text-xs bg-card">
-              <SelectValue />
+              <SelectValue>
+                {
+                  (
+                    {
+                      FIFO: 'Method: FIFO',
+                      LIFO: 'Method: LIFO',
+                      'Weighted Average': 'Method: Weighted Avg',
+                    } as Record<string, string>
+                  )[valuationMethod]
+                }
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="FIFO">Method: FIFO</SelectItem>

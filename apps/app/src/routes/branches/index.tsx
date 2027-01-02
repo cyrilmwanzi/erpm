@@ -711,7 +711,16 @@ export function BranchesPage() {
                   onValueChange={(v) => v && setStatus(v as 'ACTIVE' | 'INACTIVE')}
                 >
                   <SelectTrigger id="create-br-status" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            ACTIVE: 'Operational (Active)',
+                            INACTIVE: 'Maintenance (Inactive)',
+                          } as Record<string, string>
+                        )[status]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ACTIVE">Operational (Active)</SelectItem>

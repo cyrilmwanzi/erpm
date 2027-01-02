@@ -371,7 +371,19 @@ export function KraComplianceLedgerPage() {
           </div>
           <Select value={statusFilter} onValueChange={(v) => v && setStatusFilter(v)}>
             <SelectTrigger className="h-8 w-40 rounded-[4px] text-xs">
-              <SelectValue />
+              <SelectValue>
+                {
+                  (
+                    {
+                      ALL: 'All Statuses',
+                      FISCALIZED: 'Fiscalized',
+                      QUEUED: 'Queued',
+                      FAILED_RETRYABLE: 'Retry Scheduled',
+                      FAILED_PERMANENT: 'Failed',
+                    } as Record<string, string>
+                  )[statusFilter]
+                }
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Statuses</SelectItem>

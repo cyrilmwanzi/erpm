@@ -482,7 +482,19 @@ export function WorkspaceSettingsPage() {
                         id="settings-timezone"
                         className="h-9 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {
+                            (
+                              {
+                                'America/New_York': 'America/New_York (EST)',
+                                'America/Chicago': 'America/Chicago (CST)',
+                                'America/Los_Angeles': 'America/Los_Angeles (PST)',
+                                'Europe/London': 'Europe/London (GMT)',
+                                UTC: 'UTC (Coordinated Universal)',
+                              } as Record<string, string>
+                            )[timezone]
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="America/New_York">America/New_York (EST)</SelectItem>
@@ -507,7 +519,11 @@ export function WorkspaceSettingsPage() {
                         id="settings-fiscal-month"
                         className="h-9 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {FISCAL_MONTH_OPTIONS.find(
+                            (opt) => String(opt.month) === fiscalYearStartMonth,
+                          )?.label ?? fiscalYearStartMonth}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {FISCAL_MONTH_OPTIONS.map((opt) => (
@@ -635,7 +651,17 @@ export function WorkspaceSettingsPage() {
                       id="settings-valuation-method"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            {
+                              FIFO: 'FIFO (First-In, First-Out)',
+                              LIFO: 'LIFO (Last-In, First-Out)',
+                              'Weighted Average': 'Weighted Average',
+                            } as Record<string, string>
+                          )[valuationMethod]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="FIFO">FIFO (First-In, First-Out)</SelectItem>
@@ -782,7 +808,9 @@ export function WorkspaceSettingsPage() {
                         id="settings-expiry-mode"
                         className="h-9 rounded-[4px] text-xs w-full"
                       >
-                        <SelectValue />
+                        <SelectValue>
+                          {expiryEnforcementMode === 'WARN_ONLY' ? 'Warn Only' : 'Block Expired'}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="WARN_ONLY">

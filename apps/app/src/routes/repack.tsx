@@ -418,7 +418,18 @@ function RepackOrdersPage() {
           onValueChange={(v) => v && setStatusFilter(v as 'ALL' | RepackOrderStatus)}
         >
           <SelectTrigger className="h-8 w-36 rounded-[4px] text-xs">
-            <SelectValue placeholder="All Status" />
+            <SelectValue placeholder="All Status">
+              {
+                (
+                  {
+                    ALL: 'All Status',
+                    POSTED: 'Posted',
+                    DRAFT: 'Draft',
+                    CANCELLED: 'Cancelled',
+                  } as Record<string, string>
+                )[statusFilter]
+              }
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All Status</SelectItem>

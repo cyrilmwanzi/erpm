@@ -1106,7 +1106,12 @@ export function StaffShiftsPage() {
                     <span className="text-[11px] text-muted-foreground">Day:</span>
                     <Select value={focusedDayIso} onValueChange={(v) => v && setFocusedDayIso(v)}>
                       <SelectTrigger className="h-7 w-40 rounded-[4px] text-xs font-mono">
-                        <SelectValue />
+                        <SelectValue>
+                          {(() => {
+                            const day = periodDays.find((d) => d.iso === focusedDayIso);
+                            return day ? `${day.dayOfWeek} · ${day.shortDate}` : focusedDayIso;
+                          })()}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {periodDays.map((d) => (
@@ -1728,7 +1733,14 @@ export function StaffShiftsPage() {
               {!useCustomTime ? (
                 <Select value={selectedWindowId} onValueChange={(v) => v && setSelectedWindowId(v)}>
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full bg-background">
-                    <SelectValue />
+                    <SelectValue placeholder="Select shift window">
+                      {(() => {
+                        const win = shiftWindows.find((w) => w.id === selectedWindowId);
+                        return win
+                          ? formatShiftWindowLabel(win.label, win.startTime, win.endTime)
+                          : undefined;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {shiftWindows.map((w) => (

@@ -647,7 +647,13 @@ export function SuppliersPage() {
                     aria-label="Initial supplier status"
                     className="h-9 rounded-[4px] text-xs w-full"
                   >
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        ({ ACTIVE: 'Active', INACTIVE: 'Inactive' } as Record<string, string>)[
+                          status
+                        ]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ACTIVE">Active</SelectItem>

@@ -1090,7 +1090,18 @@ export function StockTransfersPage() {
                   onValueChange={(v) => v && setPriority(v as ApiTransferPriority)}
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            LOW: 'Low',
+                            NORMAL: 'Standard',
+                            HIGH: 'High',
+                            URGENT: 'Urgent',
+                          } as Record<string, string>
+                        )[priority]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="LOW">Low</SelectItem>
@@ -1273,7 +1284,20 @@ export function StockTransfersPage() {
                         }
                       >
                         <SelectTrigger className="h-8 rounded-[4px] text-xs bg-card w-full">
-                          <SelectValue />
+                          <SelectValue>
+                            {
+                              (
+                                {
+                                  NONE: 'None',
+                                  SHORT_SHIPPED: 'Short Shipped',
+                                  DAMAGED_IN_TRANSIT: 'Damaged in Transit',
+                                  EXPIRED_ON_ARRIVAL: 'Expired on Arrival',
+                                  MISPICKED: 'Mispicked',
+                                  OTHER: 'Other',
+                                } as Record<string, string>
+                              )[line.varianceReason]
+                            }
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="NONE">None</SelectItem>

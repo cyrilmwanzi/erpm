@@ -275,7 +275,9 @@ export function CreateOrderInvoiceDialog({
                 <Label className="text-xs">Initial Status</Label>
                 <Select value={status} onValueChange={(v) => setStatus(v as 'DRAFT' | 'ISSUED')}>
                   <SelectTrigger className="w-full h-8 text-xs rounded-[4px]">
-                    <SelectValue />
+                    <SelectValue>
+                      {({ ISSUED: 'Issued', DRAFT: 'Draft' } as Record<string, string>)[status]}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ISSUED">Issued</SelectItem>

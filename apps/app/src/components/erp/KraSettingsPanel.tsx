@@ -650,7 +650,16 @@ export function KraSettingsPanel({ session, organizationId }: KraSettingsPanelPr
                   onValueChange={(v) => v && setEnvironment(v as KraEnvironment)}
                 >
                   <SelectTrigger id="kra-env" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            SANDBOX: 'Sandbox (Verification / UAT)',
+                            PRODUCTION: 'Production (Live KRA eTIMS)',
+                          } as Record<string, string>
+                        )[environment]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="SANDBOX">Sandbox (Verification / UAT)</SelectItem>
@@ -669,7 +678,16 @@ export function KraSettingsPanel({ session, organizationId }: KraSettingsPanelPr
                   onValueChange={(v) => v && setFailureMode(v as KraFailureMode)}
                 >
                   <SelectTrigger id="kra-failure-mode" className="h-9 rounded-[4px] text-xs w-full">
-                    <SelectValue />
+                    <SelectValue>
+                      {
+                        (
+                          {
+                            ASYNC_RETRY: 'Async Queue & Retry (Keep POS/Invoices Flowing)',
+                            STRICT_BLOCK: 'Strict Block (Require Immediate CU Signature)',
+                          } as Record<string, string>
+                        )[failureMode]
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ASYNC_RETRY">
@@ -1216,7 +1234,16 @@ export function KraSettingsPanel({ session, organizationId }: KraSettingsPanelPr
                     onValueChange={(v) => v && setPlatAvailabilityMode(v as KraAvailabilityMode)}
                   >
                     <SelectTrigger id="plat-kra-avail" className="h-9 rounded-[4px] text-xs w-full">
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            {
+                              PLAN_GATED: 'Billing Plan Gated (+ Admin Overrides)',
+                              ALL_ORGS: 'Available to All Organizations',
+                            } as Record<string, string>
+                          )[platAvailabilityMode]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="PLAN_GATED">
@@ -1265,7 +1292,16 @@ export function KraSettingsPanel({ session, organizationId }: KraSettingsPanelPr
                       id="plat-kra-def-env"
                       className="h-9 rounded-[4px] text-xs w-full"
                     >
-                      <SelectValue />
+                      <SelectValue>
+                        {
+                          (
+                            { SANDBOX: 'Sandbox', PRODUCTION: 'Production' } as Record<
+                              string,
+                              string
+                            >
+                          )[platDefaultEnv]
+                        }
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="SANDBOX">Sandbox</SelectItem>
@@ -1526,7 +1562,17 @@ export function KraSettingsPanel({ session, organizationId }: KraSettingsPanelPr
                               }
                             >
                               <SelectTrigger className="h-7 w-32 ml-auto rounded-[4px] text-[11px]">
-                                <SelectValue />
+                                <SelectValue>
+                                  {
+                                    (
+                                      {
+                                        DEFAULT: 'Follow Plan',
+                                        ALLOW: 'Force Allow',
+                                        BLOCK: 'Force Block',
+                                      } as Record<string, string>
+                                    )[overrideValue]
+                                  }
+                                </SelectValue>
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="DEFAULT">Follow Plan</SelectItem>
