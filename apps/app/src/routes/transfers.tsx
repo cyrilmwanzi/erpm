@@ -962,7 +962,9 @@ export function StockTransfersPage() {
                               <SelectValue placeholder="Select catalog SKU">
                                 {(() => {
                                   const selected = items.find((item) => item.id === line.itemId);
-                                  return selected ? `${selected.sku} · ${selected.name}` : undefined;
+                                  return selected
+                                    ? `${selected.sku} · ${selected.name}`
+                                    : undefined;
                                 })()}
                               </SelectValue>
                             </SelectTrigger>

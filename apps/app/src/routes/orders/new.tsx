@@ -854,7 +854,9 @@ export function CreateOrderPage() {
                               <SelectValue placeholder="Select product or service">
                                 {(() => {
                                   const selected = catalogItems.find((ci) => ci.id === line.itemId);
-                                  return selected ? `${selected.sku} — ${selected.name}` : undefined;
+                                  return selected
+                                    ? `${selected.sku} — ${selected.name}`
+                                    : undefined;
                                 })()}
                               </SelectValue>
                             </SelectTrigger>

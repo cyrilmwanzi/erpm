@@ -2746,7 +2746,9 @@ export function SupplierDetailPage() {
                 >
                   <SelectTrigger className="h-9 rounded-[4px] text-xs w-full">
                     <SelectValue>
-                      {restockPoMode === 'DRAFT' ? 'Save as Draft' : 'Submit Immediately (Submitted)'}
+                      {restockPoMode === 'DRAFT'
+                        ? 'Save as Draft'
+                        : 'Submit Immediately (Submitted)'}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -2765,7 +2767,9 @@ export function SupplierDetailPage() {
                     <SelectTrigger className="h-7 w-48 rounded-[4px] text-[11px]">
                       <SelectValue placeholder="+ Add SKU line">
                         {(() => {
-                          const cand = availableRestockCandidates.find((c) => c.itemId === addRestockItemId);
+                          const cand = availableRestockCandidates.find(
+                            (c) => c.itemId === addRestockItemId,
+                          );
                           return cand ? `${cand.sku} — ${cand.name}` : undefined;
                         })()}
                       </SelectValue>

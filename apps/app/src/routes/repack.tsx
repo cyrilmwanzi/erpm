@@ -687,8 +687,12 @@ function RepackOrdersPage() {
                       {sourcePackId === NO_SELECTION
                         ? 'None / loose'
                         : (() => {
-                            const p = (sourceDetail?.packs ?? []).find((pack) => pack.id === sourcePackId);
-                            return p ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})` : undefined;
+                            const p = (sourceDetail?.packs ?? []).find(
+                              (pack) => pack.id === sourcePackId,
+                            );
+                            return p
+                              ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})`
+                              : undefined;
                           })()}
                     </SelectValue>
                   </SelectTrigger>
@@ -736,7 +740,9 @@ function RepackOrdersPage() {
                             <SelectTrigger className="h-8 rounded-[4px] text-xs bg-card">
                               <SelectValue placeholder="Target SKU">
                                 {(() => {
-                                  const it = physicalItems.find((item) => item.id === line.targetItemId);
+                                  const it = physicalItems.find(
+                                    (item) => item.id === line.targetItemId,
+                                  );
                                   return it ? `${it.sku} — ${it.name}` : undefined;
                                 })()}
                               </SelectValue>
@@ -804,8 +810,12 @@ function RepackOrdersPage() {
                               {line.targetPackId === NO_SELECTION
                                 ? 'No pack'
                                 : (() => {
-                                    const p = (targetDetail?.packs ?? []).find((pack) => pack.id === line.targetPackId);
-                                    return p ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})` : undefined;
+                                    const p = (targetDetail?.packs ?? []).find(
+                                      (pack) => pack.id === line.targetPackId,
+                                    );
+                                    return p
+                                      ? `${p.name} (×${formatDecimalQty(p.conversionFactorDecimal)})`
+                                      : undefined;
                                   })()}
                             </SelectValue>
                           </SelectTrigger>
