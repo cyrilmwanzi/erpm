@@ -8,6 +8,8 @@ import { ProductionEngineeringController } from "./engineering.controller.js";
 import { ProductionEngineeringService } from "./engineering.service.js";
 import { ProductionExecutionController } from "./production-execution.controller.js";
 import { ProductionExecutionService } from "./production-execution.service.js";
+import { ProductionTasksController } from "./production-tasks.controller.js";
+import { ProductionTasksService } from "./production-tasks.service.js";
 import { ProductionController } from "./production.controller.js";
 import { ProductionService } from "./production.service.js";
 
@@ -17,18 +19,21 @@ import { ProductionService } from "./production.service.js";
     B2BSchedulesController,
     ProductionEngineeringController,
     ProductionExecutionController,
+    ProductionTasksController,
     ProductionController,
   ],
   providers: [
     B2BSchedulesService,
     ProductionEngineeringService,
     ProductionExecutionService,
+    ProductionTasksService,
     ProductionService,
   ],
   exports: [
     B2BSchedulesService,
     ProductionEngineeringService,
     ProductionExecutionService,
+    ProductionTasksService,
     ProductionService,
   ],
 })

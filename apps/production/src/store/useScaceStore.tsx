@@ -21,6 +21,11 @@ import {
   type BackendMaterialShortageItem,
 } from "@/src/components/shared/MaterialShortageBlockerDialog";
 import {
+  extractTaskBlockersFromApiError,
+  type BatchTaskAssignmentDraft,
+  type BatchTaskBlockingItem,
+} from "@/src/lib/productionTasksApi";
+import {
   checkInDesktopOperator,
   checkOutDesktopOperator,
   clearDesktopSession,
@@ -246,6 +251,15 @@ interface ScaceContextValue {
   api: ScaceSdk;
   shortageBlock: { targetLabel: string; shortages: BackendMaterialShortageItem[] } | null;
   clearShortageBlock: () => void;
+  taskBlock: {
+    batchId: string;
+    targetLabel: string;
+    blockingTasks: BatchTaskBlockingItem[];
+    retryFn?: () => void;
+  } | null;
+  clearTaskBlock: () => void;
+  taskRefreshTick: number;
+  bumpTaskRefreshTick: () => void;
 
   // Live domain data
   catalogItems: CatalogItemSummary[];
@@ -311,6 +325,7 @@ interface ScaceContextValue {
     deductQty?: number;
     deductBom?: boolean;
     overrideReason?: string;
+    taskAssignments?: BatchTaskAssignmentDraft[];
   }) => FactoryBatch | null;
   assignBatchOperator: (batchId: string, operator: string, station?: string) => void;
   updateBatchStatus: (batchId: string, status: FactoryBatch["status"]) => void;
@@ -384,6 +399,7 @@ interface ScaceContextValue {
     flourLot: string;
     priority?: "STANDARD" | "RUSH";
     productTemplate?: BakeryProductTemplate;
+    taskAssignments?: BatchTaskAssignmentDraft[];
   }) => BakeryBatch;
   startBakeryBatch: (batchId: string) => void;
   startBulkFermentation: (batchId: string) => void;
@@ -478,6 +494,15 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
     shortages: BackendMaterialShortageItem[];
   } | null>(null);
   const clearShortageBlock = useCallback(() => setShortageBlock(null), []);
+  const [taskBlock, setTaskBlock] = useState<{
+    batchId: string;
+    targetLabel: string;
+    blockingTasks: BatchTaskBlockingItem[];
+    retryFn?: () => void;
+  } | null>(null);
+  const clearTaskBlock = useCallback(() => setTaskBlock(null), []);
+  const [taskRefreshTick, setTaskRefreshTick] = useState(0);
+  const bumpTaskRefreshTick = useCallback(() => setTaskRefreshTick((v) => v + 1), []);
 
   const [factorySettings, setFactorySettings] = useState<FactorySettingsState>(
     () => initialPrefs.factorySettings ?? DEFAULT_FACTORY_SETTINGS,
@@ -1671,6 +1696,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       successMsg: string,
       reloadAfter = true,
       targetLabel?: string,
+      taskBlockContext?: { batchId: string; retryFn?: () => void },
     ): Promise<T | null> => {
       try {
         const result = await fn();
@@ -1685,6 +1711,17 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             shortages,
           });
           toast.error(`Batch blocked: ${shortages.length} raw material shortage(s).`);
+          return null;
+        }
+        const taskBlockers = extractTaskBlockersFromApiError(err);
+        if (taskBlockers.length > 0 && taskBlockContext?.batchId) {
+          setTaskBlock({
+            batchId: taskBlockContext.batchId,
+            targetLabel: targetLabel ?? taskBlockContext.batchId,
+            blockingTasks: taskBlockers,
+            retryFn: taskBlockContext.retryFn,
+          });
+          toast.error(`Batch blocked: ${taskBlockers.length} required task(s) open.`);
           return null;
         }
         toast.error(extractApiErrorMessage(err));
@@ -1812,6 +1849,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       deductQty?: number;
       deductBom?: boolean;
       overrideReason?: string;
+      taskAssignments?: BatchTaskAssignmentDraft[];
     }) => {
       if (!requirePerm("launchBatch", "launching batches")) return null;
       const locationId = connectionRef.current.branchId;
@@ -1827,6 +1865,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
             plannedOutputQty: Math.max(1, Number(payload.outputTarget) || 1),
             priority: payload.priority === "RUSH" ? "URGENT" : payload.priority,
             ...(payload.specId && payload.specId !== "—" ? { bomId: payload.specId } : {}),
+            ...(payload.taskAssignments?.length ? { taskAssignments: payload.taskAssignments } : {}),
             metadata: {
               ...(payload.orderId && payload.orderId !== "STOCK" ? { orderId: payload.orderId } : {}),
               ...(payload.lineItemId ? { lineItemId: payload.lineItemId } : {}),
@@ -1935,6 +1974,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       void runMutation(
         () => api.production.completeBatch(batchId, isoExpiry ? { expiresAt: isoExpiry } : {}),
         `Batch ${batchId} sent to QA gate`,
+        true,
+        batchId,
+        { batchId, retryFn: () => unloadFactoryBatchToQa(batchId, expiresAt) },
       );
     },
     [api, runMutation],
@@ -2508,6 +2550,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       flourLot: string;
       priority?: "STANDARD" | "RUSH";
       productTemplate?: BakeryProductTemplate;
+      taskAssignments?: BatchTaskAssignmentDraft[];
     }): BakeryBatch => {
       const recipe = bakeryRecipes.find((r) => r.id === payload.recipeId);
       const tempId = formatBakeryBatchId(bakerySettings, { recipe, wave: payload.wave });
@@ -2521,6 +2564,7 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
               locationId,
               name: recipe?.name ?? "Bake Batch",
               ...(recipe?.id && recipe.id !== "—" ? { bomId: recipe.id } : {}),
+              ...(payload.taskAssignments?.length ? { taskAssignments: payload.taskAssignments } : {}),
               plannedOutputQty: Math.max(1, payload.yieldTarget),
               priority: payload.priority === "RUSH" ? "URGENT" : "NORMAL",
               metadata: {
@@ -2703,6 +2747,9 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
       void runMutation(
         () => api.production.completeBatch(batchId, isoExpiry ? { expiresAt: isoExpiry } : {}),
         `Batch ${batchId} sent to QA`,
+        true,
+        batchId,
+        { batchId, retryFn: () => unloadBatchToQa(batchId, expiresAt) },
       );
     },
     [api, runMutation],
@@ -2990,6 +3037,10 @@ export function ScaceProvider({ children }: { children: React.ReactNode }) {
         runExpiryScan,
         shortageBlock,
         clearShortageBlock,
+        taskBlock,
+        clearTaskBlock,
+        taskRefreshTick,
+        bumpTaskRefreshTick,
         updateExpiryEnforcementMode,
         markNotificationRead,
         markAllNotificationsRead,

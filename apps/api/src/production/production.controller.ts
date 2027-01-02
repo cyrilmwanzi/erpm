@@ -22,6 +22,7 @@ import {
   RequiredOrgPermissions,
   type AuthenticatedOrganization,
 } from "../organizations/organization.decorators.js";
+import { batchTaskAssignmentSchema } from "./production-tasks.controller.js";
 import { ProductionService } from "./production.service.js";
 import { customizeBatchWorkflowSchema } from "./workflow-customization.types.js";
 
@@ -80,6 +81,7 @@ const createBatchSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   addonSelections: z.array(addonSelectionInputSchema).max(100).optional(),
   attachments: z.array(attachStoredObjectSchema).max(20).optional(),
+  taskAssignments: z.array(batchTaskAssignmentSchema).max(200).optional(),
 });
 
 const checkAvailabilitySchema = z.object({

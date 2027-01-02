@@ -33,6 +33,7 @@ import {
   computeTimeLogCosts,
   recalculateBatchCosting,
 } from "../production/production-costing.utils.js";
+import { syncBatchTaskFromWorkItemUpdateTx } from "../production/production-tasks-sync.utils.js";
 
 export interface WorkItemChecklistItem {
   id: string;
@@ -1159,6 +1160,15 @@ export class WorkItemsService {
         },
       });
 
+      if (input.checklist !== undefined) {
+        await syncBatchTaskFromWorkItemUpdateTx(tx, {
+          organizationId,
+          actorUserId: tenant.userId,
+          workItem: updated,
+          syncChecklist: true,
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           organizationId,
@@ -1247,6 +1257,15 @@ export class WorkItemsService {
               : {}),
             ...(input.teamId !== undefined ? { assignedTeamId: input.teamId } : {}),
           },
+        });
+      }
+
+      if (input.assignedStaffId !== undefined) {
+        await syncBatchTaskFromWorkItemUpdateTx(tx, {
+          organizationId,
+          actorUserId: tenant.userId,
+          workItem: updated,
+          syncAssignee: true,
         });
       }
 
@@ -1436,6 +1455,13 @@ export class WorkItemsService {
           });
         }
       }
+
+      await syncBatchTaskFromWorkItemUpdateTx(tx, {
+        organizationId,
+        actorUserId: this.auditActorUserId(tenant) ?? tenant.userId,
+        workItem: updated,
+        syncStatus: true,
+      });
 
       await tx.auditLog.create({
         data: {

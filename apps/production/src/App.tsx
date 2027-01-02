@@ -8,6 +8,7 @@ import { SignInPage } from "@/src/pages/SignInPage";
 import { NotFoundPage } from "@/src/pages/NotFoundPage";
 import { ShortageBoardPage } from "@/src/pages/ShortageBoardPage";
 import { MaterialShortageBlockerDialog } from "@/src/components/shared/MaterialShortageBlockerDialog";
+import { TaskBlockerDialog } from "@/src/components/shared/TaskBlockerDialog";
 import { FactoryCommandPage } from "@/src/pages/factory/FactoryCommandPage";
 import { FactoryOrderDetailPage, FactoryOrdersPage } from "@/src/pages/factory/FactoryOrdersPages";
 import {
@@ -70,6 +71,9 @@ function ScaceRouter() {
     connection,
     shortageBlock,
     clearShortageBlock,
+    taskBlock,
+    clearTaskBlock,
+    bumpTaskRefreshTick,
     navigate,
   } = useScace();
 
@@ -205,6 +209,17 @@ function ScaceRouter() {
         onOpenInventory={() =>
           navigate(connection.facilityMode === "bakery" ? "b-inventory" : "f-inventory")
         }
+      />
+      <TaskBlockerDialog
+        open={Boolean(taskBlock)}
+        onOpenChange={(open) => {
+          if (!open) clearTaskBlock();
+        }}
+        batchId={taskBlock?.batchId ?? ""}
+        batchLabel={taskBlock?.targetLabel ?? "Batch"}
+        blockingTasks={taskBlock?.blockingTasks ?? []}
+        onResolved={bumpTaskRefreshTick}
+        onRetryComplete={taskBlock?.retryFn}
       />
     </AppShell>
   );

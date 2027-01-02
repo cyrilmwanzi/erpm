@@ -36,6 +36,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
 import { Textarea } from "@scace/ui/textarea";
 import { downloadJsonFile } from "@/src/lib/utils";
+import { BatchTasksPanel } from "@/src/components/shared/BatchTasksPanel";
 import type { QaInspection } from "@/src/types/scace";
 
 export function FactoryQaPage() {
@@ -648,6 +649,7 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
     updateFactoryBatchCostParams,
     unloadFactoryBatchToQa,
     refreshAll,
+    taskRefreshTick,
     navigate,
   } = useScace();
   const perms = resolveUserPermissions(user);
@@ -870,6 +872,12 @@ export function FactoryBatchDetailPage({ batchId }: { batchId?: string }) {
       />
 
       <BatchConsumptionVarianceLoader batchId={batch.id} onConsumed={() => void refreshAll()} />
+
+      <BatchTasksPanel
+        batchId={batch.id}
+        batchNumber={batch.id}
+        refreshKey={taskRefreshTick}
+      />
 
       <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
         <DialogContent className="sm:max-w-sm">

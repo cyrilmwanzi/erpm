@@ -87,6 +87,10 @@ import {
 } from "./production-costing.utils.js";
 import { ProductionExecutionService } from "./production-execution.service.js";
 import {
+  ProductionTasksService,
+  type BatchTaskAssignmentInput,
+} from "./production-tasks.service.js";
+import {
   resolveBomWithTemplateFallbackInTx,
   resolveRoutingWithTemplateFallbackInTx,
   resolveVariantFromTemplateAttributesInTx,
@@ -118,6 +122,7 @@ export interface CreateProductionBatchInput {
   metadata?: Record<string, unknown> | null;
   addonSelections?: AddonSelectionInput[];
   attachments?: AttachmentInput[];
+  taskAssignments?: BatchTaskAssignmentInput[];
 }
 
 export interface CheckBatchAvailabilityInput {
@@ -209,6 +214,9 @@ export class ProductionService {
     @Optional()
     @Inject(AddonsService)
     private readonly addonsService?: AddonsService,
+    @Optional()
+    @Inject(ProductionTasksService)
+    private readonly tasksService?: ProductionTasksService,
   ) {}
 
   async createBatch(
@@ -929,6 +937,29 @@ export class ProductionService {
       }
     }
 
+    // Snapshot recipe & routing operation task/subtask templates into this batch
+    if (this.tasksService) {
+      const createdOpsForTasks =
+        operationCreates.length > 0
+          ? await tx.productionOperation.findMany({
+              where: { productionBatchId: created.id, organizationId },
+              select: {
+                id: true,
+                routingOperationId: true,
+                workCenterId: true,
+                operationCode: true,
+                name: true,
+              },
+            })
+          : [];
+      await this.tasksService.snapshotTemplatesForBatchTx(tx, tenant, created, {
+        bomId: bom?.id ?? null,
+        routingId: routing?.id ?? null,
+        createdOperations: createdOpsForTasks,
+        taskAssignments: input.taskAssignments,
+      });
+    }
+
     // Auto-reserve exact decimal raw materials on batch creation (strict shortage blocker by default).
     if (input.autoReserveMaterials !== false && (reservationCreates.length > 0 || resolvedAddons.length > 0)) {
       await this.executionService.reserveBatchMaterialsTx(
@@ -1461,6 +1492,15 @@ export class ProductionService {
       ) {
         throw new BadRequestException(
           `Production batch cannot be completed in status "${batch.status}".`,
+        );
+      }
+
+      // Enforce required recipe/routing task & subtask sign-off before completion
+      if (this.tasksService) {
+        await this.tasksService.assertRequiredTasksCompletedTx(
+          tx,
+          organizationId,
+          batch.id,
         );
       }
 

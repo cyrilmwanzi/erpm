@@ -45,6 +45,8 @@ import {
   getItemAvailableStock,
   resolveUnitConversionFactor,
 } from "@/src/lib/unitMath";
+import { TaskTemplateBuilder } from "@/src/components/shared/TaskTemplateBuilder";
+import { RoutingTaskTemplatesPanel } from "@/src/components/shared/RoutingTaskTemplatesPanel";
 import type { EngineeringSpec, InventoryLot } from "@/src/types/scace";
 
 export function FactoryEngineeringPage() {
@@ -897,6 +899,15 @@ export function FactorySpecDetailPage({ specId }: { specId?: string }) {
           </CardContent>
         </Card>
       </div>
+
+      <TaskTemplateBuilder
+        ownerType="BOM"
+        bomId={spec.id}
+        title="BOM / Recipe Tasks & Subtasks"
+        subtitle="Standard preparation and sign-off steps copied into every batch built from this spec."
+      />
+
+      <RoutingTaskTemplatesPanel />
     </div>
   );
 }

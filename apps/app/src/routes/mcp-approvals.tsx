@@ -8,6 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@scace/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@scace/ui/dropdown-menu';
 import { Input } from '@scace/ui/input';
 import { Label } from '@scace/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@scace/ui/select';
@@ -19,7 +27,9 @@ import {
   AlertCircle,
   Bot,
   Check,
+  CheckCheck,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Eye,
   Loader2,
@@ -98,6 +108,40 @@ const PENDING_QUEUE_STATUSES: ReadonlySet<McpActionStatus> = new Set([
   'PENDING_APPROVAL',
   'APPROVED',
 ]);
+
+type BulkActionMode = 'APPROVE_AND_PUBLISH' | 'APPROVE_ONLY' | 'REJECT';
+
+interface BulkFailureItem {
+  id: string;
+  actionNumber: string;
+  message: string;
+}
+
+const BULK_MODE_OPTIONS: Array<{
+  value: BulkActionMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'APPROVE_AND_PUBLISH',
+    label: 'Approve & Publish',
+    description: 'Approve drafts and execute all selected requests immediately.',
+  },
+  {
+    value: 'APPROVE_ONLY',
+    label: 'Approve Only',
+    description: 'Mark draft requests as approved without executing them yet.',
+  },
+  {
+    value: 'REJECT',
+    label: 'Reject Selected',
+    description: 'Reject pending drafts so they will not be executed.',
+  },
+];
+
+function isRowBulkSelectable(action: McpActionRecordDto): boolean {
+  return isMcpDraftPublishable(action) || isMcpDraftReviewable(action);
+}
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—';
@@ -214,6 +258,18 @@ export function McpApprovalsPage() {
   const [reviewNote, setReviewNote] = React.useState('');
   const [undoReason, setUndoReason] = React.useState('');
   const [forceUndo, setForceUndo] = React.useState(false);
+
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
+  const [bulkDialogOpen, setBulkDialogOpen] = React.useState(false);
+  const [bulkMode, setBulkMode] = React.useState<BulkActionMode>('APPROVE_AND_PUBLISH');
+  const [bulkTargetIds, setBulkTargetIds] = React.useState<string[]>([]);
+  const [bulkNote, setBulkNote] = React.useState('');
+  const [bulkRunning, setBulkRunning] = React.useState(false);
+  const [bulkProgress, setBulkProgress] = React.useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [bulkFailures, setBulkFailures] = React.useState<BulkFailureItem[]>([]);
 
   const [policyDialogOpen, setPolicyDialogOpen] = React.useState(false);
   const [policyDraft, setPolicyDraft] = React.useState<{
@@ -450,16 +506,20 @@ export function McpApprovalsPage() {
     }
   };
 
+  const actionById = React.useMemo(() => {
+    const map = new Map<string, McpActionRecordDto>();
+    for (const row of allRecentActions) map.set(row.id, row);
+    for (const row of actions) map.set(row.id, row);
+    return map;
+  }, [allRecentActions, actions]);
+
   const kpis = React.useMemo(() => {
-    const source = new Map<string, McpActionRecordDto>();
-    for (const row of allRecentActions) source.set(row.id, row);
-    for (const row of actions) source.set(row.id, row);
     let pendingReview = 0;
     let approved = 0;
     let completed = 0;
     let undoable = 0;
     let failed = 0;
-    for (const row of source.values()) {
+    for (const row of actionById.values()) {
       if (row.status === 'DRAFT' || row.status === 'PENDING_APPROVAL') pendingReview += 1;
       if (row.status === 'APPROVED') approved += 1;
       if (row.status === 'PUBLISHED' || row.status === 'EXECUTED') completed += 1;
@@ -467,7 +527,17 @@ export function McpApprovalsPage() {
       if (row.status === 'FAILED') failed += 1;
     }
     return { pendingReview, approved, completed, undoable, failed };
-  }, [allRecentActions, actions]);
+  }, [actionById]);
+
+  const allPendingActionIds = React.useMemo(() => {
+    const ids: string[] = [];
+    for (const row of actionById.values()) {
+      if (isMcpDraftPublishable(row)) {
+        ids.push(row.id);
+      }
+    }
+    return ids;
+  }, [actionById]);
 
   const filteredActions = React.useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -497,6 +567,230 @@ export function McpApprovalsPage() {
       return haystack.includes(query);
     });
   }, [actions, activeTab, onlyUndoable, search]);
+
+  const selectableVisibleActions = React.useMemo(
+    () => filteredActions.filter((row) => isRowBulkSelectable(row)),
+    [filteredActions],
+  );
+
+  const selectablePendingVisible = React.useMemo(
+    () =>
+      selectableVisibleActions.filter(
+        (row) => isMcpDraftReviewable(row) && !isMcpDraftExpired(row),
+      ),
+    [selectableVisibleActions],
+  );
+
+  const selectableApprovedVisible = React.useMemo(
+    () =>
+      selectableVisibleActions.filter(
+        (row) => row.status === 'APPROVED' && !isMcpDraftExpired(row),
+      ),
+    [selectableVisibleActions],
+  );
+
+  const distinctSelectableTools = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of selectableVisibleActions) {
+      counts.set(row.toolName, (counts.get(row.toolName) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([toolName, count]) => ({ toolName, count }))
+      .sort((a, b) => a.toolName.localeCompare(b.toolName));
+  }, [selectableVisibleActions]);
+
+  const selectedActions = React.useMemo(
+    () =>
+      Array.from(selectedIds)
+        .map((id) => actionById.get(id))
+        .filter((row): row is McpActionRecordDto => Boolean(row)),
+    [selectedIds, actionById],
+  );
+
+  const selectedPublishableCount = React.useMemo(
+    () => selectedActions.filter((row) => isMcpDraftPublishable(row)).length,
+    [selectedActions],
+  );
+
+  const selectedReviewableCount = React.useMemo(
+    () => selectedActions.filter((row) => isMcpDraftReviewable(row)).length,
+    [selectedActions],
+  );
+
+  const allVisibleSelected =
+    selectableVisibleActions.length > 0 &&
+    selectableVisibleActions.every((row) => selectedIds.has(row.id));
+
+  const someVisibleSelected =
+    !allVisibleSelected && selectableVisibleActions.some((row) => selectedIds.has(row.id));
+
+  const bulkTargetActions = React.useMemo(
+    () =>
+      bulkTargetIds
+        .map((id) => actionById.get(id))
+        .filter((row): row is McpActionRecordDto => Boolean(row)),
+    [bulkTargetIds, actionById],
+  );
+
+  const bulkEligibleTargets = React.useMemo(
+    () =>
+      bulkTargetActions.filter((row) =>
+        bulkMode === 'APPROVE_AND_PUBLISH'
+          ? isMcpDraftPublishable(row)
+          : isMcpDraftReviewable(row),
+      ),
+    [bulkTargetActions, bulkMode],
+  );
+
+  const bulkSkippedCount = bulkTargetActions.length - bulkEligibleTargets.length;
+
+  const toggleRowSelection = (actionId: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(actionId);
+      } else {
+        next.delete(actionId);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllVisibleSelection = (checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const row of selectableVisibleActions) {
+        if (checked) {
+          next.add(row.id);
+        } else {
+          next.delete(row.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const applySelectionPreset = (
+    preset: 'ALL_VISIBLE' | 'PENDING_REVIEW' | 'APPROVED' | 'CLEAR' | `tool:${string}`,
+  ) => {
+    if (preset === 'CLEAR') {
+      setSelectedIds(new Set());
+      return;
+    }
+    if (preset === 'ALL_VISIBLE') {
+      setSelectedIds(new Set(selectableVisibleActions.map((row) => row.id)));
+      return;
+    }
+    if (preset === 'PENDING_REVIEW') {
+      setSelectedIds(new Set(selectablePendingVisible.map((row) => row.id)));
+      return;
+    }
+    if (preset === 'APPROVED') {
+      setSelectedIds(new Set(selectableApprovedVisible.map((row) => row.id)));
+      return;
+    }
+    if (preset.startsWith('tool:')) {
+      const toolName = preset.slice(5);
+      setSelectedIds(
+        new Set(
+          selectableVisibleActions
+            .filter((row) => row.toolName === toolName)
+            .map((row) => row.id),
+        ),
+      );
+    }
+  };
+
+  const openBulkDialog = (mode: BulkActionMode, targetIds: string[]) => {
+    if (targetIds.length === 0) return;
+    setBulkTargetIds(targetIds);
+    setBulkMode(mode);
+    setBulkNote('');
+    setBulkFailures([]);
+    setBulkProgress(null);
+    setBulkDialogOpen(true);
+  };
+
+  const handleRunBulkAction = async () => {
+    if (!session || !organization?.id || !canPublish || bulkEligibleTargets.length === 0) return;
+    const targets = [...bulkEligibleTargets];
+    const trimmedNote = bulkNote.trim() ? bulkNote.trim() : null;
+    setBulkRunning(true);
+    setBulkFailures([]);
+    setBulkProgress({ current: 0, total: targets.length });
+    setBusyAction('bulk');
+
+    let succeeded = 0;
+    const failures: BulkFailureItem[] = [];
+
+    try {
+      for (let idx = 0; idx < targets.length; idx += 1) {
+        const row = targets[idx];
+        setBulkProgress({ current: idx + 1, total: targets.length });
+        try {
+          if (bulkMode === 'APPROVE_AND_PUBLISH') {
+            if (isMcpDraftReviewable(row)) {
+              await reviewMcpDraft(
+                session,
+                row.id,
+                { approve: true, publishNow: true, note: trimmedNote },
+                organization.id,
+              );
+            } else {
+              await publishMcpDraft(session, row.id, { note: trimmedNote }, organization.id);
+            }
+          } else if (bulkMode === 'APPROVE_ONLY') {
+            await reviewMcpDraft(
+              session,
+              row.id,
+              { approve: true, publishNow: false, note: trimmedNote },
+              organization.id,
+            );
+          } else {
+            await reviewMcpDraft(
+              session,
+              row.id,
+              { approve: false, publishNow: false, note: trimmedNote },
+              organization.id,
+            );
+          }
+          succeeded += 1;
+        } catch (err) {
+          failures.push({
+            id: row.id,
+            actionNumber: row.actionNumber,
+            message: getApiErrorMessage(err, 'Request failed.'),
+          });
+        }
+      }
+
+      const verbPast =
+        bulkMode === 'APPROVE_AND_PUBLISH'
+          ? 'approved and published'
+          : bulkMode === 'APPROVE_ONLY'
+            ? 'approved'
+            : 'rejected';
+
+      await loadData();
+
+      if (failures.length === 0) {
+        setSelectedIds(new Set());
+        setBulkDialogOpen(false);
+        setBulkNote('');
+        setBulkProgress(null);
+        toast.success(`${succeeded} MCP ${succeeded === 1 ? 'request' : 'requests'} ${verbPast}.`);
+      } else {
+        setBulkFailures(failures);
+        setSelectedIds(new Set(failures.map((item) => item.id)));
+        toast.warning(
+          `${succeeded} ${verbPast}, ${failures.length} failed. Review errors in the dialog.`,
+        );
+      }
+    } finally {
+      setBulkRunning(false);
+      setBusyAction(null);
+    }
+  };
 
   const pendingQueueCount = kpis.pendingReview + kpis.approved;
 
@@ -542,6 +836,18 @@ export function McpApprovalsPage() {
               <span className="text-border">|</span>
               <span>TTL: {policy.draftTtlHours}h</span>
             </div>
+          )}
+          {canPublish && allPendingActionIds.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-[4px] h-8 gap-1.5 text-xs"
+              disabled={loading || busyAction !== null}
+              onClick={() => openBulkDialog('APPROVE_AND_PUBLISH', allPendingActionIds)}
+            >
+              <CheckCheck className="size-3.5" />
+              <span>Approve All Pending ({allPendingActionIds.length})</span>
+            </Button>
           )}
           <Button
             type="button"
@@ -649,6 +955,7 @@ export function McpApprovalsPage() {
                 type="button"
                 onClick={() => {
                   setActiveTab(tab.id);
+                  setSelectedIds(new Set());
                   if (tab.id !== 'ALL' && tab.id !== 'PUBLISHED' && tab.id !== 'EXECUTED') {
                     setOnlyUndoable(false);
                   }
@@ -680,6 +987,7 @@ export function McpApprovalsPage() {
             onClick={() => {
               const next = !onlyUndoable;
               setOnlyUndoable(next);
+              setSelectedIds(new Set());
               if (next && activeTab !== 'ALL') {
                 setActiveTab('ALL');
               }
@@ -700,11 +1008,157 @@ export function McpApprovalsPage() {
         </div>
       </div>
 
+      {/* Bulk Selection Bar */}
+      {canPublish && (selectableVisibleActions.length > 0 || selectedIds.size > 0) && (
+        <div
+          className={cn(
+            'rounded-[6px] border px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-colors',
+            selectedIds.size > 0 ? 'bg-secondary/60 border-primary/40' : 'bg-card border-border',
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 rounded-[4px] gap-1.5 text-xs"
+                    disabled={selectableVisibleActions.length === 0 || busyAction !== null}
+                  />
+                }
+              >
+                <span>Select Options</span>
+                <ChevronDown className="size-3.5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-60 rounded-[6px]">
+                <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                  Quick Selection
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  className="text-xs"
+                  onClick={() => applySelectionPreset('ALL_VISIBLE')}
+                >
+                  Select all visible ({selectableVisibleActions.length})
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="text-xs"
+                  disabled={selectablePendingVisible.length === 0}
+                  onClick={() => applySelectionPreset('PENDING_REVIEW')}
+                >
+                  Select pending review ({selectablePendingVisible.length})
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="text-xs"
+                  disabled={selectableApprovedVisible.length === 0}
+                  onClick={() => applySelectionPreset('APPROVED')}
+                >
+                  Select approved only ({selectableApprovedVisible.length})
+                </DropdownMenuItem>
+                {distinctSelectableTools.length > 1 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                      Select by Tool
+                    </DropdownMenuLabel>
+                    {distinctSelectableTools.map((tool) => (
+                      <DropdownMenuItem
+                        key={tool.toolName}
+                        className="text-xs flex items-center justify-between gap-2"
+                        onClick={() => applySelectionPreset(`tool:${tool.toolName}`)}
+                      >
+                        <span className="truncate">{formatMcpToolLabel(tool.toolName)}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {tool.count}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-xs"
+                  disabled={selectedIds.size === 0}
+                  onClick={() => applySelectionPreset('CLEAR')}
+                >
+                  Clear selection
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {selectedIds.size > 0
+                ? `${selectedIds.size} selected`
+                : `${selectableVisibleActions.length} eligible for bulk review`}
+            </span>
+          </div>
+
+          {selectedIds.size > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 rounded-[4px] gap-1.5 text-xs"
+                disabled={selectedPublishableCount === 0 || busyAction !== null}
+                onClick={() => openBulkDialog('APPROVE_AND_PUBLISH', Array.from(selectedIds))}
+              >
+                <CheckCheck className="size-3.5" />
+                <span>Approve &amp; Publish ({selectedPublishableCount})</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-[4px] gap-1.5 text-xs"
+                disabled={selectedReviewableCount === 0 || busyAction !== null}
+                onClick={() => openBulkDialog('APPROVE_ONLY', Array.from(selectedIds))}
+              >
+                <Check className="size-3.5" />
+                <span>Approve Only ({selectedReviewableCount})</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-[4px] gap-1.5 text-xs text-status-error-fg hover:text-status-error-fg"
+                disabled={selectedReviewableCount === 0 || busyAction !== null}
+                onClick={() => openBulkDialog('REJECT', Array.from(selectedIds))}
+              >
+                <X className="size-3.5" />
+                <span>Reject ({selectedReviewableCount})</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 rounded-[4px] text-xs"
+                disabled={busyAction !== null}
+                onClick={() => setSelectedIds(new Set())}
+              >
+                Clear
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Actions Table */}
       <section className="bg-card border border-border rounded-[6px] overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="bg-surface-subtle">
+              {canPublish && (
+                <TableHead className="w-10">
+                  <Checkbox
+                    aria-label="Select all eligible MCP requests"
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    disabled={selectableVisibleActions.length === 0 || busyAction !== null}
+                    onCheckedChange={(checked) => toggleAllVisibleSelection(Boolean(checked))}
+                  />
+                </TableHead>
+              )}
               <TableHead className="text-[11px] uppercase">Action</TableHead>
               <TableHead className="text-[11px] uppercase">Tool &amp; Proposed Change</TableHead>
               <TableHead className="text-[11px] uppercase">Source</TableHead>
@@ -716,14 +1170,17 @@ export function McpApprovalsPage() {
           <TableBody>
             {loading && filteredActions.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-xs text-muted-foreground">
+                <TableCell
+                  colSpan={canPublish ? 7 : 6}
+                  className="py-10 text-center text-xs text-muted-foreground"
+                >
                   <Loader2 className="size-4 animate-spin inline mr-2" />
                   Loading MCP actions...
                 </TableCell>
               </TableRow>
             ) : filteredActions.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-12 text-center">
+                <TableCell colSpan={canPublish ? 7 : 6} className="py-12 text-center">
                   <div className="flex flex-col items-center gap-1.5 text-xs text-muted-foreground">
                     <CheckCircle2 className="size-5 text-muted-foreground/70" />
                     <p className="font-medium text-foreground">
@@ -745,6 +1202,8 @@ export function McpApprovalsPage() {
                 const reviewable = isMcpDraftReviewable(row);
                 const publishable = isMcpDraftPublishable(row);
                 const undoable = isMcpActionUndoable(row);
+                const selectable = isRowBulkSelectable(row);
+                const isSelected = selectedIds.has(row.id);
                 const summary = getMcpActionSummary(row) ?? summarizeArgsPreview(row.inputArgs);
                 const isRowBusy =
                   busyAction === `approve-${row.id}` ||
@@ -753,7 +1212,19 @@ export function McpApprovalsPage() {
                   busyAction === `undo-${row.id}`;
 
                 return (
-                  <TableRow key={row.id}>
+                  <TableRow key={row.id} className={cn(isSelected && 'bg-secondary/30')}>
+                    {canPublish && (
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`Select ${row.actionNumber}`}
+                          checked={isSelected}
+                          disabled={!selectable || busyAction !== null}
+                          onCheckedChange={(checked) =>
+                            toggleRowSelection(row.id, Boolean(checked))
+                          }
+                        />
+                      </TableCell>
+                    )}
                     <TableCell>
                       <button
                         type="button"
@@ -1416,6 +1887,189 @@ export function McpApprovalsPage() {
             >
               {savingPolicy && <Loader2 className="size-3.5 animate-spin" />}
               <span>Save Policy</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk Approval Confirmation Dialog */}
+      <Dialog
+        open={bulkDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !bulkRunning) {
+            setBulkDialogOpen(false);
+            setBulkFailures([]);
+            setBulkProgress(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto rounded-[8px]">
+          <DialogHeader>
+            <DialogTitle>
+              {bulkMode === 'APPROVE_AND_PUBLISH'
+                ? 'Bulk Approve & Publish MCP Requests'
+                : bulkMode === 'APPROVE_ONLY'
+                  ? 'Bulk Approve MCP Drafts'
+                  : 'Bulk Reject MCP Drafts'}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Apply a decision to {bulkEligibleTargets.length} eligible{' '}
+              {bulkEligibleTargets.length === 1 ? 'request' : 'requests'} in sequence.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="mcp-bulk-mode" className="text-xs font-medium">
+                Bulk Action Option
+              </Label>
+              <Select
+                value={bulkMode}
+                disabled={bulkRunning}
+                onValueChange={(value) => {
+                  if (value) {
+                    setBulkMode(value as BulkActionMode);
+                    setBulkFailures([]);
+                  }
+                }}
+              >
+                <SelectTrigger id="mcp-bulk-mode" className="h-9 rounded-[4px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BULK_MODE_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value} className="text-xs">
+                      {option.label} — {option.description}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {bulkSkippedCount > 0 && (
+              <div className="rounded-[6px] border border-status-warning/40 bg-status-warning-bg/50 px-3 py-2 text-xs text-foreground">
+                {bulkSkippedCount} selected{' '}
+                {bulkSkippedCount === 1 ? 'request is' : 'requests are'} not eligible for{' '}
+                {BULK_MODE_OPTIONS.find((opt) => opt.value === bulkMode)?.label} and will be
+                skipped.
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <h4 className="text-xs font-semibold text-foreground">
+                Targeted Requests ({bulkEligibleTargets.length})
+              </h4>
+              <div className="rounded-[6px] border border-border divide-y divide-border max-h-48 overflow-y-auto">
+                {bulkEligibleTargets.length === 0 ? (
+                  <p className="p-3 text-xs text-muted-foreground">
+                    No selected requests are eligible for this action option.
+                  </p>
+                ) : (
+                  bulkEligibleTargets.map((row) => (
+                    <div
+                      key={row.id}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono font-semibold text-foreground">
+                          {row.actionNumber}
+                        </span>
+                        <span className="text-muted-foreground mx-1.5">·</span>
+                        <span className="text-muted-foreground truncate">
+                          {formatMcpToolLabel(row.toolName)}
+                        </span>
+                      </div>
+                      <StatusBadge
+                        label={formatMcpStatusLabel(row.status)}
+                        tone={getMcpStatusTone(row.status)}
+                      />
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="mcp-bulk-note" className="text-xs font-medium">
+                Shared Review Note (optional)
+              </Label>
+              <Textarea
+                id="mcp-bulk-note"
+                value={bulkNote}
+                disabled={bulkRunning}
+                onChange={(e) => setBulkNote(e.target.value)}
+                placeholder="Applied to every request processed in this batch..."
+                className="text-xs min-h-[72px] rounded-[4px]"
+              />
+            </div>
+
+            {bulkRunning && bulkProgress && (
+              <div className="rounded-[6px] border border-border bg-surface-subtle px-3 py-2 text-xs flex items-center gap-2">
+                <Loader2 className="size-3.5 animate-spin text-primary shrink-0" />
+                <span className="tabular-nums">
+                  Processing {bulkProgress.current} of {bulkProgress.total}...
+                </span>
+              </div>
+            )}
+
+            {bulkFailures.length > 0 && (
+              <div className="rounded-[6px] border border-status-error/40 bg-status-error-bg px-3 py-2.5 space-y-1.5">
+                <p className="text-xs font-semibold text-status-error-fg">
+                  {bulkFailures.length}{' '}
+                  {bulkFailures.length === 1 ? 'request failed' : 'requests failed'}
+                </p>
+                <ul className="space-y-1 max-h-32 overflow-y-auto">
+                  {bulkFailures.map((item) => (
+                    <li key={item.id} className="text-[11px] text-status-error-fg">
+                      <span className="font-mono font-semibold">{item.actionNumber}:</span>{' '}
+                      {item.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-[4px] text-xs"
+              disabled={bulkRunning}
+              onClick={() => {
+                setBulkDialogOpen(false);
+                setBulkFailures([]);
+                setBulkProgress(null);
+              }}
+            >
+              {bulkFailures.length > 0 ? 'Close' : 'Cancel'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={bulkMode === 'REJECT' ? 'outline' : 'default'}
+              className={cn(
+                'rounded-[4px] text-xs gap-1.5',
+                bulkMode === 'REJECT' && 'text-status-error-fg hover:text-status-error-fg',
+              )}
+              disabled={bulkRunning || bulkEligibleTargets.length === 0}
+              onClick={() => void handleRunBulkAction()}
+            >
+              {bulkRunning ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : bulkMode === 'REJECT' ? (
+                <X className="size-3.5" />
+              ) : (
+                <CheckCheck className="size-3.5" />
+              )}
+              <span>
+                {bulkMode === 'APPROVE_AND_PUBLISH'
+                  ? `Approve & Publish (${bulkEligibleTargets.length})`
+                  : bulkMode === 'APPROVE_ONLY'
+                    ? `Approve Only (${bulkEligibleTargets.length})`
+                    : `Reject (${bulkEligibleTargets.length})`}
+              </span>
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -58,6 +58,7 @@ import {
   getItemAvailableStock,
   resolveUnitConversionFactor,
 } from "@/src/lib/unitMath";
+import { TaskTemplateBuilder } from "@/src/components/shared/TaskTemplateBuilder";
 import type {
   BakeryIngredientLot,
   BakeryRecipe,
@@ -951,6 +952,13 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
           </Card>
         </div>
       </div>
+
+      <TaskTemplateBuilder
+        ownerType="BOM"
+        bomId={recipe.id}
+        title="Recipe Tasks & Subtasks"
+        subtitle="Standard bake steps copied into every batch using this recipe so ownership and sign-offs stay traceable."
+      />
     </div>
   );
 }

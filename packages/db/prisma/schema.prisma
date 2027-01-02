@@ -275,6 +275,9 @@ model Organization {
   kraSubmissions                KraComplianceSubmission[]
   b2bProductionSchedules        B2BProductionSchedule[]
   b2bProductionScheduleRuns     B2BProductionScheduleRun[]
+  productionTaskTemplates       ProductionTaskTemplate[]
+  productionBatchTasks          ProductionBatchTask[]
+  productionBatchTaskEvents     ProductionBatchTaskEvent[]
 
   @@map("organization")
 }
@@ -1627,6 +1630,11 @@ model StaffProfile {
   submittedWorkItems    WorkItem[]               @relation("WorkItemReviewSubmitter")
   staffNotifications    StaffNotification[]      @relation("StaffNotificationStaff")
   pushDeviceTokens      PushDeviceToken[]        @relation("PushDeviceTokenStaff")
+  assignedBatchTasks    ProductionBatchTask[]    @relation("BatchTaskAssignee")
+  completedBatchTasks   ProductionBatchTask[]    @relation("BatchTaskCompleter")
+  batchTaskEventsAsActor ProductionBatchTaskEvent[] @relation("BatchTaskEventActor")
+  batchTaskEventsFrom   ProductionBatchTaskEvent[] @relation("BatchTaskEventFromStaff")
+  batchTaskEventsTo     ProductionBatchTaskEvent[] @relation("BatchTaskEventToStaff")
 
   @@unique([organizationId, workEmail])
   @@unique([organizationId, employeeCode])
@@ -3843,6 +3851,7 @@ model BillOfMaterial {
   lines                 BomLine[]
   productionBatches     ProductionBatch[]
   b2bScheduleLines      B2BProductionScheduleLine[]
+  taskTemplates         ProductionTaskTemplate[]
 
   @@unique([organizationId, code])
   @@index([organizationId, itemId, status])
@@ -3925,6 +3934,7 @@ model RoutingOperation {
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
   productionOperations ProductionOperation[]
+  taskTemplates        ProductionTaskTemplate[]
 
   @@unique([routingId, sequence])
   @@index([organizationId, routingId])
@@ -4010,6 +4020,8 @@ model ProductionBatch {
   workItems                 WorkItem[]
   addons                    ProductionBatchAddon[]
   b2bScheduleRuns           B2BProductionScheduleRun[]
+  tasks                     ProductionBatchTask[]
+  taskEvents                ProductionBatchTaskEvent[]
 
   @@unique([organizationId, batchNumber])
   @@index([organizationId, status, priority])
@@ -4111,6 +4123,7 @@ model ProductionOperation {
   qcCheckpoints         ProductionQcCheckpoint[]
   documentAttachments   DocumentAttachment[]
   workItems             WorkItem[]
+  batchTasks            ProductionBatchTask[]
 
   @@unique([productionBatchId, sequence])
   @@index([organizationId, productionBatchId])
@@ -5835,6 +5848,7 @@ model WorkItem {
   blockingFor           WorkItemDependency[]   @relation("BlockingWorkItem")
   timeEntries           WorkItemTimeEntry[]
   comments              WorkItemComment[]
+  batchTasks            ProductionBatchTask[]
 
   @@unique([organizationId, itemNumber])
   @@index([organizationId, status, priority])
@@ -7176,4 +7190,135 @@ model B2BProductionScheduleRun {
   @@map("b2b_production_schedule_run")
 }
 
+// ==========================================
+// Production Recipe & Routing Tasks / Subtasks
+// ==========================================
 
+enum ProductionTaskSourceType {
+  RECIPE
+  ROUTING_OPERATION
+  AD_HOC
+}
+
+enum ProductionBatchTaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  WAIVED
+  CANCELLED
+}
+
+enum ProductionBatchTaskEventType {
+  CREATED
+  ASSIGNED
+  REASSIGNED
+  STARTED
+  COMPLETED
+  REOPENED
+  WAIVED
+  UPDATED
+  SYNCED_FROM_WORKITEM
+}
+
+model ProductionTaskTemplate {
+  id                 String                   @id @default(cuid())
+  organizationId     String
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  bomId              String?
+  billOfMaterial     BillOfMaterial?          @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  routingOperationId String?
+  routingOperation   RoutingOperation?        @relation(fields: [routingOperationId], references: [id], onDelete: Cascade)
+  parentTemplateId   String?
+  parentTemplate     ProductionTaskTemplate?  @relation("TaskTemplateHierarchy", fields: [parentTemplateId], references: [id], onDelete: Cascade)
+  subtasks           ProductionTaskTemplate[] @relation("TaskTemplateHierarchy")
+  sequence           Int                      @default(1)
+  title              String
+  instructions       String?
+  estimatedMinutes   Int                      @default(0)
+  isRequired         Boolean                  @default(true)
+  defaultRoleHint    String?
+  isActive           Boolean                  @default(true)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  batchTasks         ProductionBatchTask[]
+
+  @@index([organizationId, bomId, isActive])
+  @@index([organizationId, routingOperationId, isActive])
+  @@index([parentTemplateId, sequence])
+  @@map("production_task_template")
+}
+
+model ProductionBatchTask {
+  id                    String                     @id @default(cuid())
+  organizationId        String
+  organization          Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productionBatchId     String
+  productionBatch       ProductionBatch            @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  productionOperationId String?
+  productionOperation   ProductionOperation?       @relation(fields: [productionOperationId], references: [id], onDelete: SetNull)
+  sourceTemplateId      String?
+  sourceTemplate        ProductionTaskTemplate?    @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
+  parentTaskId          String?
+  parentTask            ProductionBatchTask?       @relation("BatchTaskHierarchy", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  subtasks              ProductionBatchTask[]      @relation("BatchTaskHierarchy")
+  sourceType            ProductionTaskSourceType   @default(RECIPE)
+  sequence              Int                        @default(1)
+  title                 String
+  instructions          String?
+  estimatedMinutes      Int                        @default(0)
+  isRequired            Boolean                    @default(true)
+  status                ProductionBatchTaskStatus  @default(TODO)
+  assignedStaffId       String?
+  assignedStaff         StaffProfile?              @relation("BatchTaskAssignee", fields: [assignedStaffId], references: [id], onDelete: SetNull)
+  assignedByUserId      String?
+  assignedAt            DateTime?
+  dueAt                 DateTime?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  completedByStaffId    String?
+  completedByStaff      StaffProfile?              @relation("BatchTaskCompleter", fields: [completedByStaffId], references: [id], onDelete: SetNull)
+  completedByUserId     String?
+  completionNotes       String?
+  waivedByUserId        String?
+  waivedAt              DateTime?
+  waivedReason          String?
+  workItemId            String?
+  workItem              WorkItem?                  @relation(fields: [workItemId], references: [id], onDelete: SetNull)
+  createdAt             DateTime                   @default(now())
+  updatedAt             DateTime                   @updatedAt
+  events                ProductionBatchTaskEvent[]
+
+  @@index([organizationId, productionBatchId, status])
+  @@index([organizationId, productionOperationId])
+  @@index([organizationId, assignedStaffId, status])
+  @@index([parentTaskId, sequence])
+  @@index([workItemId])
+  @@map("production_batch_task")
+}
+
+model ProductionBatchTaskEvent {
+  id                String                       @id @default(cuid())
+  organizationId    String
+  organization      Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  batchTaskId       String
+  batchTask         ProductionBatchTask          @relation(fields: [batchTaskId], references: [id], onDelete: Cascade)
+  productionBatchId String
+  productionBatch   ProductionBatch              @relation(fields: [productionBatchId], references: [id], onDelete: Cascade)
+  eventType         ProductionBatchTaskEventType
+  actorUserId       String?
+  actorStaffId      String?
+  actorStaff        StaffProfile?                @relation("BatchTaskEventActor", fields: [actorStaffId], references: [id], onDelete: SetNull)
+  fromStaffId       String?
+  fromStaff         StaffProfile?                @relation("BatchTaskEventFromStaff", fields: [fromStaffId], references: [id], onDelete: SetNull)
+  toStaffId         String?
+  toStaff           StaffProfile?                @relation("BatchTaskEventToStaff", fields: [toStaffId], references: [id], onDelete: SetNull)
+  fromStatus        ProductionBatchTaskStatus?
+  toStatus          ProductionBatchTaskStatus?
+  note              String?
+  metadata          Json?
+  createdAt         DateTime                     @default(now())
+
+  @@index([organizationId, batchTaskId, createdAt])
+  @@index([organizationId, productionBatchId, createdAt])
+  @@map("production_batch_task_event")
+}

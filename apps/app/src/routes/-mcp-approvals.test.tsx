@@ -9,8 +9,7 @@ import { McpApprovalsPage } from './mcp-approvals';
 
 let mockRole = 'owner';
 
-const makeSession = () => ({
-  user: { id: 'usr_1', name: 'Ava Chen', email: 'ava@scace.test', role: mockRole },
+const baseSession = {
   tokens: {
     accessToken: 'tok_live',
     expiresAt: Date.now() + 3600_000,
@@ -21,11 +20,23 @@ const makeSession = () => ({
   organizations: [{ id: 'org_live', name: 'Scace Flagship', slug: 'scace-flagship' }],
   apiBaseUrl: 'https://api.scace.test',
   authPortalUrl: 'https://auth.scace.test',
-});
+};
+
+const ownerSession = {
+  ...baseSession,
+  user: { id: 'usr_1', name: 'Ava Chen', email: 'ava@scace.test', role: 'owner' },
+};
+
+const viewerSession = {
+  ...baseSession,
+  user: { id: 'usr_1', name: 'Ava Chen', email: 'ava@scace.test', role: 'viewer' },
+};
+
+const noop = () => undefined;
 
 vi.mock('@/lib/auth-context', () => ({
   useAuth: () => {
-    const session = makeSession();
+    const session = mockRole === 'viewer' ? viewerSession : ownerSession;
     return {
       session,
       user: session.user,
@@ -33,10 +44,10 @@ vi.mock('@/lib/auth-context', () => ({
       organizations: session.organizations,
       isLoading: false,
       isAuthenticated: true,
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-      setSession: vi.fn(),
-      switchOrganization: vi.fn(),
+      signIn: noop,
+      signOut: noop,
+      setSession: noop,
+      switchOrganization: noop,
     };
   },
 }));
@@ -246,7 +257,120 @@ describe('McpApprovalsPage', () => {
     });
     expect(screen.getByRole('button', { name: /Inspect/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Approve & Publish/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve All Pending/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Select Options/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Select MCP-2027-0001/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Reject$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /MCP Policy/i })).not.toBeInTheDocument();
+  });
+
+  it('approves and publishes all pending requests in bulk with a shared note', async () => {
+    const pendingDraft = makeAction({
+      id: 'act_b1',
+      actionNumber: 'MCP-2027-0010',
+      status: 'PENDING_APPROVAL',
+    });
+    const approvedDraft = makeAction({
+      id: 'act_b2',
+      actionNumber: 'MCP-2027-0011',
+      status: 'APPROVED',
+      toolName: 'shift_create_template',
+    });
+    vi.spyOn(mcpApi, 'listMcpActions').mockImplementation(async (_session, params) => {
+      if (params?.status === 'PENDING_APPROVAL') return { items: [pendingDraft], nextCursor: null };
+      if (params?.status === 'APPROVED') return { items: [approvedDraft], nextCursor: null };
+      if (!params?.status) return { items: [pendingDraft, approvedDraft], nextCursor: null };
+      return { items: [], nextCursor: null };
+    });
+    const reviewSpy = vi
+      .spyOn(mcpApi, 'reviewMcpDraft')
+      .mockResolvedValue({ action: { ...pendingDraft, status: 'PUBLISHED' } });
+    const publishSpy = vi
+      .spyOn(mcpApi, 'publishMcpDraft')
+      .mockResolvedValue({ action: { ...approvedDraft, status: 'PUBLISHED' } });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Approve All Pending \(2\)/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Approve All Pending \(2\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Bulk Approve & Publish MCP Requests')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Shared Review Note/i), {
+      target: { value: 'Batch approved after check' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Approve & Publish \(2\)$/i }));
+
+    await waitFor(() => {
+      expect(reviewSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'act_b1',
+        { approve: true, publishNow: true, note: 'Batch approved after check' },
+        'org_live',
+      );
+      expect(publishSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'act_b2',
+        { note: 'Batch approved after check' },
+        'org_live',
+      );
+    });
+  });
+
+  it('selects rows for bulk approve only and keeps failures selected', async () => {
+    const first = makeAction({
+      id: 'act_s1',
+      actionNumber: 'MCP-2027-0020',
+      status: 'DRAFT',
+    });
+    const second = makeAction({
+      id: 'act_s2',
+      actionNumber: 'MCP-2027-0021',
+      status: 'PENDING_APPROVAL',
+    });
+    vi.spyOn(mcpApi, 'listMcpActions').mockImplementation(async (_session, params) => {
+      if (params?.status === 'DRAFT') return { items: [first], nextCursor: null };
+      if (params?.status === 'PENDING_APPROVAL') return { items: [second], nextCursor: null };
+      if (!params?.status) return { items: [first, second], nextCursor: null };
+      return { items: [], nextCursor: null };
+    });
+    const reviewSpy = vi
+      .spyOn(mcpApi, 'reviewMcpDraft')
+      .mockResolvedValueOnce({ action: { ...first, status: 'APPROVED' } })
+      .mockRejectedValueOnce(new Error('Draft conflict detected'));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('MCP-2027-0020')).toBeInTheDocument();
+      expect(screen.getByText('MCP-2027-0021')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByLabelText('Select all eligible MCP requests'));
+
+    await waitFor(() => {
+      expect(screen.getByText('2 selected')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Approve Only \(2\)$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Bulk Approve MCP Drafts')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Approve Only \(2\)$/i }));
+
+    await waitFor(() => {
+      expect(reviewSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('1 request failed')).toBeInTheDocument();
+      expect(screen.getByText(/Draft conflict detected/i)).toBeInTheDocument();
+    });
   });
 });

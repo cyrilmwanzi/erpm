@@ -49,6 +49,9 @@ import { Label } from "@scace/ui/label";
 import { Progress } from "@scace/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@scace/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@scace/ui/tabs";
+import { BatchTasksPanel } from "@/src/components/shared/BatchTasksPanel";
+import { BatchTaskAssignmentMatrix } from "@/src/components/shared/BatchTaskAssignmentMatrix";
+import type { BatchTaskAssignmentDraft } from "@/src/lib/productionTasksApi";
 import type { BakeryBatch, BakeryFinalCheck, BakeryProductTemplate } from "@/src/types/scace";
 
 function addDaysFormatted(days: number): string {
@@ -304,6 +307,7 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
     unloadBatchToQa,
     startBakeryBatch,
     refreshAll,
+    taskRefreshTick,
     navigate,
   } = useScace();
   const perms = resolveUserPermissions(user);
@@ -969,6 +973,12 @@ export function BakeryBatchDetailPage({ batchId }: { batchId?: string }) {
 
       <BatchConsumptionVarianceLoader batchId={batch.id} onConsumed={() => void refreshAll()} />
 
+      <BatchTasksPanel
+        batchId={batch.id}
+        batchNumber={batch.id}
+        refreshKey={taskRefreshTick}
+      />
+
       {/* Pause Modal */}
       <Dialog open={pauseOpen} onOpenChange={setPauseOpen}>
         <DialogContent className="sm:max-w-md">
@@ -1101,6 +1111,7 @@ export function BakeryNewBatchPage() {
   const [flourLot, setFlourLot] = useState(
     bakeryLots.find((l) => l.category === "FLOUR")?.id ?? bakeryLots[0]?.id ?? "",
   );
+  const [taskAssignments, setTaskAssignments] = useState<BatchTaskAssignmentDraft[]>([]);
 
   const selectedRecipe = bakeryRecipes.find((r) => r.id === recipeId) ?? bakeryRecipes[0];
   const nextBatchId = formatBakeryBatchId(undefined, {
@@ -1134,6 +1145,7 @@ export function BakeryNewBatchPage() {
       flourLot,
       priority,
       productTemplate,
+      taskAssignments,
     });
     navigate("b-batch-detail", created.id);
   };
@@ -1147,7 +1159,7 @@ export function BakeryNewBatchPage() {
           if (!open) navigate("b-batches");
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Create New Bake Batch</DialogTitle>
             <DialogDescription>
@@ -1288,6 +1300,11 @@ export function BakeryNewBatchPage() {
                 ))}
               </select>
             </div>
+
+            <BatchTaskAssignmentMatrix
+              bomId={recipeId || null}
+              onChange={setTaskAssignments}
+            />
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => navigate("b-batches")}>
