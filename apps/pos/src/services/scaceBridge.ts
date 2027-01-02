@@ -1910,14 +1910,14 @@ export const scaceBridge = {
     }
 
     setStoredBrowserApiUrl(apiBaseUrl);
-    const res = await scaceSdk.devices.initialize({
+    const res = (await scaceSdk.devices.initialize({
       setupCode: input.setupCode?.trim() || undefined,
       setupToken: input.setupToken?.trim() || undefined,
       deviceIdentifier: getOrCreateBrowserHardwareId(),
       name: input.terminalName?.trim() || undefined,
       osVersion: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 80) : 'Browser',
       appVersion: input.appVersion ?? import.meta.env.VITE_APP_VERSION ?? '4.12.0',
-    });
+    })) as Record<string, any>;
 
     const deviceRaw = (res.device ?? {}) as Record<string, unknown>;
     const branchId =

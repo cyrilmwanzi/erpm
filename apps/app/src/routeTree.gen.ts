@@ -19,6 +19,7 @@ import { Route as ComplianceRouteImport } from './routes/compliance'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as McpApprovalsRouteImport } from './routes/mcp-approvals'
+import { Route as PosDemoRouteImport } from './routes/pos-demo'
 import { Route as ReceptionRouteImport } from './routes/reception'
 import { Route as RepackRouteImport } from './routes/repack'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -98,6 +99,11 @@ const InventoryRoute = InventoryRouteImport.update({
 const McpApprovalsRoute = McpApprovalsRouteImport.update({
   id: '/mcp-approvals',
   path: '/mcp-approvals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PosDemoRoute = PosDemoRouteImport.update({
+  id: '/pos-demo',
+  path: '/pos-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ReceptionRoute = ReceptionRouteImport.update({
@@ -262,6 +268,7 @@ export interface FileRoutesByFullPath {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/mcp-approvals': typeof McpApprovalsRoute
+  '/pos-demo': typeof PosDemoRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -304,6 +311,7 @@ export interface FileRoutesByTo {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/mcp-approvals': typeof McpApprovalsRoute
+  '/pos-demo': typeof PosDemoRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -347,6 +355,7 @@ export interface FileRoutesById {
   '/devices': typeof DevicesRoute
   '/inventory': typeof InventoryRoute
   '/mcp-approvals': typeof McpApprovalsRoute
+  '/pos-demo': typeof PosDemoRoute
   '/reception': typeof ReceptionRoute
   '/repack': typeof RepackRoute
   '/settings': typeof SettingsRoute
@@ -391,6 +400,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/mcp-approvals'
+    | '/pos-demo'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -433,6 +443,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/mcp-approvals'
+    | '/pos-demo'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -475,6 +486,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/inventory'
     | '/mcp-approvals'
+    | '/pos-demo'
     | '/reception'
     | '/repack'
     | '/settings'
@@ -518,6 +530,7 @@ export interface RootRouteChildren {
   DevicesRoute: typeof DevicesRoute
   InventoryRoute: typeof InventoryRoute
   McpApprovalsRoute: typeof McpApprovalsRoute
+  PosDemoRoute: typeof PosDemoRoute
   ReceptionRoute: typeof ReceptionRoute
   RepackRoute: typeof RepackRoute
   SettingsRoute: typeof SettingsRoute
@@ -620,6 +633,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp-approvals'
       fullPath: '/mcp-approvals'
       preLoaderRoute: typeof McpApprovalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pos-demo': {
+      id: '/pos-demo'
+      path: '/pos-demo'
+      fullPath: '/pos-demo'
+      preLoaderRoute: typeof PosDemoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reception': {
@@ -846,6 +866,7 @@ const rootRouteChildren: RootRouteChildren = {
   DevicesRoute: DevicesRoute,
   InventoryRoute: InventoryRoute,
   McpApprovalsRoute: McpApprovalsRoute,
+  PosDemoRoute: PosDemoRoute,
   ReceptionRoute: ReceptionRoute,
   RepackRoute: RepackRoute,
   SettingsRoute: SettingsRoute,

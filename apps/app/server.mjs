@@ -499,6 +499,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (method === 'GET' || method === 'HEAD') {
+      if (pathname === '/pos' || pathname === '/pos/') {
+        const posIndex = resolveSafeStaticFile(publicDir, '/pos/index.html');
+        if (posIndex) {
+          sendStaticFile(req, res, posIndex, false);
+          return;
+        }
+      }
+
       const clientFile = resolveSafeStaticFile(distClientDir, pathname);
       if (clientFile) {
         sendStaticFile(req, res, clientFile, pathname.startsWith('/assets/'));

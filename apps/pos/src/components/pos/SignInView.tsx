@@ -11,8 +11,10 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Play,
   RefreshCw,
   Settings2,
+  Sparkles,
   Unlink,
 } from 'lucide-react';
 import { Button } from '@scace/ui/button';
@@ -78,6 +80,7 @@ interface SignInViewProps {
   }>;
   onOperatorCheckIn?: (input: ScaceCheckInInput) => Promise<void>;
   onUnpairTerminal?: () => Promise<void>;
+  onLaunchDemo?: () => void;
 }
 
 export function SignInView({
@@ -110,6 +113,7 @@ export function SignInView({
   onPollDeviceCode: _onPollDeviceCode,
   onOperatorCheckIn,
   onUnpairTerminal,
+  onLaunchDemo,
 }: SignInViewProps) {
   const inTauri = isTauriRuntime();
 
@@ -368,6 +372,32 @@ export function SignInView({
                 and branch.
               </p>
             </div>
+
+            {onLaunchDemo && (
+              <div className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 flex flex-col gap-2 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="text-xs font-semibold text-primary">Live Clickable POS Demo</span>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
+                    Sandbox
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Test the real POS terminal right now with preloaded catalog, barcode scanning,
+                  cart calculations, M-Pesa STK simulation, and thermal receipt printing.
+                </p>
+                <Button
+                  type="button"
+                  onClick={onLaunchDemo}
+                  className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs h-9 shadow-xs flex items-center justify-center gap-2 cursor-pointer mt-0.5"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Launch Interactive Demo (No Sign-In Required)</span>
+                </Button>
+              </div>
+            )}
 
             {onSignInWebWithEmail && (
               <div

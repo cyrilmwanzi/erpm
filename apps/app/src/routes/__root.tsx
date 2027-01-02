@@ -53,7 +53,11 @@ function AuthenticatedAppRoot() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const { isLoading, isAuthenticated, session, organizations } = useAuth();
-  const isPublicAuthRoute = pathname === '/callback' || pathname === '/sign-in';
+  const isPublicAuthRoute =
+    pathname === '/callback' ||
+    pathname === '/sign-in' ||
+    pathname === '/pos-demo' ||
+    pathname.startsWith('/pos-demo');
 
   React.useEffect(() => {
     if (isLoading || isPublicAuthRoute || session || isAuthenticated) {

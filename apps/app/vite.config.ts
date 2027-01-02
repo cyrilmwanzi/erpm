@@ -103,6 +103,47 @@ export default defineConfig(({ mode }) => {
           }
         },
       },
+      {
+        name: 'serve-pos-dist',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const rawUrl = req.url || '';
+            const [pathname] = rawUrl.split('?');
+            if (pathname === '/pos' || pathname === '/pos/') {
+              const htmlPath = path.resolve(currentDir, 'public/pos/index.html');
+              if (fs.existsSync(htmlPath)) {
+                res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-cache');
+                res.end(fs.readFileSync(htmlPath, 'utf8'));
+                return;
+              }
+            }
+            if (pathname.startsWith('/pos/')) {
+              const rel = pathname.slice('/pos/'.length);
+              const filePath = path.resolve(currentDir, 'public/pos', rel);
+              if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+                const ext = path.extname(filePath).toLowerCase();
+                const mimeTypes: Record<string, string> = {
+                  '.js': 'application/javascript; charset=utf-8',
+                  '.css': 'text/css; charset=utf-8',
+                  '.html': 'text/html; charset=utf-8',
+                  '.png': 'image/png',
+                  '.svg': 'image/svg+xml',
+                  '.ico': 'image/x-icon',
+                  '.json': 'application/json; charset=utf-8',
+                  '.woff': 'font/woff',
+                  '.woff2': 'font/woff2',
+                };
+                res.setHeader('Content-Type', mimeTypes[ext] || 'application/octet-stream');
+                res.setHeader('Cache-Control', 'public, max-age=3600');
+                res.end(fs.readFileSync(filePath));
+                return;
+              }
+            }
+            next();
+          });
+        },
+      },
     ],
     resolve: {
       alias: {

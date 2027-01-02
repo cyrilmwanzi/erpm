@@ -18,7 +18,27 @@ import { SignInView } from '@/src/components/pos/SignInView';
 import { SplitPaymentDialog } from '@/src/components/pos/SplitPaymentDialog';
 import { StockReceivingView } from '@/src/components/pos/StockReceivingView';
 import { ThermalReceiptDialog } from '@/src/components/pos/ThermalReceiptDialog';
+import { Button } from '@scace/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@scace/ui/dialog';
+import { Label } from '@scace/ui/label';
 import { Toaster } from '@scace/ui/sonner';
+import {
+  Check,
+  Code2,
+  Copy,
+  ExternalLink,
+  Play,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { useBarcodeScanner } from '@/src/hooks/useBarcodeScanner';
 import { capturePosException } from '@/src/lib/sentry';
 import {
@@ -238,7 +258,27 @@ export default function App() {
     useState<TerminalSettings | null>(null);
   const [previewFallbackReason, setPreviewFallbackReason] = useState<string | null>(null);
 
+  // Marketing & Embed Demo State
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('demo') === 'true' ||
+      params.get('demo') === '1' ||
+      params.get('mode') === 'demo' ||
+      window.sessionStorage?.getItem('scace_pos_demo_active') === 'true'
+    );
+  });
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('embedded') === 'true' || params.get('hide_banner') === 'true';
+  });
+  const [embedModalOpen, setEmbedModalOpen] = useState(false);
+  const [copiedEmbed, setCopiedEmbed] = useState(false);
+
   const quoteSeqRef = useRef(0);
+  const demoMpesaTxRef = useRef<Record<string, ScaceMpesaTransaction>>({});
 
   const activeOrganization = useMemo(
     () => organizations.find((o) => o.id === selectedOrgId) ?? organizations[0] ?? null,
@@ -378,7 +418,7 @@ export default function App() {
   );
 
   const refreshActiveWorkspace = useCallback(async () => {
-    if (!activeLocationId) return;
+    if (isDemoMode || !activeLocationId) return;
     await hydrateCloudWorkspace({
       locationId: activeLocationId,
       branchName: activeBranch?.name || shift.branchName,
@@ -387,6 +427,7 @@ export default function App() {
       knownLocations: locations,
     });
   }, [
+    isDemoMode,
     activeLocationId,
     activeBranch?.name,
     shift.branchName,
@@ -396,6 +437,196 @@ export default function App() {
     hydrateCloudWorkspace,
   ]);
 
+  const startDemoSession = useCallback(
+    async (scenario?: 'empty' | 'retail_items') => {
+      setIsDemoMode(true);
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem('scace_pos_demo_active', 'true');
+      }
+
+      const demoUser: ScaceAuthUser = {
+        id: 'demo-cashier-01',
+        name: 'Sarah Jenkins',
+        email: 'demo@scace.io',
+      };
+      const demoBranch: ScaceBranchInfo = {
+        id: 'demo-branch-nairobi',
+        code: 'NAI-HQ',
+        name: 'Flagship Store (Nairobi CBD)',
+        type: 'Retail',
+      };
+      const demoShift: ShiftSession = {
+        shiftId: 'DEMO-SHIFT-4082',
+        branchName: demoBranch.name,
+        registerName: settings.registerNumber || 'Register 01 (Touch Terminal)',
+        cashierName: demoUser.name || 'Sarah Jenkins',
+        cashierEmail: demoUser.email || '',
+        openedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        openingFloat: 5000,
+        status: 'Open',
+      };
+
+      setWebUser(demoUser);
+      setOrganizations([
+        { id: 'demo-org-scace', name: 'Scace Retail Enterprises', slug: 'scace-retail' },
+      ]);
+      setSelectedOrgId('demo-org-scace');
+      setLocations([
+        demoBranch,
+        { id: 'demo-branch-mombasa', code: 'MBA-01', name: 'Mombasa Port Branch', type: 'Retail' },
+        { id: 'demo-branch-wh', code: 'WH-MAIN', name: 'Central Distribution Hub', type: 'Warehouse' },
+      ]);
+      setActiveLocationId(demoBranch.id);
+      setShift(demoShift);
+      setCloudOnline(true);
+      demoMpesaTxRef.current = {};
+
+      const [prods, custs, held, rcpts, dels, preordersRes] = await Promise.all([
+        posBackend.listProducts(),
+        posBackend.listCustomers(),
+        posBackend.listHeldOrders(),
+        posBackend.listReceipts(),
+        posBackend.listDeliveries(),
+        posBackend.listPreorders(),
+      ]);
+
+      setProducts(prods);
+      setCustomers(custs);
+      setHeldOrders(held);
+      setReceipts(rcpts);
+      setDeliveries(dels);
+      setPreorders(preordersRes);
+
+      if (scenario === 'retail_items' || (!scenario && prods.length > 0)) {
+        const scannerProd = prods.find((p) => p.sku === 'SKU-4012') || prods[0];
+        const labelProd = prods.find((p) => p.sku === 'SKU-3104') || prods[1];
+        if (scannerProd && labelProd) {
+          const sampleItems: CartItem[] = [
+            {
+              lineKey: buildCartLineKey(scannerProd.id),
+              productId: scannerProd.id,
+              sku: scannerProd.sku,
+              name: scannerProd.name,
+              unitPrice: scannerProd.unitPrice,
+              baseUnitPrice: scannerProd.unitPrice,
+              quantity: 1,
+              lineTotal: scannerProd.unitPrice,
+            },
+            {
+              lineKey: buildCartLineKey(labelProd.id, 'v-p04-4x6'),
+              productId: labelProd.id,
+              sku: 'SKU-3104-46',
+              name: labelProd.name,
+              variantId: 'v-p04-4x6',
+              variantLabel: '4x6 in · Matte Direct (12 Rolls)',
+              unitPrice: 67.4,
+              baseUnitPrice: 67.4,
+              quantity: 2,
+              lineTotal: 134.8,
+            },
+          ];
+          const sub = roundCurrency(scannerProd.unitPrice + 134.8);
+          const tax = roundCurrency(sub * 0.16);
+          setCart({
+            orderNumber: buildDeterministicOrderNumber(),
+            heldOrderId: null,
+            customerName: 'Walk-In Customer',
+            customerId: null,
+            customerSegment: null,
+            promoCodes: [],
+            quoteCurrency: 'KES',
+            items: sampleItems,
+            itemCount: 3,
+            subtotal: sub,
+            discountRate: 0,
+            discountAmount: 0,
+            taxRate: 0.16,
+            taxAmount: tax,
+            totalDue: roundCurrency(sub + tax),
+          });
+        }
+      } else {
+        setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
+      }
+
+      setScreen('sales');
+      setLoading(false);
+      toast.success('Live POS Demo Active');
+    },
+    [settings.registerNumber],
+  );
+
+  const handleResetDemo = useCallback(async () => {
+    try {
+      demoMpesaTxRef.current = {};
+      setManagerApprovedPin('');
+      setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
+      const [prods, custs, held, rcpts] = await Promise.all([
+        posBackend.listProducts(),
+        posBackend.listCustomers(),
+        posBackend.listHeldOrders(),
+        posBackend.listReceipts(),
+      ]);
+      setProducts(prods);
+      setCustomers(custs);
+      setHeldOrders(held);
+      setReceipts(rcpts);
+      toast.success('Demo cart & state reset');
+    } catch {
+      toast.error('Failed to reset demo');
+    }
+  }, []);
+
+  const handleAddSampleCart = useCallback(() => {
+    if (products.length === 0) return;
+    const scanner = products.find((p) => p.sku === 'SKU-4012') || products[0];
+    const tape = products.find((p) => p.sku === 'SKU-8810') || products[1];
+    if (!scanner || !tape) return;
+    const items: CartItem[] = [
+      {
+        lineKey: buildCartLineKey(scanner.id),
+        productId: scanner.id,
+        sku: scanner.sku,
+        name: scanner.name,
+        unitPrice: scanner.unitPrice,
+        baseUnitPrice: scanner.unitPrice,
+        quantity: 1,
+        lineTotal: scanner.unitPrice,
+      },
+      {
+        lineKey: buildCartLineKey(tape.id),
+        productId: tape.id,
+        sku: tape.sku,
+        name: tape.name,
+        unitPrice: tape.unitPrice,
+        baseUnitPrice: tape.unitPrice,
+        quantity: 2,
+        lineTotal: roundCurrency(tape.unitPrice * 2),
+      },
+    ];
+    const sub = roundCurrency(scanner.unitPrice + tape.unitPrice * 2);
+    const tax = roundCurrency(sub * 0.16);
+    setCart({
+      orderNumber: buildDeterministicOrderNumber(),
+      heldOrderId: null,
+      customerName: 'Walk-In Customer',
+      customerId: null,
+      customerSegment: null,
+      promoCodes: [],
+      quoteCurrency: 'KES',
+      items,
+      itemCount: 3,
+      subtotal: sub,
+      discountRate: 0,
+      discountAmount: 0,
+      taxRate: 0.16,
+      taxAmount: tax,
+      totalDue: roundCurrency(sub + tax),
+    });
+    setScreen('sales');
+    toast.success('Sample retail items added to cart');
+  }, [products]);
+
   const hydrateInitial = useCallback(async () => {
     scaceBridge.initOnMount();
     const [loadedSettings, baseUrl] = await Promise.all([
@@ -404,6 +635,26 @@ export default function App() {
     ]);
     setApiBaseUrl(baseUrl);
     setAuthPortalUrl(scaceBridge.getAuthPortalUrl());
+
+    // 1. Check if demo query parameter is present or stored in session
+    if (!inTauri) {
+      const searchParams =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const isDemoRequested = Boolean(
+        searchParams?.get('demo') === 'true' ||
+          searchParams?.get('demo') === '1' ||
+          searchParams?.get('mode') === 'demo' ||
+          (typeof window !== 'undefined' &&
+            window.sessionStorage?.getItem('scace_pos_demo_active') === 'true'),
+      );
+
+      if (isDemoRequested) {
+        await startDemoSession(
+          searchParams?.get('scenario') === 'empty' ? 'empty' : 'retail_items',
+        );
+        return;
+      }
+    }
 
     // 1. WEB RUNTIME: Auth App OAuth 2.1 PKCE or Email Session + Organization & Branch Selection
     if (!inTauri) {
@@ -784,6 +1035,33 @@ export default function App() {
         return;
       }
 
+      if (isDemoMode) {
+        const promoRate = promoCodes.some((c) => /demo10|scace10|save10/i.test(c)) ? 0.1 : 0;
+        const segmentRate = customer.segment?.toLowerCase() === 'corporate' ? 0.05 : 0;
+        const autoDiscountRate = Math.min(0.25, promoRate + segmentRate);
+        const autoDiscountAmount = roundCurrency(localSubtotal * autoDiscountRate);
+        const taxableBase = Math.max(0, roundCurrency(localSubtotal - autoDiscountAmount));
+        const taxAmount = roundCurrency(taxableBase * 0.16);
+        const manual = calcManualTotals(
+          nextItems,
+          effectiveCartDiscount,
+          localSubtotal,
+          autoDiscountAmount,
+          taxAmount,
+        );
+        setCart({
+          ...baseCart,
+          discountRate: autoDiscountRate,
+          discountAmount: manual.discountAmount,
+          manualDiscountAmount: manual.manualDiscountAmount,
+          hasManualAdjustment: manual.hasManualAdjustment,
+          taxRate: 0.16,
+          taxAmount,
+          totalDue: manual.totalDue,
+        });
+        return;
+      }
+
       const seq = ++quoteSeqRef.current;
       setQuoteLoading(true);
       try {
@@ -825,7 +1103,7 @@ export default function App() {
         }
       }
     },
-    [cart.cartDiscount, cart.heldOrderId, cart.items.length, cart.orderNumber],
+    [cart.cartDiscount, cart.heldOrderId, cart.items.length, cart.orderNumber, isDemoMode],
   );
 
   const handleAddToCart = useCallback(
@@ -1026,6 +1304,10 @@ export default function App() {
 
   const handleSignOutWeb = async () => {
     scaceBridge.signOutWebSession();
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem('scace_pos_demo_active');
+    }
+    setIsDemoMode(false);
     setWebUser(null);
     setOrganizations([]);
     setSelectedOrgId(null);
@@ -1364,6 +1646,24 @@ export default function App() {
   };
 
   const handleAddCustomer = async (req: NewCustomerRequest) => {
+    if (isDemoMode) {
+      const demoCustomer: Customer = {
+        id: `demo-cust-${Date.now()}`,
+        accountId: req.accountId || `CUST-${Math.floor(200 + Math.random() * 799)}`,
+        name: req.name,
+        phone: req.phone || '',
+        email: req.email || '',
+        accountType: req.accountType,
+        priceTier: req.priceTier || 'Standard',
+        creditLimit: req.creditLimit ?? 0,
+        lifetimeSpend: 0,
+        balanceDue: 0,
+        taxId: req.taxId || '',
+      };
+      setCustomers((prev) => [demoCustomer, ...prev]);
+      toast.success(`Customer ${demoCustomer.name} added (demo sandbox)`);
+      return;
+    }
     const created = await scaceBridge.createCustomer({
       name: req.name,
       phone: req.phone || undefined,
@@ -1380,6 +1680,29 @@ export default function App() {
   };
 
   const handleQuickCreateCustomer = async (input: { name: string; phone?: string }) => {
+    if (isDemoMode) {
+      const demoCustomer: Customer = {
+        id: `demo-cust-${Date.now()}`,
+        accountId: `CUST-${Math.floor(200 + Math.random() * 799)}`,
+        name: input.name,
+        phone: input.phone || '',
+        email: '',
+        accountType: 'Retail',
+        priceTier: 'Standard',
+        creditLimit: 0,
+        lifetimeSpend: 0,
+        balanceDue: 0,
+        taxId: '',
+      };
+      setCustomers((prev) => [demoCustomer, ...prev]);
+      await recalculateCloudCart(
+        cart.items,
+        { id: demoCustomer.id, name: demoCustomer.name, segment: demoCustomer.priceTier },
+        cart.promoCodes ?? [],
+      );
+      toast.success(`Added and attached ${demoCustomer.name} (demo)`);
+      return;
+    }
     const created = await scaceBridge.createCustomer({
       name: input.name,
       phone: input.phone,
@@ -1401,6 +1724,24 @@ export default function App() {
     email?: string;
     accountType: 'Retail' | 'Corporate';
   }): Promise<Customer> => {
+    if (isDemoMode) {
+      const demoCustomer: Customer = {
+        id: `demo-cust-${Date.now()}`,
+        accountId: `CUST-${Math.floor(200 + Math.random() * 799)}`,
+        name: input.name,
+        phone: input.phone || '',
+        email: input.email || '',
+        accountType: input.accountType,
+        priceTier: input.accountType === 'Corporate' ? 'Corporate' : 'Standard',
+        creditLimit: 0,
+        lifetimeSpend: 0,
+        balanceDue: 0,
+        taxId: '',
+      };
+      setCustomers((prev) => [demoCustomer, ...prev]);
+      toast.success(`Customer ${demoCustomer.name} created (demo)`);
+      return demoCustomer;
+    }
     const created = await scaceBridge.createCustomer({
       name: input.name,
       phone: input.phone,
@@ -1594,6 +1935,25 @@ export default function App() {
   const handleHoldSale = async () => {
     try {
       if (cart.items.length === 0) return;
+      if (isDemoMode) {
+        const orderNumber = cart.orderNumber.startsWith('POS-')
+          ? cart.orderNumber
+          : buildDeterministicOrderNumber();
+        const held: HeldOrder = {
+          id: `demo-held-${Date.now()}`,
+          orderNumber,
+          customerName: cart.customerName,
+          customerId: cart.customerId ?? null,
+          promoCodes: cart.promoCodes ?? [],
+          parkedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          items: cart.items.map((i) => ({ ...i })),
+          totalAmount: cart.totalDue,
+        };
+        setHeldOrders((prev) => [held, ...prev]);
+        setCart(createEmptyCart(buildDeterministicOrderNumber(), 'Walk-In Customer'));
+        toast.success(`Sale ${held.orderNumber} parked in Held Orders`);
+        return;
+      }
       if (!activeLocationId) {
         throw new Error('Select an active branch before parking an order.');
       }
@@ -1645,6 +2005,11 @@ export default function App() {
   };
 
   const handleDiscardHeldOrder = async (heldId: string) => {
+    if (isDemoMode) {
+      setHeldOrders((prev) => prev.filter((h) => h.id !== heldId));
+      toast.info('Held order discarded');
+      return;
+    }
     await scaceBridge.discardHeldOrder(heldId);
     const updatedHeld = await scaceBridge.listHeldOrders(activeLocationId || undefined);
     setHeldOrders(updatedHeld);
@@ -1699,6 +2064,71 @@ export default function App() {
     [activeLocationId, dispatchReceiptThermalOutput, refreshActiveWorkspace],
   );
 
+  const decrementDemoStock = useCallback((items: CartItem[]) => {
+    setProducts((prev) =>
+      prev.map((prod) => {
+        const matches = items.filter((item) => item.productId === prod.id);
+        if (matches.length === 0 || prod.isService) return prod;
+        const totalQty = matches.reduce((sum, item) => sum + item.quantity, 0);
+        const nextVariants = prod.variants?.map((variant) => {
+          const vQty = matches
+            .filter((item) => item.variantId === variant.id)
+            .reduce((sum, item) => sum + item.quantity, 0);
+          return vQty > 0
+            ? { ...variant, stockCount: Math.max(0, variant.stockCount - vQty) }
+            : variant;
+        });
+        return {
+          ...prod,
+          stockCount: Math.max(0, prod.stockCount - totalQty),
+          ...(nextVariants ? { variants: nextVariants } : {}),
+        };
+      }),
+    );
+  }, []);
+
+  const computeDemoZReport = useCallback((): ZReportSummary => {
+    const activeReceipts = receipts.filter((r) => r.status !== 'Refunded');
+    const refundedCount = receipts.filter((r) => r.status === 'Refunded').length;
+    let cashTotal = 0;
+    let mpesaTotal = 0;
+    let cardTotal = 0;
+    for (const r of activeReceipts) {
+      if (r.tenders && r.tenders.length > 0) {
+        for (const t of r.tenders) {
+          if (t.channel === 'CASH') cashTotal += t.amount;
+          else if (t.channel === 'CARD') cardTotal += t.amount;
+          else mpesaTotal += t.amount;
+        }
+      } else if (r.tenderMethod === 'Cash') {
+        cashTotal += r.totalAmount;
+      } else if (r.tenderMethod === 'Card') {
+        cardTotal += r.totalAmount;
+      } else {
+        mpesaTotal += r.totalAmount;
+      }
+    }
+    const grossSales = roundCurrency(
+      activeReceipts.reduce((sum, r) => sum + r.totalAmount, 0),
+    );
+    return {
+      shiftId: shift.shiftId,
+      branchName: shift.branchName,
+      registerName: shift.registerName,
+      cashierName: shift.cashierName,
+      openedAt: shift.openedAt,
+      generatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      totalSalesCount: activeReceipts.length,
+      refundedCount,
+      grossSales,
+      cardTotal: roundCurrency(cardTotal),
+      mpesaTotal: roundCurrency(mpesaTotal),
+      cashTotal: roundCurrency(cashTotal),
+      openingFloat: shift.openingFloat,
+      expectedDrawerBalance: roundCurrency(shift.openingFloat + cashTotal),
+    };
+  }, [receipts, shift]);
+
   const finalizeSale = async (
     tenderMethod: 'Cash' | 'M-Pesa STK' | 'Airtel Money',
     amountTendered?: number,
@@ -1706,13 +2136,52 @@ export default function App() {
     paymentCode?: string,
   ) => {
     try {
-      if (!activeLocationId) {
-        throw new Error('Terminal is not bound to an active branch.');
-      }
-
       const orderNumber = cart.orderNumber.startsWith('POS-')
         ? cart.orderNumber
         : buildDeterministicOrderNumber();
+
+      if (isDemoMode) {
+        const tendered =
+          tenderMethod === 'Cash' ? (amountTendered ?? cart.totalDue) : cart.totalDue;
+        const changeDue =
+          tenderMethod === 'Cash' ? Math.max(0, roundCurrency(tendered - cart.totalDue)) : 0;
+        const now = new Date();
+        const receiptNumber = `RCT-${orderNumber.replace(/^POS-/, '')}`;
+        const receipt: Receipt = {
+          id: `demo-rcpt-${now.getTime()}`,
+          receiptNumber,
+          createdAt: now.toISOString(),
+          timeLabel: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          customerName: cart.customerName,
+          itemCount: cart.itemCount,
+          items: cart.items.map((item) => ({ ...item })),
+          tenderMethod,
+          subtotal: cart.subtotal,
+          discountAmount: cart.discountAmount,
+          taxAmount: cart.taxAmount,
+          totalAmount: cart.totalDue,
+          amountTendered: roundCurrency(tendered),
+          changeDue,
+          mpesaPhone: mpesaPhone ?? null,
+          paymentCode:
+            paymentCode ??
+            (tenderMethod === 'Cash'
+              ? null
+              : `DEMO${Math.floor(100000 + Math.random() * 899999)}`),
+          status: 'Paid',
+          cashierName: shift.cashierName,
+        };
+        if (cart.heldOrderId) {
+          setHeldOrders((prev) => prev.filter((o) => o.id !== cart.heldOrderId));
+        }
+        decrementDemoStock(cart.items);
+        await finalizeCloudReceipt(receipt);
+        return;
+      }
+
+      if (!activeLocationId) {
+        throw new Error('Terminal is not bound to an active branch.');
+      }
 
       if (tenderMethod === 'Cash') {
         const { receipt } = await scaceBridge.checkoutCash({
@@ -1768,12 +2237,62 @@ export default function App() {
     tenders: PosSplitTenderInput[],
     pinOverride?: string,
   ) => {
-    if (!activeLocationId) {
-      throw new Error('Terminal is not bound to an active branch.');
-    }
     const orderNumber = cart.orderNumber.startsWith('POS-')
       ? cart.orderNumber
       : buildDeterministicOrderNumber();
+
+    if (isDemoMode) {
+      const now = new Date();
+      const totalTendered = roundCurrency(
+        tenders.reduce(
+          (sum, t) => sum + (t.channel === 'CASH' ? (t.cashTendered ?? t.amount) : t.amount),
+          0,
+        ),
+      );
+      const changeDue = Math.max(0, roundCurrency(totalTendered - cart.totalDue));
+      const receipt: Receipt = {
+        id: `demo-rcpt-${now.getTime()}`,
+        receiptNumber: `RCT-${orderNumber.replace(/^POS-/, '')}`,
+        createdAt: now.toISOString(),
+        timeLabel: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        customerName: cart.customerName,
+        itemCount: cart.itemCount,
+        items: cart.items.map((item) => ({ ...item })),
+        tenderMethod: 'Split',
+        tenders: tenders.map((t) => {
+          const tendered = t.channel === 'CASH' ? (t.cashTendered ?? t.amount) : t.amount;
+          return {
+            channel: t.channel,
+            label: t.channel.replace('_', ' '),
+            amount: roundCurrency(t.amount),
+            cashTendered: roundCurrency(tendered),
+            changeGiven:
+              t.channel === 'CASH' ? Math.max(0, roundCurrency(tendered - t.amount)) : 0,
+            reference: t.reference ?? null,
+            phoneNumber: t.phoneNumber ?? null,
+            status: 'COMPLETED',
+          };
+        }),
+        subtotal: cart.subtotal,
+        discountAmount: cart.discountAmount,
+        taxAmount: cart.taxAmount,
+        totalAmount: cart.totalDue,
+        amountTendered: totalTendered,
+        changeDue,
+        status: 'Paid',
+        cashierName: shift.cashierName,
+      };
+      if (cart.heldOrderId) {
+        setHeldOrders((prev) => prev.filter((o) => o.id !== cart.heldOrderId));
+      }
+      decrementDemoStock(cart.items);
+      await finalizeCloudReceipt(receipt);
+      return;
+    }
+
+    if (!activeLocationId) {
+      throw new Error('Terminal is not bound to an active branch.');
+    }
     const res = await scaceBridge.checkoutSplit({
       orderNumber,
       heldOrderId: cart.heldOrderId,
@@ -1893,6 +2412,35 @@ export default function App() {
   };
 
   const handleStartCloudStk = async (phone: string): Promise<ScacePendingMpesaCheckout> => {
+    if (isDemoMode) {
+      const orderNumber = cart.orderNumber.startsWith('POS-')
+        ? cart.orderNumber
+        : buildDeterministicOrderNumber();
+      const txId = `demo-stk-${Date.now()}`;
+      const orderId = `demo-order-${Date.now()}`;
+      const tx: ScaceMpesaTransaction = {
+        id: txId,
+        transactionNumber: `MP-${Math.floor(100000 + Math.random() * 899999)}`,
+        status: 'PENDING',
+        checkoutRequestId: `ws_CO_DEMO_${Date.now()}`,
+        amountCents: Math.round(cart.totalDue * 100),
+        phoneNumber: phone,
+        expiresAt: new Date(Date.now() + 90_000).toISOString(),
+        failureReason: null,
+        mpesaReceiptNumber: null,
+      };
+      demoMpesaTxRef.current[txId] = tx;
+      return {
+        orderId,
+        orderNumber,
+        totalDue: cart.totalDue,
+        transaction: tx,
+        customerMessage:
+          'Demo STK prompt triggered. Pick an outcome below to simulate M-Pesa callback.',
+        simulated: true,
+      };
+    }
+
     if (!activeLocationId) {
       throw new Error('Terminal is not bound to an active branch.');
     }
@@ -1918,18 +2466,18 @@ export default function App() {
   ) => {
     const settledReceiptId = tx.customerPayment?.receipt?.id;
     let receipt: Receipt;
-    if (settledReceiptId) {
+    if (!isDemoMode && settledReceiptId) {
       receipt = await scaceBridge.getReceipt(settledReceiptId, shift.branchName, shift.cashierName);
     } else {
       receipt = {
         id: pending.orderId,
-        cloudOrderId: pending.orderId,
+        cloudOrderId: isDemoMode ? null : pending.orderId,
         receiptNumber: tx.customerPayment?.receipt?.receiptNumber || pending.orderNumber,
         createdAt: new Date().toISOString(),
         timeLabel: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         customerName: cart.customerName,
         itemCount: cart.itemCount,
-        items: cart.items,
+        items: cart.items.map((item) => ({ ...item })),
         tenderMethod: 'M-Pesa STK',
         subtotal: cart.subtotal,
         discountAmount: cart.discountAmount,
@@ -1942,6 +2490,12 @@ export default function App() {
         status: 'Paid',
         cashierName: shift.cashierName,
       };
+      if (isDemoMode) {
+        if (cart.heldOrderId) {
+          setHeldOrders((prev) => prev.filter((o) => o.id !== cart.heldOrderId));
+        }
+        decrementDemoStock(cart.items);
+      }
     }
     await finalizeCloudReceipt(receipt);
   };
@@ -2063,6 +2617,47 @@ export default function App() {
       lines?: ReceiptRefundLineInput[];
     },
   ) => {
+    if (isDemoMode) {
+      const target = receipts.find((r) => r.id === receiptId);
+      if (!target) {
+        throw new Error('Receipt not found in demo session.');
+      }
+      setReceipts((prev) =>
+        prev.map((r) =>
+          r.id === receiptId
+            ? {
+                ...r,
+                status: options?.lines?.length ? 'Partially Refunded' : 'Refunded',
+                refundStatus: options?.lines?.length ? 'PARTIALLY_REFUNDED' : 'REFUNDED',
+              }
+            : r,
+        ),
+      );
+      setProducts((prev) =>
+        prev.map((prod) => {
+          const matchedItems = target.items.filter((i) => i.productId === prod.id);
+          if (matchedItems.length === 0 || prod.isService) return prod;
+          const restored = matchedItems.reduce((sum, i) => sum + i.quantity, 0);
+          return {
+            ...prod,
+            stockCount: prod.stockCount + restored,
+            variants: prod.variants?.map((v) => {
+              const vRestored = matchedItems
+                .filter((i) => i.variantId === v.id)
+                .reduce((sum, i) => sum + i.quantity, 0);
+              return vRestored > 0 ? { ...v, stockCount: v.stockCount + vRestored } : v;
+            }),
+          };
+        }),
+      );
+      toast.success(
+        options?.lines?.length
+          ? `Demo partial refund processed on ${target.receiptNumber}`
+          : `Demo receipt ${target.receiptNumber} refunded & stock restored`,
+      );
+      return;
+    }
+
     const refunded = await scaceBridge.refundReceipt(
       receiptId,
       {
@@ -2096,6 +2691,14 @@ export default function App() {
   };
 
   const handlePrintZReport = async () => {
+    if (isDemoMode) {
+      const report = computeDemoZReport();
+      setPreviewReceipt(null);
+      setPreviewSettingsOverride(null);
+      setPreviewFallbackReason(null);
+      setPreviewZReport(report);
+      return;
+    }
     if (!effectiveDeviceContext) {
       toast.error('Select a branch before generating a Z-Report.');
       return;
@@ -2299,6 +2902,11 @@ export default function App() {
     setPreviewSettingsOverride(null);
     setPreviewFallbackReason(job.lastError || null);
     if (job.jobType === 'z-report') {
+      if (isDemoMode) {
+        setPreviewReceipt(null);
+        setPreviewZReport(computeDemoZReport());
+        return;
+      }
       if (!effectiveDeviceContext) return;
       const report = await scaceBridge.getZReportSummary(effectiveDeviceContext, receipts);
       setPreviewReceipt(null);
@@ -2364,9 +2972,74 @@ export default function App() {
           onPollDeviceCode={handlePollDeviceCode}
           onOperatorCheckIn={handleOperatorCheckIn}
           onUnpairTerminal={handleUnpairTerminal}
+          onLaunchDemo={() => void startDemoSession('retail_items')}
         />
       ) : (
-        <div className="h-screen overflow-hidden flex bg-background text-foreground">
+        <div className="h-screen overflow-hidden flex flex-col bg-background text-foreground">
+          {isDemoMode && !demoBannerDismissed && (
+            <div className="shrink-0 h-9 px-3 bg-primary text-primary-foreground flex items-center justify-between gap-2 text-[11px] border-b border-primary/20">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-semibold tracking-tight truncate">
+                  Interactive POS Sandbox
+                </span>
+                <span className="hidden md:inline opacity-80 truncate">
+                  Offline demo with sample inventory, checkout &amp; M-Pesa simulator (use promo
+                  code <span className="font-mono font-semibold">DEMO10</span>)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[10px] gap-1"
+                  onClick={handleAddSampleCart}
+                >
+                  <Play className="w-2.5 h-2.5" />
+                  <span className="hidden sm:inline">Sample Cart</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[10px] gap-1"
+                  onClick={() => void handleResetDemo()}
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span className="hidden sm:inline">Reset Demo</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-[10px] gap-1"
+                  onClick={() => setEmbedModalOpen(true)}
+                >
+                  <Code2 className="w-2.5 h-2.5" />
+                  <span className="hidden sm:inline">Embed</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[10px] text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground"
+                  onClick={() => void handleSignOutWeb()}
+                >
+                  Exit
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setDemoBannerDismissed(true)}
+                  className="p-1 rounded-sm hover:bg-primary-foreground/15"
+                  aria-label="Dismiss demo banner"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-hidden flex bg-background text-foreground">
           <SidebarRail
             activeScreen={screen}
             onNavigate={setScreen}
@@ -2415,7 +3088,11 @@ export default function App() {
                   toast.error(res.message || 'Scace API still unreachable');
                 }
               }}
-              onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
+              onLoadItemAddons={(itemId) =>
+                isDemoMode
+                  ? Promise.resolve({ addonGroups: [], addons: [] })
+                  : scaceBridge.fetchItemAddonGroups(itemId)
+              }
               onApplyPromoCode={handleApplyPromoCode}
               onRemovePromoCode={handleRemovePromoCode}
               onOpenCartDiscount={() => setDiscountDialogState({ open: true, mode: 'cart' })}
@@ -2478,7 +3155,11 @@ export default function App() {
               onRecordPreorderPayment={handleRecordPreorderPayment}
               onSendPreorderToProduction={handleSendPreorderToProduction}
               onCompletePreorderPickup={handleCompletePreorderPickup}
-              onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
+              onLoadItemAddons={(itemId) =>
+                isDemoMode
+                  ? Promise.resolve({ addonGroups: [], addons: [] })
+                  : scaceBridge.fetchItemAddonGroups(itemId)
+              }
               requireFullPaymentForPickup={fulfillmentPolicy.requireFullPaymentForPickup}
               onRetryPrintJob={handleRetryPrintJob}
               onOpenSlipForJob={(job) => void handleOpenSlipForJob(job)}
@@ -2613,6 +3294,7 @@ export default function App() {
               onRunPrinterDiagnostics={handleRunPrinterDiagnostics}
             />
           )}
+          </div>
         </div>
       )}
 
@@ -2640,18 +3322,89 @@ export default function App() {
           finalizeSale(provider, undefined, phone, paymentCode)
         }
         onStartCloudStk={handleStartCloudStk}
-        onPollCloudTransaction={scaceBridge.getMpesaTransaction}
-        onVerifyCloudStatus={scaceBridge.queryMpesaStatus}
+        onPollCloudTransaction={async (txId) => {
+          if (isDemoMode) {
+            const tx = demoMpesaTxRef.current[txId];
+            if (!tx) throw new Error('Demo STK transaction not found');
+            return { ...tx };
+          }
+          return scaceBridge.getMpesaTransaction(txId);
+        }}
+        onVerifyCloudStatus={async (txId) => {
+          if (isDemoMode) {
+            const tx = demoMpesaTxRef.current[txId];
+            if (!tx) throw new Error('Demo STK transaction not found');
+            return { ...tx };
+          }
+          return scaceBridge.queryMpesaStatus(txId);
+        }}
         onResendCloudStk={async (orderId, phone) => {
+          if (isDemoMode) {
+            const txId = `demo-stk-${Date.now()}`;
+            const tx: ScaceMpesaTransaction = {
+              id: txId,
+              transactionNumber: `MP-${Math.floor(100000 + Math.random() * 899999)}`,
+              status: 'PENDING',
+              checkoutRequestId: `ws_CO_DEMO_${Date.now()}`,
+              amountCents: Math.round(cart.totalDue * 100),
+              phoneNumber: phone,
+              expiresAt: new Date(Date.now() + 90_000).toISOString(),
+            };
+            demoMpesaTxRef.current[txId] = tx;
+            toast.info('Demo: re-sent M-Pesa STK prompt');
+            return {
+              orderId,
+              orderNumber: cart.orderNumber,
+              totalDue: cart.totalDue,
+              transaction: tx,
+              customerMessage: 'Demo STK prompt re-sent.',
+              simulated: true,
+            };
+          }
           const res = await scaceBridge.resendOrderMpesaStk(orderId, phone);
           toast.info('Re-sent M-Pesa STK prompt to customer phone');
           return res;
         }}
         onCancelCloudOrder={async (orderId) => {
+          if (isDemoMode) {
+            toast.info('Demo: cancelled pending M-Pesa checkout');
+            return;
+          }
           await scaceBridge.cancelOrder(orderId, 'POS_SWITCH_TO_CASH');
           toast.info('Cancelled unpaid M-Pesa reservation');
         }}
         onSimulateCloudCallback={async (txId, outcome) => {
+          if (isDemoMode) {
+            const existing = demoMpesaTxRef.current[txId];
+            if (!existing) return;
+            if (outcome === 'SUCCESS') {
+              demoMpesaTxRef.current[txId] = {
+                ...existing,
+                status: 'SUCCEEDED',
+                mpesaReceiptNumber: `SM${Math.floor(10000000 + Math.random() * 89999999)}`,
+                failureReason: null,
+              };
+            } else if (outcome === 'CANCELLED') {
+              demoMpesaTxRef.current[txId] = {
+                ...existing,
+                status: 'CANCELLED',
+                failureReason: 'Request cancelled by customer on handset.',
+              };
+            } else if (outcome === 'TIMEOUT') {
+              demoMpesaTxRef.current[txId] = {
+                ...existing,
+                status: 'EXPIRED',
+                failureReason: 'STK prompt timed out waiting for PIN.',
+              };
+            } else {
+              demoMpesaTxRef.current[txId] = {
+                ...existing,
+                status: 'FAILED',
+                failureReason: 'Insufficient M-Pesa balance (simulated).',
+              };
+            }
+            return;
+          }
           await scaceBridge.simulateMpesaCallback(txId, outcome);
         }}
         onCloudStkSettled={handleCloudStkSettled}
@@ -2761,7 +3514,11 @@ export default function App() {
           if (!open) setBranchConfigureProduct(null);
         }}
         product={branchConfigureProduct}
-        onLoadItemAddons={(itemId) => scaceBridge.fetchItemAddonGroups(itemId)}
+        onLoadItemAddons={(itemId) =>
+          isDemoMode
+            ? Promise.resolve({ addonGroups: [], addons: [] })
+            : scaceBridge.fetchItemAddonGroups(itemId)
+        }
         onConfirm={async (productId, selection) => {
           await handleSafeAddToCart(productId, selection);
           setScreen('sales');
@@ -2783,7 +3540,7 @@ export default function App() {
         zReport={previewZReport}
         settings={previewSettingsOverride ?? settings}
         fallbackReason={previewFallbackReason}
-        onLoadCloudReceiptHtml={scaceBridge.getReceiptHtml}
+        onLoadCloudReceiptHtml={isDemoMode ? undefined : scaceBridge.getReceiptHtml}
         onDownloadCloudReceiptPdf={handleDownloadCloudReceiptPdf}
         onNativePrint={(() => {
           const activeSettings = previewSettingsOverride ?? settings;
@@ -2810,6 +3567,85 @@ export default function App() {
           };
         })()}
       />
+
+      <Dialog open={embedModalOpen} onOpenChange={setEmbedModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm">
+              <Code2 className="w-4 h-4 text-primary" />
+              Embed Clickable POS Demo
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Drop this snippet into your marketing site to let visitors click through the live
+              offline POS sandbox without signing in.
+            </DialogDescription>
+          </DialogHeader>
+          {(() => {
+            const origin =
+              typeof window !== 'undefined' ? window.location.origin : 'https://app.scace.io';
+            const demoUrl = `${origin}/pos/?demo=true&embedded=true`;
+            const iframeSnippet = `<iframe\n  src="${demoUrl}"\n  title="Scace POS Interactive Demo"\n  style="width:100%;height:760px;border:1px solid #e5e7eb;border-radius:8px;"\n  loading="lazy"\n  allow="clipboard-write"\n></iframe>`;
+            return (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-medium">Direct Demo URL</Label>
+                  <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-[11px] font-mono">
+                    <span className="truncate flex-1">{demoUrl}</span>
+                    <a
+                      href={`${origin}/pos/?demo=true`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary hover:underline inline-flex items-center gap-1 shrink-0"
+                    >
+                      Open
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-medium">HTML iFrame Snippet</Label>
+                  <pre className="rounded-md border bg-muted/60 p-3 text-[11px] font-mono overflow-x-auto leading-relaxed">
+                    {iframeSnippet}
+                  </pre>
+                </div>
+                <DialogFooter className="gap-2 sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEmbedModalOpen(false)}
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(iframeSnippet);
+                      setCopiedEmbed(true);
+                      toast.success('Embed code copied to clipboard');
+                      setTimeout(() => setCopiedEmbed(false), 2000);
+                    }}
+                  >
+                    {copiedEmbed ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy Snippet
+                      </>
+                    )}
+                  </Button>
+                </DialogFooter>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
