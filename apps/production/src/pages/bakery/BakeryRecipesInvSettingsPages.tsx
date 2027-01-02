@@ -307,6 +307,7 @@ export function BakeryRecipeDetailPage({ recipeId }: { recipeId?: string }) {
   }
 
   const activeData = editing ? draft : recipe;
+  const totalDoughG = Math.max(1, batchYield) * activeData.unitWeightG;
 
   const toggleAllergen = (allergen: string) => {
     setDraft((prev) => {

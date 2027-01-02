@@ -341,9 +341,9 @@ export function applyWebOAuthSessionToClient(
         persistWebOAuthSession({
           ...current,
           authKind: "oauth2",
-          accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? current.refreshToken,
-          expiresAtMs: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : current.expiresAtMs,
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken ?? current.refreshToken,
+          expiresAtMs: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : current.expiresAtMs,
         });
       },
       onAuthInvalid: () => {
@@ -433,9 +433,9 @@ export function createScaceApiClient(
               persistWebOAuthSession({
                 ...current,
                 authKind: "oauth2",
-                accessToken: tokens.access_token,
-                refreshToken: tokens.refresh_token ?? current.refreshToken,
-                expiresAtMs: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : current.expiresAtMs,
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken ?? current.refreshToken,
+                expiresAtMs: tokens.expiresIn ? Date.now() + tokens.expiresIn * 1000 : current.expiresAtMs,
               });
             },
             onAuthInvalid: () => {
